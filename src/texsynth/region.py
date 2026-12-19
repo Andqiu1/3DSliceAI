@@ -1,0 +1,41 @@
+"""Random-access region generation."""
+import numpy as np
+import torch
+
+from .noise import noise_field
+
+
+@torch.no_grad()
+def generate_region_float(model, seed, x0, y0, w, h, device="cpu"):
+    """Float output (out_ch, h, w) in [0, 1] for pixels [x0, x0+w) x [y0, y0+h).
+
+    Hashes the noise for the region plus the exact halo, runs the network once,
+    and crops.  Cost depends on (w, h) and the fixed halo, never on (x0, y0).
+    """
+    cfg = model.cfg
+    ax0, ax1 = model.in_range(x0, x0 + w)
+    ay0, ay1 = model.in_range(y0, y0 + h)
+    z = noise_field(seed, ax0, ay0, ax1 - ax0, ay1 - ay0, cfg.noise_ch).to(device)
+    out = model(z[None])[0]
+    ox0, ox1 = model.out_range(ax0, ax1)
+    oy0, oy1 = model.out_range(ay0, ay1)
+    assert ox0 <= x0 and x0 + w <= ox1 and oy0 <= y0 and y0 + h <= oy1
+    return out[:, y0 - oy0:y0 - oy0 + h, x0 - ox0:x0 - ox0 + w].cpu()
+
+
+def quantize(x):
+    """float [0,1] (C,H,W) -> uint8 (H,W,C).  8-bit output reduces float drift."""
+    return (x.clamp(0, 1) * 255.0 + 0.5).floor().to(torch.uint8).permute(1, 2, 0).numpy()
+
+
+def generate_region(model, seed, x0, y0, w, h, tile=512, device="cpu"):
+    """uint8 (h, w, out_ch).  Large regions are produced in `tile`-sized pieces; since
+    pieces are independent and exact, the stitched result equals a single-shot render."""
+    model = model.to(device).eval()
+    out = np.empty((h, w, model.cfg.out_ch), np.uint8)
+    for ty in range(0, h, tile):
+        for tx in range(0, w, tile):
+            tw, th = min(tile, w - tx), min(tile, h - ty)
+            f = generate_region_float(model, seed, x0 + tx, y0 + ty, tw, th, device)
+            out[ty:ty + th, tx:tx + tw] = quantize(f)
+    return out

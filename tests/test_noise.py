@@ -1,0 +1,35 @@
+import numpy as np
+import torch
+from texsynth.noise import noise_field
+
+
+def test_deterministic_and_seeded():
+    a = noise_field(7, 5, -3, 40, 30, 8)
+    assert torch.equal(a, noise_field(7, 5, -3, 40, 30, 8))
+    assert not torch.equal(a, noise_field(8, 5, -3, 40, 30, 8))
+    assert not torch.equal(a, noise_field(7, 5, -3, 40, 30, 8, level=1))
+
+
+def test_windows_agree_on_overlap():
+    big = noise_field(1, -50, -50, 100, 100, 4)
+    sub = noise_field(1, -10, 20, 30, 25, 4)
+    assert torch.equal(big[:, 70:95, 40:70], sub)
+
+
+def test_exact_at_huge_coordinates():
+    # 64-bit lattice coordinates: windows far from the origin are exact and consistent.
+    for x0 in (10**6, 2**40, 2**62 - 100, -(2**62)):
+        a = noise_field(3, x0, x0, 64, 64, 4)
+        b = noise_field(3, x0 + 10, x0 + 5, 20, 20, 4)
+        assert torch.equal(a[:, 5:25, 10:30], b)
+
+
+def test_statistics_and_no_axis_symmetry():
+    z = noise_field(0, 0, 0, 256, 256, 8)
+    assert abs(z.mean().item()) < 0.02 and abs(z.std().item() - 1) < 0.02
+    assert z.abs().max() <= 3 ** 0.5
+    t = noise_field(0, 0, 0, 64, 64, 1)[0]
+    assert not torch.equal(t, t.T)                      # x and y are hashed differently
+    c = noise_field(0, 0, 0, 64, 64, 2)
+    assert abs(np.corrcoef(c[0].flatten(), c[1].flatten())[0, 1]) < 0.05   # channels independent
+    assert abs(np.corrcoef(z[0, :, :-1].flatten(), z[0, :, 1:].flatten())[0, 1]) < 0.05  # no neighbour correlation
