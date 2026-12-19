@@ -1,0 +1,55 @@
+# Infinite Texture Synthesis
+
+A texture generator that produces any region of an unbounded texture on demand: no tiling, the same output every time, and the same cost at coordinate 0 or 1,000,000. A small fully convolutional network turns a hashed random field into material maps, so neighboring regions agree at their edges without stitching or shared state. One model covers many materials, selected by a learned per-texture embedding.
+
+The spec and the five-day roadmap are in [roadmap.md](roadmap.md). This file summarizes them; `roadmap.md` wins where they differ.
+
+## Commands
+
+```
+python -m pytest            # all tests
+python -m pytest -k seam    # one group
+```
+
+No install step is needed: pytest adds `src/` to the path (see `pyproject.toml`). Dependencies are `torch`, `numpy`, `pillow`, `pytest`.
+
+## Layout
+
+- `roadmap.md` — the project spec, daily goals and exit checks.
+- `src/texsynth/` — the package. `data.py` loads exemplars and samples random crops.
+- `tests/` — pytest suite.
+- `assets/<material>_<kind>.png` — CC0 exemplars, 1024x1024, for six materials (`dark_rock`, `marble`, `osb`, `pine`, `soil`, `trail`). `diff` is 8-bit RGB color, `disp` is 16-bit grayscale height, `nor` is 16-bit RGB OpenGL normals.
+- `*.blend.zip` — the original material downloads the assets were extracted from.
+- `reports/` and `research_notes/` — a findings-only survey of prior work and documentation on the spec's topics, with its source notes.
+
+## Design rules that keep the guarantees
+
+These come from the spec. Breaking one breaks seamlessness or determinism, so check them on every model change.
+
+- **Noise:** an integer hash of each lattice cell (x, y) and a world seed gives a random vector per cell. Use 64-bit integer coordinates so results are exact at any distance.
+- **Generator:** about 6 to 8 convolution layers, roughly 1 to 1.5 million parameters for one texture. It outputs diffuse (color) and displacement (height); the normal map is computed from the displacement. No normalization layers, no attention, no global pooling. Each output pixel may depend only on a bounded neighborhood of noise.
+- **Multi-scale noise:** coarser hashed lattices feed deeper layers to give large-scale structure without a larger receptive field.
+- **Conditioning:** a learned embedding per texture modulates the generator.
+- **Training:** random generated patches against random exemplar crops, with a sliced Wasserstein loss on the stacked diffuse and displacement channels so the maps stay aligned. Gram-matrix loss is the fallback. No paired data.
+- **Region generation:** hash the noise for the region plus a halo equal to the receptive field, run the network, crop. Region origins align to the network's total stride.
+- **Output:** quantize to 8 bits to reduce floating-point drift. Bitwise equality across different devices is not guaranteed, so the demo runs on one fixed runtime.
+
+## Tests the spec requires
+
+- **Seam test:** overlapping regions generated independently match exactly (within float tolerance) on every map. It must pass before training work matters, and it runs on every change.
+- **Determinism:** repeated runs and far offsets (around 10^6) give identical output.
+- **Map consistency:** normals computed from the generated displacement match the exemplar's normals, and lit renders look right as the light moves.
+- Also measured and reported against a tiled-exemplar baseline: texture fidelity (sliced Wasserstein or Gram distance), repetition (no periodic autocorrelation peaks), model size against source texture size, time for a 1024x1024 region.
+
+## Scope
+
+Guaranteed core, in order: hash noise, the 2D generator, a passing seam test; diffuse, displacement and normal maps trained jointly on one texture, then one shared model for 5 to 10 or more textures; an infinite-pan viewer plus measured size and speed.
+
+Stretch goals, in priority order, none allowed to put the core at risk: fitting a new embedding for an unseen texture with the generator frozen; paint-a-map terrain blending; real-time generation inside Unreal Engine through its Neural Network Engine; an exemplar encoder; 3D solid textures.
+
+Unreal Engine is the showcase, added after the core works. The planned route exports generated tiles as images and applies them to a landscape or plane, with the displacement map driving Nanite tessellation and a normal-map-only fallback kept ready.
+
+## Conventions
+
+- Write device-agnostic PyTorch (`device` passed in or taken from the input). Training may run on CPU or on a cloud GPU.
+- Tensors are float32, channels first, values in [0, 1].
