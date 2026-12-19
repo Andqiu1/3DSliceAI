@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Infinite Texture Synthesis</title>
+<meta name="description" content="A texture generator that produces any region of an unbounded texture on demand: no tiling, the same output every time, and the same cost at any coordinate.">
+<meta property="og:title" content="Infinite Texture Synthesis">
+<meta property="og:description" content="Any region of an unbounded texture, on demand. No tiling, deterministic, seamless, constant cost.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top">tex-synth</a>
+    <a class="l" href="#idea">Idea</a>
+    <a class="l" href="#demo">Demo</a>
+    <a class="l" href="#maps">Materials</a>
+    <a class="l" href="#status">Status</a>
+    <a class="l" href="#plan">Plan</a>
+    <a class="cta" href="slides.html">Slides</a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <canvas id="heroCanvas" aria-hidden="true"></canvas>
+  <div class="ticker mono" id="ticker" aria-hidden="true">x = 1,000,000</div>
+  <div class="wrap">
+    <div class="eyebrow">Infinite texture synthesis · project spec 2026-12-19</div>
+    <h1>Any region of an unbounded texture, <em>on demand.</em></h1>
+    <p class="lede">A small neural network turns a hashed random field into material maps. Neighboring regions agree at their edges with no stitching and no shared state, and a region at coordinate 1,000,000 costs the same as one at 0.</p>
+    <div class="btns">
+      <a class="btn primary" href="slides.html">View the presentation</a>
+      <a class="btn" href="#demo">Try the concept demo</a>
+      <a class="btn" href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Read the spec</a>
+    </div>
+    <div class="chips"><span class="chip">deterministic</span><span class="chip">random access</span><span class="chip">seamless</span><span class="chip">not tiled</span></div>
+  </div>
+</header>
+
+<section id="problem">
+  <div class="wrap">
+    <div class="eyebrow">The problem</div>
+    <h2>Large surfaces, small textures</h2>
+    <p class="lede">Games and simulators cover terrain, roads and cliffs with a few small textures. Every usual option costs something.</p>
+    <div class="grid g3" style="margin-top:28px">
+      <div class="card"><div class="k">Tiling</div><h3>Repetition shows</h3><p class="muted">A small texture repeated over a large surface leaves visible patterns.</p></div>
+      <div class="card"><div class="k">Unique textures</div><h3>Gigabytes</h3><p class="muted">Storing a huge unique texture for every surface does not fit in memory or in a download.</p></div>
+      <div class="card"><div class="k">Procedural noise</div><h3>Cheap, but generic</h3><p class="muted">Classic noise does not by itself reproduce the look of a specific photographed material.</p></div>
+    </div>
+    <p class="note">Random-access synthesis fills the gap: any chunk can be generated independently, in any order, on any machine, and the chunks join exactly. That enables streaming, reproducible test worlds and small asset sizes.</p>
+  </div>
+</section>
+
+<section id="idea">
+  <div class="wrap">
+    <div class="eyebrow">Approach</div>
+    <h2>The texture is a learned function of a random field</h2>
+    <p class="lede">The randomness is not sampled at run time. It is hashed from the coordinates, so the same place always gets the same noise, and the network only ever looks at a bounded neighborhood of it.</p>
+
+    <div class="diagram">
+      <svg viewBox="0 0 960 250" role="img" aria-label="Pipeline: hashed multi-scale noise feeds a fully convolutional generator conditioned on a texture embedding, which outputs diffuse, displacement and normal maps.">
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6f746c"/></marker></defs>
+        <g stroke="#2a312d" fill="#1a1f1c">
+          <rect x="20" y="30" width="190" height="130" rx="12"/><rect x="290" y="30" width="190" height="130" rx="12"/><rect x="580" y="30" width="170" height="130" rx="12"/>
+        </g>
+        <g fill="#ebe8e1" font-size="15" font-weight="700"><text x="38" y="62">Hashed noise</text><text x="308" y="62">Generator</text><text x="598" y="62">Material maps</text></g>
+        <g fill="#a2a59c" font-size="12.5">
+          <text x="38" y="86">hash(x, y, seed)</text><text x="38" y="106">64-bit integer coords</text><text x="38" y="126">fine + coarse lattices</text><text x="38" y="146">no stored state</text>
+          <text x="308" y="86">6–8 conv layers</text><text x="308" y="106">~1–1.5 M params</text><text x="308" y="126">no norm, attention</text><text x="308" y="146">or global pooling</text>
+          <text x="598" y="90">diffuse (color)</text><text x="598" y="112">displacement</text><text x="598" y="134">normal, from displacement</text>
+        </g>
+        <path d="M212 95H286" stroke="#6f746c" stroke-width="2" marker-end="url(#ar)"/><path d="M482 95H576" stroke="#6f746c" stroke-width="2" marker-end="url(#ar)"/>
+        <rect x="320" y="196" width="130" height="34" rx="17" fill="#2a2418" stroke="#e2a65a"/><text x="385" y="218" text-anchor="middle" font-size="12.5" fill="#e2a65a">texture embedding</text>
+        <path d="M385 194V164" stroke="#e2a65a" stroke-width="2" marker-end="url(#ar)"/>
+        <g fill="#a2a59c" font-size="12.5"><text x="790" y="62" fill="#ebe8e1" font-weight="700" font-size="15">Guarantee</text><text x="790" y="86">each output pixel</text><text x="790" y="106">depends only on a</text><text x="790" y="126">bounded neighborhood</text><text x="790" y="146">of noise</text></g>
+      </svg>
+    </div>
+
+    <ol class="steps">
+      <li><div><b>Hashed noise field</b><span>An integer hash of each lattice cell and a world seed gives a random vector per cell. 64-bit integer coordinates keep results exact at any distance.</span></div></li>
+      <li><div><b>Fully convolutional generator</b><span>About 6 to 8 convolution layers map a window of noise to diffuse, displacement and a normal map computed from the displacement.</span></div></li>
+      <li><div><b>Multi-scale noise</b><span>Coarser hashed lattices feed the deeper layers, so large-scale structure appears without a larger receptive field. Cost per pixel does not grow with distance.</span></div></li>
+      <li><div><b>Texture conditioning</b><span>A learned embedding per texture modulates the generator, so one network covers many materials.</span></div></li>
+      <li><div><b>Training</b><span>Random generated patches are compared with random crops of the exemplar using a sliced Wasserstein loss on the stacked diffuse and displacement channels. No paired data is needed.</span></div></li>
+      <li><div><b>Region generation</b><span>Hash the noise for the region plus a halo equal to the receptive field, run the network, crop. Region origins align to the network's total stride.</span></div></li>
+    </ol>
+
+    <div class="diagram">
+      <svg viewBox="0 0 960 270" role="img" aria-label="Two neighboring regions are generated independently. Each reads noise from its own area plus a halo, and the halos overlap on the same noise.">
+        <rect x="150" y="30" width="330" height="200" rx="6" fill="#1a1f1c" stroke="#6f746c" stroke-dasharray="5 5"/>
+        <rect x="480" y="30" width="330" height="200" rx="6" fill="#1a1f1c" stroke="#6f746c" stroke-dasharray="5 5"/>
+        <rect x="445" y="30" width="70" height="200" fill="rgba(226,166,90,.22)"/>
+        <rect x="200" y="70" width="280" height="120" fill="rgba(127,183,164,.25)" stroke="#7fb7a4" stroke-width="2"/>
+        <rect x="480" y="70" width="280" height="120" fill="rgba(226,166,90,.25)" stroke="#e2a65a" stroke-width="2"/>
+        <g font-size="13" fill="#ebe8e1" text-anchor="middle"><text x="340" y="134">Region A</text><text x="620" y="134">Region B</text></g>
+        <g font-size="12" fill="#a2a59c"><text x="160" y="22">noise read for A = region + halo</text><text x="810" y="22" text-anchor="end">noise read for B = region + halo</text></g>
+        <text x="480" y="252" font-size="12.5" fill="#e2a65a" text-anchor="middle">The halos overlap on identical hashed noise, with identical weights. The crops meet exactly.</text>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<section id="guarantees">
+  <div class="wrap">
+    <div class="eyebrow">Guarantees</div>
+    <h2>Four properties, each with a test</h2>
+    <div class="grid g2" style="margin-top:28px">
+      <div class="card"><div class="num">01</div><h3>Deterministic</h3><p class="muted">The same seed and coordinates give the same output. Integer hashing and 8-bit output quantization reduce floating-point drift. Bitwise equality across different GPUs and CPUs is not guaranteed, so the demo runs on one fixed runtime.</p></div>
+      <div class="card"><div class="num">02</div><h3>Random access</h3><p class="muted">Cost depends on the region size plus a fixed halo, not on how far the region is from the origin.</p></div>
+      <div class="card"><div class="num">03</div><h3>Seamless</h3><p class="muted">Overlapping regions generated independently are identical, because they use the same noise and the same weights. The seam test checks this on every change.</p></div>
+      <div class="card"><div class="num">04</div><h3>Not tiled</h3><p class="muted">There is no repeating tile. All variation comes from the noise field. A repetition metric on a large render checks for periodic autocorrelation peaks.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="demo">
+  <div class="wrap">
+    <div class="eyebrow">Concept demo</div>
+    <h2>Random access, in your browser</h2>
+    <p class="lede">Drag the texture, or jump to a far-away coordinate. In <b>Chunked</b> mode every 64 px chunk is generated on its own, in random order, from hashed noise plus a halo, then cropped. The page compares the result with a single-shot render of the whole view.</p>
+
+    <div class="demo">
+      <div class="controls">
+        <div><div class="lbl" style="margin-bottom:6px">Mode</div>
+          <div class="seg" role="group" aria-label="Render mode">
+            <button data-mode="infinite" aria-pressed="true">Single shot</button>
+            <button data-mode="chunked" aria-pressed="false">Chunked, random order</button>
+            <button data-mode="tiled" aria-pressed="false">Tiled baseline</button>
+          </div></div>
+        <div><div class="lbl" style="margin-bottom:6px">Jump to</div>
+          <div class="seg" role="group" aria-label="Jump to coordinate">
+            <button data-jump="0,0" aria-pressed="false">0</button>
+            <button data-jump="1000000,-2000" aria-pressed="false">1,000,000</button>
+            <button data-jump="1099511627776,77" aria-pressed="false">2<sup>40</sup></button>
+            <button data-jump="-987654321,123456" aria-pressed="false">−987,654,321</button>
+          </div></div>
+        <label class="check"><input type="checkbox" id="gridToggle" checked> Show chunk / tile borders</label>
+        <button class="btn" id="replay" style="padding:7px 14px;font-size:13px">Replay chunks</button>
+        <button class="btn" id="reseed" style="padding:7px 14px;font-size:13px">New seed</button>
+      </div>
+      <canvas id="demoCanvas" tabindex="0" aria-label="Interactive texture view. Drag or use arrow keys to pan."></canvas>
+      <div class="readout">
+        <div><div class="lbl">View origin</div><div class="v">x <span id="rdX">0</span> · y <span id="rdY">0</span></div></div>
+        <div><div class="lbl">Time to render view</div><div class="v" id="rdTime">–</div></div>
+        <div><div class="lbl">Seam test: chunked vs single shot</div><div class="v" id="rdSeam">running…</div></div>
+      </div>
+      <p class="note">This is a small fixed stand-in generator (hashed noise at four scales plus local filters), not the trained network. It exists to show the guarantees: the chunked render matches the single-shot render pixel for pixel, the cost is the same at 2<sup>40</sup> as at 0, and the <i>Tiled baseline</i> repeats every 128 px.</p>
+    </div>
+  </div>
+</section>
+
+<section id="maps">
+  <div class="wrap">
+    <div class="eyebrow">Materials</div>
+    <h2>Three aligned maps per texture</h2>
+    <p class="lede">The model is trained on diffuse, displacement and normal maps from CC0 material libraries such as ambientCG and Poly Haven. The viewer below shows the <b>exemplar</b> maps the model learns from, not generated output. Move the pointer over the lit view to move the light.</p>
+    <div class="gal">
+      <div>
+        <canvas id="galCanvas" aria-label="Material preview"></canvas>
+        <div class="pair"><span id="galName">Soil</span><span id="lightHint">move the pointer to move the light</span></div>
+      </div>
+      <div>
+        <div class="lbl" style="margin-bottom:8px">View</div>
+        <div class="seg" role="group" aria-label="Map view" style="width:100%;flex-wrap:wrap">
+          <button data-view="lit" aria-pressed="true">Lit</button>
+          <button data-view="diff" aria-pressed="false">Diffuse</button>
+          <button data-view="disp" aria-pressed="false">Height</button>
+          <button data-view="nor" aria-pressed="false">Normal</button>
+        </div>
+        <div class="lbl" style="margin:20px 0 8px">Exemplars (8)</div>
+        <div class="thumbs" id="thumbs"></div>
+        <p class="small" style="margin-top:16px">Height is contrast-stretched for display. Normal maps use the OpenGL convention. The generator outputs displacement and derives the normal map from it, so the maps cannot disagree.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="status">
+  <div class="wrap">
+    <div class="eyebrow">Status</div>
+    <h2>Day 1: the foundation holds</h2>
+    <p class="lede">Hashed noise, the fully convolutional generator, random-access region generation, the sliced Wasserstein loss and the seam tests are in place. What works and what does not yet:</p>
+    <div class="tw"><table>
+      <tr><th>Exit check</th><th>State</th><th>Detail</th></tr>
+      <tr><td>Seam test exact</td><td><span class="tag t-ok">passing</span></td><td>Independent overlapping regions differ by exactly 0, including at 10<sup>6</sup> and 2<sup>40</sup>.</td></tr>
+      <tr><td>One texture looks right</td><td><span class="tag t-part">partial</span></td><td>Soil is plausible but not crisp (image below).</td></tr>
+      <tr><td>Nanite displacement</td><td><span class="tag t-todo">not started</span></td><td>First Unreal task; a normal-map-only fallback is ready.</td></tr>
+    </table></div>
+    <figure class="figure">
+      <img src="assets/img/day1_soil.jpg" alt="Soil exemplar on the left and generated soil on the right" loading="lazy">
+      <div class="pair"><span>exemplar</span><span>generated (Day 1, diffuse only)</span></div>
+      <figcaption>The generated texture matches the grain and color but lacks the larger structure. This is expected: there is no multi-scale noise yet, so the receptive field of about 88 px cannot produce pebbles, cracks or planks.</figcaption>
+    </figure>
+    <div class="grid g2" style="margin-top:28px">
+      <div class="card"><h3>What is in the repo</h3><ul class="clean"><li><code>noise.py</code> hashed lattice noise, 64-bit coordinates</li><li><code>model.py</code> valid convolutions, no normalization, exact halo</li><li><code>region.py</code> random-access <code>generate_region</code></li><li><code>loss.py</code> sliced Wasserstein on whitened patches</li></ul></div>
+      <div class="card"><h3>Known limits, Day 2 work</h3><ul class="clean"><li>No multi-scale noise, so large structure is missing</li><li>Diffuse only; displacement and normals come next</li><li>One texture; the shared model with embeddings is not built yet</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="plan">
+  <div class="wrap">
+    <div class="eyebrow">Plan</div>
+    <h2>Five days, a gate at the end of each</h2>
+    <p class="lede">The guaranteed core is finished by the end of Day 2. Stretch goals come after it, and none may put the core at risk.</p>
+    <div class="tw"><table>
+      <tr><th>Day</th><th>Goal</th><th>Main tasks</th><th>Exit check</th></tr>
+      <tr><td>1 <span class="tag t-part">in progress</span></td><td>Foundation</td><td>Pick 8 to 10 CC0 materials. Hash noise and generator with halo and stride alignment. Train one texture. In parallel, test Nanite displacement in Unreal.</td><td>Seam test exact. One texture looks right. Nanite works, or fallback chosen.</td></tr>
+      <tr><td>2</td><td>Maps and many textures</td><td>Displacement output, normals computed from it, joint training. Multi-scale noise and embeddings for 5 to 10 textures. Pan viewer with lighting. Measure size and speed.</td><td>Seam test passes on all maps. Lit render looks right. Core works end to end.</td></tr>
+      <tr><td>3</td><td>Extend</td><td>Fit a new embedding for an unseen texture. Paint-a-map blending demo. Start the encoder.</td><td>New-texture fit works. Go or no-go on encoder and 3D recorded.</td></tr>
+      <tr><td>4</td><td>Integrate and evaluate</td><td>Held-out textures against the tiled baseline, repetition metric. Export tiles to Unreal on a landscape with Nanite tessellation. Check chunk borders in-engine.</td><td>Unreal demo shows a large patch with displacement and no visible seams. Metrics table filled.</td></tr>
+      <tr><td>5</td><td>Ship</td><td>Polish, backup video, final metrics, report, pitch.</td><td>Demo runs from a clean start. Backup recording exists.</td></tr>
+    </table></div>
+
+    <h3 style="margin-top:56px">Scope</h3>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card"><div class="k">Guaranteed core</div><ul class="clean"><li>Hash noise, the 2D generator, a passing seam test</li><li>Diffuse, displacement and normal maps trained jointly, then one shared model for 5 to 10 or more textures</li><li>An infinite-pan viewer, plus measured model size and speed against the source textures</li></ul></div>
+      <div class="card"><div class="k">Stretch goals, in order</div><ol class="clean" style="padding-left:20px"><li>Fit a new embedding for an unseen texture, generator frozen</li><li>Paint-a-map terrain blending</li><li>Real-time generation in Unreal through NNE</li><li>Exemplar encoder, no fitting</li><li>3D solid textures with a slice-based loss</li></ol></div>
+    </div>
+
+    <h3 style="margin-top:56px">How every claim is measured</h3>
+    <p class="muted">Each claim gets a measurement against a tiled-exemplar baseline. Targets are set only where a hard answer exists.</p>
+    <div class="tw"><table>
+      <tr><th>Metric</th><th>What it checks</th><th>Target</th></tr>
+      <tr><td>Seam test</td><td>Overlapping regions generated independently match, on every map</td><td>Exact, within float tolerance</td></tr>
+      <tr><td>Determinism</td><td>Repeated runs and far offsets (around 10<sup>6</sup>) give the same output</td><td>Identical output</td></tr>
+      <tr><td>Texture fidelity</td><td>Sliced Wasserstein or Gram distance to exemplar crops, plus side-by-side visuals</td><td>Report against baseline</td></tr>
+      <tr><td>Map consistency</td><td>Normals from generated displacement match the exemplar's; lit renders look right as the light moves</td><td>Report error, check visually</td></tr>
+      <tr><td>Repetition</td><td>Autocorrelation of a large render shows no periodic peaks</td><td>No peaks, unlike tiled baseline</td></tr>
+      <tr><td>Size</td><td>Model size against total size of source textures</td><td>Report</td></tr>
+      <tr><td>Speed</td><td>Time for a 1024 × 1024 region on the target GPU</td><td>Report</td></tr>
+      <tr><td>Generalization (stretch)</td><td>Quality on textures held out from training</td><td>Report honestly against per-texture fitting</td></tr>
+    </table></div>
+  </div>
+</section>
+
+<section id="unreal">
+  <div class="wrap">
+    <div class="eyebrow">Showcase</div>
+    <h2>Unreal Engine, after the core works</h2>
+    <p class="lede">The research core stays in Python so it can be tested and iterated quickly. Unreal is the showcase.</p>
+    <div class="grid g3" style="margin-top:28px">
+      <div class="card"><div class="k">Nanite</div><h3>Via tessellation</h3><p class="muted">Nanite handles geometry, not textures. Tessellation displaces a Nanite mesh with a displacement map, and the generator outputs one, so the same deterministic field drives displaced terrain.</p></div>
+      <div class="card"><div class="k">Offline route (planned)</div><h3>Export tiles</h3><p class="muted">Generate tiles in Python, export them as images and import them as textures for a landscape material.</p></div>
+      <div class="card"><div class="k">In-engine route (stretch)</div><h3>ONNX through NNE</h3><p class="muted">Export the trained model to ONNX and run it with Unreal's Neural Network Engine. NNE is inference only, so training stays in PyTorch. Every operator must be checked for runtime support first.</p></div>
+    </div>
+    <p class="note">Nanite tessellation has been marked experimental in some engine versions and has reported bugs on terrain in recent ones, so it will be tested on the exact engine version on the first day of Unreal work. A normal-map-only fallback is kept ready.</p>
+  </div>
+</section>
+
+<section id="risks">
+  <div class="wrap">
+    <div class="eyebrow">Risks</div>
+    <h2>The core is built first, so every risk has a fallback</h2>
+    <p class="lede">The main risk is the generalization of the encoder, not the core.</p>
+    <div class="tw"><table>
+      <tr><th>Risk</th><th>Effect</th><th>Mitigation</th></tr>
+      <tr><td>Encoder generalizes poorly</td><td>Unseen textures look wrong</td><td>Fall back to fast embedding fitting; report held-out results honestly</td></tr>
+      <tr><td>Too little GPU time</td><td>Training unfinished</td><td>Small models and few textures first; free cloud GPU tiers if needed</td></tr>
+      <tr><td>Normalization layers or stride misalignment</td><td>Seams appear, core guarantee breaks</td><td>No normalization layers; seam test on every change</td></tr>
+      <tr><td>Float differences across devices</td><td>Tiny edge mismatches between machines</td><td>Quantize output; one fixed runtime for the demo</td></tr>
+      <tr><td>No large-scale structure</td><td>Large renders look like plain noise</td><td>Coarse noise lattices at several scales</td></tr>
+      <tr><td>Unreal setup takes too long</td><td>Integration unfinished</td><td>Export images first; in-engine NNE only if time remains</td></tr>
+      <tr><td>Nanite tessellation unstable</td><td>Displacement demo fails</td><td>Test first on the exact engine version; keep a normal-map fallback</td></tr>
+      <tr><td>3D solid textures too hard</td><td>No volumetric demo</td><td>Decide at end of Day 3; the 2D project stays complete</td></tr>
+    </table></div>
+  </div>
+</section>
+
+<section id="apps">
+  <div class="wrap">
+    <div class="eyebrow">Applications</div>
+    <h2>Where repetition is the visible problem</h2>
+    <p class="lede">Each benefit below is a hypothesis until the matching metric is measured.</p>
+    <div class="grid g2" style="margin-top:28px">
+      <div class="card"><h3>Open-world games and engines</h3><p class="muted">Terrain, roads and cliffs with no visible tiling, and a small model in place of large texture libraries.</p></div>
+      <div class="card"><h3>Simulators for robotics and autonomy</h3><p class="muted">Endless varied ground appearance, with any test world reproducible exactly from its seed.</p></div>
+      <div class="card"><h3>Surface inspection</h3><p class="muted">A model of a normal material can flag where a real photo deviates from it, which suits fabric, wood and metal.</p></div>
+      <div class="card"><h3>Streaming worlds</h3><p class="muted">Chunks that can be generated in any order and still match at their borders.</p></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>Infinite Texture Synthesis · <a href="slides.html">Presentation</a> · <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Project spec</a> · <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></div>
+    <div>Exemplar materials are CC0.</div>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+</body>
+</html>
