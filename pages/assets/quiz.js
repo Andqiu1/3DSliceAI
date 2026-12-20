@@ -3,10 +3,11 @@
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const ROUNDS = 10, SIZE = 256, JPEG = 0.92;
+  const SIZE = 256, JPEG = 0.92;
   const FILES = { soil: "soil", pine: "pine", dark_rock: "dark_rock", marble: "marble", osb: "osb", desert_sand: "desert_sand", carved_layer_stack: "carved_layer_stack" };
   const LABEL = { soil: "soil", pine: "pine", dark_rock: "dark rock", marble: "marble", osb: "wood board", desert_sand: "sand", carved_layer_stack: "carved stone" };
 
+  const ROUNDS = Object.keys(FILES).length;   // one round per material, so nothing repeats
   let model = null, photos = {}, rounds = [], at = 0, score = 0, answered = false;
 
   const rand = (n) => Math.floor(Math.random() * n);
@@ -30,15 +31,11 @@
     return toJpeg(c);
   }
 
-  /* ten materials: every one at least once, the rest chosen at random */
-  function pickMaterials() {
-    const names = Object.keys(FILES), list = shuffle(names.slice());
-    while (list.length < ROUNDS) list.push(names[rand(names.length)]);
-    return shuffle(list).slice(0, ROUNDS);
-  }
+  /* each material once, in random order */
+  const pickMaterials = () => shuffle(Object.keys(FILES));
 
   async function prepare() {
-    $("qStartMsg").textContent = "Making ten pictures on your computer…";
+    $("qStartMsg").textContent = "Making " + ROUNDS + " pictures on your computer…";
     $("qBar").hidden = false; $("qBarFill").style.width = "0";
     $("qGo").disabled = true;
     rounds = []; at = 0; score = 0;
@@ -97,9 +94,9 @@
     const pct = Math.round(score / ROUNDS * 100);
     $("qScore").textContent = score + " of " + ROUNDS + " correct (" + pct + "%)";
     $("qMeaning").textContent =
-      score >= 9 ? "You can tell them apart. Look at the ones you got wrong, and at what gave the generated ones away." :
-      score >= 7 ? "Better than guessing, which would give about 5 of 10, but the network fooled you some of the time." :
-      score >= 4 ? "That is about what guessing gives, which is 5 of 10. On these pictures the two were hard to tell apart." :
+      score >= 6 ? "You can tell them apart. Look at the ones you got wrong, and at what gave the generated ones away." :
+      score === 5 ? "A little better than guessing, which gives 3 or 4 of 7, but that can happen by luck." :
+      score >= 2 ? "That is about what guessing gives, which is 3 or 4 of 7. On these pictures the two were hard to tell apart." :
       "Fewer than chance would give. The generated pictures looked more like photos to you than the photos did.";
     const box = $("qReview"); box.textContent = "";
     rounds.forEach((r, i) => {
