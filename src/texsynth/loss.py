@@ -186,3 +186,17 @@ def patchiness_loss(gen, ref, floor=0.02):
     crack sizes are even everywhere; this term asks for the typical amount of variation instead."""
     pg, pr = patchiness(gen), patchiness(ref.detach())
     return (torch.log(pg + floor) - torch.log(pr + floor)).abs().mean()
+
+
+def color_stats_loss(gen, ref):
+    """Match the colour distribution's first two moments, sample by sample: per-channel mean and the 3x3
+    channel covariance of (N,3,H,W) images.  Keeps colours right when the texture is chosen by a code
+    (and the patch loss with per-texture whitening is not used)."""
+    def moments(x):
+        f = x.flatten(2)
+        m = f.mean(dim=2)
+        c = f - m[..., None]
+        return m, torch.bmm(c, c.transpose(1, 2)) / f.shape[2]
+    mg, cg = moments(gen)
+    mr, cr = moments(ref.detach())
+    return (mg - mr).abs().mean() + 20.0 * (cg - cr).abs().mean()
