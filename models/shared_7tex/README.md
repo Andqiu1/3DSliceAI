@@ -46,4 +46,4 @@ python scripts/render.py models/shared_7tex/model.pt --texture marble --x 100000
 - Crack and structure sizes still vary a little less than in the exemplars, most in dark rock, pine and desert sand.
 - Long structures (pine planks, long rock ledges) do not appear; the receptive field is 96 px and the largest noise cell 256 px.
 - Training stopped at 8,500 steps in total, early in the planned schedule; more training should help detail.
-- The web demo in `pages/` still loads an older, 2-level-noise export. Re-export with `scripts/export_web.py` to use this model.
+- The web demo in `pages/` loads this model (`scripts/export_web.py models/shared_7tex/model.pt --out pages/assets/model --gallery pages/assets/img/universal_gallery.jpg`); its output matches PyTorch to within 1/255.
