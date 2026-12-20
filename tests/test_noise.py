@@ -54,3 +54,21 @@ def test_coarse_levels_are_smooth_unit_variance_and_independent():
         edge = dx[:, f - 1::f].mean().item(); inner = dx[:, 1::f].mean().item()
         assert edge < 1.5 * inner + 0.02, (f, edge, inner)
     assert not torch.equal(c4, c16) and not torch.equal(z[0], z[2])
+
+
+def test_spectrum_loss_flags_a_lattice_weave_and_is_differentiable():
+    from texsynth.loss import spectrum_loss
+    g = torch.Generator().manual_seed(0)
+    crop = lambda: torch.rand(4, 3, 160, 160, generator=g).mul(0.2).add(0.4)
+    ref = crop()
+    x = torch.arange(160).float()
+    weave = 0.05 * torch.sin(2 * torch.pi * x / 4)[None, None, None, :].expand(4, 3, 160, 160)
+    diag = 0.05 * torch.sin(2 * torch.pi * (x[None, :] + x[:, None]) / 4)[None, None].expand(4, 3, 160, 160)
+    assert spectrum_loss(ref.clone(), ref).item() < 1e-6
+    floor = spectrum_loss(crop(), ref).item()                      # statistical noise between two crops
+    bad = (crop() + weave).clone().requires_grad_(True)
+    loss = spectrum_loss(bad, ref)
+    assert loss.item() > 3 * floor
+    assert spectrum_loss(crop() + diag, ref).item() > 3 * floor    # diagonal weave is caught too
+    loss.backward()
+    assert bad.grad is not None and bad.grad.abs().sum() > 0

@@ -110,3 +110,32 @@ class VGGSlicedLoss(nn.Module):
                 scale = fr.pow(2).mean().clamp(min=1e-8)           # equalise the layers
                 total = total + sliced_wasserstein(fg, fr, self.n_proj) / scale
         return total / (len(self.LAYERS) * gen.shape[0])
+
+
+def spectrum_loss(gen, ref, smooth=3, eps=1e-8, peak_weight=4.0):
+    """Match the 1D power spectra of luminance along x and along y, gen vs ref (N,3,H,W), sample by sample.
+
+    A network that sees its noise on a lattice can leave energy at exactly the lattice frequency (a faint
+    regular weave).  Natural textures have no such spike.  The spectrum is averaged over all rows (resp.
+    columns), which makes it far less noisy than a single 2D spectrum while still catching lattice
+    energy on both axes and on diagonals (a diagonal weave also has a spike in each marginal).
+    Windowed (Hann) so the crop edge adds no spikes of its own.  The loss is the mean absolute log-power
+    difference plus `peak_weight` times its largest per-sample bins, so one narrow spike is not averaged away."""
+    def logps(x):
+        g = 0.299 * x[:, 0] + 0.587 * x[:, 1] + 0.114 * x[:, 2]
+        g = g - g.mean(dim=(1, 2), keepdim=True)
+        h, w = g.shape[-2:]
+        px = torch.fft.rfft(g * torch.hann_window(w, device=g.device)[None, None, :], dim=2)
+        py = torch.fft.rfft(g * torch.hann_window(h, device=g.device)[None, :, None], dim=1)
+        px = (px.real ** 2 + px.imag ** 2).mean(dim=1)            # (N, w//2+1), averaged over rows
+        py = (py.real ** 2 + py.imag ** 2).mean(dim=2)            # (N, h//2+1), averaged over columns
+        out = []
+        for p in (px, py):
+            p = F.avg_pool1d(p[:, None], smooth, 1, smooth // 2)[:, 0]
+            out.append(torch.log(p + eps)[:, 2:])                 # drop DC / lowest bins (window leakage)
+        return out
+    loss = 0.0
+    for a, b in zip(logps(gen), logps(ref.detach())):
+        d = (a - b).abs()
+        loss = loss + d.mean() + peak_weight * d.topk(max(1, d.shape[1] // 32), dim=1).values.mean()
+    return loss / 2

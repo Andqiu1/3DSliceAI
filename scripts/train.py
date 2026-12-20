@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from texsynth import checkpoint
 from texsynth.data import load_exemplar, map_path
 from texsynth.device import pick_device
-from texsynth.loss import VGGSlicedLoss, multiscale_swd, fit_whiteners
+from texsynth.loss import VGGSlicedLoss, multiscale_swd, fit_whiteners, spectrum_loss
 from texsynth.model import Generator, GenConfig
 from texsynth.noise import build_input
 from texsynth.region import generate_region
@@ -46,11 +46,19 @@ def random_align(gen, rng):
     return gen[..., oy:oy + n, ox:ox + n]
 
 
-def exemplar_crop(ex, patch, rng):
-    """Random wrap-around crop (the Poly Haven materials tile)."""
+def exemplar_crop(ex, patch, rng, isotropic=False):
+    """Random wrap-around crop (the Poly Haven materials tile).  For textures with no preferred
+    direction (`isotropic`), also a random 90-degree rotation and flip: the 3x3 grid of the network
+    otherwise prefers horizontal/vertical strokes, and training on all 8 orientations of the
+    exemplar removes that preference without changing what the texture is."""
     _, H, W = ex.shape
     dy, dx = rng.randrange(H), rng.randrange(W)
-    return torch.roll(ex, (-dy, -dx), (1, 2))[:, :patch, :patch]
+    c = torch.roll(ex, (-dy, -dx), (1, 2))[:, :patch, :patch]
+    if isotropic:
+        c = torch.rot90(c, rng.randrange(4), (1, 2))
+        if rng.random() < 0.5:
+            c = c.flip(2)
+    return c
 
 
 def montage(model, codes, names, exemplars, seed):
@@ -74,6 +82,10 @@ def main():
     ap.add_argument("--lr", type=float, default=4e-4)
     ap.add_argument("--w-vgg", type=float, default=1.0, help="weight of the VGG-feature SW loss")
     ap.add_argument("--w-patch", type=float, default=0.02, help="weight of the pixel-patch SW loss (keeps colours)")
+    ap.add_argument("--w-spec", type=float, default=0.02, help="weight of the power-spectrum loss (kills lattice-frequency spikes)")
+    ap.add_argument("--isotropic", default="soil,dark_rock,marble,osb",
+                    help="textures with no preferred direction: exemplar crops are randomly rotated/flipped "
+                         "(pine, desert_sand and carved_layer_stack have direction, so they are left alone)")
     ap.add_argument("--white-eps", type=float, default=1e-2, help="patch whitening strength (0 = off)")
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--threads", type=int, default=2, help="CPU threads (noise hashing, data prep); the GPU does the rest")
@@ -82,6 +94,7 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--resume", action="store_true", help="continue from <out>/state.pt (saved every 500 steps)")
     a = ap.parse_args()
+    iso = set(a.isotropic.split(",")) if a.isotropic else set()
     a.device = pick_device(a.device)
     if a.device.startswith("cuda"):                 # training does not need exact math (generation does)
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -120,15 +133,16 @@ def main():
         z, c = noise_batch(model, a.seed, a.batch, a.patch, rng, a.device)
         gen = model(z, model.texture_code(idx))[..., c:c + a.patch, c:c + a.patch]
         gen = random_align(gen, rng)
-        ref = torch.stack([exemplar_crop(exemplars[names[i]], gen.shape[-1], rng) for i in idx]).to(a.device)
+        ref = torch.stack([exemplar_crop(exemplars[names[i]], gen.shape[-1], rng, names[i] in iso) for i in idx]).to(a.device)
         l_vgg = vgg(gen, ref)
         l_patch = sum(multiscale_swd(gen[k:k + 1], ref[k:k + 1], wh[names[i]] if wh else None)
                       for k, i in enumerate(idx)) / a.batch
-        loss = a.w_vgg * l_vgg + a.w_patch * l_patch
+        l_spec = spectrum_loss(gen, ref)
+        loss = a.w_vgg * l_vgg + a.w_patch * l_patch + a.w_spec * l_spec
         opt.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step(); sched.step()
         if step % 100 == 0 or step == 1:
-            print(f"step {step:5d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} patch {l_patch.item():.4f})  "
+            print(f"step {step:5d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} patch {l_patch.item():.4f} spec {l_spec.item():.3f})  "
                   f"gen mean {gen.mean().item():.3f} std {gen.std().item():.3f}  {time.time()-t0:5.0f}s"
                   + (f"  gpu {torch.mps.driver_allocated_memory()/2**30:.1f}GiB" if a.device == "mps" else ""), flush=True)
         if step % 500 == 0 or step == a.steps:

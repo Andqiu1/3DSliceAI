@@ -57,6 +57,47 @@ def grid_score(img, periods=(4, 8, 16, 32, 64)):
     return out
 
 
+def lattice_spike(img, periods=(4, 8)):
+    """Spike in the row- (or column-) averaged power spectrum at a given spatial period, relative to the
+    surrounding frequencies.  ~1 for natural textures; a lattice artefact (a faint regular weave at the
+    noise lattice's 4 px cell) gives several times that.  Returns {(axis, period): ratio}."""
+    g = (0.299 * img[..., 0] + 0.587 * img[..., 1] + 0.114 * img[..., 2]).astype(np.float64)
+    g = g - g.mean()
+    out = {}
+    for axis, name in ((1, "x"), (0, "y")):
+        n = g.shape[axis]
+        w = np.hanning(n)
+        P = (np.abs(np.fft.rfft(g * (w[None, :] if axis == 1 else w[:, None]), axis=axis)) ** 2)
+        P = P.mean(axis=0 if axis == 1 else 1)
+        for per in periods:
+            i = int(round(n / per))
+            bg = np.mean([P[i + d] for d in range(-6, -2)] + [P[i + d] for d in range(3, 7)])
+            out[(name, per)] = float(P[i - 1:i + 2].max() / bg)
+    return out
+
+
+def orientation_score(img):
+    """Edge-orientation artefact score.  Histogram of gradient directions (edge direction, 1 degree
+    bins, weighted by gradient magnitude, after a light blur so the pixel grid does not dominate).
+    Returns {angle: peak/background} for the grid-aligned directions 0, 45, 90, 135 degrees, where
+    background is the mean of the bins 4..10 degrees to either side.  Natural textures stay near 1;
+    network artefacts that draw perfectly straight strokes at fixed angles give values well above it."""
+    g = (0.299 * img[..., 0] + 0.587 * img[..., 1] + 0.114 * img[..., 2]).astype(np.float64)
+    k = np.array([1.0, 4.0, 6.0, 4.0, 1.0]) / 16.0
+    g = np.apply_along_axis(lambda r: np.convolve(r, k, "same"), 1, g)
+    g = np.apply_along_axis(lambda r: np.convolve(r, k, "same"), 0, g)
+    gy, gx = np.gradient(g)
+    mag = np.hypot(gx, gy)[3:-3, 3:-3].ravel()
+    ang = (np.degrees(np.arctan2(gy, gx))[3:-3, 3:-3].ravel() + 90.0) % 180.0   # edge direction
+    hist, _ = np.histogram(ang, bins=180, range=(0, 180), weights=mag)
+    out = {}
+    for a0 in (0, 45, 90, 135):
+        peak = np.mean([hist[(a0 + d) % 180] for d in (-1, 0, 1)])
+        bg = np.mean([hist[(a0 + d) % 180] for d in list(range(-10, -3)) + list(range(4, 11))])
+        out[a0] = float(peak / bg)
+    return out
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("ckpt"); ap.add_argument("--texture", required=True)
@@ -73,3 +114,7 @@ if __name__ == "__main__":
     worst = max(gs.items(), key=lambda kv: kv[1])
     print("  grid score (1.00 = none): " + "  ".join(f"{n}{p}:{v:.2f}" for (n, p), v in gs.items()))
     print(f"  worst grid score {worst[1]:.2f} at period {worst[0][1]} along {worst[0][0]}")
+    ls = lattice_spike(img)
+    print("  lattice spike (1.0 = none): " + "  ".join(f"{n}{p}px:{v:.1f}" for (n, p), v in ls.items()))
+    os_ = orientation_score(img)
+    print("  orientation score (1.00 = none), edges at 0/45/90/135 deg: " + "  ".join(f"{a}:{v:.2f}" for a, v in os_.items()))
