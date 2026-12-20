@@ -14,13 +14,13 @@
 
   let model = null, ctx = null;
   const view = { x: 0, y: 0 };
-  const st = { a: 0, b: 0, mix: 0, seed: 0, grid: false, auto: false, drag: false };
+  const st = { a: 0, seed: 0, grid: false, auto: false, drag: false };
   let cache = new Map(), stale = new Map(), key = "", queue = [], pending = new Set();
   let tiles = 0, msSum = 0;
 
-  function codeKey() { return [st.a, st.b, st.mix, st.seed].join("|"); }
+  function codeKey() { return [st.a, st.seed].join("|"); }
   function applyCode() {
-    model.setCode(st.a, st.b, st.mix / 100);
+    model.setCode(st.a);
     stale = cache; cache = new Map(); pending.clear(); queue = []; key = codeKey();
     // keep only the tiles near the view as "stale" backdrop so memory stays bounded
     schedule();
@@ -107,15 +107,6 @@
       b.innerHTML = '<img src="assets/materials/' + n + '_diff.jpg" alt=""><span>' + (LABEL[n] || n) + "</span>";
       b.addEventListener("click", () => { st.a = i; OFF.querySelectorAll(".tex").forEach((o) => o.setAttribute("aria-pressed", o === b)); applyCode(); });
       OFF.appendChild(b);
-    });
-    const sel = $("uB");
-    model.names.forEach((n, i) => { const o = document.createElement("option"); o.value = i; o.textContent = LABEL[n] || n; sel.appendChild(o); });
-    st.b = 1; sel.value = 1;
-    sel.addEventListener("change", () => { st.b = +sel.value; if (st.mix) applyCode(); });
-    let deb = 0;
-    $("uMix").addEventListener("input", (e) => {
-      st.mix = +e.target.value; $("uMixV").textContent = st.mix + "%";
-      clearTimeout(deb); deb = setTimeout(applyCode, 200);
     });
     document.querySelectorAll("[data-ujump]").forEach((b) => b.addEventListener("click", () => { const [x, y] = b.dataset.ujump.split(",").map(Number); jump(x, y); }));
     $("uGrid").addEventListener("change", (e) => { st.grid = e.target.checked; draw(); });
