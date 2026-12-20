@@ -1,6 +1,6 @@
 import numpy as np
 import torch
-from texsynth.noise import noise_field
+from texsynth.noise import build_input, noise_field
 
 
 def test_deterministic_and_seeded():
@@ -33,3 +33,21 @@ def test_statistics_and_no_axis_symmetry():
     c = noise_field(0, 0, 0, 64, 64, 2)
     assert abs(np.corrcoef(c[0].flatten(), c[1].flatten())[0, 1]) < 0.05   # channels independent
     assert abs(np.corrcoef(z[0, :, :-1].flatten(), z[0, :, 1:].flatten())[0, 1]) < 0.05  # no neighbour correlation
+
+
+def test_build_input_windows_agree_incl_coarse_levels_and_far_offsets():
+    coarse = ((4, 3), (16, 2))
+    for x0 in (0, -37, 10**6 + 3, 2**50 - 5, -(2**50)):
+        big = build_input(5, coarse, 9, x0 - 70, x0 + 11, 200, 150)
+        sub = build_input(5, coarse, 9, x0 - 13, x0 + 40, 61, 77)
+        assert big.shape[0] == 5 + 3 + 2
+        assert torch.equal(big[:, 29:29 + 77, 57:57 + 61], sub)
+
+
+def test_coarse_levels_are_blocky_and_independent():
+    z = build_input(2, ((4, 1), (16, 1)), 1, 0, 0, 64, 64)
+    c4, c16 = z[2], z[3]
+    assert torch.equal(c4[:4, :4], c4[:1, :1].expand(4, 4))         # constant inside a 4-cell block
+    assert torch.equal(c16[:16, :16], c16[:1, :1].expand(16, 16))
+    assert not torch.equal(c4[:4, :4], c4[:4, 4:8])                 # but differs between blocks
+    assert not torch.equal(z[0], z[2])

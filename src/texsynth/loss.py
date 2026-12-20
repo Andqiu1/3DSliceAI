@@ -6,6 +6,7 @@ at several image-pyramid levels.  1-D projections are sorted and matched, which
 is the sliced Wasserstein distance.  No paired data and no pretrained network.
 """
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
 
@@ -59,3 +60,45 @@ def multiscale_swd(gen, ref, whiteners=None, levels=4, k=5, n_proj=128, max_patc
         if lv + 1 < levels:
             gen, ref = F.avg_pool2d(gen, 2), F.avg_pool2d(ref, 2)
     return loss / levels
+
+
+class VGGSlicedLoss(nn.Module):
+    """Sliced Wasserstein distance between VGG-19 feature distributions (Heitz et al. 2021).
+
+    Features at relu1_1 ... relu5_1 are treated as a set of per-pixel feature vectors for the
+    generated image and for the exemplar; each layer is matched by random 1-D projections.
+    Needs the pretrained weights (`python scripts/fetch_vgg.py`, training only).
+    """
+    LAYERS = (1, 6, 11, 20, 29)          # relu1_1, relu2_1, relu3_1, relu4_1, relu5_1
+
+    def __init__(self, n_proj=128, max_points=16384):
+        super().__init__()
+        from torchvision.models import VGG19_Weights, vgg19      # lazy: only training needs it
+        self.features = vgg19(weights=VGG19_Weights.IMAGENET1K_V1).features[: self.LAYERS[-1] + 1].eval()
+        for p in self.features.parameters():
+            p.requires_grad_(False)
+        self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1))
+        self.register_buffer("std", torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1))
+        self.n_proj, self.max_points = n_proj, max_points
+
+    def _feats(self, x):
+        x = (x - self.mean) / self.std
+        out = []
+        for i, layer in enumerate(self.features):
+            x = layer(x)
+            if i in self.LAYERS:
+                out.append(x)
+        return out
+
+    def forward(self, gen, ref):
+        """gen, ref: (N, 3, H, W) in [0, 1]."""
+        total = 0.0
+        for fg, fr in zip(self._feats(gen), self._feats(ref.detach())):
+            fg = fg.permute(0, 2, 3, 1).reshape(-1, fg.shape[1])
+            fr = fr.permute(0, 2, 3, 1).reshape(-1, fr.shape[1])
+            m = min(fg.shape[0], fr.shape[0], self.max_points)
+            fg = fg[torch.randperm(fg.shape[0], device=fg.device)[:m]]
+            fr = fr[torch.randperm(fr.shape[0], device=fr.device)[:m]]
+            scale = fr.pow(2).mean().clamp(min=1e-8)           # equalise the layers
+            total = total + sliced_wasserstein(fg, fr, self.n_proj) / scale
+        return total / len(self.LAYERS)

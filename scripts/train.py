@@ -9,8 +9,8 @@ from PIL import Image
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from texsynth.data import load_exemplar, map_path
 from texsynth.model import Generator, GenConfig
-from texsynth.noise import noise_field
-from texsynth.loss import multiscale_swd, fit_whiteners
+from texsynth.noise import build_input
+from texsynth.loss import VGGSlicedLoss, multiscale_swd, fit_whiteners
 from texsynth.region import generate_region
 
 def noise_batch(model, seed, bs, patch, rng, device):
@@ -26,8 +26,8 @@ def noise_batch(model, seed, bs, patch, rng, device):
     zs = []
     for _ in range(bs):
         px, py = S * rng.randint(-2**38, 2**38), S * rng.randint(-2**38, 2**38)
-        zs.append(noise_field(seed, px // S + ax0, py // S + ay0, ax1 - ax0, ay1 - ay0,
-                              model.cfg.noise_ch))
+        zs.append(build_input(model.cfg.noise_ch, model.cfg.coarse, seed, px // S + ax0, py // S + ay0,
+                              ax1 - ax0, ay1 - ay0))
     return torch.stack(zs).to(device), -ox0
 
 
@@ -44,20 +44,29 @@ def exemplar_batch(ex, bs, patch, rng):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--texture", default="pine")
-    ap.add_argument("--steps", type=int, default=3000)
-    ap.add_argument("--batch", type=int, default=4)
-    ap.add_argument("--patch", type=int, default=128)
+    ap.add_argument("--steps", type=int, default=10000)
+    ap.add_argument("--batch", type=int, default=8)
+    ap.add_argument("--patch", type=int, default=192)
     ap.add_argument("--lr", type=float, default=4e-4)
     ap.add_argument("--white-eps", type=float, default=1e-2, help="patch whitening strength (0 = off)")
+    ap.add_argument("--w-vgg", type=float, default=1.0, help="weight of the VGG-feature SW loss")
+    ap.add_argument("--w-patch", type=float, default=0.02, help="weight of the pixel-patch SW loss (keeps colours)")
     ap.add_argument("--seed", type=int, default=1234)
+    ap.add_argument("--threads", type=int, default=2, help="CPU threads (noise hashing, data prep); the GPU does the rest")
     ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
+    torch.set_num_threads(a.threads)
+    try:
+        torch.set_num_interop_threads(a.threads)
+    except RuntimeError:
+        pass
     out = a.out or os.path.join("runs", a.texture)
     os.makedirs(out, exist_ok=True)
 
     torch.manual_seed(0); rng = random.Random(0)
     ex = load_exemplar(map_path(a.texture, "diff"))
+    vgg = VGGSlicedLoss().to(a.device) if a.w_vgg > 0 else None
     wh = fit_whiteners(ex, eps=a.white_eps) if a.white_eps > 0 else None
     model = Generator(GenConfig()).to(a.device)
     print(f"params {model.n_params():,}  receptive field ~{model.receptive_field()} px  device {a.device}")
@@ -68,11 +77,13 @@ def main():
         z, c = noise_batch(model, a.seed, a.batch, a.patch, rng, a.device)
         gen = model(z)[..., c:c + a.patch, c:c + a.patch]
         ref = exemplar_batch(ex, a.batch, a.patch, rng).to(a.device)
-        loss = multiscale_swd(gen, ref, wh)
+        l_vgg = vgg(gen, ref) if vgg is not None else gen.new_zeros(())
+        l_patch = multiscale_swd(gen, ref, wh)
+        loss = a.w_vgg * l_vgg + a.w_patch * l_patch
         opt.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step(); sched.step()
         if step % 100 == 0 or step == 1:
-            print(f"step {step:5d}  loss {loss.item():.5f}  gen mean {gen.mean().item():.3f} std {gen.std().item():.3f}  {time.time()-t0:5.0f}s", flush=True)
+            print(f"step {step:5d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} patch {l_patch.item():.4f})  gen mean {gen.mean().item():.3f} std {gen.std().item():.3f}  {time.time()-t0:5.0f}s", flush=True)
         if step % 500 == 0 or step == a.steps:
             model.eval()
             with torch.no_grad():

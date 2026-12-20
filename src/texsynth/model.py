@@ -19,10 +19,16 @@ import torch.nn.functional as F
 @dataclass
 class GenConfig:
     noise_ch: int = 16
+    # Coarse hashed lattices: (cell width in stage-0 cells, channels).  Cells are 4x16 = 16 px and 16x4 = 64 px.
+    coarse: Tuple[Tuple[int, int], ...] = ((4, 8), (16, 8))
     out_ch: int = 3                      # Day 1: diffuse RGB.  Day 2: + displacement.
     widths: Tuple[int, ...] = (128, 96, 64)
     # Dilations of the 3x3 convs in each stage; stages are separated by a x2 upsample.
     dilations: Tuple[Tuple[int, ...], ...] = ((1, 2, 4, 1), (1, 2, 1), (1, 1))
+
+    @property
+    def in_ch(self):
+        return self.noise_ch + sum(ch for _, ch in self.coarse)
 
     @property
     def stride(self):
@@ -36,6 +42,7 @@ class GenConfig:
         d = dict(d)
         d["widths"] = tuple(d["widths"])
         d["dilations"] = tuple(tuple(x) for x in d["dilations"])
+        d["coarse"] = tuple(tuple(x) for x in d.get("coarse", ()))     # older checkpoints: none
         return GenConfig(**d)
 
 
@@ -46,7 +53,7 @@ class Generator(nn.Module):
         self.cfg = cfg
         self.stride = cfg.stride
         self.ops = []                    # ("conv", dilation) | ("up", 2), in forward order
-        layers, cin = [], cfg.noise_ch
+        layers, cin = [], cfg.in_ch
         for s, (width, dils) in enumerate(zip(cfg.widths, cfg.dilations)):
             if s > 0:
                 layers.append(nn.Upsample(scale_factor=2, mode="nearest"))
@@ -65,7 +72,7 @@ class Generator(nn.Module):
                 nn.init.zeros_(m.bias)
 
     def forward(self, z):
-        """z: (N, noise_ch, h, w) noise window -> (N, out_ch, H, W) in [0, 1]."""
+        """z: (N, in_ch, h, w) input window from `build_input` -> (N, out_ch, H, W) in [0, 1]."""
         return torch.sigmoid(self.net(z))
 
     # --- exact geometry along one axis, in absolute coordinates -------------------

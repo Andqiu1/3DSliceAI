@@ -2,7 +2,7 @@
 import numpy as np
 import torch
 
-from .noise import noise_field
+from .noise import build_input
 
 
 @torch.no_grad()
@@ -15,7 +15,7 @@ def generate_region_float(model, seed, x0, y0, w, h, device="cpu"):
     cfg = model.cfg
     ax0, ax1 = model.in_range(x0, x0 + w)
     ay0, ay1 = model.in_range(y0, y0 + h)
-    z = noise_field(seed, ax0, ay0, ax1 - ax0, ay1 - ay0, cfg.noise_ch).to(device)
+    z = build_input(cfg.noise_ch, cfg.coarse, seed, ax0, ay0, ax1 - ax0, ay1 - ay0).to(device)
     out = model(z[None])[0]
     ox0, ox1 = model.out_range(ax0, ax1)
     oy0, oy1 = model.out_range(ay0, ay1)

@@ -4,11 +4,12 @@ import pytest
 import torch
 
 from texsynth.model import GenConfig, Generator
-from texsynth.noise import noise_field
+from texsynth.noise import build_input
 from texsynth.region import generate_region, generate_region_float
 
 torch.manual_seed(0)
-MODEL = Generator(GenConfig()).eval()        # random weights: guarantees must hold for ANY weights
+CFG = GenConfig()
+MODEL = Generator(CFG).eval()        # random weights: guarantees must hold for ANY weights
 TOL = 1e-5
 
 
@@ -55,7 +56,7 @@ def test_output_depends_only_on_bounded_neighbourhood():
     x0, y0, w, h, seed = 40, 60, 100, 90, 3
     ax0, ax1 = MODEL.in_range(x0, x0 + w)
     ay0, ay1 = MODEL.in_range(y0, y0 + h)
-    z = noise_field(seed, ax0 - 10, ay0 - 10, ax1 - ax0 + 20, ay1 - ay0 + 20, 16)
+    z = build_input(CFG.noise_ch, CFG.coarse, seed, ax0 - 10, ay0 - 10, ax1 - ax0 + 20, ay1 - ay0 + 20)
     inner = z[:, 10:-10, 10:-10].clone()
     z2 = z.clone(); z2[:, :10] += 5; z2[:, -10:] += 5; z2[:, :, :10] -= 5; z2[:, :, -10:] -= 5
     with torch.no_grad():

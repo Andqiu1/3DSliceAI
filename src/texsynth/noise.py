@@ -42,3 +42,22 @@ def noise_field(seed, x0, y0, w, h, channels, level=0):
         hc = _mix(cell[None] + ch[:, None, None] * _GOLDEN)      # (c, h, w)
     u = (hc >> _U(40)).astype(np.int64).astype(np.float32) / np.float32(1 << 24)  # [0, 1), exact
     return torch.from_numpy((u * np.float32(2.0) - np.float32(1.0)) * _SQRT3)
+
+
+def build_input(noise_ch, coarse, seed, x0, y0, w, h):
+    """Generator input for the stage-0 lattice window [x0, x0+w) x [y0, y0+h): (in_ch, h, w).
+
+    Level 0 is fine noise, one cell per stage-0 cell.  Each (factor, channels) in `coarse` adds an
+    independent hashed lattice whose cells are `factor` stage-0 cells wide, read by absolute cell
+    index (floor division), so any window is exactly the crop of any larger window.  Coarse levels
+    give large-scale structure without enlarging the receptive field.
+    """
+    parts = [noise_field(seed, x0, y0, w, h, noise_ch, level=0)]
+    for lv, (f, ch) in enumerate(coarse, start=1):
+        cx0, cx1 = x0 // f, -(-(x0 + w) // f)
+        cy0, cy1 = y0 // f, -(-(y0 + h) // f)
+        c = noise_field(seed, cx0, cy0, cx1 - cx0, cy1 - cy0, ch, level=lv)
+        ix = torch.from_numpy(np.arange(x0, x0 + w, dtype=np.int64) // f - cx0)
+        iy = torch.from_numpy(np.arange(y0, y0 + h, dtype=np.int64) // f - cy0)
+        parts.append(c[:, iy][:, :, ix])
+    return torch.cat(parts, 0)
