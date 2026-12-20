@@ -1,0 +1,44 @@
+/* Quiz page. Colors and fonts come from style.css. */
+.quiz { padding-top: 56px; padding-bottom: 72px; }
+.quiz h1 { font-size: clamp(34px, 6vw, 56px); margin-bottom: 14px; }
+.panel { margin-top: 28px; padding: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.panel[hidden] { display: none; }
+.panel h2 { margin: 0; font-size: 24px; }
+.panel .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.panel button.btn { cursor: pointer; font-family: inherit; }
+.panel button.btn:disabled { opacity: .45; cursor: default; border-color: var(--line); }
+button:focus-visible { outline: 3px solid var(--accent2); outline-offset: 3px; }
+
+.bar { height: 6px; background: #252b27; border-radius: 3px; overflow: hidden; margin: 12px 0 18px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 14px 0; max-width: 620px; }
+.pick { position: relative; padding: 0; border: 3px solid transparent; border-radius: 10px; background: #000; cursor: pointer; overflow: hidden; line-height: 0; }
+.pick img { width: 100%; aspect-ratio: 1; object-fit: cover; }
+.pick:hover:not(:disabled) { border-color: var(--accent); }
+.pick:disabled { cursor: default; }
+.pick.right { border-color: var(--accent2); }
+.pick.wrong { border-color: var(--warn); }
+.tag { position: absolute; left: 8px; top: 8px; padding: 2px 9px; font: 600 13px/1.5 var(--mono); border-radius: 4px; color: #fff; display: none; }
+.pick.shown .tag { display: block; }
+.tag.photo { background: #005adc; }
+.tag.gen { background: #c9431c; }
+.verdict { min-height: 1.7em; font-size: 18px; margin: 8px 0 10px; }
+.verdict.ok { color: var(--accent2); }
+.verdict.no { color: var(--warn); }
+
+#qScore { color: var(--accent); }
+.review { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin: 22px 0; }
+.review figure { margin: 0; padding: 8px; border: 2px solid var(--line); border-radius: 10px; background: #12161420; }
+.review figure.right { border-color: var(--accent2); }
+.review figure.wrong { border-color: var(--warn); }
+.review .two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.review .two span { position: relative; display: block; line-height: 0; }
+.review img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
+.review .two b { position: absolute; left: 3px; top: 3px; padding: 0 5px; font: 600 10px/1.6 var(--mono); border-radius: 3px; color: #fff; }
+.review .two b.photo { background: #005adc; }
+.review .two b.gen { background: #c9431c; }
+.review figcaption { margin-top: 6px; font: 12px var(--mono); color: var(--mute); display: flex; justify-content: space-between; }
+
+@media (max-width: 520px) { .pair { gap: 8px; } .panel { padding: 16px; } }
+@media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }

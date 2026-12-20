@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo or generated? · tex-synth quiz</title>
+<meta name="description" content="Ten pairs of textures: one is a photo, one was just made on your computer by our network. Which is which?">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/quiz.css">
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="index.html">tex-synth <span class="what">a five-day project</span></a>
+    <a class="l" href="index.html#universal">Live model</a>
+    <a class="l" href="presentation.html">Presentation</a>
+    <a class="cta" href="https://github.com/Andqiu1/3DSliceAI">Source</a>
+  </div>
+</nav>
+
+<main class="wrap quiz">
+  <p class="eyebrow">Quiz · one network, seven materials</p>
+  <h1>Photo or generated?</h1>
+  <p class="lede" id="intro">Ten pairs. In each pair one picture is a piece of the photo our network learned from, and the other was made a moment ago on your computer by the network. Click the photo. Every round is different.</p>
+
+  <!-- loading / start -->
+  <section id="qStart" class="panel">
+    <p id="qStartMsg" class="muted">Loading the network…</p>
+    <div class="bar" id="qBar" hidden><i id="qBarFill"></i></div>
+    <p><button type="button" class="btn primary" id="qGo" disabled>Start</button></p>
+  </section>
+
+  <!-- one round -->
+  <section id="qRound" class="panel" hidden aria-labelledby="qTitle">
+    <div class="top">
+      <h2 id="qTitle">Round 1 of 10</h2>
+      <span class="mono muted" id="qTally" aria-live="polite"></span>
+    </div>
+    <p class="muted" id="qAsk">Which one is the photo? (<span id="qMat"></span>)</p>
+    <div class="pair" role="group" aria-label="Two pictures. Pick the photo.">
+      <button type="button" class="pick" id="qL" aria-label="Left picture"><img alt="" id="qLimg"><span class="tag" id="qLtag"></span></button>
+      <button type="button" class="pick" id="qR" aria-label="Right picture"><img alt="" id="qRimg"><span class="tag" id="qRtag"></span></button>
+    </div>
+    <p class="verdict" id="qVerdict" aria-live="polite"></p>
+    <p><button type="button" class="btn primary" id="qNext" hidden>Next</button></p>
+    <p class="small">Keys: left and right arrow to choose, Enter for the next round.</p>
+  </section>
+
+  <!-- results -->
+  <section id="qEnd" class="panel" hidden aria-labelledby="qScoreH">
+    <p class="eyebrow">Your result</p>
+    <h2 id="qScoreH"><span id="qScore"></span></h2>
+    <p class="lede" id="qMeaning"></p>
+    <div class="review" id="qReview"></div>
+    <p class="btns"><button type="button" class="btn primary" id="qAgain">Play again with new pictures</button> <a class="btn" href="index.html#universal">Try the live model</a></p>
+    <p class="note">Ten rounds is a small sample. Someone guessing at random gets 7 or more right about 1 time in 6, and 9 or more about 1 time in 90. The generated pictures are shown as they come out of the network, at random places, with nothing picked out or touched up, so some are better than others. This is a game, not a measurement.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>Infinite Texture Synthesis, a five-day project in progress · <a href="index.html">Project page</a> · <a href="presentation.html">Presentation</a> · <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></div>
+    <div>Not a product. Photos are CC0 (Poly Haven, ambientCG).</div>
+  </div>
+</footer>
+
+<script src="assets/universal.js"></script>
+<script src="assets/quiz.js"></script>
+</body>
+</html>
