@@ -5,7 +5,18 @@
   const bar = document.querySelector("#bar i");
   const count = document.getElementById("count");
   const hud = document.getElementById("hud");
+  const notes = document.getElementById("notes");
+  const pad = (n) => String(n).padStart(2, "0");
   let i = 0;
+
+  // footer with the running slide number on every slide except the covers
+  slides.forEach((s, k) => {
+    if (s.classList.contains("cover")) return;
+    const f = document.createElement("div");
+    f.className = "foot";
+    f.innerHTML = "<span>Infinite texture synthesis</span><span>" + pad(k + 1) + " / " + pad(slides.length) + "</span>";
+    s.appendChild(f);
+  });
 
   function fit() {
     const s = Math.min(innerWidth / 1280, innerHeight / 720);
@@ -18,6 +29,8 @@
     count.textContent = (i + 1) + " / " + slides.length;
     if (push !== false) history.replaceState(null, "", "#" + (i + 1));
     document.title = (slides[i].dataset.title || "Slides") + " · Infinite Texture Synthesis";
+    const a = slides[i].querySelector(".notes");
+    notes.innerHTML = "<b>Speaker notes</b>" + (a ? a.innerHTML : "No notes for this slide.");
   }
   const next = () => show(i + 1), prev = () => show(i - 1);
 
@@ -29,6 +42,7 @@
       case "Home": show(0); break;
       case "End": show(slides.length - 1); break;
       case "f": case "F": toggleFs(); break;
+      case "n": case "N": notes.classList.toggle("on"); break;
     }
   });
   function toggleFs() {
@@ -38,6 +52,7 @@
   document.getElementById("prev").addEventListener("click", prev);
   document.getElementById("next").addEventListener("click", next);
   document.getElementById("fs").addEventListener("click", toggleFs);
+  document.getElementById("nt").addEventListener("click", () => notes.classList.toggle("on"));
   document.getElementById("pdf").addEventListener("click", () => print());
 
   let tx = null;
@@ -50,24 +65,6 @@
   addEventListener("mousemove", wake); wake();
   addEventListener("resize", fit);
   addEventListener("hashchange", () => show((parseInt(location.hash.slice(1), 10) || 1) - 1, false));
-
-  // title slide backdrop: the same hashed-noise idea, drawn at a far-away coordinate
-  const c = document.getElementById("titleCanvas");
-  if (c) {
-    const W = 320, H = 180; c.width = W; c.height = H;
-    const mix = (h) => { h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return h >>> 0; };
-    const hs = (x, y, s) => { let h = mix(s * 0x9e3779b1); h = mix(h ^ (x | 0)); h = mix(h ^ (y | 0)); return h / 4294967296; };
-    const lat = (S, x, y) => { const fx = x / S, fy = y / S, cx = Math.floor(fx), cy = Math.floor(fy); let tx = fx - cx, ty = fy - cy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
-      const a = hs(cx, cy, S), b = hs(cx + 1, cy, S), d = hs(cx, cy + 1, S), e = hs(cx + 1, cy + 1, S); return (a + (b - a) * tx) * (1 - ty) + (d + (e - d) * tx) * ty; };
-    const PAL = [[26, 20, 16], [78, 54, 36], [150, 104, 62], [214, 178, 128], [240, 226, 196]];
-    const img = new ImageData(W, H);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      let v = 0.42 * lat(128, x + 1000000, y) + 0.3 * lat(32, x + 1000000, y) + 0.18 * lat(8, x + 1000000, y) + 0.1 * hs(x + 1000000, y, 1);
-      v = Math.max(0, Math.min(1, (v - 0.5) * 3.4 + 0.5)); const f = v * 4, k = Math.min(3, Math.floor(f)), t = f - k, p = PAL[k], q = PAL[k + 1], o = (y * W + x) * 4;
-      img.data[o] = p[0] + (q[0] - p[0]) * t; img.data[o + 1] = p[1] + (q[1] - p[1]) * t; img.data[o + 2] = p[2] + (q[2] - p[2]) * t; img.data[o + 3] = 255;
-    }
-    c.getContext("2d").putImageData(img, 0, 0);
-  }
 
   fit();
   show((parseInt(location.hash.slice(1), 10) || 1) - 1, false);
