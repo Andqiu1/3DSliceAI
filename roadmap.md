@@ -50,9 +50,44 @@ The guaranteed core is finished by the end of Day 2. Stretch goals come after it
 2. Paint-a-map terrain: blend textures smoothly across a user-drawn layout.
 3. Real-time generation inside Unreal Engine through NNE, instead of exported tiles.
 4. Exemplar encoder that produces a texture code from an image with no fitting.
-5. 3D solid textures, starting with an isotropic material such as marble and trained with a slice-based loss. Wood needs one exemplar per axis.
+5. 3D solid textures, starting with an isotropic material such as marble and trained with a slice-based loss. Wood needs one exemplar per axis. See "How the extensions work" below.
 
 The encoder and the 3D work are decided at the end of Day 3, based on results so far.
+
+## How the extensions work
+
+This section says how each piece beyond the single-texture diffuse generator is built, so that every one of them keeps the four guarantees (deterministic, random access, seamless, not tiled). The rule throughout: anything added to the network must be a bounded-neighborhood operation, or constant over space, and the halo bookkeeping must be updated so the seam test stays exact.
+
+### Material maps: displacement and normals
+
+- **Outputs.** The generator emits four channels: diffuse (RGB) and displacement (height). Normals are not predicted. They are computed from the displacement, so the normal map and the height always agree and the same field drives both lighting and Nanite tessellation.
+- **Normals from height.** Central differences give the slope, and the normal is `normalize(-s * dh/dx, -s * dh/dy, 1)` in the OpenGL convention (+Y up) that the exemplar normal maps use. The strength `s` is fitted once per material so that normals computed from the exemplar's own displacement best match the exemplar's normal map. A central difference reaches one pixel to each side, so it is added to the halo as one more local operation. The seam test then covers the normals exactly.
+- **Precision.** Displacement is trained and stored at 16 bits. At 8 bits, small height steps turn into stair-stepped normals.
+- **Training.** The sliced Wasserstein loss on VGG features is applied to the diffuse map. A second sliced Wasserstein loss on patches of the stacked diffuse and displacement channels keeps the maps aligned. A third term compares normals computed from the generated displacement with the exemplar's normals, as an RGB image through the same VGG loss.
+- **Checks.** Normal error against the exemplar's normal map, a lit render with a moving light, and the seam test on every map.
+
+### Many textures, new textures, and blending
+
+- **Shared model.** Each texture is a learned code vector. Every convolution is modulated per channel by a linear function of the code (scale and shift). The modulation is the same at every position, so it adds no spatial dependence and the locality and seam guarantees are unchanged.
+- **New texture by fitting.** Freeze the generator and fit only a new code, starting from the mean of the known codes, with the same losses. This takes minutes. It is tested on textures held out of training and compared with training a model on that texture alone.
+- **Exemplar encoder (stretch).** A small network maps an exemplar image to a code. It is trained on the training textures, with random crops as input and the loss applied through the frozen generator, then evaluated on held-out textures. If it generalizes poorly, per-texture fitting is the result we report.
+- **Blending (stretch).** Codes can be interpolated, so a paint-a-map layout assigns each position a weight over the codes through a smooth, local weight map. Because the weights are a local function of position, regions generated independently still agree at their borders.
+
+### 3D solid textures (stretch)
+
+The goal is a texture at every point of space, so that any cut through the volume shows a texture with consistent internal structure, such as marble with veins that run through it. Two cuts that cross agree exactly along their shared line.
+
+- **Generator.** The same design lifted to three dimensions: hashed noise on a 3D lattice (x, y, z, seed) with 64-bit coordinates, 3D valid convolutions, trilinear upsampling, coarse lattices for large structure, no normalization layers, and a halo on all three axes. Every test (seam between overlapping boxes, determinism, far offsets, locality) is repeated in 3D. These guarantees come from the architecture and do not depend on training.
+- **Training without 3D data.** The network generates a small volume (for example 64 by 64 by 64). Random 2D slices are cut from it along all three axes, and each slice is compared with crops of the exemplar using the same sliced Wasserstein loss on VGG features. For an isotropic material the same exemplar is used for all three axes. A material with a grain direction, such as wood, takes one exemplar per axis. Kopf et al. (2007) also measure the three axis-aligned slices.
+- **Generating a cut.** A slice along an axis needs only a slab of noise as thick as the halo. A slice at an arbitrary angle needs the volume that bounds it, which costs more, so the demo uses axis-aligned and lightly rotated cuts.
+- **Stages, each with its own check.**
+  1. The 3D noise, generator and halo, with all guarantee tests passing in 3D. No training is needed.
+  2. An isotropic material (soil, sand, or OSB). Slices along all three axes match the exemplar, and a flythrough of a moving slice shows no jumps.
+  3. A structured material such as marble. Prior work reports that some exemplars have no consistent 3D extension, and cellular or oriented structures are the documented failures. This stage may not work, and the result is reported as measured.
+  4. A demo: a cut block or carved shape showing continuous interior structure, and a moving slice plane.
+- **Costs.** A 3D convolution costs about three times as much per layer as a 2D one, so the 3D model uses fewer channels and a smaller receptive field than the 2D model.
+- **Measurements.** Slice fidelity per axis against the exemplar, agreement along crossing lines (exact by construction), time per volume, and time for a single slice.
+- **Gate.** As before, the go or no-go is recorded at the end of Day 3, and the 2D project is complete either way.
 
 ## Evaluation
 
@@ -111,6 +146,8 @@ The main risk is the generalization of the encoder, not the core. The core is bu
 | Unreal setup takes too long | Integration is unfinished | Export images first, and attempt in-engine NNE only if time remains |
 | Nanite tessellation is unstable | Displacement demo fails | Test it first on the exact engine version, and keep a normal-map fallback |
 | 3D solid textures prove too hard | No volumetric demo | Decide at the end of Day 3, and the 2D project stays complete |
+| A structured exemplar has no consistent 3D extension | Slices along different axes conflict, so volumes come out blurry or averaged | Start with isotropic materials, use one exemplar per axis for grained materials, and report failures as measured |
+| Blocky lattice noise or upsampling | A visible grid of straight lines at the lattice spacing | Smooth interpolation of coarse noise, bilinear upsampling, and a grid-alignment score alongside the repetition metric |
 
 ## Applications
 
