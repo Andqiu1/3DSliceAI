@@ -137,3 +137,78 @@ def test_init_from_old_model_with_an_extra_coarse_level_starts_identical(tmp_pat
     z_new = build_input(new.cfg.noise_ch, new.cfg.coarse, 3, 0, 0, 40, 40)[None]
     code = old.texture_code([1])
     assert torch.allclose(old(z_old, code), new(z_new, new.texture_code([1])), atol=1e-6)
+
+
+def test_lattice_channels_keep_the_seam_guarantee_at_huge_offsets():
+    """The brick / plank / tile channels are integer functions of absolute coordinates: overlapping regions
+    generated independently must still agree exactly, at 2**50 px as at 0, with a texture code driving the gate."""
+    m = Generator(GenConfig(n_textures=1, embed_dim=16, widths=(24, 16, 12), coarse=((4, 4), (16, 4)), lattice=True)).eval()
+    code = torch.randn(16)
+    for o in (0, 10**6 + 7, 2**50 + 3, -2**48 + 5):
+        a = generate_region_float(m, 5, o + 3, o - 5, 211, 157, code=code)
+        b = generate_region_float(m, 5, o + 90, o + 41, 233, 190, code=code)
+        ov_x0, ov_y0, ov_x1, ov_y1 = o + 90, o + 41, o + 3 + 211, o - 5 + 157
+        pa = a[:, ov_y0 - (o - 5):ov_y1 - (o - 5), ov_x0 - (o + 3):ov_x1 - (o + 3)]
+        pb = b[:, :ov_y1 - ov_y0, :ov_x1 - ov_x0]
+        assert pa.shape == pb.shape and pa.numel() > 0
+        assert (pa - pb).abs().max().item() < TOL
+
+
+LAYOUT_CFG = dict(n_textures=1, embed_dim=16, widths=(24, 16, 12), coarse=((4, 4), (16, 4)), layout_ch=6, layout_noise=4,
+                  layout_width=12, layout_dil=(1, 2, 4, 2, 1))
+
+
+def test_layout_upsampling_is_bilinear_between_cell_centres():
+    from texsynth.model import _up4
+    x = torch.tensor([0.0, 8.0, 0.0, 16.0])[None, None, None, :].expand(1, 1, 1, 4)
+    y = _up4(x, 3)[0, 0, 0]
+    assert y.shape[0] == 12
+    assert torch.allclose(y[:4], torch.tensor([1.0, 3.0, 5.0, 7.0]))           # between cells 0 and 1
+    assert torch.allclose(y[4:8], torch.tensor([7.0, 5.0, 3.0, 1.0]))          # between cells 1 and 2
+
+
+def test_layout_range_covers_the_window_for_any_alignment():
+    m = Generator(GenConfig(**LAYOUT_CFG))
+    M = m.cfg.layout_margin
+    for a in range(-17, 9):
+        for w in (1, 5, 36, 37):
+            lo, hi, s = m.layout_range(a, a + w)
+            u0 = 4 * (lo + M) + 2                                              # first stage-0 cell the layout supplies
+            n_up = 4 * (hi - lo - 2 * M - 1)
+            assert s >= 0 and u0 + s == a and s + w <= n_up
+
+
+def test_layout_network_keeps_the_seam_guarantee_at_huge_offsets():
+    """With a 700 px reach layout network in front of the renderer, independently generated overlapping regions
+    must still agree exactly, with and without the lattice channels, at 2**50 px as at 0."""
+    for lattice in (False, True):
+        m = Generator(GenConfig(lattice=lattice, **LAYOUT_CFG)).eval()
+        code = torch.randn(16)
+        for o in (0, 10**6 + 7, 2**50 + 3, -2**48 + 5):
+            a = generate_region_float(m, 5, o + 3, o - 5, 211, 157, code=code)
+            b = generate_region_float(m, 5, o + 90, o + 41, 233, 190, code=code)
+            ov_x0, ov_y0, ov_x1, ov_y1 = o + 90, o + 41, o + 3 + 211, o - 5 + 157
+            pa = a[:, ov_y0 - (o - 5):ov_y1 - (o - 5), ov_x0 - (o + 3):ov_x1 - (o + 3)]
+            pb = b[:, :ov_y1 - ov_y0, :ov_x1 - ov_x0]
+            assert pa.shape == pb.shape and pa.numel() > 0
+            assert (pa - pb).abs().max().item() < TOL
+
+
+def test_layout_noise_outside_the_computed_window_does_not_matter():
+    """`layout_range` is exactly what a window needs: giving the layout network three more cells of noise on every
+    side, and randomising those extra cells, changes no output pixel."""
+    from texsynth.noise import build_input, layout_noise
+    m = Generator(GenConfig(**LAYOUT_CFG)).eval()
+    x0, y0, w, h = 200, 301, 21, 20
+    ax0, ax1 = m.in_range(x0, x0 + w); ay0, ay1 = m.in_range(y0, y0 + h)
+    z = build_input(m.cfg.noise_ch, m.cfg.coarse, 1, ax0, ay0, ax1 - ax0, ay1 - ay0)[None]
+    lx0, lx1, sx = m.layout_range(ax0, ax1); ly0, ly1, sy = m.layout_range(ay0, ay1)
+    exact = layout_noise(1, lx0, ly0, lx1 - lx0, ly1 - ly0, m.cfg.layout_noise)[None]
+    big = layout_noise(1, lx0 - 3, ly0 - 3, lx1 - lx0 + 6, ly1 - ly0 + 6, m.cfg.layout_noise)[None].clone()
+    assert torch.equal(big[..., 3:-3, 3:-3], exact)
+    ring = torch.ones_like(big, dtype=torch.bool); ring[..., 3:-3, 3:-3] = False
+    big[ring] = big[ring] * -3.0 + 2.0                                          # change only the extra cells
+    with torch.no_grad():
+        o1 = m(z, None, zl=exact, lay=(sx, sy))
+        o2 = m(z, None, zl=big, lay=(sx + 12, sy + 12))
+    assert (o1 - o2).abs().max().item() < 1e-5

@@ -20,10 +20,10 @@ from texsynth import checkpoint
 from texsynth.data import map_path
 from texsynth.device import pick_device
 from texsynth.encoder import ExemplarEncoder
-from texsynth.loss import VGGSlicedLoss, spectrum_loss, patchiness_loss, color_stats_loss
+from texsynth.loss import VGGSlicedLoss, spectrum_loss, patchiness_loss, color_stats_loss, autocorr_loss
 from texsynth.model import Generator, GenConfig
 from texsynth.region import generate_region
-from train import noise_batch, random_align, ALIGN
+from train import noise_batch, noise_batch_layout, random_align, ALIGN
 
 ORIGINALS = "soil,pine,dark_rock,marble,osb,desert_sand,carved_layer_stack"      # trail is kept out for testing
 
@@ -78,6 +78,8 @@ def main():
     ap.add_argument("--data", default="assets/polyhaven", help="folder of <name>_diff.png training textures")
     ap.add_argument("--originals", default=ORIGINALS, help="assets/<name>_diff.png textures to add ('' for none)")
     ap.add_argument("--holdout", type=int, default=12, help="how many of --data are never trained on")
+    ap.add_argument("--names", default="", help="train only on these textures of --data (comma-separated names)")
+    ap.add_argument("--hold-names", default="", help="hold out exactly these textures (overrides --holdout)")
     ap.add_argument("--steps", type=int, default=30000)
     ap.add_argument("--batch", type=int, default=24)
     ap.add_argument("--patch", type=int, default=256)
@@ -89,9 +91,16 @@ def main():
     ap.add_argument("--w-color", type=float, default=1.0)
     ap.add_argument("--w-spec", type=float, default=0.02)
     ap.add_argument("--w-patchy", type=float, default=0.3)
+    ap.add_argument("--w-ac", type=float, default=0.0, help="weight of the autocorrelation loss (structure size)")
+    ap.add_argument("--ac-lag", type=int, default=96, help="largest lag (px) the autocorrelation loss looks at")
+    ap.add_argument("--enc-ac", type=int, default=0, help="autocorrelation lags the encoder reads (0 = VGG statistics only)")
+    ap.add_argument("--layout-ch", type=int, default=0, help="channels of the layout network's output (0 = no layout network)")
+    ap.add_argument("--layout-width", type=int, default=64)
+    ap.add_argument("--lattice", action="store_true", help="add the brick / plank / tile lattice input channels")
     ap.add_argument("--color-aug", type=float, default=0.3, help="probability of a random hue rotation / gain")
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--prefetch", type=int, default=3, help="steps of noise/crops prepared ahead in background threads")
     ap.add_argument("--device", default="auto")
     ap.add_argument("--out", required=True)
     ap.add_argument("--resume", action="store_true")
@@ -104,8 +113,13 @@ def main():
     os.makedirs(a.out, exist_ok=True)
 
     paths = sorted(glob.glob(os.path.join(a.data, "*_diff.png")))
-    held = sorted(random.Random(99).sample(paths, a.holdout)) if a.holdout else []
-    tex = {os.path.basename(p)[:-9]: p for p in paths if p not in held}
+    byname = {os.path.basename(p)[:-9]: p for p in paths}
+    if a.hold_names:
+        held = [byname[n] for n in a.hold_names.split(",")]
+    else:
+        held = sorted(random.Random(99).sample(paths, a.holdout)) if a.holdout else []
+    keep = set(a.names.split(",")) if a.names else set(byname)
+    tex = {n: p for n, p in byname.items() if p not in held and n in keep}
     for n in filter(None, a.originals.split(",")):
         tex[n] = map_path(n, "diff")
     hold = {os.path.basename(p)[:-9]: p for p in held}
@@ -116,21 +130,23 @@ def main():
     print(f"{len(names)} training textures, {len(hold_ex)} held out, device {a.device}", flush=True)
 
     cfg = GenConfig(n_textures=1, coarse=tuple(tuple(int(v) for v in c.split(":")) for c in a.coarse.split(",")),
-                    widths=tuple(int(w) for w in a.widths.split(",")))
+                    widths=tuple(int(w) for w in a.widths.split(",")), lattice=a.lattice,
+                    layout_ch=a.layout_ch, layout_width=a.layout_width)
     torch.manual_seed(0); rng = random.Random(0)
     model = Generator(cfg).to(a.device)
     vgg = VGGSlicedLoss().to(a.device)
-    enc = ExemplarEncoder(cfg.embed_dim).attach(vgg).to(a.device)
-    params = list(model.parameters()) + list(enc.net.parameters())
+    enc = ExemplarEncoder(cfg.embed_dim, ac_lags=a.enc_ac, crop=a.enc_crop).attach(vgg).to(a.device)
+    assert not a.enc_ac or a.enc_crop >= 2 * a.enc_ac + 2, "--enc-crop must be at least 2 * --enc-ac + 2"
+    params = list(model.parameters()) + enc.parameters_()
     print(f"generator {model.n_params():,} params, receptive field ~{model.receptive_field()} px; "
-          f"encoder {sum(p.numel() for p in enc.net.parameters()):,} params", flush=True)
+          f"encoder {sum(p.numel() for p in enc.parameters_()):,} params, {cfg.in_ch} input channels", flush=True)
     opt = torch.optim.Adam(params, lr=a.lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.steps, eta_min=a.lr * 0.05)
     state_path = os.path.join(a.out, "state.pt")
     start = 0
     if a.resume and os.path.exists(state_path):
         st = torch.load(state_path, map_location="cpu")
-        model.load_state_dict(st["model"]); enc.net.load_state_dict(st["enc"])
+        model.load_state_dict(st["model"]); enc.load_state_dict(st["enc"])
         opt.load_state_dict(st["opt"]); sched.load_state_dict(st["sched"]); start = st["step"]
         print(f"resumed from step {start}", flush=True)
 
@@ -143,32 +159,49 @@ def main():
 
     t0 = time.time()
     n_out = a.patch - ALIGN
-    for step in range(start + 1, a.steps + 1):
-        rng.seed(a.seed * 1_000_003 + step)
-        idx = [names[rng.randrange(len(names))] for _ in range(a.batch)]
-        z, c = noise_batch(model, a.seed, a.batch, a.patch, rng, a.device)
+
+    def make_batch(step):
+        """Everything for one step that needs no GPU (noise, lattice, crops, augmentation), as a pure function
+        of the step, so a few steps can be prepared in background threads while the GPU works."""
+        r = random.Random(a.seed * 1_000_003 + step)
+        idx = [names[r.randrange(len(names))] for _ in range(a.batch)]
+        if cfg.layout_ch:
+            z, c, zl, lay = noise_batch_layout(model, a.seed, a.batch, a.patch, r, "cpu")
+        else:
+            (z, c), zl, lay = noise_batch(model, a.seed, a.batch, a.patch, r, "cpu"), None, None
         refs, encs = [], []
         for n in idx:
             ex = exemplars[n]; _, H, W = ex.shape
-            aug = Aug(rng, a.color_aug)
-            refs.append(aug(crop(ex, n_out, rng.randrange(H), rng.randrange(W))))
-            encs.append(aug(crop(ex, a.enc_crop, rng.randrange(H), rng.randrange(W))))
-        ref = torch.stack(refs).to(a.device); xb = torch.stack(encs).to(a.device)
+            aug = Aug(r, a.color_aug)
+            refs.append(aug(crop(ex, n_out, r.randrange(H), r.randrange(W))))
+            encs.append(aug(crop(ex, a.enc_crop, r.randrange(H), r.randrange(W))))
+        return z, c, torch.stack(refs), torch.stack(encs), r, zl, lay
+
+    from concurrent.futures import ThreadPoolExecutor
+    pool = ThreadPoolExecutor(max_workers=a.prefetch)
+    pending = {s_: pool.submit(make_batch, s_) for s_ in range(start + 1, min(start + 1 + a.prefetch, a.steps + 1))}
+    for step in range(start + 1, a.steps + 1):
+        z, c, ref, xb, rng, zl, lay = pending.pop(step).result()
+        if step + a.prefetch <= a.steps:
+            pending[step + a.prefetch] = pool.submit(make_batch, step + a.prefetch)
+        z, ref, xb = z.to(a.device, non_blocking=True), ref.to(a.device), xb.to(a.device)
+        zl = None if zl is None else zl.to(a.device)
         code = enc(xb)
-        gen = model(z, code)[..., c:c + a.patch, c:c + a.patch]
+        gen = model(z, code, zl=zl, lay=lay)[..., c:c + a.patch, c:c + a.patch]
         gen = random_align(gen, rng)
         l_vgg = vgg(gen, ref)
         l_col = color_stats_loss(gen, ref)
         l_spec = spectrum_loss(gen, ref)
         l_pat = patchiness_loss(gen, ref)
-        loss = a.w_vgg * l_vgg + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat
+        l_ac = autocorr_loss(gen, ref, a.ac_lag) if a.w_ac else torch.zeros((), device=a.device)
+        loss = a.w_vgg * l_vgg + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
         opt.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step(); sched.step()
         if step % 100 == 0 or step == 1:
             print(f"step {step:6d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} col {l_col.item():.4f} "
-                  f"spec {l_spec.item():.3f} patchy {l_pat.item():.3f})  {time.time()-t0:6.0f}s", flush=True)
+                  f"spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f})  {time.time()-t0:6.0f}s", flush=True)
         if step % 500 == 0 or step == a.steps:
-            torch.save({"model": model.state_dict(), "enc": enc.net.state_dict(), "opt": opt.state_dict(),
+            torch.save({"model": model.state_dict(), "enc": enc.state_dict(), "opt": opt.state_dict(),
                         "sched": sched.state_dict(), "step": step}, state_path)
         if step % 1000 == 0 or step == a.steps:
             save_model()

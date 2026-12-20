@@ -200,3 +200,52 @@ def color_stats_loss(gen, ref):
     mg, cg = moments(gen)
     mr, cr = moments(ref.detach())
     return (mg - mr).abs().mean() + 20.0 * (cg - cr).abs().mean()
+
+
+def _luminance(x):
+    return 0.299 * x[:, 0] + 0.587 * x[:, 1] + 0.114 * x[:, 2]
+
+
+def _edge_energy(g):
+    """Squared gradient magnitude of a (N,H,W) luminance image after a light binomial blur."""
+    k = torch.tensor([1.0, 2.0, 1.0], device=g.device) / 4.0
+    b = F.conv2d(g[:, None], (k[:, None] * k[None, :])[None, None], padding=1)[:, 0]
+    gx = b[:, 1:-1, 2:] - b[:, 1:-1, :-2]
+    gy = b[:, 2:, 1:-1] - b[:, :-2, 1:-1]
+    return gx ** 2 + gy ** 2
+
+
+def axis_autocorr(s, max_lag):
+    """Normalised autocorrelation of (N,H,W) signals along x and along y: (N, 2, max_lag) for lags 1..max_lag.
+
+    Linear (zero-padded) correlation, each lag divided by the number of pixel pairs that contribute, so the
+    estimate is not biased towards small lags; the mean is removed and lag 0 is 1.  Periodic structure
+    (courses of bricks, plank edges, tiles) shows up as peaks at its pitch; the width of the central peak is the
+    size of the grain."""
+    n, h, w = s.shape
+    max_lag = min(max_lag, h - 2, w - 2)
+    s = s - s.mean(dim=(1, 2), keepdim=True)
+    f = torch.fft.rfft2(s, s=(2 * h, 2 * w))
+    ac = torch.fft.irfft2(f.real ** 2 + f.imag ** 2, s=(2 * h, 2 * w))
+    lags = torch.arange(max_lag + 1, device=s.device, dtype=s.dtype)
+    ax = ac[:, 0, :max_lag + 1] / (h * (w - lags))
+    ay = ac[:, :max_lag + 1, 0] / (w * (h - lags))
+    v0 = ax[:, :1].clamp(min=1e-10)
+    return torch.stack([ax, ay], dim=1)[:, :, 1:] / v0[:, None]
+
+
+def autocorr_profiles(x, max_lag):
+    """(N, 4 * max_lag): autocorrelation along x and y of the luminance and of the edge energy, for (N,3,H,W)
+    images.  The edge-energy version shows mortar lines and plank edges even when brick colours vary."""
+    g = _luminance(x)
+    return torch.cat([axis_autocorr(g, max_lag).flatten(1), axis_autocorr(_edge_energy(g), max_lag).flatten(1)], dim=1)
+
+
+def autocorr_loss(gen, ref, max_lag=96):
+    """Mean absolute difference of the autocorrelation profiles (see `autocorr_profiles`) of generated and
+    exemplar images, sample by sample.  Needs images at least ~3 x max_lag wide.
+
+    Neither the VGG feature loss (a bag of local features) nor the patch statistics say how far apart
+    things sit, so without this term every texture gets the same structure size."""
+    a, b = autocorr_profiles(gen, max_lag), autocorr_profiles(ref.detach(), max_lag)
+    return (a - b).abs().mean()

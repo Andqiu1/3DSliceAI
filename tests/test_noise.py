@@ -85,3 +85,72 @@ def test_patchiness_separates_even_from_uneven_structure_and_is_differentiable()
     patchiness_loss(x, uneven).backward()
     assert x.grad is not None and x.grad.abs().sum() > 0
     assert patchiness_loss(uneven, uneven).item() < 1e-6
+
+
+def test_lattice_field_windows_agree_at_far_offsets_and_depend_on_seed():
+    from texsynth.noise import lattice_field, N_LATTICE
+    for o in (0, 10**6, 2**40, 2**48, -2**47):
+        big = lattice_field(3, o + 10, o - 7, 150, 130)
+        sub = lattice_field(3, o + 40, o + 3, 60, 70)
+        assert big.shape[0] == N_LATTICE and torch.equal(big[:, 10:80, 30:90], sub)
+    assert not torch.equal(lattice_field(3, 0, 0, 40, 40), lattice_field(4, 0, 0, 40, 40))
+    assert torch.isfinite(big).all() and big.abs().max() <= 3.0 + 1e-6
+
+
+def test_lattice_stripes_have_the_stated_pitch():
+    """The x-stripe value channel of a pitch changes exactly where a cell border of that pitch lies."""
+    from texsynth.noise import lattice_field, LATTICE_PITCHES
+    k = 3
+    p = LATTICE_PITCHES[k]
+    f = lattice_field(1, 0, 0, 400, 4)                       # stage-0 cells, 4 px each
+    val = f[8 * k, 0].numpy()                                # channels per pitch: 4 x-stripe, then 4 y-stripe
+    changes = np.nonzero(np.diff(val) != 0)[0]
+    assert abs(len(changes) - 1600 / p) <= 2
+    d = f[8 * k + 3, 0].numpy()                              # border distance: small right at a change
+    assert (d[changes] < 4 / 16 + 1e-6).all() or (d[changes + 1] < 4 / 16 + 1e-6).all()
+    gaps = np.diff(changes) * 4
+    assert abs(np.median(gaps) - p) <= 4
+
+
+def test_autocorr_loss_sees_the_pitch_of_stripes():
+    from texsynth.loss import autocorr_loss, axis_autocorr
+    y = torch.arange(192)[None, :].expand(192, 192).float()
+    def stripes(p):
+        s = (torch.sin(2 * torch.pi * y / p) > 0).float()
+        return torch.stack([s, s, s])[None]
+    prof = axis_autocorr(stripes(40)[:, 0], 90)[0, 0]          # along x: peak at lag 40, trough at 20
+    assert prof[39].item() > 0.8 and prof[19].item() < -0.8
+    assert autocorr_loss(stripes(40), stripes(40)).item() < 1e-6
+    assert autocorr_loss(stripes(40), stripes(60)).item() > 0.1
+    g = torch.Generator().manual_seed(0)
+    noise = torch.rand(1, 3, 192, 192, generator=g)
+    assert autocorr_loss(noise, stripes(40)).item() > 0.1
+
+
+def test_encoder_with_autocorr_features_and_old_encoder_format(tmp_path):
+    import sys, os
+    sys.path.insert(0, os.path.dirname(__file__))
+    from test_encoder import StubVGG
+    from texsynth.encoder import ExemplarEncoder
+    from texsynth import checkpoint
+    from texsynth.model import Generator, GenConfig
+    e = ExemplarEncoder(embed_dim=16, hidden=32, ac_lags=20, crop=64)
+    e._vgg = [StubVGG()]
+    flat_stripes = (torch.sin(torch.arange(80).float() * 2 * torch.pi / 16) > 0).float()[None, None, :].expand(3, 80, 80)
+    a = e.encode(flat_stripes, crops=2)
+    b = e.encode(torch.rand(3, 80, 80), crops=2)
+    assert a.shape == (16,) and (a - b).abs().max() > 1e-4
+    model = Generator(GenConfig(n_textures=1, embed_dim=16, widths=(24, 16, 12)))
+    checkpoint.save(tmp_path / "m.pt", model, ["_none"], 1, {}, e)
+    e2 = checkpoint.load_encoder(tmp_path / "m.pt"); e2._vgg = [StubVGG()]
+    assert e2.ac_lags == 20 and torch.allclose(e2.encode(flat_stripes, crops=2), a, atol=1e-6)
+    # the first checkpoint format stored only the MLP (LayerNorm first); it must still load
+    old_net = torch.nn.Sequential(torch.nn.LayerNorm(2 * 1472), torch.nn.Linear(2 * 1472, 32), torch.nn.GELU(),
+                                  torch.nn.Linear(32, 32), torch.nn.GELU(), torch.nn.Linear(32, 16))
+    ck = torch.load(tmp_path / "m.pt")
+    ck["encoder"] = {"embed_dim": 16, "hidden": 32, "state": old_net.state_dict()}
+    torch.save(ck, tmp_path / "old.pt")
+    e3 = checkpoint.load_encoder(tmp_path / "old.pt"); e3._vgg = [StubVGG()]
+    x = torch.rand(2, 3, 64, 64)
+    with torch.no_grad():
+        assert torch.allclose(e3(x), old_net(e3.stats(x)), atol=1e-5)
