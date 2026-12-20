@@ -48,16 +48,31 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h):
     """Generator input for the stage-0 lattice window [x0, x0+w) x [y0, y0+h): (in_ch, h, w).
 
     Level 0 is fine noise, one cell per stage-0 cell.  Each (factor, channels) in `coarse` adds an
-    independent hashed lattice whose cells are `factor` stage-0 cells wide, read by absolute cell
-    index (floor division), so any window is exactly the crop of any larger window.  Coarse levels
-    give large-scale structure without enlarging the receptive field.
+    independent hashed lattice whose cells are `factor` stage-0 cells wide, smoothly interpolated
+    (smoothstep-weighted bilinear value noise, rescaled to unit variance).  Hard-edged blocks would
+    print a visible grid of that period into the texture.  Every value is a pure function of absolute
+    cell indices, so any window is exactly the crop of any larger window.  Coarse levels give
+    large-scale structure without enlarging the receptive field.
     """
     parts = [noise_field(seed, x0, y0, w, h, noise_ch, level=0)]
     for lv, (f, ch) in enumerate(coarse, start=1):
-        cx0, cx1 = x0 // f, -(-(x0 + w) // f)
-        cy0, cy1 = y0 // f, -(-(y0 + h) // f)
-        c = noise_field(seed, cx0, cy0, cx1 - cx0, cy1 - cy0, ch, level=lv)
-        ix = torch.from_numpy(np.arange(x0, x0 + w, dtype=np.int64) // f - cx0)
-        iy = torch.from_numpy(np.arange(y0, y0 + h, dtype=np.int64) // f - cy0)
-        parts.append(c[:, iy][:, :, ix])
+        def axis(a0, n):
+            i = np.arange(a0, a0 + n, dtype=np.int64)
+            c = i // f                                           # floor: correct for negatives
+            t = ((i - c * f).astype(np.float64) / f)
+            s_ = (t * t * (3.0 - 2.0 * t)).astype(np.float32)    # smoothstep
+            return c, torch.from_numpy(s_)
+        cx, sx = axis(x0, w)
+        cy, sy = axis(y0, h)
+        cx0, cy0 = int(cx[0]), int(cy[0])
+        c = noise_field(seed, cx0, cy0, int(cx[-1]) - cx0 + 2, int(cy[-1]) - cy0 + 2, ch, level=lv)
+        ix = torch.from_numpy(cx - cx0); iy = torch.from_numpy(cy - cy0)
+        sx = sx[None, None, :]; sy = sy[None, :, None]
+        c00 = c[:, iy][:, :, ix];     c01 = c[:, iy][:, :, ix + 1]
+        c10 = c[:, iy + 1][:, :, ix]; c11 = c[:, iy + 1][:, :, ix + 1]
+        top = (1 - sx) * c00 + sx * c01
+        bot = (1 - sx) * c10 + sx * c11
+        v = (1 - sy) * top + sy * bot
+        norm = torch.sqrt(((1 - sx) ** 2 + sx ** 2) * ((1 - sy) ** 2 + sy ** 2))   # keep unit variance
+        parts.append(v / norm)
     return torch.cat(parts, 0)

@@ -74,7 +74,13 @@ class VGGSlicedLoss(nn.Module):
     def __init__(self, n_proj=128, max_points=16384):
         super().__init__()
         from torchvision.models import VGG19_Weights, vgg19      # lazy: only training needs it
-        self.features = vgg19(weights=VGG19_Weights.IMAGENET1K_V1).features[: self.LAYERS[-1] + 1].eval()
+        feats = vgg19(weights=VGG19_Weights.IMAGENET1K_V1).features[: self.LAYERS[-1] + 1]
+        # Average pooling instead of max pooling (as in Gatys et al.): max-pool aliasing prints a
+        # periodic grid at the pooling strides (2, 4, 8 px) into the generated texture.
+        for i, m in enumerate(feats):
+            if isinstance(m, nn.MaxPool2d):
+                feats[i] = nn.AvgPool2d(2, 2)
+        self.features = feats.eval()
         for p in self.features.parameters():
             p.requires_grad_(False)
         self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1))

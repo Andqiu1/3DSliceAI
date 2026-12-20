@@ -53,6 +53,21 @@ class GenConfig:
         return GenConfig(**d)
 
 
+class Binomial(nn.Module):
+    """Fixed depthwise 3x3 binomial blur ([1,2,1] x [1,2,1] / 16), valid (no padding).
+
+    Nearest-neighbour x2 upsampling followed by this blur is exactly bilinear x2 upsampling, so it
+    removes the 2 px blockiness of plain nearest upsampling while staying a local 3x3 op."""
+    def __init__(self):
+        super().__init__()
+        k = torch.tensor([1.0, 2.0, 1.0])
+        self.register_buffer("k", (k[:, None] * k[None, :] / 16.0)[None, None], persistent=False)
+
+    def forward(self, x):
+        c = x.shape[1]
+        return F.conv2d(x, self.k.expand(c, 1, 3, 3).contiguous(), groups=c)
+
+
 class Generator(nn.Module):
     def __init__(self, cfg: GenConfig = GenConfig()):
         super().__init__()
@@ -67,6 +82,8 @@ class Generator(nn.Module):
             if s > 0:
                 self.body.append(nn.Upsample(scale_factor=2, mode="nearest"))
                 self.ops.append(("up", 2))
+                self.body.append(Binomial())          # nearest + blur = bilinear upsampling
+                self.ops.append(("conv", 1))
             for d in dils:
                 self.body.append(nn.Conv2d(cin, width, 3, dilation=d, padding=0))
                 self.film.append(nn.Linear(cfg.embed_dim, 2 * width))

@@ -35,6 +35,17 @@ def noise_batch(model, seed, bs, patch, rng, device):
     return torch.stack(zs).to(device), -ox0
 
 
+ALIGN = 8      # >= VGG's deepest pooling stride, so the pooling grid never lines up with the lattice
+
+
+def random_align(gen, rng):
+    """Crop a random 0..7 px offset (and ALIGN px of size) off a generated patch, so VGG's pooling
+    grid is not locked to the generator's lattice phase.  Returns the cropped patch."""
+    oy, ox = rng.randrange(ALIGN), rng.randrange(ALIGN)
+    n = gen.shape[-1] - ALIGN
+    return gen[..., oy:oy + n, ox:ox + n]
+
+
 def exemplar_crop(ex, patch, rng):
     """Random wrap-around crop (the Poly Haven materials tile)."""
     _, H, W = ex.shape
@@ -93,7 +104,8 @@ def main():
         idx = [rng.randrange(len(names)) for _ in range(a.batch)]
         z, c = noise_batch(model, a.seed, a.batch, a.patch, rng, a.device)
         gen = model(z, model.texture_code(idx))[..., c:c + a.patch, c:c + a.patch]
-        ref = torch.stack([exemplar_crop(exemplars[names[i]], a.patch, rng) for i in idx]).to(a.device)
+        gen = random_align(gen, rng)
+        ref = torch.stack([exemplar_crop(exemplars[names[i]], gen.shape[-1], rng) for i in idx]).to(a.device)
         l_vgg = vgg(gen, ref)
         l_patch = sum(multiscale_swd(gen[k:k + 1], ref[k:k + 1], wh[names[i]] if wh else None)
                       for k, i in enumerate(idx)) / a.batch

@@ -44,10 +44,13 @@ def test_build_input_windows_agree_incl_coarse_levels_and_far_offsets():
         assert torch.equal(big[:, 29:29 + 77, 57:57 + 61], sub)
 
 
-def test_coarse_levels_are_blocky_and_independent():
-    z = build_input(2, ((4, 1), (16, 1)), 1, 0, 0, 64, 64)
+def test_coarse_levels_are_smooth_unit_variance_and_independent():
+    z = build_input(2, ((4, 1), (16, 1)), 1, -300, -300, 600, 600)
     c4, c16 = z[2], z[3]
-    assert torch.equal(c4[:4, :4], c4[:1, :1].expand(4, 4))         # constant inside a 4-cell block
-    assert torch.equal(c16[:16, :16], c16[:1, :1].expand(16, 16))
-    assert not torch.equal(c4[:4, :4], c4[:4, 4:8])                 # but differs between blocks
-    assert not torch.equal(z[0], z[2])
+    for c, f in ((c4, 4), (c16, 16)):
+        assert abs(c.std().item() - 1) < 0.15 and abs(c.mean().item()) < 0.1
+        dx = (c[:, 1:] - c[:, :-1]).abs()
+        # no hard block edges: the step across a cell boundary is not larger than inside a cell
+        edge = dx[:, f - 1::f].mean().item(); inner = dx[:, 1::f].mean().item()
+        assert edge < 1.5 * inner + 0.02, (f, edge, inner)
+    assert not torch.equal(c4, c16) and not torch.equal(z[0], z[2])

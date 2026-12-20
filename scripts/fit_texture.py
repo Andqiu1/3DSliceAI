@@ -13,7 +13,7 @@ from texsynth import checkpoint
 from texsynth.data import load_exemplar, map_path
 from texsynth.loss import VGGSlicedLoss, multiscale_swd, fit_whiteners
 from texsynth.region import generate_region
-from train import noise_batch, exemplar_crop
+from train import noise_batch, exemplar_crop, random_align
 
 
 def main():
@@ -47,7 +47,8 @@ def main():
     for step in range(1, a.steps + 1):
         z, c = noise_batch(model, seed, a.batch, a.patch, rng, a.device)
         gen = model(z, code[None].repeat(a.batch, 1))[..., c:c + a.patch, c:c + a.patch]
-        ref = torch.stack([exemplar_crop(ex, a.patch, rng) for _ in range(a.batch)]).to(a.device)
+        gen = random_align(gen, rng)
+        ref = torch.stack([exemplar_crop(ex, gen.shape[-1], rng) for _ in range(a.batch)]).to(a.device)
         l_vgg = vgg(gen, ref)
         l_patch = sum(multiscale_swd(gen[k:k + 1], ref[k:k + 1], wh) for k in range(a.batch)) / a.batch
         loss = l_vgg + a.w_patch * l_patch
