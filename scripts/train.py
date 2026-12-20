@@ -80,6 +80,7 @@ def main():
     ap.add_argument("--device", default="auto",
                     help="auto (GPU if there is one), cpu, gpu, or a torch device name such as cuda:1")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--resume", action="store_true", help="continue from <out>/state.pt (saved every 500 steps)")
     a = ap.parse_args()
     a.device = pick_device(a.device)
     torch.set_num_threads(a.threads)
@@ -99,8 +100,18 @@ def main():
     print(f"textures {names}\nparams {model.n_params():,}  receptive field ~{model.receptive_field()} px  device {a.device}")
     opt = torch.optim.Adam(model.parameters(), lr=a.lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.steps, eta_min=a.lr * 0.05)
+    start = 0
+    state_path = os.path.join(out, "state.pt")
+    if a.resume and os.path.exists(state_path):
+        st = torch.load(state_path, map_location="cpu")
+        model.load_state_dict(st["model"]); opt.load_state_dict(st["opt"]); sched.load_state_dict(st["sched"])
+        start = st["step"]
+        print(f"resumed from step {start}", flush=True)
     t0 = time.time()
-    for step in range(1, a.steps + 1):
+    for step in range(start + 1, a.steps + 1):
+        rng.seed(a.seed * 1_000_003 + step)            # reproducible per step, so resuming is seamless
+        if step % 20 == 0 and a.device == "mps":
+            torch.mps.empty_cache()                    # the MPS backend slowly accumulates sort buffers
         idx = [rng.randrange(len(names)) for _ in range(a.batch)]
         z, c = noise_batch(model, a.seed, a.batch, a.patch, rng, a.device)
         gen = model(z, model.texture_code(idx))[..., c:c + a.patch, c:c + a.patch]
@@ -114,7 +125,11 @@ def main():
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step(); sched.step()
         if step % 100 == 0 or step == 1:
             print(f"step {step:5d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} patch {l_patch.item():.4f})  "
-                  f"gen mean {gen.mean().item():.3f} std {gen.std().item():.3f}  {time.time()-t0:5.0f}s", flush=True)
+                  f"gen mean {gen.mean().item():.3f} std {gen.std().item():.3f}  {time.time()-t0:5.0f}s"
+                  + (f"  gpu {torch.mps.driver_allocated_memory()/2**30:.1f}GiB" if a.device == "mps" else ""), flush=True)
+        if step % 500 == 0 or step == a.steps:
+            torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                        "step": step}, state_path)
         if step % 1000 == 0 or step == a.steps:
             model.eval()
             with torch.no_grad():
