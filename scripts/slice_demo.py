@@ -1,12 +1,16 @@
 """Cut an object with a plane and export the exposed face for both halves.
 
-    python scripts/slice_demo.py runs/marble/model.pt --normal 0.2 0.1 1 --out outputs/cut
+    python scripts/slice_demo.py models/shared_7tex/model.pt --texture marble --normal 0.2 0.1 1 --out outputs/cut
+    python scripts/slice_demo.py --solid runs/marble_solid/model.pt --normal 0.2 0.1 1 --out outputs/cut
 
-Writes color.png, height.png (16-bit), preview.png (a lit view of the face),
-profile.png (a cross-section of the two halves apart and closed) and one OBJ
-mesh per half.  Without a checkpoint it uses an untrained generator, which
-shows the geometry but not a learned texture.  With --rings it also writes
-rings.png, a tinted view of the wood growth-ring field on the same face.
+Writes color.png, height.png (16-bit), normal.png and normal_above.png (the
+normal map of the face as each half sees it), preview.png (a lit view of the
+face), profile.png (a cross-section of the two halves apart and closed) and
+one OBJ mesh per half.  Without a checkpoint it uses an untrained generator, which
+shows the geometry but not a learned texture.  With --solid the face is read
+from a 3D solid texture (scripts/train_solid.py) instead, so it continues the
+pattern of every other face and cut of the same object.  With --rings it also
+writes rings.png, a tinted view of the wood growth-ring field on the same face.
 """
 import argparse, os, sys
 import numpy as np
@@ -16,14 +20,34 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from texsynth.device import pick_device, use_exact_gpu_math
 from texsynth.model import Generator, GenConfig
-from texsynth.slicing import HEIGHT_MAX, CutPlane, cap_mesh, cut_face, flip_faces, ring_field, write_obj
-from render import load
+from texsynth.normals import flip_normals, normal_map_uint8
+from texsynth.slicing import (HEIGHT_MAX, CutPlane, cap_mesh, cut_face, flip_faces, ring_field, solid_cut_face,
+                              write_obj)
+from texsynth.solid import load_solid
 
 
-def lit_preview(color, height, amplitude_px, light=(-0.5, -0.6, 0.62)):
-    """Shade the color by the relief, lit from the upper left."""
-    z = height.astype(np.float32) / HEIGHT_MAX * amplitude_px
-    normal = np.stack([-np.gradient(z, axis=1), -np.gradient(z, axis=0), np.ones_like(z)], -1)
+def load(path, texture=None):
+    """A 2D generator and its texture code from a checkpoint.
+
+    A shared model of many textures (texsynth.checkpoint) needs `texture`.  A single-texture
+    model (scripts/train_maps.py) has no code."""
+    ck = torch.load(path, map_location="cpu")
+    model = Generator(GenConfig.from_dict(ck["cfg"]))
+    model.load_state_dict(ck["state"])
+    model.eval()
+    names = ck.get("names")
+    if not names:
+        return model, None
+    codes = {name: model.embed.weight[i].detach().clone() for i, name in enumerate(names)}
+    codes.update(ck.get("extra_codes", {}))
+    if texture not in codes:
+        raise SystemExit(f"{path} holds several textures; pass --texture with one of: {', '.join(codes)}")
+    return model, codes[texture]
+
+
+def lit_preview(color, normal_map, light=(-0.5, 0.6, 0.62)):
+    """Shade the color with the normal map, lit from the upper left (+Y is up)."""
+    normal = normal_map.astype(np.float32) / 255.0 * 2.0 - 1.0
     normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
     direction = np.asarray(light, np.float32) / np.linalg.norm(light)
     shade = np.clip(normal @ direction, 0, 1)
@@ -56,14 +80,18 @@ def profile_image(height, amplitude_px, gap=40, margin=30):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("ckpt", nargs="?", help="color (or color + displacement) checkpoint from train.py")
+    ap.add_argument("ckpt", nargs="?", help="2D checkpoint: the shared model, or one from train_maps.py")
+    ap.add_argument("--texture", help="which texture of a shared model to use")
     ap.add_argument("--height-ckpt", help="optional displacement-only checkpoint")
+    ap.add_argument("--solid", help="3D solid texture checkpoint from train_solid.py; replaces the two above")
     ap.add_argument("--object-seed", type=int, default=7)
     ap.add_argument("--point", type=float, nargs=3, default=(0.0, 0.0, 0.0), help="a point on the cut plane")
     ap.add_argument("--normal", type=float, nargs=3, default=(0.0, 0.0, 1.0))
     ap.add_argument("--size", type=int, default=512, help="face size in pixels")
     ap.add_argument("--ppu", type=float, default=256.0, help="pixels per object unit")
     ap.add_argument("--amplitude", type=float, default=0.12, help="relief depth in object units")
+    ap.add_argument("--fracture", type=float, default=0.0,
+                    help="0..1: share of hashed fracture noise mixed into a learned relief")
     ap.add_argument("--roughness", type=float, default=0.8)
     ap.add_argument("--stretch", type=int, nargs=2, default=(1, 1), help="elongate relief along u, v")
     ap.add_argument("--mesh-step", type=int, default=4, help="pixels per mesh vertex")
@@ -78,8 +106,13 @@ def main():
     device = pick_device(a.device)
     use_exact_gpu_math()
 
-    if a.ckpt:
-        color_model, _ = load(a.ckpt)
+    if a.solid and (a.ckpt or a.height_ckpt):
+        ap.error("--solid replaces the 2D checkpoints; give one or the other")
+    code = None
+    if a.solid:
+        solid_model = load_solid(a.solid)[0]
+    elif a.ckpt:
+        color_model, code = load(a.ckpt, a.texture)
     else:
         torch.manual_seed(0)
         color_model = Generator(GenConfig()).eval()
@@ -89,18 +122,32 @@ def main():
     below = CutPlane.from_point_normal(a.point, a.normal, a.ppu)
     above = CutPlane.from_point_normal(a.point, [-c for c in a.normal], a.ppu)   # the other half's view
     half = a.size // 2
-    kwargs = dict(height_model=height_model, roughness=a.roughness, stretch=tuple(a.stretch), device=device)
-    color, height = cut_face(below, a.object_seed, -half, -half, a.size, a.size, color_model, **kwargs)
-    _, height_above = cut_face(above, a.object_seed, -half, -half, a.size, a.size, color_model, tile=192, **kwargs)
+    kwargs = dict(roughness=a.roughness, stretch=tuple(a.stretch), device=device, fracture=a.fracture)
+    if a.solid:
+        face = lambda plane, u0, v0, n, tile: solid_cut_face(plane, a.object_seed, u0, v0, n, n, solid_model,
+                                                             tile=tile, **kwargs)
+        tiles = (96, 64)
+    else:
+        face = lambda plane, u0, v0, n, tile: cut_face(plane, a.object_seed, u0, v0, n, n, color_model,
+                                                       height_model=height_model, tile=tile, code=code, **kwargs)
+        tiles = (512, 192)
+    # One pixel of margin all round: the normal map needs each pixel's neighbours.  The other half is
+    # generated on its own, from its own description of the plane and with other tiles.
+    color, height_wide = face(below, -half - 1, -half - 1, a.size + 2, tiles[0])
+    color, height = color[1:-1, 1:-1], height_wide[1:-1, 1:-1]
+    _, height_above = face(above, -half, -half, a.size, tiles[1])
 
     vertices, uvs, faces = cap_mesh(below, height, -half, -half, a.amplitude, a.mesh_step)
     vertices_above, _, faces_above = cap_mesh(above, height_above, -half, -half, a.amplitude, a.mesh_step)
     gap = float(np.abs(vertices - vertices_above).max())
 
     amplitude_px = a.amplitude * a.ppu
+    normal = normal_map_uint8(height_wide, amplitude_px)
     Image.fromarray(color).save(os.path.join(a.out, "color.png"))
     Image.fromarray(height).save(os.path.join(a.out, "height.png"))
-    Image.fromarray(lit_preview(color, height, amplitude_px)).save(os.path.join(a.out, "preview.png"))
+    Image.fromarray(normal).save(os.path.join(a.out, "normal.png"))
+    Image.fromarray(flip_normals(normal)).save(os.path.join(a.out, "normal_above.png"))
+    Image.fromarray(lit_preview(color, normal)).save(os.path.join(a.out, "preview.png"))
     profile_image(height, amplitude_px).save(os.path.join(a.out, "profile.png"))
     if a.rings:
         rings = ring_field(below, a.object_seed, -half, -half, a.size, a.size,

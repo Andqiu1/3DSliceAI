@@ -1,0 +1,80 @@
+{
+ "blocks": [
+  {
+   "name": "marble",
+   "label": "Marble cliff",
+   "size": [
+    224,
+    160,
+    160
+   ],
+   "cols": 11,
+   "rows": 15,
+   "color": "marble_color.jpg",
+   "height": "marble_height.png",
+   "relief": 12.4,
+   "normalAngleDeg": 4.87,
+   "steps": 5000,
+   "params": 961476,
+   "axes": "zyx",
+   "receptiveField": 56,
+   "seed": 1234,
+   "origin": [
+    1000000,
+    0,
+    -500000
+   ]
+  },
+  {
+   "name": "dark_rock",
+   "label": "Dark rock",
+   "size": [
+    224,
+    160,
+    160
+   ],
+   "cols": 11,
+   "rows": 15,
+   "color": "dark_rock_color.jpg",
+   "height": "dark_rock_height.png",
+   "relief": 20.64,
+   "normalAngleDeg": 9.28,
+   "steps": 5000,
+   "params": 961476,
+   "axes": "zyx",
+   "receptiveField": 56,
+   "seed": 1234,
+   "origin": [
+    1000000,
+    0,
+    -500000
+   ]
+  },
+  {
+   "name": "pine",
+   "label": "Coated pine",
+   "size": [
+    224,
+    160,
+    160
+   ],
+   "cols": 11,
+   "rows": 15,
+   "color": "pine_color.jpg",
+   "height": "pine_height.png",
+   "relief": -0.0,
+   "normalAngleDeg": 2.43,
+   "steps": 5000,
+   "params": 961476,
+   "axes": "zy",
+   "receptiveField": 56,
+   "seed": 1234,
+   "origin": [
+    1000000,
+    0,
+    -500000
+   ],
+   "note": "Only cuts that run along the grain (the long axis) were trained. There is no photo of the end grain, so a cut straight across the grain shows what the network made up."
+  }
+ ]
+}

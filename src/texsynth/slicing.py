@@ -18,6 +18,7 @@ import torch
 
 from .noise import noise_field
 from .region import generate_region, generate_region_float
+from .solid import solid_face
 
 _MASK = (1 << 64) - 1
 _GOLDEN = 0x9E3779B97F4A7C15
@@ -140,12 +141,13 @@ def fractal_height(seed: int, u0: int, v0: int, w: int, h: int, octaves: int = 7
 
 
 def model_height(model, seed: int, u0: int, v0: int, w: int, h: int, tile: int = 512,
-                 device: str = "cpu") -> np.ndarray:
+                 device: str = "cpu", code=None) -> np.ndarray:
     """Relief from a generator's displacement output as uint16 (h, w).
 
     Uses channel 3 of a model with color and displacement outputs, or channel 0
     of a displacement-only model.  The 16-bit rounding absorbs most float
     drift, so windows generated separately differ by at most one step.
+    ``code`` is the texture code of a shared model.
     """
     channel = 3 if model.cfg.out_ch >= 4 else 0
     model = model.to(device).eval()
@@ -153,31 +155,76 @@ def model_height(model, seed: int, u0: int, v0: int, w: int, h: int, tile: int =
     for ty in range(0, h, tile):
         for tx in range(0, w, tile):
             tw, th = min(tile, w - tx), min(tile, h - ty)
-            f = generate_region_float(model, seed, u0 + tx, v0 + ty, tw, th, device)[channel]
+            f = generate_region_float(model, seed, u0 + tx, v0 + ty, tw, th, device, code)[channel]
             out[ty:ty + th, tx:tx + tw] = (f.clamp(0, 1) * HEIGHT_MAX + 0.5).floor().to(torch.int32).numpy()
     return out
 
 
 def cut_face(plane: CutPlane, object_seed: int, u0: int, v0: int, w: int, h: int, color_model,
              height_model=None, tile: int = 512, roughness: float = 0.8,
-             stretch: tuple[int, int] = (1, 1), device: str = "cpu") -> tuple[np.ndarray, np.ndarray]:
+             stretch: tuple[int, int] = (1, 1), device: str = "cpu",
+             fracture: float = 0.0, code=None) -> tuple[np.ndarray, np.ndarray]:
     """Color and relief of a cut face for lattice window [u0, u0+w) x [v0, v0+h).
 
     Returns ``(color, height)``: uint8 (h, w, 3) and uint16 (h, w).  Color
     comes from ``color_model``.  Relief comes from ``height_model``, or from
     ``color_model`` when it also outputs displacement, or from
     ``fractal_height`` when no model provides it.  ``device`` is where the
-    models run (see ``texsynth.device.pick_device``).
+    models run (see ``texsynth.device.pick_device``).  ``code`` is the texture
+    code when ``color_model`` is a shared model of many textures.
+
+    ``fracture`` from 0 to 1 mixes hashed fracture noise (``fractal_height``)
+    into a learned relief: 0 keeps the learned relief alone and 1 replaces it.
+    A break in stone is rougher than the weathered surface the height map was
+    photographed from, and this adds that roughness.  The mix is a fixed
+    function of the two reliefs, so both halves of a cut still get the same
+    surface.
     """
+    if not 0.0 <= fracture <= 1.0:
+        raise ValueError("fracture must be between 0 and 1")
     seed = plane.seed(object_seed)
-    color = generate_region(color_model, seed, u0, v0, w, h, tile, device)[..., :3]
+    color = generate_region(color_model, seed, u0, v0, w, h, tile, device, code)[..., :3]
     if height_model is None and color_model.cfg.out_ch >= 4:
         height_model = color_model
-    if height_model is not None:
-        height = model_height(height_model, seed, u0, v0, w, h, tile, device)
-    else:
-        height = fractal_height(seed, u0, v0, w, h, roughness=roughness, stretch=stretch)
-    return color, height
+    if height_model is None:
+        return color, fractal_height(seed, u0, v0, w, h, roughness=roughness, stretch=stretch)
+    height = model_height(height_model, seed, u0, v0, w, h, tile, device,
+                          code if height_model is color_model else None)
+    return color, _add_fracture(height, fracture, seed, u0, v0, roughness, stretch)
+
+
+def _add_fracture(height: np.ndarray, fracture: float, seed: int, u0: int, v0: int, roughness: float,
+                  stretch: tuple[int, int]) -> np.ndarray:
+    """Mix hashed fracture noise into a relief: 0 leaves it alone, 1 replaces it."""
+    if fracture == 0.0:
+        return height
+    h, w = height.shape
+    noise = fractal_height(seed, u0, v0, w, h, roughness=roughness, stretch=stretch)
+    mixed = (1.0 - fracture) * height.astype(np.float64) + fracture * noise.astype(np.float64)
+    return np.floor(mixed + 0.5).astype(np.uint16)
+
+
+def solid_cut_face(plane: CutPlane, object_seed: int, u0: int, v0: int, w: int, h: int, solid_model,
+                   tile: int = 96, roughness: float = 0.8, stretch: tuple[int, int] = (1, 1),
+                   device: str = "cpu", fracture: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """Color and relief of a cut face read from a 3D solid texture (``texsynth.solid``).
+
+    Same result types as ``cut_face``.  The solid is a field over the object's
+    own space, one voxel per pixel, seeded by the object alone.  The face is
+    that field on the plane, so it continues the pattern of every other face
+    and cut of the same object, where ``cut_face`` gives each plane a texture
+    of its own.  ``fracture`` mixes hashed fracture noise into the relief as
+    in ``cut_face``.
+    """
+    if not 0.0 <= fracture <= 1.0:
+        raise ValueError("fracture must be between 0 and 1")
+    u_axis, v_axis = plane.axes
+    origin = plane.offset_px * plane.normal + u0 * u_axis + v0 * v_axis
+    color, height = solid_face(solid_model, object_seed, origin, u_axis, v_axis, w, h, tile, device)
+    if height is None:
+        height = fractal_height(plane.seed(object_seed), u0, v0, w, h, roughness=roughness, stretch=stretch)
+        return color, height
+    return color, _add_fracture(height, fracture, plane.seed(object_seed), u0, v0, roughness, stretch)
 
 
 def _zigzag(k: int) -> int:

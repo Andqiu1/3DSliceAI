@@ -141,3 +141,14 @@ footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
 .tex[aria-pressed=true]{border-color:var(--accent);color:var(--ink)}
 .tex:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
 select{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:14px var(--sans)}
+
+/* cutting demo */
+#cut .seg{flex-wrap:wrap}
+.sliders{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 22px;margin-bottom:14px}
+@media(max-width:760px){.sliders{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sliders label{display:block;min-width:0}
+.sliders .row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.sliders output{font:600 13px var(--mono);color:var(--ink);white-space:nowrap}
+.sliders input[type=range]{display:block;width:100%;margin:6px 0 0;accent-color:var(--accent)}
+.sliders input[type=range]:focus-visible{outline:2px solid var(--accent2);outline-offset:3px}
+@media(max-width:620px){#cut .demo canvas{aspect-ratio:4/3}}

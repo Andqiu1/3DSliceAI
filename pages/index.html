@@ -18,6 +18,7 @@
     <a class="l" href="#idea">Idea</a>
     <a class="l" href="#demo">Demo</a>
     <a class="l" href="#universal">Live model</a>
+    <a class="l" href="#cut">Cut</a>
     <a class="l" href="#maps">Materials</a>
     <a class="l" href="#status">Status</a>
     <a class="l" href="#plan">Plan</a>
@@ -228,6 +229,61 @@
   </div>
 </section>
 
+<section id="cut">
+  <div class="wrap">
+    <div class="eyebrow">Cutting · in progress</div>
+    <h2>Cut a block and look inside</h2>
+    <p class="lede">The demos above make a surface. Here the material is a <b>solid</b>: a 3D field with a color and a height at every point. Cutting the block exposes that field, so the pattern on the cut face continues the pattern on the sides, and both halves share one cut surface and fit back together.</p>
+
+    <div class="demo" id="cDemo">
+      <div id="cGate" style="text-align:center;padding:28px 10px">
+        <p class="muted" style="max-width:560px;margin:0 auto 16px">Downloads one block of a solid texture (a few MB of images) and slices it on your GPU. Needs WebGL2, which most desktop browsers and recent phones have.</p>
+        <button class="btn primary" id="cLoad" style="cursor:pointer;font:inherit;font-weight:600">Load a block and start</button>
+        <p class="small" id="cErr" style="margin-top:14px;color:var(--warn)" role="alert"></p>
+      </div>
+      <div id="cApp" hidden>
+        <div class="controls">
+          <div><div class="lbl" style="margin-bottom:6px">Material</div>
+            <div class="seg" id="cBlocks" role="group" aria-label="Material"></div></div>
+          <div><div class="lbl" style="margin-bottom:6px">View</div>
+            <div class="seg" role="group" aria-label="View">
+              <button type="button" data-cview="0" aria-pressed="true">Lit</button>
+              <button type="button" data-cview="1" aria-pressed="false">Color</button>
+              <button type="button" data-cview="2" aria-pressed="false">Height</button>
+              <button type="button" data-cview="3" aria-pressed="false">Normal</button>
+            </div></div>
+          <button class="btn" id="cClose" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Close the halves</button>
+          <button class="btn" id="cReset" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Reset</button>
+        </div>
+        <div class="sliders">
+          <label><span class="row"><span class="lbl">Cut tilt</span><output id="cTiltV" for="cTilt">0°</output></span>
+            <input type="range" id="cTilt" min="-75" max="75" step="1" value="0"></label>
+          <label><span class="row"><span class="lbl">Cut turn</span><output id="cTurnV" for="cTurn">0°</output></span>
+            <input type="range" id="cTurn" min="-90" max="90" step="1" value="0"></label>
+          <label><span class="row"><span class="lbl">Cut position</span><output id="cPosV" for="cPos">0%</output></span>
+            <input type="range" id="cPos" min="-100" max="100" step="1" value="0"></label>
+          <label><span class="row"><span class="lbl">Pull apart</span><output id="cGapV" for="cGap">0%</output></span>
+            <input type="range" id="cGap" min="0" max="100" step="1" value="0"></label>
+          <label><span class="row"><span class="lbl">Open</span><output id="cOpenV" for="cOpen">0°</output></span>
+            <input type="range" id="cOpen" min="0" max="80" step="1" value="0"></label>
+          <label><span class="row"><span class="lbl">Relief depth</span><output id="cReliefV" for="cRelief">0 vox</output></span>
+            <input type="range" id="cRelief" min="0" max="20" step="1" value="0"></label>
+        </div>
+        <canvas id="cCanvas" tabindex="0" aria-label="A block of solid texture cut in two. Drag or use the arrow keys to turn it."></canvas>
+        <p class="small" id="cStatus" aria-live="polite" style="margin:10px 0 0;min-height:1.6em"></p>
+        <div class="readout" style="margin-top:4px">
+          <div><div class="lbl">Block</div><div class="v" id="cSize" style="font-size:14px">–</div></div>
+          <div><div class="lbl">Generator that made it</div><div class="v" id="cGen" style="font-size:14px">–</div></div>
+          <div><div class="lbl">Relief depth</div><div class="v" id="cReliefOut" style="font-size:14px">–</div></div>
+        </div>
+        <p class="note" id="cBlockNote" hidden></p>
+      </div>
+      <p class="note">What is real here: the block is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps of the material: slices of the volume are trained to match the color and height statistics of the photographed surface. <b>This page does not run that network.</b> It only slices the stored block, so there is no new material to pan to.</p>
+      <p class="note">The two halves fit because they are drawn from the same numbers: there is one height field on the cutting plane, and each half is the block on one side of it. Nothing is measured here. The relief slider exaggerates: the readout shows the depth on screen next to the depth measured from the photographed normal map. That height comes from a weathered surface, and a real break in stone is rougher.</p>
+    </div>
+  </div>
+</section>
+
 <section id="maps">
   <div class="wrap">
     <div class="eyebrow">Materials</div>
@@ -264,6 +320,7 @@
       <tr><td>Seam test exact</td><td><span class="tag t-ok">passing</span></td><td>Independent overlapping regions differ by exactly 0, including at 10<sup>6</sup> and 2<sup>40</sup>.</td></tr>
       <tr><td>One texture looks right</td><td><span class="tag t-part">partial</span></td><td>Soil is plausible but not crisp (image below).</td></tr>
       <tr><td>Nanite displacement</td><td><span class="tag t-todo">not started</span></td><td>First Unreal task; a normal-map-only fallback is ready.</td></tr>
+      <tr><td>3D solid texture (stretch)</td><td><span class="tag t-part">partial</span></td><td>The seam, determinism and locality tests pass in 3D. Marble, dark rock and pine are trained from 2D maps, and their slices are softer than the 2D model's. See <a href="#cut">Cut</a>.</td></tr>
     </table></div>
     <figure class="figure">
       <img src="assets/img/day1_soil.jpg" alt="Soil exemplar on the left and generated soil on the right" loading="lazy">
@@ -370,5 +427,6 @@
 <script src="assets/site.js"></script>
 <script src="assets/universal.js"></script>
 <script src="assets/universal-ui.js"></script>
+<script src="assets/cut.js"></script>
 </body>
 </html>

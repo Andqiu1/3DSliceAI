@@ -181,3 +181,70 @@ def test_write_obj(tmp_path):
     assert sum(line.startswith("vt ") for line in lines) == 20
     assert sum(line.startswith("f ") for line in lines) == 24
     assert lines[-1].startswith("f ") and "/" in lines[-1]
+
+
+# --- faces read from a 3D solid texture ------------------------------------------------------------------
+
+from texsynth.slicing import solid_cut_face
+from texsynth.solid import SolidConfig, SolidGenerator, solid_block
+
+SOLID = SolidGenerator(SolidConfig(noise_ch=4, coarse=((4, 2),), widths=(8, 8, 8),
+                                   dilations=((1, 2), (1,), (1,)))).eval()
+
+
+@pytest.mark.parametrize("normal", NORMALS)
+def test_solid_face_is_the_same_for_both_halves(normal):
+    plane = CutPlane.from_point_normal(POINT, normal, PPU)
+    color, height = solid_cut_face(plane, 7, -20, -12, 40, 28, SOLID)
+    color_other, height_other = solid_cut_face(other_description(plane, normal), 7, -20, -12, 40, 28, SOLID, tile=16)
+    assert color.shape == (28, 40, 3) and color.dtype == np.uint8
+    assert height.shape == (28, 40) and height.dtype == np.uint16
+    assert np.abs(color.astype(int) - color_other.astype(int)).max() <= 1          # float rounding only
+    assert np.abs(height.astype(int) - height_other.astype(int)).max() <= 16
+
+
+def test_solid_face_on_an_axis_plane_is_a_slice_of_the_solid():
+    # A cut normal to z at depth 250 px shows the voxels of the object's solid at z = 250.
+    plane = CutPlane.from_point_normal((0, 0, 2.5), (0, 0, 1), PPU)
+    color, height = solid_cut_face(plane, 7, -8, -6, 16, 12, SOLID)
+    u_axis, v_axis = plane.axes
+    corner = plane.offset_px * plane.normal - 8 * u_axis - 6 * v_axis
+    assert np.allclose(np.abs(u_axis) + np.abs(v_axis), [1, 1, 0]) and corner[2] == 250
+    span = lambda axis: int(round(min(corner[axis], (corner + 15 * u_axis + 11 * v_axis)[axis])))
+    block_color, block_height = solid_block(SOLID, 7, span(0), span(1), 250, 16, 16, 1)
+    assert sorted(color.reshape(-1, 3).sum(1))[:50] != []                         # non-empty
+    assert set(map(tuple, color.reshape(-1, 3))) <= set(map(tuple, block_color.reshape(-1, 3)))
+
+
+def test_two_cuts_of_one_object_agree_where_they_cross():
+    # Unlike cut_face, the solid gives crossing planes the same values along their shared line.
+    first = CutPlane.from_point_normal((0, 0, 0), (0, 0, 1), PPU)
+    second = CutPlane.from_point_normal((0, 0, 0), (0, 1, 0), PPU)
+    a, _ = solid_cut_face(first, 3, -30, -30, 60, 60, SOLID)
+    b, _ = solid_cut_face(second, 3, -30, -30, 60, 60, SOLID)
+    line_a = {tuple(first.to_object(u, v).round(6)): tuple(a[v + 30, u + 30])
+              for u in range(-30, 30) for v in range(-30, 30) if abs(first.to_object(u, v)[1]) < 1e-9}
+    line_b = {tuple(second.to_object(u, v).round(6)): tuple(b[v + 30, u + 30])
+              for u in range(-30, 30) for v in range(-30, 30) if abs(second.to_object(u, v)[2]) < 1e-9}
+    shared = set(line_a) & set(line_b)
+    assert len(shared) >= 50
+    assert all(max(abs(int(p) - int(q)) for p, q in zip(line_a[k], line_b[k])) <= 1 for k in shared)
+
+
+def test_different_objects_have_different_solids():
+    plane = CutPlane.from_point_normal(POINT, (1, 2, 3), PPU)
+    assert not np.array_equal(solid_cut_face(plane, 1, 0, 0, 24, 24, SOLID)[0],
+                              solid_cut_face(plane, 2, 0, 0, 24, 24, SOLID)[0])
+
+
+def test_fracture_mixes_noise_into_a_learned_relief_and_halves_still_agree():
+    plane = CutPlane.from_point_normal(POINT, (1, 2, 3), PPU)
+    _, learned = cut_face(plane, 5, -16, -16, 48, 40, WITH_HEIGHT)
+    _, noise = cut_face(plane, 5, -16, -16, 48, 40, WITH_HEIGHT, fracture=1.0)
+    _, half = cut_face(plane, 5, -16, -16, 48, 40, WITH_HEIGHT, fracture=0.5)
+    assert np.array_equal(noise, fractal_height(plane.seed(5), -16, -16, 48, 40))
+    assert np.abs(half.astype(int) - (learned.astype(int) + noise.astype(int)) / 2).max() <= 1
+    _, other = cut_face(other_description(plane, (1, 2, 3)), 5, -16, -16, 48, 40, WITH_HEIGHT, fracture=0.5)
+    assert np.abs(half.astype(int) - other.astype(int)).max() <= 1
+    with pytest.raises(ValueError):
+        cut_face(plane, 5, 0, 0, 8, 8, WITH_HEIGHT, fracture=1.5)

@@ -6,6 +6,7 @@ Assets are stored flat as ``assets/<material>_<kind>.png`` where ``kind`` is
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -43,12 +44,80 @@ def load_exemplar(path: Path | str) -> torch.Tensor:
     """
     with Image.open(path) as im:
         pixels = np.asarray(im)
-    if pixels.dtype not in _FULL_RANGE:
+        mode = im.mode
+    if mode == "I":                      # 16-bit grayscale, which older Pillow versions decode to int32
+        full_range = 65535.0
+    elif pixels.dtype in _FULL_RANGE:
+        full_range = _FULL_RANGE[pixels.dtype]
+    else:
         raise ValueError(f"{path}: unsupported pixel type {pixels.dtype}")
-    tensor = torch.from_numpy(pixels.astype(np.float32) / _FULL_RANGE[pixels.dtype])
+    tensor = torch.from_numpy(pixels.astype(np.float32) / full_range)
     if tensor.ndim == 2:
         return tensor.unsqueeze(0)
     return tensor.permute(2, 0, 1).contiguous()
+
+
+def stretch_to_unit(
+    height: torch.Tensor, low: float = 0.01, high: float = 0.99
+) -> tuple[torch.Tensor, tuple[float, float]]:
+    """Rescale a height map so its ``low`` to ``high`` quantile range fills [0, 1].
+
+    Stored height maps often use a narrow band of the pixel range.  Stretching
+    gives the network the whole output range to work with.  Returns the
+    rescaled map, clamped to [0, 1], and the ``(lo, hi)`` values of the
+    original map that were sent to 0 and 1.
+    """
+    lo, hi = (float(v) for v in np.quantile(height.numpy(), [low, high]))
+    if hi <= lo:
+        raise ValueError("height map is constant, nothing to stretch")
+    return ((height - lo) / (hi - lo)).clamp(0.0, 1.0), (lo, hi)
+
+
+def load_color_and_height(
+    material: str, root: Path | str = ASSETS_DIR
+) -> tuple[torch.Tensor, tuple[float, float]]:
+    """Load a material's color and height maps as one (4, H, W) tensor.
+
+    Channels 0 to 2 are color and channel 3 is the height stretched by
+    ``stretch_to_unit``.  Also returns the height range that was stretched.
+    The two maps are pixel-aligned, so a crop of the stack is an aligned pair.
+    """
+    color = load_exemplar(map_path(material, "diff", root))
+    height, height_range = stretch_to_unit(load_exemplar(map_path(material, "disp", root)))
+    if color.shape[0] != 3 or height.shape[0] != 1 or color.shape[1:] != height.shape[1:]:
+        raise ValueError(f"{material}: expected RGB color and one-channel height of the same size, "
+                         f"got {tuple(color.shape)} and {tuple(height.shape)}")
+    return torch.cat([color, height]), height_range
+
+
+def has_end_grain(material: str, root: Path | str = ASSETS_DIR) -> bool:
+    """True if scripts/make_fracture_maps.py made an end-grain face for this material (wood)."""
+    return (Path(root) / "fracture" / f"{material}_end_diff.png").is_file()
+
+
+def load_color_and_break(
+    material: str, root: Path | str = ASSETS_DIR, end_grain: bool = False
+) -> tuple[torch.Tensor, float]:
+    """Load a material's color with its simulated break height as one (4, H, W) tensor.
+
+    The break height comes from scripts/make_fracture_maps.py (a fracture
+    model, not a photo) and is pixel-aligned with the photographed color.
+    With ``end_grain`` the color is the end-grain face that script built for
+    wood, with its own break.  Also returns how many voxels of depth a height
+    value of 1 stands for, which is the same for both faces of a material.
+    """
+    folder = Path(root) / "fracture"
+    name = f"{material}_end" if end_grain else material
+    index_path = folder / "index.json"
+    if not index_path.is_file():
+        raise FileNotFoundError(f"{index_path} is missing: run scripts/make_fracture_maps.py first")
+    voxels = float(json.loads(index_path.read_text(encoding="utf-8"))[name]["voxels_per_unit"])
+    color = load_exemplar(folder / f"{name}_diff.png" if end_grain else map_path(material, "diff", root))
+    height = load_exemplar(folder / f"{name}_frac.png")
+    if color.shape[0] != 3 or height.shape[0] != 1 or color.shape[1:] != height.shape[1:]:
+        raise ValueError(f"{name}: expected RGB color and one-channel break height of the same size, "
+                         f"got {tuple(color.shape)} and {tuple(height.shape)}")
+    return torch.cat([color, height]), voxels
 
 
 def random_crops(
