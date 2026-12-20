@@ -8,14 +8,23 @@ its z slices: <texture>_color.jpg and <texture>_height.png (8-bit).  Slice k
 sits at column k % cols, row k // cols.  index.json lists the blocks for
 pages/assets/cut.js, which only slices them; it does not run the network.
 
-The outside of a block is not taken from the solid.  It is made the way the
-outside of any new object is made (texsynth.objects.Piece.outer_face): by the
-2D texture model, --texture-model, as six faces that depend on the block's
-seed.  They go to <texture>_skin.jpg, six cells of the same size, face k at
+By default the outside of a block is not taken from the solid.  It is made the
+way the outside of any new object is made (texsynth.objects.Piece.outer_face):
+by the 2D texture model, --texture-model, as six faces that depend on the
+block's seed.  They go to <texture>_skin.jpg, six cells of the same size, face k at
 column k % 2, row k // 2, in the order -x, +x, -y, +y, -z, +z.  So on the page
 the outside comes from the texture model and only the faces a cut exposes
 come from the solid.  --skin-only remakes the outside and leaves the stored
 blocks as they are, which takes seconds on a CPU.
+
+--solid-outside names the textures whose outside is the solid itself (default:
+marble).  They get no skin file and the entry says "outside": "solid"; the page
+then shows the block's own voxels on the six faces, one 3D texture, so every
+edge and corner agrees exactly and a vein on the outside continues onto every
+cut (docs/marble-splits-and-cube-corners.md, Idea A).  A 2D skin cannot do
+that at a cube corner.  No gutters are needed because the page samples the
+volume, not an atlas; texsynth.cube.padded_outer_faces makes them for a
+consumer that does use an atlas.
 
 "relief" in index.json is how many voxels of height a height value of 1
 stands for, and "reliefSource" says where that number comes from.  "photo":
@@ -150,6 +159,9 @@ def main():
     ap.add_argument("--out", default=os.path.join(ROOT, "pages", "assets", "cut"))
     ap.add_argument("--texture-model", default=os.path.join(ROOT, "models", "shared_7tex", "model.pt"),
                     help="the 2D texture model that makes the outside of each block, or 'none' to leave the outside out")
+    ap.add_argument("--solid-outside", nargs="*", default=["marble"], metavar="TEXTURE",
+                    help="textures whose outside is the solid itself, with no 2D skin (default: marble; "
+                         "pass the option with no names for none)")
     ap.add_argument("--skin-only", action="store_true",
                     help="remake only the outside of blocks already listed in index.json; the stored blocks stay as they are")
     a = ap.parse_args()
@@ -166,7 +178,15 @@ def main():
     def add_skin(block):
         """Write the outside of a block and record it in its entry."""
         block.pop("skin", None)
+        block.pop("outside", None)
         texture = block["name"]
+        if texture in a.solid_outside:
+            block["outside"] = "solid"
+            stale = os.path.join(a.out, f"{texture}_skin.jpg")
+            if os.path.exists(stale):
+                os.remove(stale)
+            print(f"{texture}: outside is the solid itself, so edges and corners agree")
+            return
         if texture not in codes:
             if texture_model is not None:
                 print(f"{texture}: the texture model has no such texture, so the block keeps the solid's outside")

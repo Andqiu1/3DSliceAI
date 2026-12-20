@@ -113,8 +113,11 @@ class FaceSource:
     Later requests inside a window already read cost nothing.
     """
 
-    def __init__(self, read, surface=None):
+    def __init__(self, read, surface=None, volumetric: bool = False):
         self._read = read
+        # True when the color is a function of the 3D position alone (a solid texture), so a plane may be read
+        # in any orientation and faces that meet on an edge or a corner read the same voxels there.
+        self.volumetric = volumetric
         self._kept = {}
         self._surface = surface           # for struck cuts: (cut, seed) -> the height over the cut's region
         self._breaks = {}
@@ -123,7 +126,7 @@ class FaceSource:
     def solid(cls, model, device: str = "cpu", tile: int = 96) -> "FaceSource":
         """Faces read from a 3D solid texture: every face of an object shows the same field."""
         return cls(lambda plane, seed, u0, v0, w, h: solid_cut_face(plane, seed, u0, v0, w, h, model,
-                                                                    tile=tile, device=device))
+                                                                    tile=tile, device=device), volumetric=True)
 
     @classmethod
     def planar(cls, color_model, height_model=None, code=None, device: str = "cpu", tile: int = 512) -> "FaceSource":
@@ -154,7 +157,7 @@ class FaceSource:
             above = fracture.predict(fracture.slab(color, material, grains, u0, v0, [cut.strike])).cpu().numpy()
             return np.clip(np.rint((above / fracture.depth + 0.5) * HEIGHT_MAX), 0, HEIGHT_MAX).astype(np.uint16)
 
-        return cls(base.window, surface)
+        return cls(base.window, surface, volumetric=base.volumetric)
 
     def _struck(self, cut: Cut, seed: int, u0: int, v0: int, w: int, h: int) -> np.ndarray:
         """The predicted break of a struck cut over a window.  Outside the cut's region it repeats the edge."""
@@ -541,6 +544,26 @@ class Piece:
 
     # --- geometry -----------------------------------------------------------------------------------
 
+    @property
+    def half(self) -> np.ndarray:
+        """Half the box along each axis in object units, snapped to a whole number of pixels.
+
+        The faces of a cut lie on an integer pixel lattice, which is one
+        voxel per pixel when the solid is read.  Putting the sides of the box
+        on that lattice makes two outer faces that meet on an edge, and
+        three that meet at a corner, own the same voxels there, so they
+        read the same color; an unsnapped box can leave a row of pixels
+        belonging to one face but not to its neighbor.  It moves a side by
+        at most half a pixel, and not at all when the box is already a
+        whole number of pixels.
+        """
+        return np.array([round(s / 2.0 * self.pixels_per_unit) / self.pixels_per_unit for s in self.size])
+
+    @property
+    def half_px(self) -> tuple[int, int, int]:
+        """``half`` in pixels: the box spans voxels -n to n along each axis."""
+        return tuple(int(round(s / 2.0 * self.pixels_per_unit)) for s in self.size)
+
     def _halfspaces(self, skip: int | None = None, grow: float = 0.0):
         """Rows (normal, limit) with ``normal . p <= limit`` for the box and the planes of the cuts.
 
@@ -553,7 +576,7 @@ class Piece:
             for sign in (-1.0, 1.0):
                 normal = np.zeros(3)
                 normal[axis] = sign
-                rows.append((normal, self.size[axis] / 2.0 + grow))
+                rows.append((normal, self.half[axis] + grow))
         for index, (cut, side) in enumerate(self.sides):
             if index == skip:
                 continue
@@ -613,7 +636,7 @@ class Piece:
         """
         p = np.asarray(points, np.float64)
         flat = p.reshape(-1, 3)
-        half = np.asarray(self.size, np.float64) / 2.0
+        half = self.half
         ok = np.all(np.abs(flat) <= half + 1e-9, axis=-1)
         for index, (_, side) in enumerate(self.sides):
             if index != skip and ok.any():
@@ -670,15 +693,20 @@ class Piece:
         """Color and outline of one outer face of the box on this piece.
 
         ``axis`` is 0, 1 or 2 and ``sign`` is -1 or +1: the face at
-        ``sign * size[axis] / 2``.  The color is read from ``skin``, the
-        source for the outside of objects (the 2D texture model, as
-        ``FaceSource.planar``).  It depends on the object's seed and on the
+        ``sign * half[axis]`` (``size / 2``, snapped to whole pixels).  The
+        color is read from ``skin``, the source for the outside of objects:
+        the 2D texture model (``FaceSource.planar``) or a 3D solid
+        (``FaceSource.solid``).  With a solid the outside is the same field
+        the cuts show, so veins continue from the outside onto every cut, and
+        the faces that meet on an edge or at a corner read the same voxels
+        there (see ``texsynth.cube`` for padding that carries the pattern
+        across an edge).  It depends on the object's seed and on the
         face, not on the cuts, so a piece keeps the part of the outside it
         had before it was cut off.  ``cuts`` is the source the cut faces use,
         which supplies the relief that shapes the outline; without it the
         outline follows the flat planes.  The face is flat, and it lies on
-        the pixel lattice, within half a pixel of the box.  On the four faces
-        that contain the object's x axis the texture is laid with its
+        the pixel lattice, on the snapped box.  With a 2D texture, on the four
+        faces that contain the object's x axis the texture is laid with its
         horizontal direction along x, the way the solid is trained, so a
         material with a grain keeps one direction inside and out.  Returns
         None when the piece has no part of that face.
@@ -687,7 +715,7 @@ class Piece:
             raise ValueError("axis must be 0, 1 or 2 and sign -1 or +1")
         normal = np.zeros(3)
         normal[axis] = 1.0
-        level = sign * self.size[axis] / 2.0
+        level = sign * self.half[axis]
         plane = CutPlane.from_point_normal(level * normal, normal, self.pixels_per_unit)
         points = self._meet(self._halfspaces(skip=-1), fixed=[(normal, level)])
         if len(points) < 3:
@@ -696,7 +724,7 @@ class Piece:
         u, v = points @ u_axis * self.pixels_per_unit, points @ v_axis * self.pixels_per_unit
         u0, v0 = int(np.floor(u.min())) - 1, int(np.floor(v.min())) - 1
         w, h = int(np.ceil(u.max())) + 2 - u0, int(np.ceil(v.max())) + 2 - v0
-        if abs(v_axis[0]) > 0.5:                       # x runs along v here: read the texture turned
+        if abs(v_axis[0]) > 0.5 and not skin.volumetric:  # x runs along v here: read the texture turned
             color = skin.window(plane, self.seed, v0, u0, h, w)[0].transpose(1, 0, 2)
         else:
             color = skin.window(plane, self.seed, u0, v0, w, h)[0]
