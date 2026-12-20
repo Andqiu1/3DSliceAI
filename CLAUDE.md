@@ -17,11 +17,12 @@ No install step is needed: pytest adds `src/` to the path (see `pyproject.toml`)
 
 - `roadmap.md` — the project spec, daily goals and exit checks.
 - `src/texsynth/` — the package. `data.py` loads exemplars and samples random crops.
-  `slicing.py` textures the face a cut exposes, `solid.py` is the 3D solid texture (the 2D design on a 3D lattice, with the same seam tests), `normals.py` computes normal maps from height, `fracture.py` simulates a break as the least-energy surface through a slab, and `objects.py` is the record of an object and its pieces (seed, frame, list of saw and hammer cuts) for cutting more than once: the outside of a new object comes from the 2D texture model, the faces a cut exposes from the 3D solid.
+  `slicing.py` textures the face a cut exposes, `solid.py` is the 3D solid texture (the 2D design on a 3D lattice, with the same seam tests), `normals.py` computes normal maps from height, `fracture.py` simulates a break as the least-energy surface through a slab, and `objects.py` is the record of an object and its pieces (seed, frame, list of saw and hammer cuts) for cutting more than once: the outside of a new object comes from the 2D texture model, the faces a cut exposes from the 3D solid. `toughness.py` builds the toughness of the stone around a struck face, and `fracnet.py` is the network that predicts the break from it (stone only, trained by `scripts/train_fracture.py` on the solver in `fracture.py`).
 - `tests/` — pytest suite.
 - `assets/fracture/` — simulated break height maps (and a synthesized end-grain face for wood) made by `scripts/make_fracture_maps.py`. Not photographs.
 - `assets/<material>_<kind>.png` — CC0 exemplars, 1024x1024, for six materials (`dark_rock`, `marble`, `osb`, `pine`, `soil`, `trail`). `diff` is 8-bit RGB color, `disp` is 16-bit grayscale height, `nor` is 16-bit RGB OpenGL normals.
-- `reports/` and `research_notes/` — a findings-only survey of prior work and documentation on the spec's topics, with its source notes.
+- `pages/` — the GitHub Pages site. `presentation.html` is the class presentation with two live demos, `slides.html` the older technical slides. `assets/fracture.js` mirrors `toughness.py` and `fracnet.py`: change them together and run `scripts/export_fracture_web.py`.
+- `reports/` and `research_notes/` — a findings-only survey of prior work on the spec's topics, and a reading report on natural fracture surfaces with suggestions, each with its source notes.
 
 ## Design rules that keep the guarantees
 

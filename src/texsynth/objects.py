@@ -16,12 +16,18 @@ learned break relief at the depth the material breaks with.  Both use the
 same plane bookkeeping, so the two sides of any cut share one surface and fit
 back together, and a later cut ends exactly where an earlier one passes.
 
+A hammer cut can also record the strike: where the blow landed and with how
+much energy.  For such a cut the fracture network (``texsynth.fracnet``)
+predicts the break from the colors of the struck face and the strike, and
+that surface replaces the generic relief (``FaceSource.broken``).
+
 Where an object breaks is not decided here.  The caller (a physics engine or
-a rule of the game) supplies the plane and the tool.
+a rule of the game) supplies the plane, the tool and the strike.
 """
 
 from __future__ import annotations
 
+import zlib
 from dataclasses import dataclass, replace
 from itertools import combinations
 
@@ -33,15 +39,26 @@ from .slicing import HEIGHT_MAX, CutPlane, cap_mesh, cut_face, flip_faces, solid
 SAW, HAMMER = "saw", "hammer"
 TOOLS = (SAW, HAMMER)
 FLAT = (HEIGHT_MAX + 1) // 2      # height written for a saw cut; its depth is 0, so the face is flat whatever is stored
+STRIKE_MARGIN = 24                # pixels of material around a struck face that the fracture network also sees
 
 
 @dataclass(frozen=True)
 class Cut:
-    """One cut: the plane, the tool, and the full depth of the relief in object units."""
+    """One cut: the plane, the tool, and the full depth of the relief in object units.
+
+    A hammer cut may also record the strike that made it.  ``strike`` is
+    (u, v, energy): where the blow landed on the plane, in lattice pixels,
+    and its energy, with 1 an ordinary blow.  ``region`` is the lattice
+    window (u0, v0, w, h) of the face that was struck, with a margin.  The
+    break of a struck cut is computed once over that window, so every piece
+    the cut bounds reads the same surface.
+    """
 
     plane: CutPlane
     tool: str = HAMMER
     depth: float = 0.0
+    strike: tuple[float, float, float] | None = None
+    region: tuple[int, int, int, int] | None = None
 
     def __post_init__(self):
         if self.tool not in TOOLS:
@@ -50,15 +67,32 @@ class Cut:
             raise ValueError("depth cannot be negative")
         if self.tool == SAW and self.depth != 0:
             raise ValueError("a saw cut is flat: its depth is 0")
+        if (self.strike is None) != (self.region is None):
+            raise ValueError("a strike is recorded together with the region it broke")
+        if self.strike is not None:
+            if self.tool != HAMMER:
+                raise ValueError("only a hammer cut records a strike")
+            if len(self.strike) != 3 or not self.strike[2] > 0:
+                raise ValueError("a strike is (u, v, energy) with a positive energy")
+            if len(self.region) != 4 or self.region[2] <= 0 or self.region[3] <= 0:
+                raise ValueError("a region is (u0, v0, w, h) with a positive size")
 
     def to_dict(self) -> dict:
-        return {"normal_q": list(self.plane.normal_q), "offset_px": self.plane.offset_px,
-                "tool": self.tool, "depth": self.depth}
+        d = {"normal_q": list(self.plane.normal_q), "offset_px": self.plane.offset_px,
+             "tool": self.tool, "depth": self.depth}
+        if self.strike is not None:
+            d["strike"] = {"u": self.strike[0], "v": self.strike[1], "energy": self.strike[2],
+                           "region": list(self.region)}
+        return d
 
     @classmethod
     def from_dict(cls, d: dict, pixels_per_unit: float) -> "Cut":
         plane = CutPlane(tuple(int(c) for c in d["normal_q"]), int(d["offset_px"]), float(pixels_per_unit))
-        return cls(plane, d["tool"], float(d["depth"]))
+        blow = d.get("strike")
+        if blow is None:
+            return cls(plane, d["tool"], float(d["depth"]))
+        return cls(plane, d["tool"], float(d["depth"]), (float(blow["u"]), float(blow["v"]), float(blow["energy"])),
+                   tuple(int(c) for c in blow["region"]))
 
 
 class FaceSource:
@@ -69,9 +103,11 @@ class FaceSource:
     Later requests inside a window already read cost nothing.
     """
 
-    def __init__(self, read):
+    def __init__(self, read, surface=None):
         self._read = read
         self._kept = {}
+        self._surface = surface           # for struck cuts: (cut, seed) -> the height over the cut's region
+        self._breaks = {}
 
     @classmethod
     def solid(cls, model, device: str = "cpu", tile: int = 96) -> "FaceSource":
@@ -86,8 +122,48 @@ class FaceSource:
                                                               height_model=height_model, tile=tile,
                                                               device=device, code=code))
 
-    def window(self, plane: CutPlane, seed: int, u0: int, v0: int, w: int, h: int):
-        """Color and height for the lattice window [u0, u0+w) x [v0, v0+h)."""
+    @classmethod
+    def broken(cls, base: "FaceSource", fracture, material: str) -> "FaceSource":
+        """Faces whose breaks are predicted by the fracture network.
+
+        Color is read from ``base``.  For a hammer cut that records a strike,
+        the height is what ``fracture`` (a ``texsynth.fracnet.Fracture``)
+        predicts: it builds the toughness of the slab around the struck face
+        from the face's own colors, hashed grains and the strike, and the
+        network turns that into the break.  The slab is as thick as the cut is
+        deep, so a cut ``fracture.depth`` pixels deep is at true scale.  Cuts
+        without a strike keep the relief of ``base``.
+        """
+        if not fracture.handles(material):
+            raise ValueError(f"the fracture network has no toughness recipe for {material!r}")
+
+        def surface(cut: Cut, seed: int) -> np.ndarray:
+            u0, v0, w, h = cut.region
+            color, _ = base.window(cut.plane, seed, u0, v0, w, h)
+            grains = zlib.crc32(repr((int(seed), cut.plane.normal_q, cut.plane.offset_px)).encode())
+            above = fracture.predict(fracture.slab(color, material, grains, u0, v0, [cut.strike])).cpu().numpy()
+            return np.clip(np.rint((above / fracture.depth + 0.5) * HEIGHT_MAX), 0, HEIGHT_MAX).astype(np.uint16)
+
+        return cls(base.window, surface)
+
+    def _struck(self, cut: Cut, seed: int, u0: int, v0: int, w: int, h: int) -> np.ndarray:
+        """The predicted break of a struck cut over a window.  Outside the cut's region it repeats the edge."""
+        key = (cut.plane, seed, cut.strike, cut.region)
+        if key not in self._breaks:
+            self._breaks[key] = self._surface(cut, seed)
+        a0, b0, wide, high = cut.region
+        rows = np.clip(np.arange(v0, v0 + h) - b0, 0, high - 1)
+        cols = np.clip(np.arange(u0, u0 + w) - a0, 0, wide - 1)
+        return self._breaks[key][np.ix_(rows, cols)]
+
+    def window(self, plane: CutPlane, seed: int, u0: int, v0: int, w: int, h: int, cut: Cut | None = None):
+        """Color and height for the lattice window [u0, u0+w) x [v0, v0+h).
+
+        With a ``cut`` that records a strike, a source made by ``broken``
+        gives the break predicted for that strike as the height.
+        """
+        if cut is not None and cut.strike is not None and self._surface is not None:
+            return self.window(plane, seed, u0, v0, w, h)[0], self._struck(cut, int(seed), u0, v0, w, h)
         key = (plane, int(seed))
         kept = self._kept.get(key)
         if kept is None or not (kept[0] <= u0 and kept[1] <= v0 and u0 + w <= kept[0] + kept[2].shape[1]
@@ -113,7 +189,7 @@ class FaceSource:
             return np.zeros(u.shape)
         iu, iv = np.floor(u).astype(np.int64), np.floor(v).astype(np.int64)
         u0, v0 = int(iu.min()), int(iv.min())
-        _, height = self.window(cut.plane, seed, u0, v0, int(iu.max()) - u0 + 2, int(iv.max()) - v0 + 2)
+        _, height = self.window(cut.plane, seed, u0, v0, int(iu.max()) - u0 + 2, int(iv.max()) - v0 + 2, cut)
         height = height.astype(np.float64)
         i, j, fu, fv = iu - u0, iv - v0, u - iu, v - iv
         top = height[j, i] * (1.0 - fu) + height[j, i + 1] * fu
@@ -190,13 +266,30 @@ class Piece:
         """Cut flat through ``point`` across ``normal``.  Returns the pieces below and above the plane."""
         return self.split(Cut(CutPlane.from_point_normal(point, normal, self.pixels_per_unit), SAW))
 
-    def hammer(self, point, normal, depth: float | None = None) -> tuple["Piece", "Piece"]:
+    def hammer(self, point, normal, depth: float | None = None,
+               energy: float | None = None) -> tuple["Piece", "Piece"]:
         """Break along the plane through ``point`` across ``normal``, with the material's relief.
 
-        ``depth`` overrides the material's break depth.  Returns the pieces below and above the plane.
+        ``depth`` overrides the material's break depth.  With ``energy`` the
+        cut records the strike: the blow lands at ``point`` with that energy
+        (1 is an ordinary blow), and a source made by ``FaceSource.broken``
+        predicts the break for it with the fracture network.  Without it the
+        cut is a plain break.  Returns the pieces below and above the plane.
         """
         depth = self.break_depth if depth is None else depth
-        return self.split(Cut(CutPlane.from_point_normal(point, normal, self.pixels_per_unit), HAMMER, depth))
+        plane = CutPlane.from_point_normal(point, normal, self.pixels_per_unit)
+        pieces = self.split(Cut(plane, HAMMER, depth))
+        if energy is None:
+            return pieces
+        # The struck face is this piece's face on the plane.  Record its window, with a margin, on a grid
+        # of 8 pixels, and where on the plane the blow landed.
+        u0, v0, w, h = pieces[0].face_window(len(self.sides))
+        low_u, low_v = (u0 - STRIKE_MARGIN) // 8 * 8, (v0 - STRIKE_MARGIN) // 8 * 8
+        high_u, high_v = -(-(u0 + w + STRIKE_MARGIN) // 8) * 8, -(-(v0 + h + STRIKE_MARGIN) // 8) * 8
+        u_axis, v_axis = plane.axes
+        at = np.asarray(point, np.float64) * self.pixels_per_unit
+        strike = (round(float(at @ u_axis) * 8.0) / 8.0, round(float(at @ v_axis) * 8.0) / 8.0, float(energy))
+        return self.split(Cut(plane, HAMMER, depth, strike, (low_u, low_v, high_u - low_u, high_v - low_v)))
 
     def split(self, cut: Cut) -> tuple["Piece", "Piece"]:
         """The two pieces a cut leaves: the one on the negative side of the plane, then the other."""
@@ -340,7 +433,7 @@ class Piece:
             return None
         cut, side = self.sides[index]
         u0, v0, w, h = window
-        color, wide = source.window(cut.plane, self.seed, u0 - 1, v0 - 1, w + 2, h + 2)
+        color, wide = source.window(cut.plane, self.seed, u0 - 1, v0 - 1, w + 2, h + 2, cut)
         color = color[1:-1, 1:-1]
         if cut.depth == 0:
             wide = np.full_like(wide, FLAT)

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Infinite textures, and blocks you can break</title>
+<link rel="stylesheet" href="assets/talk.css">
+</head>
+<body>
+<main id="stage">
+
+<section class="slide">
+  <h1 style="margin-top:34px">Infinite textures,<br>and blocks you can break</h1>
+  <p>A five-day project, started 19 December 2026. This is where we are so far.</p>
+  <figure style="margin:44px calc(-1 * var(--edge)) 0">
+    <img src="assets/talk/strip.jpg" alt="Seven generated materials side by side: soil, pine, dark rock, marble, wood board, sand and carved stone">
+    <figcaption style="margin-left:var(--edge)">None of this is a photo. One small network made all seven.</figcaption>
+  </figure>
+</section>
+
+<section class="slide">
+  <h2>Games cover big surfaces with one small photo</h2>
+  <div class="cols">
+    <figure style="flex:1"><img src="assets/talk/desert_sand_tiled.jpg" alt="Sand made by repeating one photo"><figcaption>The usual way: one photo, repeated. It is the same dark ridge every time.</figcaption></figure>
+    <figure style="flex:1"><img src="assets/talk/desert_sand_ours.jpg" alt="Sand made by our network"><figcaption>Ours: the same area, generated. Nothing repeats, but the big ridges are gone. More on that later.</figcaption></figure>
+  </div>
+</section>
+
+<section class="slide">
+  <h2>Every pixel starts from its own coordinates</h2>
+  <div class="cols">
+    <figure style="width:330px"><img src="assets/talk/noise.png" alt="Colored noise"><figcaption>Hash x, y and a seed into random numbers.</figcaption></figure>
+    <figure style="width:330px"><img src="assets/talk/noise_out.jpg" alt="Generated marble"><figcaption>Run a small convolutional network over them to get color.</figcaption></figure>
+    <div style="flex:1">
+      <p>We store no picture. If you ask for a square a million pixels away, we hash the numbers for that square and run the network there.</p>
+      <p>So it takes the same time anywhere, and you get the same square every time you ask.</p>
+      <p>The network has 1.4 million parameters. A 1024 by 1024 square takes 0.09 seconds on the H100 we rented.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <h2>Two squares made separately line up exactly</h2>
+  <div class="cols">
+    <figure style="width:600px"><img src="assets/talk/seam.jpg" alt="Two overlapping squares of marble, one outlined in blue and one in red"></figure>
+    <div style="flex:1">
+      <p>We generated the blue square, then the red one, and compared the part they share.</p>
+      <p>Largest difference: 0.</p>
+      <p>This only works if a pixel never depends on where the square ends. So there is no padding and no normalization in the network, and we generate a little extra around each square and cut it off.</p>
+      <p>A test checks this every time we change the code.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <h2>One network, seven materials</h2>
+  <figure><img src="assets/talk/materials.jpg" alt="Top row generated, bottom row photos, for seven materials">
+    <div class="names"><span>soil</span><span>pine</span><span>dark rock</span><span>marble</span><span>wood board</span><span>sand</span><span>carved stone</span></div>
+  </figure>
+  <p style="margin-top:26px">Top row: generated. Bottom row: the photos it learned from.</p>
+  <p>All seven share the same weights. What changes is a list of 64 numbers per material, also learned. Blend two lists and you get something in between.</p>
+</section>
+
+<section class="slide" id="panSlide">
+  <h2 style="margin-bottom:16px">Demo: go as far as you like</h2>
+  <canvas id="tCanvas" width="1136" height="440" tabindex="0" aria-label="Generated texture. Drag, or use the arrow keys, to move over it."></canvas>
+  <div class="tools" style="margin-top:14px"><span id="tNames" class="tools" role="group" aria-label="Material"></span></div>
+  <div class="tools" style="margin-top:8px">
+    <button type="button" id="tHome">Go to 0, 0</button>
+    <button type="button" id="tFar">Go to 1,000,000, 1,000,000</button>
+    <label><input type="checkbox" id="tGrid"> show the squares it is made of</label>
+    <span id="tInfo" class="small" aria-live="polite">Drag the picture. It is being made on this computer.</span>
+  </div>
+</section>
+
+<section class="slide">
+  <h2>A photo does not tell you what is inside</h2>
+  <div class="cols">
+    <figure style="width:640px"><img src="assets/talk/cut.jpg" alt="A marble block sawn in two, showing the inside"></figure>
+    <div style="flex:1">
+      <p>If you cut a block, you need color in places no camera has seen.</p>
+      <p>So we trained a second network that fills a 3D volume. We take flat slices through the volume and train until each slice looks like the photo.</p>
+      <p>The first network colors the outside. The second one colors whatever a cut opens up.</p>
+      <p class="small">We had no photo of pine end grain, so we built one from the board's colors and drew the rings ourselves.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide">
+  <h2>Stone should not break flat</h2>
+  <div class="cols">
+    <figure style="flex:1"><img src="assets/talk/break_solver.jpg" alt="Broken marble face from the physics solver"><figcaption>Physics solver, about 8 seconds for this face</figcaption></figure>
+    <figure style="flex:1"><img src="assets/talk/break_net_left.jpg" alt="The same face from the network"><figcaption>Our network, same blow, 0.16 seconds</figcaption></figure>
+    <figure style="flex:1"><img src="assets/talk/break_net_right.jpg" alt="The same face hit somewhere else"><figcaption>Our network, hit lower down (red ring)</figcaption></figure>
+  </div>
+  <p style="margin-top:18px">A crack takes the cheapest way through: along dark veins, between grains, near the blow. We solve for that surface, then train a network on 48 solved examples to predict it directly.</p>
+  <p>On four examples it had not seen, it lands 1.8 pixels from the solver on average. The breaks themselves go about 8 pixels up or down.</p>
+</section>
+
+<section class="slide" id="cutSlide">
+  <h2 style="margin-bottom:12px">Demo: hit it with a hammer</h2>
+  <div id="cGate"><p class="tools"><button type="button" id="cLoad">Load the block</button> <span id="cErr" role="alert"></span></p></div>
+  <div id="cApp" hidden>
+    <div class="cols" style="gap:24px">
+      <div>
+        <canvas id="cCanvas" data-paper="1" tabindex="0" aria-label="A block cut into pieces. Drag or use the arrow keys to turn it. Click a broken face to hit it there."></canvas>
+        <p class="small" id="cStatus" aria-live="polite" style="margin:4px 0 0;min-height:1.4em"></p>
+      </div>
+      <div class="side">
+        <div class="tools" id="cBlocks" role="group" aria-label="Material"></div>
+        <div class="tools" role="group" aria-label="Tool"><button type="button" data-ctool="hammer" aria-pressed="true">Hammer</button><button type="button" data-ctool="saw" aria-pressed="false">Saw</button></div>
+        <label><span>How hard <output id="cBlowV" for="cBlow"></output></span><input type="range" id="cBlow" min="0.3" max="2" step="0.1" value="1"></label>
+        <label><span>Tilt <output id="cTiltV" for="cTilt"></output></span><input type="range" id="cTilt" min="-75" max="75" step="1" value="0"></label>
+        <label><span>Turn <output id="cTurnV" for="cTurn"></output></span><input type="range" id="cTurn" min="-90" max="90" step="1" value="0"></label>
+        <label><span>Position <output id="cPosV" for="cPos"></output></span><input type="range" id="cPos" min="-100" max="100" step="1" value="0"></label>
+        <label><span>Open <output id="cOpenV" for="cOpen"></output></span><input type="range" id="cOpen" min="0" max="80" step="1" value="0"></label>
+        <div class="tools" style="margin-top:14px"><button type="button" id="cAgain">Cut again</button><button type="button" id="cUndo">Undo</button><button type="button" id="cClose">Close it up</button><button type="button" id="cReset">Reset</button></div>
+      </div>
+    </div>
+    <div hidden><button type="button" id="cOther"></button><input type="range" id="cGap" min="0" max="100" value="6"><output id="cGapV"></output><input type="range" id="cRelief" min="0" max="54" value="0"><output id="cReliefV"></output><span id="cCutInfo"></span><span id="cSize"></span><span id="cGen"></span><span id="cReliefOut"></span><span id="cBlockNote"></span></div>
+  </div>
+</section>
+
+<section class="slide">
+  <h2>What went wrong</h2>
+  <div class="cols">
+    <div style="width:430px">
+      <div class="cols" style="gap:8px"><img style="width:211px" src="assets/talk/marble_tiled.jpg" alt="Repeated photo of marble"><img style="width:211px" src="assets/talk/marble_ours.jpg" alt="Our marble from far away, plain grey"></div>
+      <p class="small" style="margin-top:9px">Marble from far away. Left: repeated photo. Right: ours.</p>
+    </div>
+    <div style="flex:1">
+      <p><b>From far away our marble turns into grey noise.</b> The network sees 96 pixels at a time, so it never learned the long cracks. The sand probably lost its ridges for the same reason.</p>
+    </div>
+  </div>
+  <p style="margin-top:16px"><b>We had a score you could cheat.</b> We rate a break by how much energy it costs. One version scored 20% better than the physics solver and looked like sandpaper. Our formula could not see zigzags one pixel wide. We fixed the formula and trained again.</p>
+  <p><b>Our stone is probably too jagged.</b> Three real broken rock faces we found measurements for have a slope of 0.2 to 0.3. Ours come out near 0.6. The pixel sizes may differ, so this still needs a proper check.</p>
+</section>
+
+<section class="slide">
+  <h2>Where we are</h2>
+  <table>
+    <tr><th>Planned</th><th>Now</th></tr>
+    <tr><td>Generator that lines up everywhere</td><td>Works. Checked out to coordinate 2<sup>40</sup>.</td></tr>
+    <tr><td>Many materials in one network</td><td>Seven, color only. A faint 4 pixel weave still shows on pine.</td></tr>
+    <tr><td>Height and normal maps</td><td>Work for cut faces. Not in the shared network yet.</td></tr>
+    <tr><td>Cutting and breaking</td><td>Saw and hammer, up to four cuts in the demo. The fracture network does marble and dark rock. Wood uses an older method.</td></tr>
+    <tr><td>Long cracks and planks</td><td>Not solved.</td></tr>
+    <tr><td>Running inside Unreal Engine</td><td>Not started.</td></tr>
+    <tr><td>Comparing breaks with real scanned rock</td><td>Next. We found six free scans to test against.</td></tr>
+  </table>
+</section>
+
+<section class="slide">
+  <h1 style="margin-top:34px">Questions?</h1>
+  <p style="margin-top:30px">Slides and both demos: <a href="https://andqiu1.github.io/3DSliceAI/pages/presentation.html">andqiu1.github.io/3DSliceAI/pages/presentation.html</a></p>
+  <p>Code: <a href="https://github.com/Andqiu1/3DSliceAI">github.com/Andqiu1/3DSliceAI</a></p>
+  <p class="small" style="margin-top:40px">Photos we trained on are CC0, from libraries such as Poly Haven and ambientCG.<br>The <a href="index.html">project page</a> has more detail, and the <a href="slides.html">first version of these slides</a> explains the network layer by layer.</p>
+</section>
+
+</main>
+<div id="nav"><button type="button" id="prev">Back</button><button type="button" id="next">Next</button><button type="button" id="full">Full screen</button></div>
+<script src="assets/universal.js"></script>
+<script src="assets/fracture.js"></script>
+<script src="assets/cut.js"></script>
+<script src="assets/talk.js"></script>
+</body>
+</html>

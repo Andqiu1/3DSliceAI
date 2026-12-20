@@ -132,3 +132,24 @@ def height_field_energy(height: torch.Tensor, toughness: torch.Tensor, anisotrop
 def break_surface(toughness: torch.Tensor, anisotropy=(1.0, 1.0, 1.0), iterations=(600, 300, 150)) -> torch.Tensor:
     """Height (H, W), in voxels, of the least-cost break through a slab of ``toughness`` (D, H, W)."""
     return surface_height(break_field(toughness, anisotropy, iterations))
+
+
+def graph_field(height: torch.Tensor, depth: int) -> torch.Tensor:
+    """The field (D, H, W) of the surface z = ``height`` (H, W): 1 below it, 0 above, with ``surface_height`` as its inverse.
+
+    With ``surface_energy`` it scores any height field by the solver's own measure.
+    """
+    layers = torch.arange(depth, dtype=height.dtype, device=height.device).view(-1, 1, 1)
+    return (height[None] + 0.5 - layers).clamp(0.0, 1.0)
+
+
+def break_surface_open(toughness: torch.Tensor, anisotropy=(1.0, 1.0, 1.0), iterations=(600, 300, 150)) -> torch.Tensor:
+    """``break_surface`` for a slab whose sides do not wrap around, such as the slab under one cut face.
+
+    The slab is mirrored in x and y, which makes it wrap, and the answer for
+    the original part is returned.
+    """
+    mirrored = torch.cat([toughness, toughness.flip(2)], 2)
+    mirrored = torch.cat([mirrored, mirrored.flip(1)], 1)
+    height, width = toughness.shape[1:]
+    return break_surface(mirrored, anisotropy, iterations)[:height, :width]

@@ -61,7 +61,7 @@ python scripts/train_solid.py --texture pine --relief fracture --device gpu
 
 `slice_demo.py` writes the face's color, 16-bit height and normal map (one per half), a lit preview and an OBJ mesh per half. Normal maps are computed from the height (`texsynth.normals`), in the OpenGL convention of the exemplars.
 
-The cutting demo on the project page slices blocks that `export_block.py` generated ahead of time. It does not run the network in the browser.
+The cutting demo on the project page slices blocks that `export_block.py` generated ahead of time. The solid texture network does not run in the browser. The fracture network does (see below).
 
 ### Objects that are cut more than once
 
@@ -95,9 +95,34 @@ python scripts/cut_object.py runs/marble_split/model.pt --out outputs/pieces
 
 `cut_object.py` makes an object, applies a list of saw and hammer cuts, and writes the record of every piece, a section picture with the pieces together and pulled apart, the six outer faces of the new object, and the maps and an OBJ mesh for every face of every piece. `--texture-model` picks the 2D model for the outside (the shared model in `models/` by default). The demo on the page does the same with stored blocks: `scripts/export_block.py` writes each block's outside from the texture model next to the block (`--skin-only` remakes just the outside), and the page makes up to four cuts. Meshes are trimmed to whole pixels, so the edge between two faces of a piece can show a gap of up to one pixel. The outer faces of the box are not exported: in the plan they come from the 2D texture model.
 
+### Breaking stone with a network
+
+For marble and dark rock, a hammer cut can get its surface from a second network that predicts the break of that face, instead of the relief the solid learned.
+
+- **Input:** the toughness of a slab 32 voxels thick around the cutting plane (`texsynth.toughness`). Dark veins in the face's colors, hashed grains, hashed flaws and the stone around the blow are weak.
+- **Output:** the height of the break at every pixel (`texsynth.fracnet`), about 1.9 M parameters, fully convolutional, followed by 50 steps down the fracture energy.
+- **Training:** 48 slabs solved by `texsynth.fracture`, with a loss on height, on slope and on the fracture energy of the network's own surface.
+
+```
+python scripts/train_fracture.py --widths 64 96 128 --dilations 1 2 4 8 16 8 4 2 1 --steps 12000 --batch 12 --device gpu
+python scripts/cut_object.py runs/marble_split/model.pt --fracture-model models/fracture_net/model.pt --energy 1.0
+python scripts/export_fracture_web.py models/fracture_net/model.pt      # for the page's demo
+```
+
+```python
+from texsynth.fracnet import Fracture
+fracture = Fracture.load("models/fracture_net/model.pt")
+source = FaceSource.broken(FaceSource.solid(model), fracture, "marble")
+below, above = block.hammer(point=(0, 0, 0), normal=(1, 0.2, 0.1), energy=1.0)   # where it lands, and how hard
+```
+
+On four slabs kept out of training, a 256 px face takes 0.19 s on an H100 (0.003 s of it is the network) against 3.2 s for the solver. The surface lies 1.8 voxels from the solver's on average, where the breaks have a standard deviation of 7.7. Its energy is about 2% above the solver's when both get the final steps.
+
+Limits: wood keeps the relief learned by the solid. The blow is a patch of shattered stone, not a moving crack. The veins of the piece move the break by about one voxel on average, and the rest follows hashed grains. Nothing has been compared with real broken stone yet; `reports/Natural fracture surfaces with AI.md` says how that could be done.
+
 ## Layout
 
 - `src/texsynth/` — the Python package
 - `tests/` — pytest suite
 - `assets/` — exemplar textures, `<material>_<kind>.png` with `kind` one of `diff` (color), `disp` (height), `nor` (normal)
-- `reports/`, `research_notes/` — findings-only survey of prior work on the spec's topics
+- `reports/`, `research_notes/` — a findings-only survey of prior work on the spec's topics, and a reading report on natural fracture surfaces

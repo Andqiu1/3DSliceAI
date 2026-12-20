@@ -14,6 +14,11 @@ the object once, when the object is made: six faces that depend on the object's 
 (the checkpoint, a 3D solid texture from scripts/train_solid.py) makes every face a cut exposes.  A saw
 cut is flat.  A hammer break has the relief the model learned, at the depth recorded in the checkpoint.
 
+With --fracture-model a third network takes part: the fracture network (scripts/train_fracture.py).
+Every hammer cut then records a strike, the point given for the cut and --energy, and the network
+predicts the break from the colors of the struck face and the strike.  It works on the pixels of
+the cut plane, one voxel per pixel, and the break is drawn at true scale.  It covers stone, not wood.
+
 Writes pieces.json (the record of every piece: material, seed, size and cuts, which is all that has to be
 stored), section.png (a slice through the object with the pieces together and pulled apart), the six
 outer faces of the new object, and for every piece each of its faces: color, outline mask and an OBJ
@@ -27,6 +32,7 @@ from PIL import Image
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from texsynth import checkpoint as shared
 from texsynth.device import pick_device, use_exact_gpu_math
+from texsynth.fracnet import Fracture
 from texsynth.objects import HAMMER, SAW, TOOLS, FaceSource, break_depth_of, new_object
 from texsynth.slicing import CutPlane, write_obj
 from texsynth.solid import load_solid
@@ -91,6 +97,9 @@ def main():
     ap.add_argument("--ppu", type=float, default=256.0, help="pixels (voxels) per object unit")
     ap.add_argument("--break-depth", type=float, help="relief depth of a hammer break in object units "
                                                       "(default: what the checkpoint records)")
+    ap.add_argument("--fracture-model", help="a fracture network from train_fracture.py: hammer cuts become strikes "
+                                             "and the network predicts each break")
+    ap.add_argument("--energy", type=float, default=1.0, help="energy of every blow with --fracture-model; 1 is ordinary")
     ap.add_argument("--cut", nargs=8, action="append", metavar=("TOOL", "PIECE", "PX", "PY", "PZ", "NX", "NY", "NZ"),
                     help="one cut; repeat for more (see the top of this file)")
     ap.add_argument("--section", choices="xyz", default="z", help="axis the section picture looks along")
@@ -107,8 +116,18 @@ def main():
     model, checkpoint = load_solid(a.ckpt)
     depth = a.break_depth if a.break_depth is not None else break_depth_of(checkpoint, a.ppu)
     material = checkpoint.get("texture", "unknown")
-    pieces = [new_object(material, a.object_seed, a.size, a.ppu, depth)]
     source = FaceSource.solid(model, device=device)
+    energy = None
+    if a.fracture_model:
+        fracture = Fracture.load(a.fracture_model, device)
+        if fracture.handles(material):
+            source, energy = FaceSource.broken(source, fracture, material), a.energy
+            if a.break_depth is None:
+                depth = fracture.depth / a.ppu           # the slab the network breaks, at true scale
+            print(f"fracture network: {fracture.net.n_params():,} parameters, blows of energy {energy:g}")
+        else:
+            print(f"fracture network: no toughness recipe for {material}, so hammer cuts keep the learned relief")
+    pieces = [new_object(material, a.object_seed, a.size, a.ppu, depth)]
     skin = None
     if a.texture_model != "none":
         texture_model, codes, _ = shared.load(a.texture_model)
@@ -127,7 +146,8 @@ def main():
             ap.error(f"there is no piece {number} yet: pieces are 0 to {len(pieces) - 1}")
         piece = pieces[number]
         try:
-            below, above = piece.saw(values[:3], values[3:]) if tool == SAW else piece.hammer(values[:3], values[3:])
+            below, above = (piece.saw(values[:3], values[3:]) if tool == SAW
+                            else piece.hammer(values[:3], values[3:], energy=energy))
         except ValueError as error:
             ap.error(f"cut {tool} on piece {number}: {error}")
         pieces[number] = below
