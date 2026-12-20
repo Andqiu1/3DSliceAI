@@ -129,7 +129,7 @@ A blow can crack a piece in two, star it, or leave it whole. A third network dec
 - **Simulation** (`texsynth.blow`): a section of the piece in the plane of the struck face. A small hole under the hammer is pushed open for a moment, waves run out from it, and cracks open where the stress is too high for the material (a phase-field model of fracture). The number of cracks, their directions and their bends all come out of it. Wood is about 5.6 times dearer to cut across its fibres than to split along them.
 - **Input:** a map of the piece around the point as the hammer sees it, 64 distances by 128 directions (`texsynth.cracks`). Each place of the map is a line through the piece along the blow. The map holds the toughness from the generated colors where that line enters and inside the stone, the outline of the piece, the fibres, and the energy of the blow.
 - **Output:** the chance of a crack at every place of the map, from a small convolutional network with 0.49 M parameters. `trace` then follows the cracks from the point to the edge. With fewer than two of them the piece holds.
-- **Training:** 6,842 simulated blows on random pieces of marble, dark rock and pine. Another 384 decide when to stop, and training ends after 6,000 steps, before it starts to memorize.
+- **Training:** 8,302 simulated blows on random pieces of marble, dark rock and pine: 6,842 straight on and 1,460 at a slant, up to 45 degrees off. Another 768 decide when to stop, and the network is kept from step 12,000, before it starts to memorize.
 
 ```
 python scripts/train_cracks.py --solids runs/marble_split/model.pt runs/dark_rock_split/model.pt runs/pine_split/model.pt --device gpu
@@ -137,15 +137,17 @@ python scripts/cut_object.py runs/marble_split/model.pt --crack-model models/cra
 python scripts/export_cracks_web.py models/crack_net/model.pt           # for the page's demo
 ```
 
-On 384 simulated blows kept out of training (a crack counts as found when one of the network's lies within 15 degrees of it on average):
+On 768 simulated blows kept out of training, half of them slanted (a crack counts as found when one of the network's lies within 15 degrees of it on average):
 
 | | Network | The old rule (darkest direction) |
 |---|---|---|
-| Cracks found | 75% | 40% |
-| Cracks drawn that are real | 77% | 36% |
-| Right number of cracks | 59% | 42% |
-| Right about breaking or holding | 96% | 88% |
-| Median angle to the true crack | 4 degrees | 18 degrees |
+| Cracks found | 75% | 42% |
+| Cracks drawn that are real | 76% | 33% |
+| Right number of cracks | 60% | 35% |
+| Right about breaking or holding | 94% | 77% |
+| Median angle to the true crack | 4 degrees | 17 degrees |
+
+The network before this one learned from straight blows only. On the straight blows here the two are within half a point of each other on every line, and on the slanted ones the new one is a little better (right number of cracks 60% against 58%, breaking or holding 93% against 92%).
 
 The simulation is not exact either. When the toughness is changed by 5%, the simulation itself finds 90% of its own cracks again.
 

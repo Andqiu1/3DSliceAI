@@ -163,14 +163,14 @@
     <figure style="width:640px"><img src="assets/talk/cracks.jpg" alt="Four hammer hits seen from above. Top row: the cracks in the simulation. Bottom row: the cracks our network drew."><figcaption>Four hits seen from above. The top row is the simulation and the bottom row is our network.</figcaption></figure>
     <div style="flex:1">
       <p>When you hit a block we also have to know how many cracks there are and which way they run. At first we wrote a rule for that ourselves.</p>
-      <p>Now we simulate the hit. The hammer pushes the stone apart at one point, and it cracks wherever the pull gets too strong. We simulated about 6,800 hits and trained a small network on them.</p>
-      <p>On 384 new hits it found 75% of the cracks. Our own rule found 40%. It also got right whether the block breaks or holds 96% of the time.</p>
+      <p>Now we simulate the hit. The hammer pushes the stone apart at one point, and it cracks wherever the pull gets too strong. We simulated about 8,300 hits and trained a small network on them.</p>
+      <p>On 768 new hits, half of them at a slant, it found 75% of the cracks. Our own rule found 42%. It also got right whether the block breaks or holds 94% of the time.</p>
     </div>
   </div>
   <aside class="notes">
     <p><b>About 1 minute.</b> The last slide was about the shape of one crack. This one is about how many cracks a hit makes and which way they go. Our first version was a rule we wrote: cracks go where the stone is darkest.</p>
-    <p>Now we simulate it. Waves run out from the hammer and the stone cracks where it is pulled too hard. Nobody tells the simulation how many cracks to make. It takes seconds on the H100, so we trained a small network (0.5 million parameters) on about 6,800 of these hits, and that runs in the browser.</p>
-    <p>The numbers are for 384 hits the network had not seen. A crack counts as found when the network's crack is within 15 degrees of the real one. In the picture on the far right it missed a fork.</p>
+    <p>Now we simulate it. Waves run out from the hammer and the stone cracks where it is pulled too hard. Nobody tells the simulation how many cracks to make. It takes seconds on the H100, so we trained a small network (0.5 million parameters) on about 8,300 of these hits, and that runs in the browser.</p>
+    <p>The numbers are for 768 hits the network had not seen, half of them at a slant. A crack counts as found when the network's crack is within 15 degrees of the real one. In the picture on the far right it missed a fork.</p>
     <p><b>If asked "is this real physics?"</b> The simulation is, but it is flat: it averages the block along the direction of the hit. We have not checked it against real hits.</p>
   </aside>
 </section>
