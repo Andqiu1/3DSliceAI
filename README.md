@@ -39,6 +39,16 @@ python -c "import torch; print(torch.cuda.is_available(), torch.backends.mps.is_
 
 The first value is for NVIDIA cards and the second for Apple Silicon. GPU mode works when either is `True`.
 
+## Your own texture
+
+The shared model gives every texture a 64-number code, so a new texture needs only a new code (generator frozen). Fit one from any picture (needs the VGG-19 weights, `python scripts/fetch_vgg.py`):
+
+```
+python scripts/fit_texture.py models/shared_7tex/model.pt --image my_photo.png --name bark --steps 800
+```
+
+It writes `fit_bark.pt` (the model plus the new code), a montage `fit_bark.png`, and `code_bark.json` next to the checkpoint. 600 steps take about five minutes on an Apple GPU. A flat, evenly lit, top-down picture of at least 512 px works best; the model was trained at the pixel scale of the 1k assets, so shrink very large photos. Load `code_bark.json` on the project page under "Your own texture" to pan it, blend it with the other seven and jump to far coordinates in the browser. The same panel also has a quick match that runs entirely in the browser and finds the closest blend of the known textures for a picture, without fitting anything.
+
 ## Cutting and solid textures
 
 A cut exposes the inside of an object. Two ways to texture the exposed face are in the repo:

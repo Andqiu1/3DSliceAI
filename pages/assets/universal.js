@@ -243,6 +243,13 @@ void main(){
       const m = mix || 0, E = this.man.embedDim;
       const code = new Float32Array(E);
       for (let i = 0; i < E; i++) code[i] = (1 - m) * this.codes[ia][i] + m * this.codes[ib][i];
+      this.setCodeVector(code);
+    }
+
+    /** Use any code vector (embedDim numbers), e.g. a blend of known codes or one fitted offline. */
+    setCodeVector(code) {
+      const E = this.man.embedDim;
+      if (!code || code.length !== E) throw new Error("a texture code has " + E + " numbers");
       this.ab = this.film.map((f, k) => {
         if (!f) return null;
         const co = this.man.ops[k].cout, A = new Float32Array(co), B = new Float32Array(co);
@@ -253,6 +260,16 @@ void main(){
         }
         return { A, B };
       });
+    }
+
+    /** Add a texture code under a new name; returns its index (usable with setCode). */
+    addCode(name, code) {
+      const E = this.man.embedDim;
+      if (!code || code.length !== E) throw new Error("a texture code has " + E + " numbers");
+      for (let i = 0; i < E; i++) if (!Number.isFinite(code[i]) || Math.abs(code[i]) > 50) throw new Error("the code contains a value that is not a sensible number");
+      this.names = this.names.concat([name]);
+      this.codes = this.codes.concat([Float32Array.from(code)]);
+      return this.names.length - 1;
     }
 
     // --- geometry along one axis, in absolute coordinates (mirrors Generator.in_range / out_range)

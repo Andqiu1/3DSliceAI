@@ -223,6 +223,19 @@
           <button class="btn" id="uVerify" style="padding:8px 16px;font-size:14px;cursor:pointer;font-family:inherit">Verify seams on the real model</button>
           <span class="small" id="uVerifyOut" aria-live="polite">Generates a region in one shot and again as six independently generated pieces, then compares them.</span>
         </div>
+        <div class="own" id="uOwn">
+          <div class="lbl">Your own texture</div>
+          <p class="small" style="margin:6px 0 12px;max-width:760px">The network cannot take a new picture directly: each texture is a 64-number code that has to be <b>fitted</b>. Two ways to try yours. <b>Quick match</b> runs here in your browser (the picture never leaves it) and finds the closest <i>blend of the seven known textures</i>, so it gets colour, grain and rough structure but not new shapes. <b>Fitted code</b> is the real thing: run <span class="mono">scripts/fit_texture.py</span> on your picture (about five minutes on a laptop GPU), then load the <span class="mono">code_&lt;name&gt;.json</span> it writes.</p>
+          <div class="controls" style="margin:0">
+            <label class="btn filebtn">Choose a picture<input type="file" id="uFile" accept="image/*" hidden></label>
+            <label class="small" style="display:flex;gap:8px;align-items:center">Size<select id="uFitScale" aria-label="Picture size relative to the model"><option value="auto">Auto</option><option value="0.25">25%</option><option value="0.5">50%</option><option value="1">100%</option><option value="2">200%</option></select></label>
+            <button class="btn" id="uFit" disabled style="padding:8px 16px;font-size:14px;cursor:pointer;font-family:inherit">Find the closest blend</button>
+            <span class="small" style="opacity:.6">or</span>
+            <label class="btn filebtn">Load a fitted code (.json)<input type="file" id="uCodeFile" accept=".json,application/json" hidden></label>
+            <button class="btn" id="uExample" style="padding:8px 16px;font-size:14px;cursor:pointer;font-family:inherit">Try an example code (trail)</button>
+          </div>
+          <div class="ownrow"><img id="uOwnImg" alt="Your picture" hidden><span class="small" id="uOwnOut" aria-live="polite">Drop a picture or a code file here, or use the buttons. Works best on a flat, evenly lit, top-down picture of one material.</span></div>
+        </div>
       </div>
       <p class="note">Each 128 px tile is produced alone: hash the noise for the tile plus the 96 px halo, run the network, crop. Tiles arrive nearest-first and never see each other, so a seam would show as a visible edge. The weights are exported from the PyTorch checkpoint (float16); the in-browser output matches PyTorch to within 1/255 per pixel. Bitwise equality across different GPUs is not guaranteed.</p>
     </div>
@@ -433,6 +446,7 @@
 
 <script src="assets/site.js"></script>
 <script src="assets/universal.js"></script>
+<script src="assets/universal-fit.js"></script>
 <script src="assets/universal-ui.js"></script>
 <script src="assets/fracture.js"></script>
 <script src="assets/cut.js"></script>

@@ -100,14 +100,90 @@
     draw(); schedule();
   }
 
-  function buildUI() {
-    model.names.forEach((n, i) => {
-      const b = document.createElement("button");
-      b.className = "tex"; b.dataset.i = i; b.setAttribute("aria-pressed", i === 0);
-      b.innerHTML = '<img src="assets/materials/' + n + '_diff.jpg" alt=""><span>' + (LABEL[n] || n) + "</span>";
-      b.addEventListener("click", () => { st.a = i; OFF.querySelectorAll(".tex").forEach((o) => o.setAttribute("aria-pressed", o === b)); applyCode(); });
-      OFF.appendChild(b);
+  /** One selectable texture; text and image are set through the DOM, so a user-supplied name cannot inject markup. */
+  function addTexButton(i, label, src) {
+    const b = document.createElement("button"), img = document.createElement("img"), sp = document.createElement("span");
+    b.className = "tex"; b.dataset.i = i; b.setAttribute("aria-pressed", i === st.a);
+    img.src = src; img.alt = ""; sp.textContent = label;
+    b.append(img, sp);
+    b.addEventListener("click", () => { st.a = i; OFF.querySelectorAll(".tex").forEach((o) => o.setAttribute("aria-pressed", o === b)); applyCode(); });
+    OFF.appendChild(b);
+    return b;
+  }
+
+  /** Register a new code (your picture's closest blend, or one fitted offline) and show it. */
+  function addOwnTexture(label, code, thumb) {
+    const i = model.addCode(label, code);
+    if (!thumb) {                                     // draw a small sample of the new texture as its thumbnail
+      model.setCodeVector(code);
+      const c = document.createElement("canvas"); c.width = c.height = 96;
+      c.getContext("2d").putImageData(new ImageData(model.region(1000000, 0, 96, 96, model.seed), 96, 96), 0, 0);
+      thumb = c.toDataURL("image/jpeg", 0.85);
+    }
+    const b = addTexButton(i, label, thumb);
+    const o = document.createElement("option"); o.value = i; o.textContent = label; $("uB").appendChild(o);
+    b.click();
+    return i;
+  }
+
+  function initOwn() {
+    const out = $("uOwnOut"), fitBtn = $("uFit"), say = (t, bad) => { out.textContent = t; out.style.color = bad ? "var(--warn)" : ""; };
+    let source = null, objectUrl = null, fileName = "your picture";
+    const show = (url) => { const im = $("uOwnImg"); im.src = url; im.hidden = false; };
+    async function takePicture(file) {
+      if (!file) return;
+      if (!/^image\//.test(file.type)) { say("That file is not a picture.", true); return; }
+      if (file.size > 30 * 1024 * 1024) { say("That picture is larger than 30 MB; please shrink it first.", true); return; }
+      try {
+        const bmp = await createImageBitmap(file);
+        source = bmp; fileName = file.name.replace(/\.[^.]*$/, "").slice(0, 24) || "your picture";
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = URL.createObjectURL(file); show(objectUrl);
+        fitBtn.disabled = false;
+        say(bmp.width + " × " + bmp.height + " px. Press the button to find the closest blend.");
+      } catch (e) { source = null; fitBtn.disabled = true; say("Could not read that picture (" + (e && e.message ? e.message : "unsupported format") + ").", true); }
+    }
+    $("uFile").addEventListener("change", (e) => takePicture(e.target.files[0]));
+    const box = $("uOwn");
+    box.addEventListener("dragover", (e) => { e.preventDefault(); box.classList.add("over"); });
+    box.addEventListener("dragleave", () => box.classList.remove("over"));
+    box.addEventListener("drop", (e) => { e.preventDefault(); box.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f && /json$/i.test(f.name)) loadCode(f); else takePicture(f); });
+
+    fitBtn.addEventListener("click", async () => {
+      if (!source) return;
+      fitBtn.disabled = true;
+      try {
+        const r = await UniversalFit.matchBlend(model, source, { scale: $("uFitScale").value, onProgress: (f, t) => say(t) });
+        const top = r.weights.map((w, k) => [w, k]).sort((p, q) => q[0] - p[0]).filter((p) => p[0] >= 0.05).slice(0, 4);
+        addOwnTexture(fileName + " (blend)", r.code, objectUrl);
+        say("Closest blend: " + top.map(([w, k]) => Math.round(w * 100) + "% " + (LABEL[r.names[k]] || r.names[k])).join(", ") +
+          ". Picture read at " + Math.round(r.scale * 100) + "% size. Pan the viewer above to see it extend; use the Blend control to mix it with another texture.");
+      } catch (e) { say("Could not match: " + (e && e.message ? e.message : e), true); }
+      fitBtn.disabled = false;
+      model.setCode(st.a, st.b, st.mix / 100);
     });
+
+    async function loadCode(file) {
+      try {
+        if (file.size > 200 * 1024) throw new Error("that file is too large for a texture code");
+        const j = JSON.parse(await file.text());
+        if (!j || j.format !== "tex-synth-code" || !Array.isArray(j.code)) throw new Error("this is not a tex-synth code file (made by scripts/fit_texture.py)");
+        if (j.embedDim !== model.man.embedDim || j.code.length !== model.man.embedDim) throw new Error("this code has the wrong length for the model");
+        if (j.modelParams && j.modelParams !== model.man.params) throw new Error("this code was fitted to a different version of the model (" + fmt(j.modelParams) + " parameters, this page runs " + fmt(model.man.params) + ")");
+        const code = Float32Array.from(j.code.map(Number));
+        const label = String(j.name || file.name.replace(/\.json$/i, "")).slice(0, 24);
+        addOwnTexture(label, code);
+        say("Loaded the fitted code \u201c" + label + "\u201d. It is a real fit of the code to a picture, not a blend of the known textures.");
+      } catch (e) { say("Could not load that code: " + (e && e.message ? e.message : e), true); }
+    }
+    $("uCodeFile").addEventListener("change", (e) => { if (e.target.files[0]) loadCode(e.target.files[0]); e.target.value = ""; });
+    $("uExample").addEventListener("click", async () => {
+      try { const r = await fetch("assets/fit/trail.json"); loadCode(new File([await r.blob()], "trail.json", { type: "application/json" })); } catch (e) { say("Could not fetch the example.", true); }
+    });
+  }
+
+  function buildUI() {
+    model.names.forEach((n, i) => addTexButton(i, LABEL[n] || n, "assets/materials/" + n + "_diff.jpg"));
     const sel = $("uB");
     model.names.forEach((n, i) => { const o = document.createElement("option"); o.value = i; o.textContent = LABEL[n] || n; sel.appendChild(o); });
     st.b = 1; sel.value = 1;
@@ -187,7 +263,7 @@
       model = await UniversalModel.load("assets/model/");
       const cv = $("uCanvas"); cv.width = W; cv.height = H; ctx = cv.getContext("2d");
       st.seedValue = model.seed; key = codeKey();
-      buildUI();
+      buildUI(); initOwn();
       $("uParams").textContent = (model.man.params / 1e6).toFixed(2) + " M";
       $("uRf").textContent = model.man.receptiveField;
       $("uGpu").textContent = model.gpu.replace(/^ANGLE \((.*)\)$/, "$1");
