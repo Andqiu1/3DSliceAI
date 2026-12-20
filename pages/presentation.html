@@ -218,19 +218,9 @@
 <!-- 11 -->
 <section class="slide">
   <h2>Problems we ran into</h2>
-  <div class="cards">
-    <div class="card">
-      <div class="top"><div class="cols" style="gap:8px;width:100%"><img src="assets/talk/tiled_marble.jpg" alt="Repeated photo of marble from far away"><img src="assets/talk/ours_marble.jpg" alt="Our marble from far away, with only short cracks"></div></div>
-      <h3>Long cracks come out short</h3>
-    </div>
-    <div class="card">
-      <div class="top"><div class="stat"><b>3&times;</b></div></div>
-      <h3>Our broken stone was too rough</h3>
-    </div>
-  </div>
   <aside class="notes">
     <p><b>1.5 minutes. Don't skip this one.</b></p>
-    <p><b>Long cracks come out short.</b> Left is the photo from far away, right is ours. The photo has long cracks across it. Ours is an even scatter of short ones. The network only sees about 96 pixels at a time, so it can't learn anything longer. Coarser noise helped a bit, but it isn't solved. Same with the sand ridges.</p>
+    <p><b>Long cracks come out short.</b> From far away, the marble photo has long cracks across it. Ours is an even scatter of short ones. The network only sees about 96 pixels at a time, so it can't learn anything longer. Coarser noise helped a bit, but it isn't solved. Same with the sand ridges.</p>
     <p><b>Too rough.</b> We compared our broken faces with 3D scans of six real broken rocks. Ours were about 3 times too steep, so now we flatten them to a third of their height. That's a number we measured, not something the network learned, and every stone gets the same one. There was no marble scan, so limestone was the closest.</p>
     <p><b>If there's time, a third one:</b> we scored breaks by how much energy they take. One version beat the solver by 20% but looked like sandpaper. It had found tiny zigzags our formula couldn't see. We fixed the formula and retrained. A good number isn't the same as a good result, so we look at the pictures too.</p>
   </aside>
