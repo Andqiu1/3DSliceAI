@@ -73,3 +73,37 @@ def test_no_normalisation_or_global_ops():
     bad = (torch.nn.BatchNorm2d, torch.nn.InstanceNorm2d, torch.nn.GroupNorm, torch.nn.LayerNorm,
            torch.nn.AdaptiveAvgPool2d, torch.nn.MultiheadAttention)
     assert not any(isinstance(m, bad) for m in MODEL.modules())
+
+
+# --- texture conditioning (shared model) -------------------------------------------------
+COND = Generator(GenConfig(n_textures=3)).eval()
+with torch.no_grad():                         # make the codes matter strongly for the test
+    for _f in COND.film:
+        _f.weight.mul_(25)
+
+
+def test_codes_change_the_texture():
+    a = generate_region_float(COND, 4, 0, 0, 96, 96, COND.texture_code(0).detach())
+    b = generate_region_float(COND, 4, 0, 0, 96, 96, COND.texture_code(1).detach())
+    assert (a - b).abs().mean().item() > 1e-3
+
+
+def test_seam_holds_with_a_texture_code():
+    code = COND.texture_code(2).detach()
+    a = generate_region_float(COND, 6, 10**6 + 1, -10**6, 180, 150, code)
+    b = generate_region_float(COND, 6, 10**6 + 70, -10**6 + 33, 200, 160, code)
+    pa, pb = a[:, 33:150, 69:180], b[:, :117, :111]
+    assert pa.numel() > 0 and (pa - pb).abs().max().item() < TOL
+
+
+def test_code_is_spatially_constant_so_locality_is_unchanged():
+    code = COND.texture_code(1).detach()[None]
+    x0, y0, w, h = 20, 30, 80, 70
+    ax0, ax1 = COND.in_range(x0, x0 + w)
+    ay0, ay1 = COND.in_range(y0, y0 + h)
+    z = build_input(COND.cfg.noise_ch, COND.cfg.coarse, 1, ax0 - 8, ay0 - 8, ax1 - ax0 + 16, ay1 - ay0 + 16)
+    z2 = z.clone(); z2[:, :8] += 4; z2[:, -8:] += 4; z2[:, :, :8] -= 4; z2[:, :, -8:] -= 4
+    with torch.no_grad():
+        o1 = COND(z[:, 8:-8, 8:-8][None], code)
+        o2 = COND(z2[:, 8:-8, 8:-8][None], code)
+    assert torch.equal(o1, o2)

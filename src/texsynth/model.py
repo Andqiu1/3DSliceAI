@@ -7,6 +7,11 @@ padding.  Every output pixel therefore depends on a fixed, bounded neighbourhood
 of noise cells, and a region can be generated from "region + halo" with no edge
 artefacts.  `in_range` / `out_range` compute that halo exactly, in absolute
 coordinates, so region origins need not be aligned to the stride by the caller.
+
+One network covers many textures.  A texture is a learned code vector; each conv is
+modulated per channel by a linear function of the code (FiLM: scale and shift).  The
+modulation is constant over space, so it adds no spatial dependence and the locality and
+seam guarantees are unchanged.  A new texture needs only a new code (generator frozen).
 """
 from dataclasses import dataclass, field, asdict
 from typing import Tuple
@@ -21,8 +26,10 @@ class GenConfig:
     noise_ch: int = 16
     # Coarse hashed lattices: (cell width in stage-0 cells, channels).  Cells are 4x16 = 16 px and 16x4 = 64 px.
     coarse: Tuple[Tuple[int, int], ...] = ((4, 8), (16, 8))
-    out_ch: int = 3                      # Day 1: diffuse RGB.  Day 2: + displacement.
-    widths: Tuple[int, ...] = (128, 96, 64)
+    out_ch: int = 3                      # diffuse RGB (displacement is the next step)
+    n_textures: int = 1                  # rows in the learned code table
+    embed_dim: int = 64                  # size of a texture code
+    widths: Tuple[int, ...] = (160, 112, 80)
     # Dilations of the 3x3 convs in each stage; stages are separated by a x2 upsample.
     dilations: Tuple[Tuple[int, ...], ...] = ((1, 2, 4, 1), (1, 2, 1), (1, 1))
 
@@ -53,27 +60,47 @@ class Generator(nn.Module):
         self.cfg = cfg
         self.stride = cfg.stride
         self.ops = []                    # ("conv", dilation) | ("up", 2), in forward order
-        layers, cin = [], cfg.in_ch
+        self.body = nn.ModuleList()      # Conv2d and Upsample, in forward order
+        self.film = nn.ModuleList()      # one code -> (scale, shift) map per conv
+        cin = cfg.in_ch
         for s, (width, dils) in enumerate(zip(cfg.widths, cfg.dilations)):
             if s > 0:
-                layers.append(nn.Upsample(scale_factor=2, mode="nearest"))
+                self.body.append(nn.Upsample(scale_factor=2, mode="nearest"))
                 self.ops.append(("up", 2))
             for d in dils:
-                layers.append(nn.Conv2d(cin, width, 3, dilation=d, padding=0))
-                layers.append(nn.SiLU())
+                self.body.append(nn.Conv2d(cin, width, 3, dilation=d, padding=0))
+                self.film.append(nn.Linear(cfg.embed_dim, 2 * width))
                 self.ops.append(("conv", d))
                 cin = width
-        layers.append(nn.Conv2d(cin, cfg.out_ch, 1))
-        self.net = nn.Sequential(*layers)
+        self.out = nn.Conv2d(cin, cfg.out_ch, 1)
+        self.embed = nn.Embedding(cfg.n_textures, cfg.embed_dim)
         # No normalisation layers, so use variance-preserving init or the signal dies with depth.
-        for m in self.net:
+        for m in list(self.body) + [self.out]:
             if isinstance(m, nn.Conv2d):
                 nn.init.kaiming_normal_(m.weight, nonlinearity="relu")
                 nn.init.zeros_(m.bias)
+        for f in self.film:
+            nn.init.normal_(f.weight, std=0.02)
+            nn.init.zeros_(f.bias)
+        nn.init.normal_(self.embed.weight, std=1.0)
 
-    def forward(self, z):
-        """z: (N, in_ch, h, w) input window from `build_input` -> (N, out_ch, H, W) in [0, 1]."""
-        return torch.sigmoid(self.net(z))
+    def forward(self, z, code=None):
+        """z: (N, in_ch, h, w) input from `build_input`; code: (N, embed_dim) texture codes
+        (None = all zeros).  Returns (N, out_ch, H, W) in [0, 1]."""
+        if code is None:
+            code = z.new_zeros(z.shape[0], self.cfg.embed_dim)
+        x, k = z, 0
+        for m in self.body:
+            x = m(x)
+            if isinstance(m, nn.Conv2d):
+                g, b = self.film[k](code).chunk(2, dim=1)
+                x = F.silu(x * (1 + g[:, :, None, None]) + b[:, :, None, None])
+                k += 1
+        return torch.sigmoid(self.out(x))
+
+    def texture_code(self, index):
+        """Learned code(s) for texture index/indices (int or LongTensor)."""
+        return self.embed(torch.as_tensor(index, device=self.embed.weight.device))
 
     # --- exact geometry along one axis, in absolute coordinates -------------------
     def in_range(self, a, b):

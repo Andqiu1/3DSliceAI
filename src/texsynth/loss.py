@@ -91,14 +91,16 @@ class VGGSlicedLoss(nn.Module):
         return out
 
     def forward(self, gen, ref):
-        """gen, ref: (N, 3, H, W) in [0, 1]."""
+        """gen, ref: (N, 3, H, W) in [0, 1].  Sample i of `gen` is compared only with sample i
+        of `ref` (a shared model sees a different texture in each sample)."""
         total = 0.0
-        for fg, fr in zip(self._feats(gen), self._feats(ref.detach())):
-            fg = fg.permute(0, 2, 3, 1).reshape(-1, fg.shape[1])
-            fr = fr.permute(0, 2, 3, 1).reshape(-1, fr.shape[1])
-            m = min(fg.shape[0], fr.shape[0], self.max_points)
-            fg = fg[torch.randperm(fg.shape[0], device=fg.device)[:m]]
-            fr = fr[torch.randperm(fr.shape[0], device=fr.device)[:m]]
-            scale = fr.pow(2).mean().clamp(min=1e-8)           # equalise the layers
-            total = total + sliced_wasserstein(fg, fr, self.n_proj) / scale
-        return total / len(self.LAYERS)
+        for fg_all, fr_all in zip(self._feats(gen), self._feats(ref.detach())):
+            for i in range(fg_all.shape[0]):
+                fg = fg_all[i].flatten(1).t()
+                fr = fr_all[i].flatten(1).t()
+                m = min(fg.shape[0], fr.shape[0], self.max_points)
+                fg = fg[torch.randperm(fg.shape[0], device=fg.device)[:m]]
+                fr = fr[torch.randperm(fr.shape[0], device=fr.device)[:m]]
+                scale = fr.pow(2).mean().clamp(min=1e-8)           # equalise the layers
+                total = total + sliced_wasserstein(fg, fr, self.n_proj) / scale
+        return total / (len(self.LAYERS) * gen.shape[0])
