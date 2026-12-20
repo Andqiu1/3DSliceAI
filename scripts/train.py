@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from texsynth import checkpoint
 from texsynth.data import load_exemplar, map_path
 from texsynth.device import pick_device
-from texsynth.loss import VGGSlicedLoss, multiscale_swd, fit_whiteners, spectrum_loss
+from texsynth.loss import VGGSlicedLoss, multiscale_swd, fit_whiteners, spectrum_loss, patchiness_loss
 from texsynth.model import Generator, GenConfig
 from texsynth.noise import build_input
 from texsynth.region import generate_region
@@ -61,6 +61,26 @@ def exemplar_crop(ex, patch, rng, isotropic=False):
     return c
 
 
+def init_from(model, path, names):
+    """Copy a trained model into `model`.  The new model may have extra coarse noise levels appended;
+    the first conv's weights for those input channels start at zero, so the network begins exactly
+    where the old one stopped and learns to use them."""
+    ck = torch.load(path, map_location="cpu")
+    old_cfg = GenConfig.from_dict(ck["cfg"])
+    assert list(ck["names"]) == list(names), f"texture list differs: {ck['names']} vs {names}"
+    assert tuple(model.cfg.coarse[:len(old_cfg.coarse)]) == tuple(old_cfg.coarse), "coarse levels must extend the old ones"
+    assert model.cfg.noise_ch == old_cfg.noise_ch and model.cfg.widths == old_cfg.widths
+    state = model.state_dict()
+    for k, v in ck["state"].items():
+        if state[k].shape == v.shape:
+            state[k] = v
+        else:                                              # first conv: pad the new input channels with zeros
+            assert k == "body.0.weight", k
+            w = torch.zeros_like(state[k]); w[:, :v.shape[1]] = v; state[k] = w
+    model.load_state_dict(state)
+    print(f"initialised from {path} (input channels {old_cfg.in_ch} -> {model.cfg.in_ch})", flush=True)
+
+
 def montage(model, codes, names, exemplars, seed):
     """Row 1: generated 256 px per texture; row 2: exemplar crops."""
     top = [Image.fromarray(generate_region(model.cpu(), seed, 0, 0, 256, 256, code=codes[n])) for n in names]
@@ -83,6 +103,12 @@ def main():
     ap.add_argument("--w-vgg", type=float, default=1.0, help="weight of the VGG-feature SW loss")
     ap.add_argument("--w-patch", type=float, default=0.02, help="weight of the pixel-patch SW loss (keeps colours)")
     ap.add_argument("--w-spec", type=float, default=0.02, help="weight of the power-spectrum loss (kills lattice-frequency spikes)")
+    ap.add_argument("--w-patchy", type=float, default=0.3,
+                    help="weight of the patchiness loss (crack/structure sizes should vary from place to place)")
+    ap.add_argument("--coarse", default="4:8,16:8,64:8",
+                    help="coarse noise lattices as cell:channels (cell in stage-0 cells of 4 px: 4 -> 16 px, 64 -> 256 px)")
+    ap.add_argument("--init", default=None,
+                    help="start from this model.pt (a coarse level may be appended: its new input weights start at 0)")
     ap.add_argument("--isotropic", default="soil,dark_rock,marble,osb",
                     help="textures with no preferred direction: exemplar crops are randomly rotated/flipped "
                          "(pine, desert_sand and carved_layer_stack have direction, so they are left alone)")
@@ -112,7 +138,11 @@ def main():
     torch.manual_seed(0); rng = random.Random(0)
     exemplars = {n: load_exemplar(map_path(n, "diff")) for n in names}
     wh = {n: fit_whiteners(exemplars[n], eps=a.white_eps) for n in names} if a.white_eps > 0 else None
-    model = Generator(GenConfig(n_textures=len(names))).to(a.device)
+    coarse = tuple(tuple(int(v) for v in c.split(":")) for c in a.coarse.split(",")) if a.coarse else ()
+    model = Generator(GenConfig(n_textures=len(names), coarse=coarse))
+    if a.init:
+        init_from(model, a.init, names)
+    model = model.to(a.device)
     vgg = VGGSlicedLoss().to(a.device)
     print(f"textures {names}\nparams {model.n_params():,}  receptive field ~{model.receptive_field()} px  device {a.device}")
     opt = torch.optim.Adam(model.parameters(), lr=a.lr)
@@ -138,11 +168,12 @@ def main():
         l_patch = sum(multiscale_swd(gen[k:k + 1], ref[k:k + 1], wh[names[i]] if wh else None)
                       for k, i in enumerate(idx)) / a.batch
         l_spec = spectrum_loss(gen, ref)
-        loss = a.w_vgg * l_vgg + a.w_patch * l_patch + a.w_spec * l_spec
+        l_pat = patchiness_loss(gen, ref)
+        loss = a.w_vgg * l_vgg + a.w_patch * l_patch + a.w_spec * l_spec + a.w_patchy * l_pat
         opt.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step(); sched.step()
         if step % 100 == 0 or step == 1:
-            print(f"step {step:5d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} patch {l_patch.item():.4f} spec {l_spec.item():.3f})  "
+            print(f"step {step:5d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} patch {l_patch.item():.4f} spec {l_spec.item():.3f} patchy {l_pat.item():.3f})  "
                   f"gen mean {gen.mean().item():.3f} std {gen.std().item():.3f}  {time.time()-t0:5.0f}s"
                   + (f"  gpu {torch.mps.driver_allocated_memory()/2**30:.1f}GiB" if a.device == "mps" else ""), flush=True)
         if step % 500 == 0 or step == a.steps:

@@ -107,3 +107,33 @@ def test_code_is_spatially_constant_so_locality_is_unchanged():
         o1 = COND(z[:, 8:-8, 8:-8][None], code)
         o2 = COND(z2[:, 8:-8, 8:-8][None], code)
     assert torch.equal(o1, o2)
+
+
+def test_three_coarse_levels_keep_the_seam_guarantee_at_huge_offsets():
+    """Adding a 256 px noise level must not break exact agreement of overlapping regions."""
+    m = Generator(GenConfig(coarse=((4, 8), (16, 8), (64, 8)))).eval()
+    for o in (0, 10**6 + 7, 2**40 + 3, -2**38 + 5):
+        a = generate_region_float(m, 5, o + 3, o - 5, 211, 157)
+        b = generate_region_float(m, 5, o + 90, o + 41, 233, 190)
+        ov_x0, ov_y0, ov_x1, ov_y1 = o + 90, o + 41, o + 3 + 211, o - 5 + 157
+        pa = a[:, ov_y0 - (o - 5):ov_y1 - (o - 5), ov_x0 - (o + 3):ov_x1 - (o + 3)]
+        pb = b[:, :ov_y1 - ov_y0, :ov_x1 - ov_x0]
+        assert pa.shape == pb.shape and pa.numel() > 0
+        assert (pa - pb).abs().max().item() < TOL
+
+
+def test_init_from_old_model_with_an_extra_coarse_level_starts_identical(tmp_path):
+    """Fine-tuning adds a noise level; with its input weights at zero the new model equals the old one."""
+    import sys, os
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+    from train import init_from
+    from texsynth import checkpoint
+    old = Generator(GenConfig(n_textures=2)).eval()
+    checkpoint.save(tmp_path / "old.pt", old, ["a", "b"], seed=3)
+    new = Generator(GenConfig(n_textures=2, coarse=((4, 8), (16, 8), (64, 8))))
+    init_from(new, str(tmp_path / "old.pt"), ["a", "b"])
+    new.eval()
+    z_old = build_input(old.cfg.noise_ch, old.cfg.coarse, 3, 0, 0, 40, 40)[None]
+    z_new = build_input(new.cfg.noise_ch, new.cfg.coarse, 3, 0, 0, 40, 40)[None]
+    code = old.texture_code([1])
+    assert torch.allclose(old(z_old, code), new(z_new, new.texture_code([1])), atol=1e-6)

@@ -76,6 +76,36 @@ def lattice_spike(img, periods=(4, 8)):
     return out
 
 
+def scale_profile(img, bands=((8, 16), (16, 32), (32, 64), (64, 128)), block=256):
+    """How much structure there is at each size, and how much that varies from place to place.
+
+    Per octave band of spatial period (px): band-pass the luminance in the Fourier domain, then return
+    (energy share of the band, variation of the local energy).  The variation is the coefficient of variation
+    of the band energy over `block` x `block` windows.  A real crack pattern mixes small and large cells:
+    some windows are busy at one size, others at another, so the variation is high.  A generator that
+    produces cracks of one size everywhere gives similar energy in every window (low variation).
+    Returns {band: (share, variation)}."""
+    g = (0.299 * img[..., 0] + 0.587 * img[..., 1] + 0.114 * img[..., 2]).astype(np.float64)
+    g = g - g.mean()
+    H, W = g.shape
+    F = np.fft.fft2(g)
+    fy = np.fft.fftfreq(H)[:, None]
+    fx = np.fft.fftfreq(W)[None, :]
+    r = np.hypot(fx, fy)
+    total = float((np.abs(F) ** 2).sum())
+    out = {}
+    for lo, hi in bands:
+        m = (r >= 1.0 / hi) & (r < 1.0 / lo)
+        b = np.fft.ifft2(F * m).real
+        e = b ** 2
+        share = float((np.abs(F * m) ** 2).sum() / total)
+        loc = [e[y:y + block, x:x + block].mean() for y in range(0, H - block + 1, block)
+               for x in range(0, W - block + 1, block)]
+        loc = np.array(loc)
+        out[(lo, hi)] = (share, float(loc.std() / (loc.mean() + 1e-12)))
+    return out
+
+
 def orientation_score(img):
     """Edge-orientation artefact score.  Histogram of gradient directions (edge direction, 1 degree
     bins, weighted by gradient magnitude, after a light blur so the pixel grid does not dominate).
@@ -114,6 +144,9 @@ if __name__ == "__main__":
     worst = max(gs.items(), key=lambda kv: kv[1])
     print("  grid score (1.00 = none): " + "  ".join(f"{n}{p}:{v:.2f}" for (n, p), v in gs.items()))
     print(f"  worst grid score {worst[1]:.2f} at period {worst[0][1]} along {worst[0][0]}")
+    sp = scale_profile(img)
+    print("  structure by size (share of energy / patchiness):  " +
+          "   ".join(f"{lo}-{hi}px {sh * 100:.0f}%/{v:.2f}" for (lo, hi), (sh, v) in sp.items()))
     ls = lattice_spike(img)
     print("  lattice spike (1.0 = none): " + "  ".join(f"{n}{p}px:{v:.1f}" for (n, p), v in ls.items()))
     os_ = orientation_score(img)

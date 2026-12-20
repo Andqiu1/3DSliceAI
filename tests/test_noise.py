@@ -72,3 +72,16 @@ def test_spectrum_loss_flags_a_lattice_weave_and_is_differentiable():
     assert spectrum_loss(crop() + diag, ref).item() > 3 * floor    # diagonal weave is caught too
     loss.backward()
     assert bad.grad is not None and bad.grad.abs().sum() > 0
+
+
+def test_patchiness_separates_even_from_uneven_structure_and_is_differentiable():
+    from texsynth.loss import patchiness, patchiness_loss
+    g = torch.Generator().manual_seed(0)
+    even = torch.rand(2, 3, 320, 320, generator=g)                          # same fine detail everywhere
+    uneven = even.clone()
+    uneven[..., :, 160:] = torch.nn.functional.avg_pool2d(uneven[..., :, 160:], 5, 1, 2)   # half the image is smooth
+    assert patchiness(uneven).mean() > 3 * patchiness(even).mean()
+    x = even.clone().requires_grad_(True)
+    patchiness_loss(x, uneven).backward()
+    assert x.grad is not None and x.grad.abs().sum() > 0
+    assert patchiness_loss(uneven, uneven).item() < 1e-6
