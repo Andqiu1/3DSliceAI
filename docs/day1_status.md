@@ -7,7 +7,7 @@ Roadmap: [../roadmap.md](../roadmap.md). Code is in `src/texsynth/`:
 | `noise.py` | Hashed lattice noise, 64-bit coordinates, integer-exact values |
 | `model.py` | Fully convolutional generator (valid convs, no normalization), exact halo via `in_range` / `out_range` |
 | `region.py` | Random-access region generation (`generate_region`), tiled output equals single-shot |
-| `loss.py` | Sliced Wasserstein loss on multi-scale whitened patches |
+| `loss.py` | Sliced Wasserstein loss on VGG-19 features (main) plus whitened pixel patches (colour) |
 | `data.py` | (partner) exemplar loading and random crops |
 
 Scripts: `scripts/train.py` (one texture, diffuse), `scripts/render.py` (any region from a checkpoint).
@@ -17,16 +17,20 @@ Tests: `tests/test_seam.py` (seam, determinism, position-independent cost, local
 | Exit check | State |
 | --- | --- |
 | Seam test exact | passing; independent overlapping regions differ by exactly 0, also at 10^6 and 2^40 |
-| One texture looks right | partial: soil is plausible but not crisp (image below) |
+| One texture looks right | soil: close in colour, grit, pebbles and dark patches; fibre streaks are slightly artificial (image below) |
 | Nanite displacement | not started |
 
-![exemplar left, generated right](day1_soil_exemplar_vs_generated.png)
+![exemplar, patch-loss v1, VGG loss + coarse noise](soil_exemplar_vs_v1_vs_v2.png)
 
-Known limits (Day 2 work): no multi-scale noise, so large structure (pine planks, rock cracks) cannot
-appear (receptive field about 88 px); diffuse only.
+Left: exemplar. Middle: VGG loss with coarse noise, 5000 steps. Right: same, 10000 steps, batch 8, 192 px patches.
+
+Known limits: long structures (pine planks, rock cracks) still do not appear, since the receptive field is
+about 88 px even with the 16 px and 64 px coarse noise lattices; diffuse only (displacement and normals are Day 2).
+Training needs the VGG-19 weights: `python scripts/fetch_vgg.py` once (575 MB, cached outside the repo).
 
 ```bash
-python scripts/train.py --texture soil --steps 4000      # writes runs/soil/model.pt
+python scripts/fetch_vgg.py                              # once, training only
+python scripts/train.py --texture soil                   # 10000 steps, ~50 min on an M-series GPU; --threads 2 caps CPU
 python scripts/render.py runs/soil/model.pt --x 1000000 --y -2000 -o region.png
 python -m pytest
 ```
