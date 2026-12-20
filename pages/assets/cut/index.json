@@ -24,7 +24,16 @@
     0,
     -500000
    ],
-   "note": "The relief of the cut is learned from a simulated break of this material, not a photographed one."
+   "note": "The relief of the cut is learned from a simulated break of this material, not a photographed one.",
+   "skin": {
+    "file": "marble_skin.jpg",
+    "cell": [
+     224,
+     160
+    ],
+    "model": "shared_7tex",
+    "params": 1412099
+   }
   },
   {
    "name": "dark_rock",
@@ -50,7 +59,16 @@
     0,
     -500000
    ],
-   "note": "The relief of the cut is learned from a simulated break of this material, not a photographed one."
+   "note": "The relief of the cut is learned from a simulated break of this material, not a photographed one.",
+   "skin": {
+    "file": "dark_rock_skin.jpg",
+    "cell": [
+     224,
+     160
+    ],
+    "model": "shared_7tex",
+    "params": 1412099
+   }
   },
   {
    "name": "pine",
@@ -76,7 +94,16 @@
     0,
     -500000
    ],
-   "note": "The relief of the cut is learned from a simulated break, not a photographed one. There is no photo of the end grain either: cuts across the grain were trained on an end-grain face built from the colors of the photographed board, with growth rings drawn at 45 degrees."
+   "note": "The relief of the cut is learned from a simulated break, not a photographed one. There is no photo of the end grain either: cuts across the grain were trained on an end-grain face built from the colors of the photographed board, with growth rings drawn at 45 degrees.",
+   "skin": {
+    "file": "pine_skin.jpg",
+    "cell": [
+     224,
+     160
+    ],
+    "model": "shared_7tex",
+    "params": 1412099
+   }
   }
  ]
 }

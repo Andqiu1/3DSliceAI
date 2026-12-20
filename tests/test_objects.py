@@ -279,3 +279,84 @@ def test_source_reads_a_window_once_and_grows_it():
     cut = Cut(plane, HAMMER, 1.0)
     lift = faces.lift(cut, 1, np.array([1.5]), np.array([2.0]))
     assert np.isclose(lift[0], (1.5 * 7 + 2 * 13) / HEIGHT_MAX - 0.5)
+
+
+# --- the outside: made once by the 2D texture model -----------------------------------------------------
+
+from texsynth.slicing import cut_face
+
+torch.manual_seed(2)
+TEXTURES = Generator(GenConfig(out_ch=3, n_textures=2, widths=(16, 12, 8))).eval()
+CODE = TEXTURES.embed.weight[1].detach().clone()
+
+
+def skin():
+    return FaceSource.planar(TEXTURES, code=CODE)
+
+
+def test_outside_of_a_new_object_comes_from_the_texture_model():
+    faces = block().outer_faces(skin())
+    assert set(faces) == {(axis, sign) for axis in range(3) for sign in (-1, 1)}
+    for (axis, sign), face in faces.items():
+        rows, cols = face.mask.shape
+        if axis == 0:
+            color, _ = cut_face(face.cut.plane, 7, face.u0, face.v0, cols, rows, TEXTURES, code=CODE)
+        else:                                                          # laid with the texture's horizontal along x
+            assert abs(face.cut.plane.axes[1][0]) == 1
+            turned, _ = cut_face(face.cut.plane, 7, face.v0, face.u0, rows, cols, TEXTURES, code=CODE)
+            color = turned.transpose(1, 0, 2)
+        assert np.array_equal(face.color, color)                       # the 2D model's region for this face
+        assert face.cut.depth == 0 and (face.height == FLAT).all() and face.side == -sign
+        other = [a for a in range(3) if a != axis]
+        assert face.mask.sum() == np.prod([round(SIZE[a] * PPU) + 1 for a in other])
+    assert not np.array_equal(faces[(0, 1)].color, faces[(0, -1)].color)      # every face has a texture of its own
+
+
+def test_outside_changes_with_the_object_and_the_texture():
+    a = block(1).outer_face(2, 1, skin())
+    b = block(2).outer_face(2, 1, skin())
+    c = block(1).outer_face(2, 1, FaceSource.planar(TEXTURES, code=TEXTURES.embed.weight[0].detach().clone()))
+    assert not np.array_equal(a.color, b.color) and not np.array_equal(a.color, c.color)
+
+
+def test_pieces_keep_their_part_of_the_outside():
+    outside, inside = skin(), source()
+    pieces = four_pieces()
+    for key in [(0, 1), (1, -1), (2, 1)]:
+        whole = block().outer_face(*key, outside)
+        window = (whole.u0 - 2, whole.v0 - 2, whole.mask.shape[1] + 4, whole.mask.shape[0] + 4)
+        parts = [piece.outer_face(*key, outside, inside) for piece in pieces]
+        parts = [part for part in parts if part is not None]
+        masks = [on_canvas(part, *window) for part in parts]
+        assert sum(mask.astype(int) for mask in masks).max() == 1          # no pixel belongs to two pieces
+        assert np.array_equal(np.any(masks, axis=0), on_canvas(whole, *window))
+        for part in parts:                                                 # cutting does not repaint the outside
+            rows, cols = np.nonzero(part.mask)
+            assert np.array_equal(part.color[rows, cols],
+                                  whole.color[rows + part.v0 - whole.v0, cols + part.u0 - whole.u0])
+
+
+def test_outer_face_outline_follows_the_break():
+    outside, inside = skin(), source()
+    below, _ = block().hammer((0, 0, 0), (1, 0.2, 0.1))
+    flat = below.outer_face(2, 1, outside)                                 # without the relief: a straight edge
+    rough = below.outer_face(2, 1, outside, inside)
+    assert flat.mask.shape == rough.mask.shape and not np.array_equal(flat.mask, rough.mask)
+    assert abs(int(flat.mask.sum()) - int(rough.mask.sum())) < 0.2 * flat.mask.sum()
+
+
+def test_piece_without_a_part_of_an_outer_face():
+    below, above = block().saw((0, 0, 0), (1, 0, 0))
+    assert below.outer_face(0, 1, skin()) is None and above.outer_face(0, 1, skin()) is not None
+    assert set(below.outer_faces(skin())) == {(0, -1), (1, -1), (1, 1), (2, -1), (2, 1)}
+    with pytest.raises(ValueError):
+        below.outer_face(3, 1, skin())
+
+
+def test_outer_mesh_lies_on_the_box_and_faces_outward():
+    for (axis, sign), face in block().outer_faces(skin()).items():
+        vertices, uvs, triangles = face.mesh(step=3)
+        assert np.abs(vertices[:, axis] - sign * SIZE[axis] / 2).max() <= 0.5 / PPU
+        tri = vertices[triangles]
+        out = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, axis]
+        assert (sign * out > 0).all() and len(uvs) == len(vertices)

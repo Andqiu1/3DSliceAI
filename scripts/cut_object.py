@@ -9,18 +9,23 @@ a point on the plane and its normal, in the object's own units and frame.  Piece
 A cut leaves the part below the plane under the old number and gives the part above it the next free
 number.  With no --cut it makes a break, a saw cut through one half and a second break through the other.
 
-Writes pieces.json (the record of every piece: material, seed, size and cuts, which is all that has to be
-stored), section.png (a slice through the object with the pieces together and pulled apart), and for every
-cut face of every piece its color, 16-bit height, normal map, outline mask and an OBJ mesh.
+Two models are used.  The texture model (the shared 2D generator, --texture-model) makes the outside of
+the object once, when the object is made: six faces that depend on the object's seed.  The split model
+(the checkpoint, a 3D solid texture from scripts/train_solid.py) makes every face a cut exposes.  A saw
+cut is flat.  A hammer break has the relief the model learned, at the depth recorded in the checkpoint.
 
-The checkpoint is a 3D solid texture from scripts/train_solid.py.  A saw cut is flat.  A hammer break
-has the relief the model learned, at the depth recorded in the checkpoint.
+Writes pieces.json (the record of every piece: material, seed, size and cuts, which is all that has to be
+stored), section.png (a slice through the object with the pieces together and pulled apart), the six
+outer faces of the new object, and for every piece each of its faces: color, outline mask and an OBJ
+mesh, plus 16-bit height and normal map for the cut faces.  The outside and the cut faces look like the
+same material, but lines do not continue from one to the other, because they come from different models.
 """
 import argparse, json, os, sys, time
 import numpy as np
 from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+from texsynth import checkpoint as shared
 from texsynth.device import pick_device, use_exact_gpu_math
 from texsynth.objects import HAMMER, SAW, TOOLS, FaceSource, break_depth_of, new_object
 from texsynth.slicing import CutPlane, write_obj
@@ -28,6 +33,8 @@ from texsynth.solid import load_solid
 
 DEFAULT_CUTS = [[HAMMER, 0, 0, 0, 0, 1, 0.2, 0.1], [SAW, 0, -0.1, 0.02, 0, 0.05, 1, 0.1], [HAMMER, 1, 0.1, -0.03, 0, 0.3, 1, 0.1]]
 BACKGROUND = (18, 20, 22)
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+SIDE = {(axis, sign): "xyz"[axis] + ("p" if sign > 0 else "m") for axis in range(3) for sign in (-1, 1)}
 
 
 def section_image(pieces, source, axis, spread=0.45, zoom=3):
@@ -75,7 +82,10 @@ def section_image(pieces, source, axis, spread=0.45, zoom=3):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("ckpt", help="3D solid texture checkpoint from train_solid.py")
+    ap.add_argument("ckpt", help="the split model: a 3D solid texture checkpoint from train_solid.py")
+    ap.add_argument("--texture-model", default=os.path.join(ROOT, "models", "shared_7tex", "model.pt"),
+                    help="the texture model that makes the outside: the shared 2D generator, or 'none' to leave the outside out")
+    ap.add_argument("--texture", help="its texture to use (default: the material of the split model)")
     ap.add_argument("--object-seed", type=int, default=7, help="another seed gives another object of the same material")
     ap.add_argument("--size", type=float, nargs=3, default=(0.7, 0.5, 0.5), help="the uncut box in object units")
     ap.add_argument("--ppu", type=float, default=256.0, help="pixels (voxels) per object unit")
@@ -99,6 +109,13 @@ def main():
     material = checkpoint.get("texture", "unknown")
     pieces = [new_object(material, a.object_seed, a.size, a.ppu, depth)]
     source = FaceSource.solid(model, device=device)
+    skin = None
+    if a.texture_model != "none":
+        texture_model, codes, _ = shared.load(a.texture_model)
+        name = a.texture or material
+        if name not in codes:
+            ap.error(f"{a.texture_model} has no texture {name!r}; pass --texture with one of: {', '.join(codes)}")
+        skin = FaceSource.planar(texture_model, code=codes[name], device=device)
     print(f"object: {material}, seed {a.object_seed}, {' x '.join(f'{s:g}' for s in a.size)} units at {a.ppu:g} px per unit, "
           f"break depth {depth:.3f} units ({depth * a.ppu:.0f} px), device {device}")
 
@@ -121,6 +138,13 @@ def main():
         json.dump({"checkpoint": a.ckpt, "pieces": [piece.to_dict() for piece in pieces]}, file, indent=1)
 
     start = time.time()
+    if skin is not None and not a.section_only:
+        # The outside is made here, once, before any cut, and never again: pieces keep their part of it.
+        for key, face in new_object(material, a.object_seed, a.size, a.ppu, depth).outer_faces(skin).items():
+            rows, cols = np.nonzero(face.mask)
+            Image.fromarray(face.color[rows.min():rows.max() + 1, cols.min():cols.max() + 1]).save(
+                os.path.join(a.out, f"object_side_{SIDE[key]}_color.png"))
+        print(f"outside: six faces from the texture model in {time.time() - start:.0f} s")
     sheet, share = section_image(pieces, source, "xyz".index(a.section))
     sheet.save(os.path.join(a.out, "section.png"))
     print(f"section.png in {time.time() - start:.0f} s")
@@ -140,6 +164,14 @@ def main():
             write_obj(stem + ".obj", vertices, uvs, triangles)
             print(f"  cut {index} ({face.cut.tool}): face {face.mask.shape[1]}x{face.mask.shape[0]} px, "
                   f"{int(face.mask.sum()):,} px on this piece, {len(triangles):,} triangles")
+        outside = piece.outer_faces(skin, source) if skin is not None else {}
+        for key, face in outside.items():
+            stem = os.path.join(a.out, f"piece{number}_side_{SIDE[key]}")
+            Image.fromarray(face.color).save(stem + "_color.png")
+            Image.fromarray(face.mask.astype(np.uint8) * 255).save(stem + "_mask.png")
+            write_obj(stem + ".obj", *face.mesh(a.mesh_step))
+        if outside:
+            print(f"  outside: {', '.join(SIDE[key] for key in outside)} ({sum(int(f.mask.sum()) for f in outside.values()):,} px)")
     print(f"done in {time.time() - start:.0f} s, wrote {a.out}")
 
 

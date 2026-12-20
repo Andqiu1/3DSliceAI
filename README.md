@@ -65,20 +65,27 @@ The cutting demo on the project page slices blocks that `export_block.py` genera
 
 ### Objects that are cut more than once
 
+Two models make an object. The **texture model** (the shared 2D generator) makes its outside once, when the object is made: six faces that depend on the object's seed. The **split model** (the 3D solid texture) makes every face a cut exposes. The two show the same material, but a line on the outside does not continue onto a cut face or around an edge of the box, and the outside has no height.
+
 `texsynth.objects` is the record an object needs to be cut any number of times. An object is a box of one material with a seed, in a frame of its own that never moves. A cut gives two pieces, and each piece is the same record plus the cuts that bound it and the side of each it lies on. Nothing else is stored: every face is recomputed from the record, and the two sides of a cut always get the same surface. A later cut ends exactly where an earlier one passes.
 
 A cut is made with a tool. A **saw** leaves a flat face. A **hammer** leaves the learned break relief, at the depth recorded in the checkpoint. Both read the same color on the same plane. The caller decides where the plane goes (a physics engine, or a rule of the game); the record does not.
 
 ```python
+from texsynth import checkpoint as shared
 from texsynth.objects import FaceSource, break_depth_of, new_object
 from texsynth.solid import load_solid
 
-model, checkpoint = load_solid("runs/marble_split/model.pt")
+textures, codes, _ = shared.load("models/shared_7tex/model.pt")       # the texture model: the outside
+skin = FaceSource.planar(textures, code=codes["marble"])
+model, checkpoint = load_solid("runs/marble_split/model.pt")          # the split model: the cut faces
 block = new_object("marble", seed=7, size=(0.7, 0.5, 0.5), pixels_per_unit=256,
                    break_depth=break_depth_of(checkpoint, 256))
+outside = block.outer_faces(skin)                                     # six faces, made once for this object
 below, above = block.hammer(point=(0, 0, 0), normal=(1, 0.2, 0.1))    # a break
 left, right = below.saw(point=(0, 0, 0), normal=(0, 0, 1))            # then a flat cut through one piece
 face = left.cut_face(0, FaceSource.solid(model))                      # color, height, outline and mesh of a face
+kept = left.outer_faces(skin, FaceSource.solid(model))                # the part of the outside this piece kept
 record = left.to_dict()                                               # plain values, ready for JSON
 ```
 
@@ -86,7 +93,7 @@ record = left.to_dict()                                               # plain va
 python scripts/cut_object.py runs/marble_split/model.pt --out outputs/pieces
 ```
 
-`cut_object.py` makes an object, applies a list of saw and hammer cuts, and writes the record of every piece, a section picture with the pieces together and pulled apart, and the maps and an OBJ mesh for every cut face. Meshes are trimmed to whole pixels, so the edge between two faces of a piece can show a gap of up to one pixel. The outer faces of the box are not exported: in the plan they come from the 2D texture model.
+`cut_object.py` makes an object, applies a list of saw and hammer cuts, and writes the record of every piece, a section picture with the pieces together and pulled apart, the six outer faces of the new object, and the maps and an OBJ mesh for every face of every piece. `--texture-model` picks the 2D model for the outside (the shared model in `models/` by default). The demo on the page does the same with stored blocks: `scripts/export_block.py` writes each block's outside from the texture model next to the block (`--skin-only` remakes just the outside), and the page makes up to four cuts. Meshes are trimmed to whole pixels, so the edge between two faces of a piece can show a gap of up to one pixel. The outer faces of the box are not exported: in the plan they come from the 2D texture model.
 
 ## Layout
 

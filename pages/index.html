@@ -232,8 +232,8 @@
 <section id="cut">
   <div class="wrap">
     <div class="eyebrow">Cutting · in progress</div>
-    <h2>Cut a block and look inside</h2>
-    <p class="lede">The demos above make a surface. Here the material is a <b>solid</b>: a 3D field with a color and a height at every point. Cutting the block exposes that field, so the pattern on the cut face continues the pattern on the sides, and both halves share one cut surface and fit back together.</p>
+    <h2>Cut a block, then cut the pieces</h2>
+    <p class="lede">Two models make this block. The <b>texture model</b> from the demos above makes its outside once, when the object is made. The <b>split model</b> is a 3D solid: a field with a color and a height at every point inside the block. Every cut exposes that field, so the pieces on the two sides of a cut share one surface and fit back together, however many times the block is cut.</p>
 
     <div class="demo" id="cDemo">
       <div id="cGate" style="text-align:center;padding:28px 10px">
@@ -257,9 +257,15 @@
               <button type="button" data-ctool="hammer" aria-pressed="true">Hammer</button>
               <button type="button" data-ctool="saw" aria-pressed="false">Saw</button>
             </div></div>
-          <button class="btn" id="cClose" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Close the halves</button>
+        </div>
+        <div class="controls">
+          <button class="btn" id="cAgain" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Cut again</button>
+          <button class="btn" id="cOther" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Cut another piece</button>
+          <button class="btn" id="cUndo" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Undo last cut</button>
+          <button class="btn" id="cClose" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Put the pieces together</button>
           <button class="btn" id="cReset" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Reset</button>
         </div>
+        <p class="small" id="cCutInfo" aria-live="polite" style="margin:0 0 12px;min-height:1.5em"></p>
         <div class="sliders">
           <label><span class="row"><span class="lbl">Cut tilt</span><output id="cTiltV" for="cTilt">0°</output></span>
             <input type="range" id="cTilt" min="-75" max="75" step="1" value="0"></label>
@@ -274,7 +280,7 @@
           <label><span class="row"><span class="lbl">Relief depth</span><output id="cReliefV" for="cRelief">0 vox</output></span>
             <input type="range" id="cRelief" min="0" max="20" step="1" value="0"></label>
         </div>
-        <canvas id="cCanvas" tabindex="0" aria-label="A block of solid texture cut in two. Drag or use the arrow keys to turn it."></canvas>
+        <canvas id="cCanvas" tabindex="0" aria-label="A block of solid texture cut into pieces. Drag or use the arrow keys to turn it. Click a piece to move the latest cut to it."></canvas>
         <p class="small" id="cStatus" aria-live="polite" style="margin:10px 0 0;min-height:1.6em"></p>
         <div class="readout" style="margin-top:4px">
           <div><div class="lbl">Block</div><div class="v" id="cSize" style="font-size:14px">–</div></div>
@@ -283,8 +289,9 @@
         </div>
         <p class="note" id="cBlockNote" hidden></p>
       </div>
-      <p class="note">What is real here: the block is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps: slices of the volume are trained to match the photographed color of the material, and their height is trained to match a simulated break of it. <b>This page does not run that network.</b> It only slices the stored block, so there is no new material to pan to.</p>
-      <p class="note">The two halves fit because they are drawn from the same numbers: there is one height field on the cutting plane, and each half is the block on one side of it. The outer faces are drawn flat, as if sawn. The tool only changes the relief: the hammer leaves the learned break, the saw leaves the same plane flat, and the color on the face is the same either way.</p>
+      <p class="note">What is real here: the inside of the block is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps: slices of the volume are trained to match the photographed color of the material, and their height is trained to match a simulated break of it. The six outer faces were generated ahead of time by the shared 2D texture model, from the same seed. <b>This page runs neither network.</b> It only slices the stored block, so there is no new material to pan to and no new object to make.</p>
+      <p class="note">The outside and the cut faces come from different models. They show the same material, but a vein or a line of grain on the outside does not continue onto a cut face, and it does not continue around an edge of the block either, because each outer face is a texture of its own. The outside has no height, so it is lit flat. The 2D model has only seen the face of a pine board, so the ends of the pine block show board grain, not end grain.</p>
+      <p class="note">Cutting more than once: the block can be cut up to four times here, into five pieces. Each cut splits one piece, and a later cut ends where an earlier one passes. Pieces fit because they are drawn from the same numbers: every cut has one height field on its plane, and a piece is the block on one side of each cut that bounds it. The tool is chosen per cut and only changes the relief: the hammer leaves the learned break, the saw leaves the same plane flat, and the color on the face is the same either way. The page limits the number of cuts to keep the drawing fast. The record of an object in the code has no such limit.</p>
       <p class="note">What is simulated and what is learned: the relief comes from a physical model, not from photos of broken samples. A break is computed as the least-energy surface through a slab whose toughness follows the photo, with weak seams and grain boundaries in stone and tough fibres along the grain in wood. The network then learns the statistics of those surfaces, so a cut anywhere and in any direction gets relief of that kind. The model is quasi-static: there is no hammer blow, no impact point and no flying chips, and nothing is measured from a real broken sample. For pine there is no photo of the end grain, so that face was built from the colors of the board. The readout shows the depth on screen next to the depth of the simulated break.</p>
     </div>
   </div>
@@ -327,7 +334,7 @@
       <tr><td>One texture looks right</td><td><span class="tag t-part">partial</span></td><td>Soil is plausible but not crisp (image below).</td></tr>
       <tr><td>Nanite displacement</td><td><span class="tag t-todo">not started</span></td><td>First Unreal task; a normal-map-only fallback is ready.</td></tr>
       <tr><td>3D solid texture (stretch)</td><td><span class="tag t-part">partial</span></td><td>The seam, determinism and locality tests pass in 3D. Marble, dark rock and pine are trained from 2D maps, with the relief of a cut learned from simulated breaks. Their slices are softer than the 2D model's. See <a href="#cut">Cut</a>.</td></tr>
-      <tr><td>Cutting an object more than once</td><td><span class="tag t-part">partial</span></td><td>The code keeps a record per object (material, seed, frame, list of saw and hammer cuts), and every piece can be cut again with faces that still fit. It is tested and has a script, but the demo on this page makes one cut, and nothing runs in Unreal yet.</td></tr>
+      <tr><td>Cutting an object more than once</td><td><span class="tag t-part">partial</span></td><td>The code keeps a record per object (material, seed, frame, list of saw and hammer cuts), and every piece can be cut again with faces that still fit. The outside of a new object comes from the 2D texture model and the cut faces from the 3D solid. It is tested and has a script, and the <a href="#cut">demo on this page</a> makes up to four saw or hammer cuts on blocks generated ahead of time. Nothing runs in Unreal yet.</td></tr>
     </table></div>
     <figure class="figure">
       <img src="assets/img/day1_soil.jpg" alt="Soil exemplar on the left and generated soil on the right" loading="lazy">

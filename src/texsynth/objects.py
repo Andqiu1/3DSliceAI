@@ -1,7 +1,10 @@
 """Objects that can be cut more than once.
 
 An object is a box of one material with a seed, in a frame of its own that
-never moves.  Cutting it gives two pieces.  A piece is the same record plus
+never moves.  Its outside is made once, when the object is made, by the 2D
+texture model (``Piece.outer_face``).  Cutting it gives two pieces, and the
+faces a cut exposes come from the split model, the 3D solid texture
+(``Piece.cut_face``).  A piece is the same record plus
 the cuts that bound it and the side of each it lies on, so a piece can be cut
 again and every piece keeps reading the material in the original frame.
 Nothing else is stored: the color and relief of every face are recomputed
@@ -243,7 +246,7 @@ class Piece:
         for index, (cut, side) in enumerate(self.sides):
             if index == skip:
                 continue
-            extra = grow + cut.depth / 2.0 if skip is not None else 0.0
+            extra = grow + cut.depth / 2.0 if skip is not None else 0.0      # skip = -1 grows without leaving a cut out
             rows.append((-side * cut.plane.normal, -side * cut.plane.offset_px / self.pixels_per_unit + extra))
         return rows
 
@@ -294,8 +297,8 @@ class Piece:
         """Which object-space points (..., 3) belong to this piece.
 
         Every point of the uncut box belongs to exactly one of the pieces it
-        was cut into, apart from points exactly on a cut surface.  With
-        ``skip`` the cut of that index is not tested.
+        was cut into: a point exactly on a cut surface goes to the piece on
+        the positive side.  With ``skip`` the cut of that index is not tested.
         """
         p = np.asarray(points, np.float64)
         flat = p.reshape(-1, 3)
@@ -303,7 +306,8 @@ class Piece:
         ok = np.all(np.abs(flat) <= half + 1e-9, axis=-1)
         for index, (_, side) in enumerate(self.sides):
             if index != skip and ok.any():
-                ok[ok] = side * self.offset(index, flat[ok], source) > 0
+                offset = self.offset(index, flat[ok], source)
+                ok[ok] = offset >= 0 if side > 0 else offset < 0
         return ok.reshape(p.shape[:-1])
 
     # --- faces --------------------------------------------------------------------------------------
@@ -350,6 +354,54 @@ class Piece:
         """Every cut face of this piece, by the index of its cut."""
         found = {index: self.cut_face(index, source) for index in range(len(self.sides))}
         return {index: face for index, face in found.items() if face is not None}
+
+    def outer_face(self, axis: int, sign: int, skin: FaceSource, cuts: FaceSource | None = None) -> Face | None:
+        """Color and outline of one outer face of the box on this piece.
+
+        ``axis`` is 0, 1 or 2 and ``sign`` is -1 or +1: the face at
+        ``sign * size[axis] / 2``.  The color is read from ``skin``, the
+        source for the outside of objects (the 2D texture model, as
+        ``FaceSource.planar``).  It depends on the object's seed and on the
+        face, not on the cuts, so a piece keeps the part of the outside it
+        had before it was cut off.  ``cuts`` is the source the cut faces use,
+        which supplies the relief that shapes the outline; without it the
+        outline follows the flat planes.  The face is flat, and it lies on
+        the pixel lattice, within half a pixel of the box.  On the four faces
+        that contain the object's x axis the texture is laid with its
+        horizontal direction along x, the way the solid is trained, so a
+        material with a grain keeps one direction inside and out.  Returns
+        None when the piece has no part of that face.
+        """
+        if axis not in (0, 1, 2) or sign not in (-1, 1):
+            raise ValueError("axis must be 0, 1 or 2 and sign -1 or +1")
+        normal = np.zeros(3)
+        normal[axis] = 1.0
+        level = sign * self.size[axis] / 2.0
+        plane = CutPlane.from_point_normal(level * normal, normal, self.pixels_per_unit)
+        points = self._meet(self._halfspaces(skip=-1), fixed=[(normal, level)])
+        if len(points) < 3:
+            return None
+        u_axis, v_axis = plane.axes
+        u, v = points @ u_axis * self.pixels_per_unit, points @ v_axis * self.pixels_per_unit
+        u0, v0 = int(np.floor(u.min())) - 1, int(np.floor(v.min())) - 1
+        w, h = int(np.ceil(u.max())) + 2 - u0, int(np.ceil(v.max())) + 2 - v0
+        if abs(v_axis[0]) > 0.5:                       # x runs along v here: read the texture turned
+            color = skin.window(plane, self.seed, v0, u0, h, w)[0].transpose(1, 0, 2)
+        else:
+            color = skin.window(plane, self.seed, u0, v0, w, h)[0]
+        uu, vv = np.meshgrid(np.arange(u0, u0 + w), np.arange(v0, v0 + h))
+        on_box = plane.to_object(uu, vv)
+        on_box[..., axis] = level                      # the lattice plane may sit a fraction of a pixel off the box
+        mask = self.inside(on_box, cuts)
+        if not mask.any():
+            return None
+        flat = np.full((h + 2, w + 2), FLAT, np.uint16)
+        return Face(Cut(plane, SAW), -sign, u0, v0, color, flat[1:-1, 1:-1], mask, flat)
+
+    def outer_faces(self, skin: FaceSource, cuts: FaceSource | None = None) -> dict[tuple[int, int], Face]:
+        """Every outer face this piece has part of, by (axis, sign)."""
+        found = {(axis, sign): self.outer_face(axis, sign, skin, cuts) for axis in range(3) for sign in (-1, 1)}
+        return {key: face for key, face in found.items() if face is not None}
 
 
 def new_object(material: str, seed: int, size, pixels_per_unit: float, break_depth: float = 0.0) -> Piece:
