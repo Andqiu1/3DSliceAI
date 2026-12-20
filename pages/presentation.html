@@ -151,6 +151,7 @@
     <p><b>About 1.5 minutes.</b> A cut with a saw is a flat plane, but stone hit with a hammer breaks along a rough surface. We want that rough surface to follow the stone: along dark veins and grain boundaries, near where you hit.</p>
     <p>Step one is a solver: it finds the cheapest surface through the block, where "cheap" means weak veins and nearby. It takes about 8 seconds a face, too slow for a browser. Step two: train a network on 48 solved examples to predict that surface directly. It takes 0.16 seconds and runs in the browser. How many of these cracks a blow makes, and where they go, is the next slide.</p>
     <p>The middle and right images are the network, with the blow at two different places (red ring). On four examples it had not seen, it lands 1.8 pixels from the solver on average.</p>
+    <p>All three are drawn at a third of their height, like in the demo, because the solver makes stone too steep. That is on the "Problems" slide.</p>
     <p><b>Be careful with the claim:</b> this compares the network with our own solver, not with real broken stone. We come back to that in "Problems we ran into".</p>
   </aside>
 </section>
@@ -170,7 +171,7 @@
     <p><b>About 1 minute.</b> The last slide was about the shape of one crack. This one is about how many cracks a hit makes and which way they go. Our first version was a rule we wrote: cracks go where the stone is darkest.</p>
     <p>Now we simulate it. Waves run out from the hammer and the stone cracks where it is pulled too hard. Nobody tells the simulation how many cracks to make. It takes seconds on the H100, so we trained a small network (0.5 million parameters) on about 6,800 of these hits, and that runs in the browser.</p>
     <p>The numbers are for 384 hits the network had not seen. A crack counts as found when the network's crack is within 15 degrees of the real one. In the picture on the far right it missed a fork.</p>
-    <p><b>If asked "is this real physics?"</b> The simulation is, but it is flat: it treats the block as the same all the way down. We have not checked it against real hits.</p>
+    <p><b>If asked "is this real physics?"</b> The simulation is, but it is flat: it averages the block along the direction of the hit. We have not checked it against real hits.</p>
   </aside>
 </section>
 
@@ -200,7 +201,7 @@
   </div>
   <aside class="notes">
     <p><b>About 2 minutes.</b> The block loads when this slide comes up. The hits are worked out in the browser: one network decides where the cracks go and another shapes the broken faces. The block itself, outside and inside, was generated ahead of time.</p>
-    <p><b>Suggested run:</b> (1) Marble is selected: drag to turn the block, then click once to hit it. Cracks start at that point and spread until the block comes apart. (2) Use "Open" to pull the pieces apart and look at the broken faces. (3) Press "Pick a piece", click one, then "Zoom in on it". Hit it a few more times, pick what breaks off and press "Delete it", so you chip it down like with a chisel. "Show all pieces" goes back. (4) Press "Saw it instead" and move the saw tilt, turn and position sliders: that is a flat cut, for contrast with the rough break. (5) Switch to dark rock; mention wood uses an older break method.</p>
+    <p><b>Suggested run:</b> (1) Marble is selected: drag to turn the block, then click once to hit it. Cracks start at that point and spread until the block comes apart. The hammer goes in the way you are looking, so press "Undo", turn the block and hit the same spot again: it breaks differently. From a flat angle the hammer slips. (2) Use "Open" to pull the pieces apart and look at the broken faces. (3) Press "Pick a piece", click one, then "Zoom in on it". Hit it a few more times, pick what breaks off and press "Delete it", so you chip it down like with a chisel. "Show all pieces" goes back. (4) Press "Saw it instead" and move the saw tilt, turn and position sliders: that is a flat cut, for contrast with the rough break. (5) Switch to dark rock; mention wood uses an older break method.</p>
     <p>Say out loud what is joined and what is not: the outside comes from the texture network, the inside and the break come from two other networks. A later slide comes back to that. A light tap in the middle of the block can also hold, which is correct.</p>
     <p><b>If it fails:</b> use "Start over", or move on. A short screen recording as a backup is part of the Day 5 plan.</p>
   </aside>
@@ -219,12 +220,12 @@
     </div>
   </div>
   <p style="margin-top:16px"><b>Our score had a mistake in it.</b> We score a break by how much energy it takes. One version of the network beat the physics solver by 20%, but it looked like sandpaper. It turned out our formula missed zigzags that are one pixel wide, so we fixed it and trained again.</p>
-  <p><b>Our stone is too rough.</b> We compared it with 3D scans of six real broken rocks. The big and small bumps are mixed about right, but ours are about three times too steep. We haven't fixed that yet.</p>
+  <p><b>Our stone was too rough.</b> We compared it with 3D scans of six real broken rocks, and our bumps were about three times too steep. Now we flatten them to a third of their height, and they match the scans on average.</p>
   <aside class="notes">
     <p><b>About 1.5 minutes. Do not skip this slide: it is the part peers will remember as honest.</b> Three problems.</p>
     <p><b>1. Long structures are missing.</b> Zoom out and our marble becomes an even grey scatter of small cracks, while the photo has long cracks across it. The network sees only 96 pixels at a time, so it cannot learn anything longer. We added coarser noise (cells up to 256 pixels) and a loss against even, patchless output, which helped with the weave, but the long cracks and planks are still not solved. Same for the sand ridges. The fix may need a larger view or a second, coarser pass.</p>
     <p><b>2. A score we could cheat.</b> We measured a break by the energy it costs. One trained version beat the physics solver by 20% and looked like sandpaper: it was exploiting zigzags one pixel wide that our formula could not see. We fixed the formula and retrained. The lesson: a good number is not the same as a good result, so we look at the pictures too.</p>
-    <p><b>3. Too rough.</b> We compared our broken faces with 3D scans of six real broken rocks (basalt, granite, limestone, schist and two sandstones). How fast the bumps shrink with their size is inside the range of the real ones, but ours are about three times too steep. That is for a block 10 to 20 cm wide. There was no scan of marble, so limestone is the closest.</p>
+    <p><b>3. Too rough, now fixed.</b> We compared our broken faces with 3D scans of six real broken rocks (basalt, granite, limestone, schist and two sandstones). How fast the bumps shrink with their size is inside the range of the real ones, but ours were about three times too steep. That is for a block 10 to 20 cm wide. So we keep a third of the height. Say that this is a number we measured and not something the network learned, and that every stone gets the same one. There was no scan of marble, so limestone is the closest.</p>
   </aside>
 </section>
 
@@ -258,15 +259,15 @@
     <tr><td>Squares that line up everywhere</td><td>Works. We've checked it out to coordinate 2<sup>40</sup>.</td></tr>
     <tr><td>Many materials in one network</td><td>It does seven, but only the color so far.</td></tr>
     <tr><td>Height and normal maps</td><td>We have them for the cut faces. They aren't in the main network yet.</td></tr>
-    <tr><td>Cutting and breaking</td><td>You can saw a block or hit it anywhere, and delete the pieces you don't want. One network picks where the cracks go, and another makes the broken faces of marble and dark rock. Broken wood still uses an older method.</td></tr>
+    <tr><td>Cutting and breaking</td><td>You can saw a block or hit it from any side, and delete the pieces you don't want. One network picks where the cracks go, and another makes the broken faces of marble and dark rock. Broken wood still uses an older method.</td></tr>
     <tr><td>A texture the network hasn't seen</td><td>We haven't tested this yet.</td></tr>
     <tr><td>Long cracks and whole planks</td><td>Not working yet.</td></tr>
     <tr><td>Running it in Unreal Engine</td><td>We haven't started.</td></tr>
-    <tr><td>Comparing with real broken rock</td><td>We compared ours with six scans. Our breaks are about three times too steep.</td></tr>
+    <tr><td>Comparing with real broken rock</td><td>We compared ours with six scans. Ours were three times too steep, so now we flatten them to match.</td></tr>
   </table>
   <aside class="notes">
     <p><b>About 1 minute.</b> Read the table top to bottom; it is the same list we planned on day 1 against where we are now.</p>
-    <p>Works: the generator and its guarantees (seams exact, checked at far coordinates). Partly works: seven materials in one network (colour only, long structures missing); height and normal maps (they work for cut faces, but they are not in the shared network yet); cutting and breaking (one network decides where the cracks go and another shapes them in marble and dark rock). We compared the breaks with real rock, and ours are too steep. Not done: a texture the network has not seen, long cracks and planks, and Unreal.</p>
+    <p>Works: the generator and its guarantees (seams exact, checked at far coordinates). Partly works: seven materials in one network (colour only, long structures missing); height and normal maps (they work for cut faces, but they are not in the shared network yet); cutting and breaking (one network decides where the cracks go and another shapes them in marble and dark rock). We compared the breaks with real rock and flattened ours to match. Not done: a texture the network has not seen, long cracks and planks, and Unreal.</p>
     <p>If someone asks about Unreal: it is the showcase target, not started. Nanite tessellation displaces a mesh with a height map, so it needs the height output we do not have in the shared network yet. If time is short it is the first thing we cut.</p>
   </aside>
 </section>
@@ -300,7 +301,7 @@
     <p><b>Likely questions.</b></p>
     <p><b>Why not use a bigger photo, or an existing procedural tool?</b> A bigger photo is the gigabyte option and still repeats. Procedural noise is cheap but does not reproduce a specific photographed material. We are testing whether a small network sits between them.</p>
     <p><b>Does it work for any texture?</b> Seven so far. A new one needs a fitted code; that is the Day 3 test.</p>
-    <p><b>Is the break physically correct?</b> No. It is a plausible rough surface that follows weak veins, and compared with scans of six real rocks it is about three times too steep. Where the cracks go comes from a flat simulation that we have not checked against real hits.</p>
+    <p><b>Is the break physically correct?</b> No. It is a plausible rough surface that follows weak veins, and we scaled it so it is about as steep as scans of six real rocks. Where the cracks go comes from a flat simulation that we have not checked against real hits.</p>
     <p><b>Is it deterministic?</b> Yes for the noise (integers). The network output is quantized to 8 bits; bitwise equality across different GPUs is not guaranteed.</p>
     <p><b>Where is the code and can I try it?</b> Repo and project page links are on the slide; both demos run in the browser.</p>
   </aside>

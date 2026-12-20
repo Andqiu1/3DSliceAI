@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from texsynth import checkpoint as shared
 from texsynth.cracks import Cracks
 from texsynth.device import pick_device, use_exact_gpu_math
-from texsynth.fracnet import Fracture
+from texsynth.fracnet import RELIEF, Fracture
 from texsynth.objects import HAMMER, SAW, TOOLS, FaceSource, break_depth_of, new_object
 from texsynth.slicing import CutPlane, write_obj
 from texsynth.solid import load_solid
@@ -133,7 +133,7 @@ def main():
         if fracture.handles(material):
             source, energy = FaceSource.broken(source, fracture, material), a.energy
             if a.break_depth is None:
-                depth = fracture.depth / a.ppu           # the slab the network breaks, at true scale
+                depth = RELIEF * fracture.depth / a.ppu  # as steep as breaks of real stone
             print(f"fracture network: {fracture.net.n_params():,} parameters, blows of energy {energy:g}")
         else:
             print(f"fracture network: no toughness recipe for {material}, so hammer cuts keep the learned relief")

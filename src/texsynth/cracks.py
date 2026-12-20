@@ -18,6 +18,12 @@ point to the edge of the piece.  A crack that does not reach the edge leaves
 the piece whole, so it is not returned, and a blow that is too weak returns
 nothing.
 
+The map is a section of the piece across the blow.  A blow that comes in at a
+slant is cut across at that slant, so its cracks run into the stone the way
+the hammer went (``drive``, ``columns``).  The outline is then the piece as
+the hammer sees it, and the toughness of a place is read along the hammer's
+way through the piece.
+
 Lengths here are in voxels of the block.  ``pages/assets/cracks.js`` mirrors
 this file.
 """
@@ -47,6 +53,7 @@ DISORDER = 0.25
 VEIN = {"pine": 0.3}             # how much weaker the darkest parts of a material are; 0.8 where not listed
 APART = 8                        # columns that stay free on both sides of a crack
 LIKELY = 0.4                     # a path has to be more likely than this, on average
+STEEP = 45.0                     # a hammer bites up to this many degrees from straight on; beyond that it slips
 SLIVER = 0.03                    # a smaller share of the piece than this between two cracks is no piece: one of the two goes
 
 
@@ -65,6 +72,66 @@ def inset(planes, at) -> np.ndarray:
                 return p
             p += planes[k][0] * gap[k]
     return at
+
+
+def drive(direction, normal):
+    """The way a hammer goes in, and the share of its energy that does, for a blow along ``direction``.
+
+    ``normal`` points out of the face that is hit.  Up to ``STEEP`` degrees
+    from straight on, the blow goes in the way it came.  Past that the
+    hammer slips: what is left of it goes in at ``STEEP`` degrees.
+    """
+    d, n = (np.asarray(v, np.float64) / np.linalg.norm(v) for v in (direction, normal))
+    straight, bite = float(-d @ n), math.cos(math.radians(STEEP))
+    if straight >= bite:
+        return d, 1.0
+    if straight <= 0.0:
+        raise ValueError("the blow does not go into the face")
+    side = d + straight * n
+    return (side / np.linalg.norm(side) * math.sin(math.radians(STEEP)) - n * bite), straight / bite
+
+
+def columns(rows, points, direction):
+    """Where lines along ``direction`` run through a convex piece.
+
+    ``rows`` are its half-spaces (normal, limit) and ``points`` (..., 3) a
+    point on every line.  Returns how far along the line it enters and leaves
+    the piece, and the row it enters through.  A line that misses the piece
+    leaves before it enters.
+    """
+    enter, leave = np.full(points.shape[:-1], -np.inf), np.full(points.shape[:-1], np.inf)
+    through = np.zeros(points.shape[:-1], int)
+    for k, (normal, limit) in enumerate(rows):
+        slope, rest = float(np.dot(normal, direction)), limit - points @ normal
+        if slope > 1e-9:
+            leave = np.minimum(leave, rest / slope)
+        elif slope < -1e-9:
+            at = rest / slope
+            through = np.where(at > enter, k, through)
+            enter = np.maximum(enter, at)
+        else:
+            leave = np.where(rest < 0, -np.inf, leave)
+    return enter, leave, through
+
+
+def outline(points) -> list:
+    """The convex outline of points (N, 2) as half-planes (normal, limit)."""
+    points = np.unique(np.round(np.asarray(points, np.float64), 6), axis=0)       # sorted by x, then y
+    cross = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    def chain(run):
+        hull = []
+        for p in run:
+            while len(hull) > 1 and cross(hull[-2], hull[-1], p) <= 1e-9:
+                hull.pop()
+            hull.append(p)
+        return hull[:-1]
+    hull = chain(points) + chain(points[::-1])
+    sides = []
+    for a, b in zip(hull, hull[1:] + hull[:1]):                                   # counterclockwise, so outward is to the right
+        n = np.array([b[1] - a[1], a[0] - b[0]]) / np.linalg.norm(b - a)
+        sides.append((n, float(n @ a)))
+    return sides
 
 
 def rings() -> np.ndarray:

@@ -114,6 +114,33 @@ def test_flaws_are_the_same_wherever_the_window_starts():
     assert not np.allclose(whole, C.flaws(6, u, v)) and 0.5 < C.flaws(5, *np.meshgrid(np.arange(600.0), np.arange(600.0))).std() < 1.5
 
 
+def test_a_blow_goes_in_as_it_came_until_the_hammer_slips():
+    up = np.array([0.0, 0.0, 1.0])
+    for tilt in (0.0, 0.5, 0.78):
+        d = np.array([math.sin(tilt), 0.0, -math.cos(tilt)])
+        way, share = C.drive(d, up)
+        assert np.allclose(way, d) and share == 1.0
+    way, share = C.drive((3.0, 4.0, -1.0), up)
+    assert np.isclose(np.linalg.norm(way), 1.0) and np.isclose(-way @ up, math.cos(math.radians(C.STEEP)))
+    assert np.isclose(way[1] / way[0], 4.0 / 3.0) and 0.0 < share < 0.5
+    with pytest.raises(ValueError):
+        C.drive((0.0, 1.0, 0.1), up)
+
+
+def test_lines_through_a_piece_and_its_outline():
+    box = [(s * np.eye(3)[a], size / 2) for a, size in enumerate((20.0, 12.0, 8.0)) for s in (-1.0, 1.0)]
+    d = np.array([1.0, 0.0, -1.0]) / math.sqrt(2.0)
+    points = np.array([[0.0, 0.0, 4.0], [9.0, 0.0, 4.0], [0.0, 7.0, 0.0]])
+    enter, leave, through = C.columns(box, points, d)
+    assert np.allclose(enter[:2], 0.0) and np.allclose(leave[:2], (8 * math.sqrt(2), math.sqrt(2))) and (through[:2] == 5).all()
+    assert leave[2] < enter[2]                                       # this line misses the box
+    corners = np.array([[x, y] for x in (-3.0, 3.0) for y in (-2.0, 2.0)] + [[0.0, 0.0], [3.0, 1.0]])
+    sides = C.outline(corners)
+    assert len(sides) == 4
+    inside = lambda p: all(n @ np.array(p) <= limit + 1e-9 for n, limit in sides)
+    assert inside((2.9, -1.9)) and inside((3.0, 2.0)) and not inside((3.1, 0.0)) and not inside((0.0, -2.1))
+
+
 def test_inset_keeps_the_hammer_head_on_the_piece():
     planes = [(np.array([1.0, 0.0]), 50.0), (np.array([-1.0, 0.0]), 50.0), (np.array([0.0, 1.0]), 30.0), (np.array([0.0, -1.0]), 30.0)]
     assert np.allclose(C.inset(planes, (3.0, 4.0)), (3.0, 4.0))
@@ -133,7 +160,8 @@ const x = model.features({ material: "pine", energy: 1.4, grain: [0.6, -0.5], se
   inside: (u, v) => Math.abs(u) < 90 && Math.abs(v) < 70 && u + v < 100,
   color: (u, v, k) => [128 + 100 * Math.sin(u / 9 + k), 120 + 90 * Math.cos(v / 7), 60] });
 const out = model.predict(x);
-console.log(JSON.stringify({ x: Array.from(x), chance: Array.from(out.chance), columns: out.columns }));
+const blow = CrackModel.drive([0.48, 0.64, -0.6], [0, 0, 1]);
+console.log(JSON.stringify({ x: Array.from(x), chance: Array.from(out.chance), columns: out.columns, blow }));
 """
 
 
@@ -147,6 +175,9 @@ def test_the_page_finds_the_same_cracks(tmp_path):
     (tmp_path / "run.js").write_text(JS)
     page = json.loads(subprocess.run(["node", str(tmp_path / "run.js"), os.path.join(ROOT, "pages", "assets"), str(tmp_path)],
                                      check=True, capture_output=True, text=True).stdout)
+
+    way, share = C.drive((0.48, 0.64, -0.6), (0, 0, 1))
+    assert share < 1.0 and np.allclose(page["blow"]["d"], way) and np.isclose(page["blow"]["share"], share)
 
     p = C.polar_points() + (12.25, -30.5)
     u, v = p[..., 0], p[..., 1]

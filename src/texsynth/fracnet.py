@@ -19,6 +19,11 @@ the weak layers next to it and restores the sharp edges.  Descent alone,
 from a flat start, does not find a good break; with the network's start it
 ends below the solver's own surface.
 
+Breaks of the fracture model, and so the network's, are about three times as
+steep as six scanned breaks of real stone (``scripts/compare_breaks.py``),
+while the mix of large and small bumps is right.  An object therefore keeps
+only ``RELIEF`` of the height.  That number is measured, not learned.
+
 The network is fully convolutional with no normalization layers, so it works
 on a face of any size whose sides are multiples of ``STRIDE``.
 """
@@ -32,6 +37,7 @@ import torch.nn.functional as F
 from .toughness import stone_toughness
 
 STRIDE = 4                       # the network halves its grid twice
+RELIEF = 1.0 / 3.0               # how much of its height a break keeps: real stone is about three times less steep
 
 
 class FractureNet(nn.Module):

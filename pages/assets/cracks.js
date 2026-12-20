@@ -11,7 +11,7 @@
 (function (global) {
   "use strict";
   const ANGLES = 128, RINGS = 64, CHANNELS = 6, TURN = 2 * Math.PI / ANGLES, FIRST = 12.5, SUB = 2;
-  const DEPTHS = 8, FLAWS = [[12, 3020], [40, 3021]], APART = 8, SLIVER = 0.03;
+  const DEPTHS = 8, FLAWS = [[12, 3020], [40, 3021]], APART = 8, SLIVER = 0.03, STEEP = 45 * Math.PI / 180;
 
   /** Layer weights of the toughness below the point: cracks start at the top, so the top counts more. */
   const DEPTH_WEIGHTS = (() => {
@@ -47,6 +47,15 @@
     }
     constructor(man, weights) { this.man = man; this.weights = weights; global.FractureModel.setHash(man.hashZ); }
     handles(material) { return !!this.man.luminance[material]; }
+
+    /** The way a hammer goes in for a blow along d, and the share of its energy that does.  Both vectors have
+     * length 1, and n points out of the face that is hit.  Past 45 degrees from straight on the hammer slips. */
+    static drive(d, n) {
+      const straight = -(d[0] * n[0] + d[1] * n[1] + d[2] * n[2]), bite = Math.cos(STEEP);
+      if (straight >= bite) return { d, share: 1 };
+      const side = d.map((v, i) => v + straight * n[i]), long = Math.hypot(side[0], side[1], side[2]);
+      return { d: side.map((v, i) => v / long * Math.sin(STEEP) - n[i] * bite), share: Math.max(0, straight) / bite };
+    }
 
     /** Toughness of a color (bytes): 1, and less where the material is dark, because veins are weak. */
     softness(r, g, b, material) {

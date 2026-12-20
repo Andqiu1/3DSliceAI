@@ -6,9 +6,11 @@
  *
  * A click is a hammer blow.  The crack network (cracks.js) looks at the piece around that point and decides
  * how many cracks leave it, which way they go and how they bend on the way to the edge, or that the piece
- * holds.  The cracks run down through the piece, so it falls into pieces that meet at the point.  Each crack
+ * holds.  The hammer goes in the way you are looking, so the cracks run into the piece along that line and
+ * the same point breaks differently from another side.  The pieces meet along that line.  Each crack
  * is a surface given as a height over a plane through the blow: the path the network drew, and the break
- * itself.  In marble and dark rock the break is predicted here by the fracture network (fracture.js).  Wood
+ * itself.  In marble and dark rock the break is predicted here by the fracture network (fracture.js), at the
+ * steepness measured on real stone.  Wood
  * takes the relief stored in the block, and so does stone in a browser that cannot run that network.  A saw
  * cut is a flat plane.
  *
@@ -35,6 +37,7 @@
   const GRAIN = { pine: [1, 0, 0] };              // the direction of the fibres in wood
   const INSET = 14, ARMS = 5, STEEPEST = 2;       // voxels a blow keeps from an edge; cracks a blow may draw; slope of a crack over its plane
   const WINDOW = 512, MARGIN = 24;                // texels a side that hold one crack; voxels computed past its edge
+  const STONE = { predicted: 1 / 3, stored: 0.6 };   // share of a break's height that stone keeps, to be as steep as real stone (fracnet.RELIEF)
   const RELIEF_CAP = 0.24;                        // deepest stored relief, as a share of the longest side
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   const fmt = (n) => Math.round(n).toLocaleString("en-US");
@@ -615,30 +618,58 @@ void main() {
     return 4 * (((axis * 2 + (sign > 0 ? 1 : 0)) * skin.ch + keep(v, skin.ch)) * skin.cw + keep(s, skin.cw));
   }
 
-  // Ask the network where the cracks of a blow go.  (e1, e2) are directions along the struck face.  A hammer
-  // head is wide, so a blow close to an edge is first moved INSET voxels in.  Returns the cracks as lists of
-  // [du, dv], in voxels from op.point.
+  // Where the line from p along d runs through a piece: how far along it enters and leaves, and the axis of the
+  // block's face it enters through, or -1 for a broken or sawn face.  Null when it misses the piece.
+  function through(p, d, sides, geo) {
+    let enter = -1e9, leave = 1e9, axis = -1;
+    for (let a = 0; a < 3; a++) {
+      if (Math.abs(d[a]) < 1e-9) { if (Math.abs(p[a]) > half[a]) return null; continue; }
+      const one = (-half[a] - p[a]) / d[a], two = (half[a] - p[a]) / d[a];
+      if (Math.min(one, two) > enter) { enter = Math.min(one, two); axis = a; }
+      leave = Math.min(leave, Math.max(one, two));
+    }
+    if (leave <= enter) return null;
+    if (!sides.length) return [enter, leave, axis];
+    const there = (z) => inPiece(sides, geo, add(p, d, z)), step = 3 * vox, skim = 0.25 * vox;
+    const edge = (from, way, end) => {                   // walk in from one end until the piece starts, then close in on the spot
+      if (there(from + way * skim)) return from;
+      let z = from + way * step;
+      while ((end - z) * way > 0 && !there(z)) z += way * step;
+      if ((end - z) * way <= 0) return null;
+      let out = z - way * step;
+      for (let k = 0; k < 4; k++) { const m = (out + z) / 2; if (there(m)) z = m; else out = m; }
+      return z;
+    };
+    const first = edge(enter, 1, leave);
+    if (first === null) return null;
+    const final = edge(leave, -1, first);
+    return final === null ? null : [first, final, first === enter ? axis : -1];
+  }
+
+  // Ask the network where the cracks of a blow go.  (e1, e2) are directions across the blow.  Each place of the
+  // network's map is a line through the piece along the blow.  A hammer head is wide, so a blow close to an
+  // edge is first moved INSET voxels in.  Returns the cracks as lists of [du, dv], in voxels from op.point.
   function findCracks(op, sides, geo, e1, e2) {
-    const there = (p) => Math.abs(p[0]) <= half[0] && Math.abs(p[1]) <= half[1] && Math.abs(p[2]) <= half[2] && inPiece(sides, geo, p);
-    const step = (p, u, v, z) => add(add(add(p, e1, u * vox), e2, v * vox), op.inward, z * vox);
-    const turn = (k, n) => [Math.cos(2 * Math.PI * k / n), Math.sin(2 * Math.PI * k / n)], below = Math.min(3, 0.1 * op.depth / vox);
-    const room = (p, r) => { for (let k = 0; k < 16; k++) { const [c, s] = turn(k, 16); if (!there(step(p, r * c, r * s, below))) return false; } return true; };
+    const across = (p, u, v) => add(add(p, e1, u * vox), e2, v * vox), thin = Math.min(3 * vox, 0.1 * op.depth);
+    const line = (u, v) => { const z = through(across(op.point, u, v), op.inward, sides, geo); return z && z[1] - z[0] > thin ? z : null; };
+    const turn = (k, n) => [Math.cos(2 * Math.PI * k / n), Math.sin(2 * Math.PI * k / n)];
+    const room = (u, v, r) => { for (let k = 0; k < 16; k++) { const [c, s] = turn(k, 16); if (!line(u + r * c, v + r * s)) return false; } return true; };
     search: for (const r of [INSET, INSET / 2, INSET / 4]) {
       for (let d = 0; d <= 2.5 * r; d += 1) for (let k = 0; k < (d ? 24 : 1); k++) {
-        const [c, s] = turn(k, 24), p = step(op.point, d * c, d * s, 0);
-        if (room(p, r)) { op.point = p; break search; }
+        const [c, s] = turn(k, 24), z = room(d * c, d * s, r) && line(d * c, d * s);
+        if (z) { op.point = add(across(op.point, d * c, d * s), op.inward, z[0]); break search; }
       }
     }
-    const axis = [0, 1, 2].find((a) => Math.abs(op.inward[a]) > 0.999), grain = GRAIN[block.name];
-    const onSkin = skin && axis !== undefined && Math.abs(Math.abs(op.point[axis]) - half[axis]) < 1.5 * vox;
-    const at = [dot(op.point, e1) / vox, dot(op.point, e2) / vox], deep = op.depth / vox;
+    const grain = GRAIN[block.name], at = [dot(op.point, e1) / vox, dot(op.point, e2) / vox], middle = line(0, 0);
+    op.far = add(op.point, op.inward, middle ? middle[1] : op.depth);                     // where the blow would come out
+    let z = null;                                                                         // the line of the place being read
     const x = cracks.features({
       material: block.name, energy: op.power, at, grain: grain ? [dot(grain, e1), dot(grain, e2)] : [0, 0],
       seed: Math.floor(hash(Math.round(op.inward[0] * 50), Math.round(op.inward[1] * 50), Math.round(op.inward[2] * 50)) * 2147483647),
-      inside: (u, v) => there(step(op.point, u - at[0], v - at[1], below)),
+      inside: (u, v) => !!(z = line(u - at[0], v - at[1])),
       color: (u, v, k) => {
-        const p = step(op.point, u - at[0], v - at[1], k < 0 ? 0 : (k + 0.5) / CrackModel.DEPTHS * deep);
-        if (k < 0 && onSkin) { const i = skinAt(p, axis, -op.inward[axis]); return [skin.layers[i], skin.layers[i + 1], skin.layers[i + 2]]; }
+        const p = add(across(op.point, u - at[0], v - at[1]), op.inward, z[0] + (k < 0 ? 0 : (k + 0.5) / CrackModel.DEPTHS * (z[1] - z[0])));
+        if (k < 0 && skin && z[2] >= 0) { const i = skinAt(p, z[2], -op.inward[z[2]]); return [skin.layers[i], skin.layers[i + 1], skin.layers[i + 2]]; }
         const i = voxelAt(p); return [voxels[i], voxels[i + 1], voxels[i + 2]];
       },
     });
@@ -728,9 +759,9 @@ void main() {
         predicted = out.height; spent = out.networkMs + out.polishMs;
       } catch (e) { net = null; netFailed = true; console.warn(e); }
     }
-    const deep = Math.min(Number.isFinite(block.relief) ? Math.abs(block.relief) : 16, RELIEF_CAP * Math.max.apply(null, block.size));
+    const deep = (GRAIN[block.name] ? 1 : STONE.stored) * Math.min(Number.isFinite(block.relief) ? Math.abs(block.relief) : 16, RELIEF_CAP * Math.max.apply(null, block.size));
     let most = 0;
-    for (let k = 0; k < data.length; k++) { data[k] += (predicted ? predicted[k] : stored[k] * deep) * vox; most = Math.max(most, Math.abs(data[k])); }
+    for (let k = 0; k < data.length; k++) { data[k] += (predicted ? predicted[k] * STONE.predicted : stored[k] * deep) * vox; most = Math.max(most, Math.abs(data[k])); }
     g.win = [u0, v0, w, h]; g.data = data; g.range = 2.02 * most + 1e-6;
     return spent;
   }
@@ -760,15 +791,17 @@ void main() {
     gl.activeTexture(gl.TEXTURE0);
   }
 
-  // One blow at a point of a piece, going in along `inward`.
-  async function strike(target, point, inward) {
+  // One blow at a point of a piece, seen along `ray`.  `into` points straight into the face that is hit.
+  async function strike(target, point, into, ray) {
     if (busy || !block) return;
     const left = room();
     if (left < 1) { status("That is as many pieces as this demo can draw. Delete some, undo, or start over."); return; }
     busy = true; labels();
     status("Cracking\u2026");
     const { geo, pieces } = layout(), sides = pieces[target].sides, points = pointsIn(pieces[target]), before = pieces.length;
-    const op = { tool: "hammer", target, point, inward, power: st.power, cracks: [], grow: 0 };
+    // A bump on a broken face can look at you while the face as a whole does not.  The hammer then bites as it comes.
+    const { d: inward, share } = dot(ray, into) > 0.02 ? CrackModel.drive(ray, into.map((v) => -v)) : { d: ray, share: 1 };
+    const op = { tool: "hammer", target, point, inward, power: st.power * share, cracks: [], grow: 0 };
     op.seed = Math.floor(hash(Math.round(point[0] * 500), Math.round(point[1] * 500), Math.round(point[2] * 500)) * 2147483647);
     op.depth = Math.max.apply(null, points.concat([point]).map((p) => dot(add(p, point, -1), inward)));
     const lead = Math.abs(inward[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
@@ -777,10 +810,9 @@ void main() {
     const found = findCracks(op, sides, geo, e1, e2);
     if (found.paths.length < 2) {                                        // one crack alone does not take a piece apart
       busy = false; labels();
-      status(st.power < 1.6 ? "It held. Try hitting it harder, or closer to an edge." : "It held. Try hitting it closer to an edge.");
+      status(share < 0.8 ? "The hammer slipped and it held. Turn the block to look at that spot more directly." : st.power < 1.6 ? "It held. Try hitting it harder, or closer to an edge." : "It held. Try hitting it closer to an edge.");
       return;
     }
-    op.far = add(op.point, inward, op.depth);
     buildCracks(op, found.paths.slice(0, Math.min(left + 1, ARMS)), e1, e2);
     let spent = found.ms;
     for (let k = 0; k < op.cracks.length; k++) {
@@ -831,12 +863,13 @@ void main() {
     draw(false);
     if (!id[0]) return null;
     const part = view.s.parts[id[0] - 1], piece = part.id, cut = slots[id[1] - 1], inward = [0, 0, 0];
+    const ray = norm(add(at, add(apply(turned(part.rot), view.cam), part.off, -1), -1));  // from the eye to the point, as the piece sees it
     if (cut) {
       const side = part.sides.find(([g]) => g === cut);
-      return { piece, point: at, inward: add(inward, cut.n, side ? side[1] : 1) };
+      return { piece, point: at, ray, inward: add(inward, cut.n, side ? side[1] : 1) };
     }
     inward[id[2] >> 1] = id[2] & 1 ? -1 : 1;
-    return { piece, point: at, inward };
+    return { piece, point: at, ray, inward };
   }
 
   // ---- drawing ---------------------------------------------------------------------------------
@@ -878,7 +911,7 @@ void main() {
     }
     const cam = add(centre, dir, dist);
     const lod = Math.min(4, Math.max(0, Math.log2(2 * dist * FOV_TAN / bh / vox)));
-    view = { s, centre, dist };
+    view = { s, centre, dist, cam };
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, bw, bh);
@@ -935,7 +968,7 @@ void main() {
     $("cSaw").disabled = busy || room() < 1; $("cUndo").disabled = busy || !ops.length; $("cReset").disabled = busy;
   }
   const refresh = () => { labels(); draw(false); };
-  const START = "Click the block to hit it with a hammer. Drag to turn it.";
+  const START = "Click the block to hit it. The hammer goes in the way you are looking. Drag to turn the block.";
 
   // ---- working on one piece ----------------------------------------------------------------------
   function useTool(tool) {
@@ -994,7 +1027,7 @@ void main() {
       if (busy || loading) return;
       const at = pick(x, y);
       if (st.tool === "pick") choose(at ? at.piece : -1);
-      else if (at) strike(at.piece, at.point, at.inward);
+      else if (at) strike(at.piece, at.point, at.inward, at.ray);
     };
     canvas.addEventListener("pointerdown", (e) => {
       drag = { x: e.clientX, y: e.clientY, moved: 0 }; canvas.setPointerCapture(e.pointerId); canvas.classList.add("drag");

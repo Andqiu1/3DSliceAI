@@ -107,6 +107,10 @@ def test_break_depth_comes_from_the_checkpoint():
     assert break_depth_of({"voxels_per_unit": 50.0}, 200.0) == 0.25
     assert break_depth_of({"voxels_per_unit": None, "normal_strength": 12.0}, 240.0) == 0.05
     assert break_depth_of({}, 300.0, default_px=30.0) == 0.1
+    # Simulated breaks of stone are steeper than real ones, so stone keeps less of their depth.  Wood keeps it all.
+    simulated = {"voxels_per_unit": 50.0, "relief": "fracture"}
+    assert break_depth_of({**simulated, "texture": "pine"}, 200.0) == 0.25
+    assert 0.1 < break_depth_of({**simulated, "texture": "marble"}, 200.0) < 0.2
 
 
 # --- geometry -------------------------------------------------------------------------------------------
@@ -450,6 +454,33 @@ def test_the_crack_network_decides_the_number_and_the_directions():
     x = asked.shown
     assert x.shape == (crackmap.CHANNELS, crackmap.RINGS, crackmap.ANGLES) and np.isfinite(x).all()
     assert x[1][0].min() == 1.0 and x[1][-1].max() == 0.0             # the piece ends inside the map
+
+
+def test_cracks_run_the_way_the_hammer_went():
+    whole, reads = block(), source()
+    top, down = np.array([0.05, 0.02, whole.size[2] / 2]), np.array([np.sin(0.6), 0.0, -np.cos(0.6)])
+    asked = KnownCracks(10, 100, 190, 280)
+    pieces = whole.strike(top, down, 1.5, reads, cracks=asked, skin=skin())
+    assert len(pieces) == 4
+    points = (np.random.default_rng(3).random((4000, 3)) - 0.5) * np.asarray(whole.size)
+    assert np.all(sum(piece.inside(points, reads).astype(int) for piece in pieces) == 1)
+    for piece in pieces:
+        for cut, _ in piece.sides:                                    # every crack holds the line of the blow
+            assert abs(cut.plane.normal @ down) < 0.01
+            assert cut.strike[2] == 1.5                               # 34 degrees is no slip, so the blow keeps its energy
+    # The section is the block as the hammer sees it, which is another outline than the face that is hit.
+    straight = KnownCracks(10, 100, 190, 280)
+    whole.strike(top, (0, 0, -1), 1.5, reads, cracks=straight, skin=skin())
+    assert not np.allclose(asked.shown[1], straight.shown[1]) and np.isfinite(asked.shown).all()
+
+
+def test_a_hammer_slips_on_a_flat_blow():
+    whole, reads = block(), source()
+    top, flat = (0.0, 0.0, whole.size[2] / 2), np.array([np.sin(1.3), 0.0, -np.cos(1.3)])
+    pieces = whole.strike(top, flat, 1.5, reads, cracks=KnownCracks(0, 180))
+    cut = pieces[0].sides[0][0]
+    bite = np.array([np.sin(np.pi / 4), 0.0, -np.cos(np.pi / 4)])
+    assert abs(cut.plane.normal @ bite) < 0.01 and np.isclose(cut.strike[2], 1.5 * np.cos(1.3) / np.cos(np.pi / 4))
 
 
 def test_the_crack_network_sees_the_outside_and_the_grain():

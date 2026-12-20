@@ -4,9 +4,10 @@
         runs/pine_split2/model.pt --device gpu --out runs/cracks
 
 First it makes examples.  Each one is a random piece of marble, dark rock or
-pine, hit at a random point with a random strength.  The toughness of the
-section comes from the generated materials themselves: the outside from the
-2D texture model, the inside from the 3D solid.  texsynth.blow then simulates
+pine, hit at a random point with a random strength.  A share of them
+(--slant) are hit at a slant, up to 45 degrees from straight on.  The
+toughness of the section comes from the generated materials themselves: the
+outside from the 2D texture model, the inside from the 3D solid.  texsynth.blow then simulates
 the blow, and texsynth.cracks.trace reads off the cracks that reached the
 edge.
 
@@ -18,6 +19,10 @@ At the end it measures the network on blows it never saw, against the
 simulation, and next to the rule it replaces: a fixed number of cracks for
 each strength of blow, in the directions where the stone is darkest.  It
 writes model.pt, examples.npz, log.json and a picture.
+
+Simulating takes most of the time, so --examples takes examples.npz files of
+earlier runs instead, several if you like.  The blows held out of each stay
+held out.  --compare measures an earlier network on the same blows.
 """
 import argparse
 import json
@@ -43,8 +48,9 @@ from texsynth.region import generate_region
 from texsynth.solid import load_solid, solid_block
 from texsynth.toughness import luminance_range
 
-GRID = 192                       # cells a side of a simulated section
+GRID = 216                       # cells a side of a simulated section
 BOX = 288                        # voxels a side of the stored solids
+BLOCK = (224, 160, 160)          # voxels of an uncut block
 SKIN = 1536                      # pixels a side of the stored outsides
 RUBBLE = 0.5                     # a piece with more of it broken than this is crushed, not cracked
 SLIVER = 0.025                  # cracks with less sound material than this between them, as a share of the piece, are one crack
@@ -108,6 +114,81 @@ def within(planes, points):
     return ok
 
 
+def random_slant(rng):
+    """A piece of a block and a slanted blow on it: its half-spaces, the blow's direction, two directions
+    across it, and the point that is hit."""
+    while True:
+        whole_block = rng.random() < 0.5
+        size = np.array(BLOCK, float) if whole_block else rng.uniform(80, 226, 3)
+        rows = [(s * np.eye(3)[a], size[a] / 2) for a in range(3) for s in (-1.0, 1.0)]
+        for _ in range(0 if whole_block else int(rng.integers(0, 4))):                        # sides left by earlier cracks
+            n = rng.normal(size=3)
+            rows.append((n / np.linalg.norm(n), float(rng.uniform(-0.3, 0.6)) * size.min() / 2))
+        normal, tilt, a = rows[int(rng.integers(0, len(rows)))][0], math.radians(C.STEEP) * math.sqrt(rng.random()), rng.uniform(0, 2 * math.pi)
+        side = np.linalg.svd(normal[None])[2][1:]                                             # two directions along the face that is hit
+        down = -math.cos(tilt) * normal + math.sin(tilt) * (math.cos(a) * side[0] + math.sin(a) * side[1])
+        e1 = np.linalg.svd(down[None])[2][1]
+        e2 = np.cross(down, e1)
+        a = rng.uniform(0, 2 * math.pi)
+        e1, e2 = math.cos(a) * e1 + math.sin(a) * e2, -math.sin(a) * e1 + math.cos(a) * e2
+        probe = rng.uniform(-0.5, 0.5, (1500, 3)) * size
+        probe = probe[np.all([probe @ n <= limit for n, limit in rows], 0)]
+        if len(probe) < 300:
+            continue
+        flat = probe @ np.stack([e1, e2], 1)
+        planes = C.outline(flat)                                                              # what the hammer sees of the piece
+        middle = (flat.min(0) + flat.max(0)) / 2
+        if np.abs(flat - middle).max() > GRID * C.CELL / 2 - 6:
+            continue
+        enter, _, through = C.columns(rows, probe, down)
+        hit = flat[np.array([n for n, _ in rows])[through] @ down < -math.cos(math.radians(C.STEEP)) + 1e-6]
+        if not len(hit):
+            continue
+        some = hit[rng.integers(0, len(hit), 3 if rng.random() < 0.7 else 1)]
+        room = np.min([limit - some @ n for n, limit in planes], 0)
+        at = C.inset(planes, some[int(room.argmax())])
+        return rows, down, e1, e2, middle, at - middle
+
+
+def slanted_blow(materials, rng, device):
+    """Like ``random_blow``, for a blow that comes in at a slant.  Every place of its section is a line through the piece."""
+    name = list(materials)[int(rng.integers(0, len(materials)))]
+    stuff = materials[name]
+    rows, down, e1, e2, middle, at = random_slant(rng)
+    grain = np.array([e1[0], e2[0]]) * (C.FIBRE if name == "pine" else 0.0)
+    inside = stuff["inside"][int(rng.integers(0, len(stuff["inside"])))]
+    origin, start, turned = rng.uniform(0, BOX, 3), rng.uniform(0, SKIN, (6, 2)), [rng.random() < 0.6 for _ in range(6)]
+    seed, energy = int(rng.integers(0, 1 << 31)), math.exp(rng.uniform(math.log(0.4), math.log(2.6)))
+
+    def read(points):
+        i = fold(torch.from_numpy(points + origin).to(device).floor().long(), BOX)
+        return inside[i[:, 2], i[:, 1], i[:, 0]].double().cpu().numpy()
+
+    def section(points):
+        """Toughness of the section, and where there is enough of the piece behind a place."""
+        p = (points + middle).reshape(-1, 2) @ np.stack([e1, e2])
+        enter, leave, through = C.columns(rows, p, down)
+        there = leave - enter > 3.0
+        enter, leave = np.where(there, enter, 0.0), np.where(there, leave, 1.0)
+        surface = p + enter[:, None] * down
+        top = read(surface)
+        for k in range(6):                                                                    # faces of the box that show the outside
+            on = there & (through == k)
+            if turned[k] and on.any():
+                i = fold(torch.from_numpy(np.delete(surface[on], k // 2, 1) + start[k]).to(device).floor().long(), SKIN)
+                top[on] = stuff["outside"][i[:, 1], i[:, 0]].double().cpu().numpy()
+        body = sum(w * read(p + (enter + (k + 0.5) / C.DEPTHS * (leave - enter))[:, None] * down)
+                   for k, w in enumerate(C.depth_weights()))
+        mixed = np.where(there, 0.5 * top + 0.5 * body, 1.0).reshape(points.shape[:-1])
+        return mixed * np.exp(C.DISORDER * C.flaws(seed, points[..., 0], points[..., 1])), there.reshape(points.shape[:-1])
+
+    c = (np.arange(GRID) + 0.5 - GRID / 2) * C.CELL
+    tough, solid = section(np.stack(np.meshgrid(c, c), -1))
+    ring = section(C.polar_points() + at)
+    return {"tough": tough.astype(np.float32), "solid": solid, "at": at, "energy": energy, "grain": grain,
+            "x": C.features(*ring, energy, grain / C.FIBRE), "material": name}
+
+
 def random_blow(materials, rng, device):
     """One blow: the toughness and outline on the simulation's grid, and the network's input."""
     name = list(materials)[int(rng.integers(0, len(materials)))]
@@ -156,8 +237,9 @@ def random_blow(materials, rng, device):
 def read_cracks(job):
     """The cracks of one simulated blow that reach the edge, as columns at every ring, padded with nan."""
     damage, at, area = job
-    points = (C.polar_points(4) + at) / C.CELL + GRID / 2 - 0.5
-    x, y = points[..., 0].clip(0, GRID - 1.001), points[..., 1].clip(0, GRID - 1.001)
+    grid = len(damage)
+    points = (C.polar_points(4) + at) / C.CELL + grid / 2 - 0.5
+    x, y = points[..., 0].clip(0, grid - 1.001), points[..., 1].clip(0, grid - 1.001)
     i, j = x.astype(int), y.astype(int)
     fx, fy = x - i, y - j
     value = ((damage[j, i] * (1 - fx) + damage[j, i + 1] * fx) * (1 - fy)
@@ -178,11 +260,11 @@ def read_cracks(job):
     return paths
 
 
-def make_examples(materials, count, batch, rng, device, pool):
+def make_examples(materials, count, batch, slant, rng, device, pool):
     out = {"x": [], "paths": [], "energy": [], "material": [], "grain": []}
     shown, start = [], time.time()
     for done in range(0, count, batch):
-        blows = [random_blow(materials, rng, device) for _ in range(min(batch, count - done))]
+        blows = [(slanted_blow if rng.random() < slant else random_blow)(materials, rng, device) for _ in range(min(batch, count - done))]
         stack = lambda key: torch.from_numpy(np.stack([b[key] for b in blows])).to(device)
         damage = simulate_blow(stack("tough"), stack("solid"), (stack("at") / C.CELL + GRID / 2).float(),
                                C.PRESSURE * stack("energy").sqrt().float(), stack("grain").float()).cpu().numpy()
@@ -289,11 +371,11 @@ def picture(shown, data, net, likely, path, count=8):
                 fine = np.linspace(0, len(p) - 1, 800)
                 px = np.interp(fine, np.arange(len(p)), r * np.cos(t)) + b["at"][0]
                 py = np.interp(fine, np.arange(len(p)), r * np.sin(t)) + b["at"][1]
-                i, j = [((v / C.CELL + GRID / 2) * 3).astype(int).clip(1, 3 * GRID - 2) for v in (px, py)]
+                i, j = [((v / C.CELL + len(b["tough"]) / 2) * 3).astype(int).clip(1, 3 * len(b["tough"]) - 2) for v in (px, py)]
                 for dx in (-1, 0, 1):
                     for dy in (-1, 0, 1):
                         im[j + dy, i + dx] = ink
-        tiles.append(np.concatenate([a, plain], 0))
+        tiles.append(np.asarray(Image.fromarray(np.concatenate([a, plain], 0)).resize((576, 1152))))
     if tiles:
         Image.fromarray(np.concatenate(tiles, 1)).save(path)
 
@@ -306,7 +388,9 @@ def main():
     ap.add_argument("--held-out", type=int, default=384)
     ap.add_argument("--boxes", type=int, default=6, help="boxes of the solid per material")
     ap.add_argument("--sim-batch", type=int, default=128)
-    ap.add_argument("--examples", help="examples.npz to use instead of simulating")
+    ap.add_argument("--slant", type=float, default=0.4, help="share of the blows that come in at a slant")
+    ap.add_argument("--examples", nargs="+", help="examples.npz files to use instead of simulating")
+    ap.add_argument("--compare", help="a trained crack network to measure on the same blows")
     ap.add_argument("--widths", type=int, nargs=3, default=(32, 64, 96))
     ap.add_argument("--steps", type=int, default=12000)
     ap.add_argument("--batch", type=int, default=64)
@@ -323,19 +407,22 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     torch.manual_seed(a.seed)
     rng = np.random.default_rng(a.seed)
-    cache = a.examples or os.path.join(a.out, "examples.npz")
-    if a.examples:
-        kept = np.load(cache, allow_pickle=True)
-        data, shown, luminance = {k: kept[k] for k in ("x", "paths", "energy", "material", "grain")}, list(kept["shown"]), kept["luminance"].item()
-    else:
+    files = a.examples or [os.path.join(a.out, "examples.npz")]
+    if not a.examples:
         materials = load_materials(a.solids, a.texture_model, a.boxes, device)
         luminance = {name: m["luminance"] for name, m in materials.items()}
-        data, shown = make_examples(materials, 2 * a.held_out + a.blows, a.sim_batch, rng, device, pool)
-        np.savez(cache, shown=np.array(shown, dtype=object), luminance=np.array(luminance, dtype=object), **data)
+        data, shown = make_examples(materials, 2 * a.held_out + a.blows, a.sim_batch, a.slant, rng, device, pool)
+        np.savez(files[0], shown=np.array(shown, dtype=object), luminance=np.array(luminance, dtype=object), **data)
     pool.close()
-    # The first blows are for the final measurement only.  The next few decide when to stop training.
-    test, stop, train = [{k: v[s] for k, v in data.items()} for s in
-                         (slice(0, a.held_out), slice(a.held_out, 2 * a.held_out), slice(2 * a.held_out, None))]
+    # The first blows of a file are for the final measurement only.  The next few decide when to stop training.
+    tests, stops, trains, shown = [], [], [], []
+    for path in files:
+        kept = np.load(path, allow_pickle=True)
+        data, luminance = {k: kept[k] for k in ("x", "paths", "energy", "material", "grain")}, kept["luminance"].item()
+        for part, s in ((tests, slice(0, a.held_out)), (stops, slice(a.held_out, 2 * a.held_out)), (trains, slice(2 * a.held_out, None))):
+            part.append({k: v[s] for k, v in data.items()})
+        shown.append(list(kept["shown"]))
+    test, stop, train = [{k: np.concatenate([p[k] for p in part]) for k in part[0]} for part in (tests, stops, trains)]
     xs, ps = torch.from_numpy(train["x"]).to(device), torch.from_numpy(train["paths"]).to(device)
 
     net = C.CrackNet(a.widths, a.dropout).to(device)
@@ -375,11 +462,12 @@ def main():
     print(f"keeping step {best[1]}", flush=True)
     with torch.no_grad():
         chance = torch.sigmoid(net(tx)).cpu().numpy()
-        seen = torch.sigmoid(net(vx[:256])).cpu().numpy()
+        some = np.linspace(0, len(vx) - 1, 256 * len(files)).astype(int)
+        seen = torch.sigmoid(net(vx[torch.from_numpy(some).to(device)])).cpu().numpy()
     # How sure a path has to be is set on the blows that stopped the training, so that the number of cracks comes out right.
-    real = float(np.isfinite(stop["paths"][:256, :, 0]).sum())
+    real = float(np.isfinite(stop["paths"][some][:, :, 0]).sum())
     levels = np.linspace(0.02, 0.5, 25)
-    counts = [sum(len(C.read(seen[k], stop["x"][k][1], level)) for k in range(len(seen))) for level in levels]
+    counts = [sum(len(C.read(seen[k], stop["x"][some[k]][1], level)) for k in range(len(seen))) for level in levels]
     likely = float(levels[int(np.argmin([abs(c - real) for c in counts]))])
     summary = {"likely": likely, "network": measure(lambda k: C.read(chance[k], test["x"][k][1], likely), test),
                "darkest_direction_rule": measure(lambda k: darkest(test["x"][k], test["energy"][k], np.random.default_rng(k)), test)}
@@ -387,8 +475,15 @@ def main():
         rows = np.flatnonzero(test["material"] == name)
         part = {k: v[rows] for k, v in test.items()}
         summary[name] = measure(lambda k: C.read(chance[rows[k]], part["x"][k][1], likely), part)
+    earlier = C.Cracks.load(a.compare) if a.compare else None
+    for path, part in zip(files, tests):                      # every file on its own, and an earlier network next to it
+        here = C.Cracks(net.cpu(), {"likely": likely})
+        summary[path] = {"network": measure(lambda k: here.predict(part["x"][k]), part)}
+        if earlier:
+            summary[path]["compare"] = measure(lambda k: earlier.predict(part["x"][k]), part)
     print("held out:", json.dumps(summary, indent=1), flush=True)
-    picture(shown, {k: v[:64] for k, v in data.items()}, net, likely, os.path.join(a.out, "samples.png"))
+    for number, (few, part) in enumerate(zip(shown, tests)):
+        picture(few, {k: v[:64] for k, v in part.items()}, net, likely, os.path.join(a.out, f"samples{number or ''}.png"))
     torch.save({"kind": "cracks", "cfg": net.config(), "state": {k: v.cpu() for k, v in net.state_dict().items()},
                 "likely": likely, "luminance": luminance, "step": best[1], "params": net.n_params(), "blows": len(xs),
                 "held_out": summary}, os.path.join(a.out, "model.pt"))

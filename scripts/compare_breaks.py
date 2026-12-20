@@ -101,10 +101,10 @@ def exponent(distances, slope, low, high) -> float:
     return float(1.0 + np.polyfit(np.log(distances[keep]), np.log(slope[keep]), 1)[0])
 
 
-def our_faces(material, model, count, struck) -> list[np.ndarray]:
-    """Breaks of slices of the demo's block, in voxels."""
+def our_faces(material, model, count, struck, relief=None) -> list[np.ndarray]:
+    """Breaks of slices of the demo's block, in voxels.  ``relief`` is the share of their height that is kept."""
     import torch
-    from texsynth.fracnet import Fracture
+    from texsynth.fracnet import RELIEF, Fracture
     folder = os.path.join(ROOT, "pages", "assets", "cut")
     with open(os.path.join(folder, "index.json"), encoding="utf-8") as fh:
         block = next(b for b in json.load(fh)["blocks"] if b["name"] == material)
@@ -115,7 +115,8 @@ def our_faces(material, model, count, struck) -> list[np.ndarray]:
         row, col = divmod(z, block["cols"])
         color = atlas[row * h:(row + 1) * h, col * w:(col + 1) * w]
         blow = [(1000 * k + w / 2, h / 2, 1.0)] if struck else []
-        faces.append(fracture.predict(fracture.slab(color.copy(), material, 500 + k, 1000 * k, 0, blow)).numpy().astype(float))
+        faces.append(fracture.predict(fracture.slab(color.copy(), material, 500 + k, 1000 * k, 0, blow)).numpy().astype(float)
+                     * (RELIEF if relief is None else relief))
     return faces
 
 
@@ -123,6 +124,7 @@ def main():
     ap = argparse.ArgumentParser(description="Compare our broken stone faces with scans of real ones.")
     ap.add_argument("--scans", required=True, help="folder with sample_B.ply, sample_G.ply, ...")
     ap.add_argument("--fracture-model", default=os.path.join(ROOT, "models", "fracture_net", "model.pt"))
+    ap.add_argument("--relief", type=float, help="share of our height that is kept (default: what objects use; 1 is the network itself)")
     ap.add_argument("--faces", type=int, default=12, help="faces per material of ours")
     ap.add_argument("--width", type=float, nargs="+", default=(100.0, 200.0), help="widths in mm a block could stand for")
     ap.add_argument("--out", default=os.path.join(ROOT, "outputs", "real_breaks"))
@@ -145,7 +147,7 @@ def main():
         print(rock, {k: round(v, 3) for k, v in table[rock].items() if isinstance(v, float)}, flush=True)
     for material in ("marble", "dark_rock"):
         for struck in (False, True):
-            faces = [flatten(f) for f in our_faces(material, a.fracture_model, a.faces, struck)]
+            faces = [flatten(f) for f in our_faces(material, a.fracture_model, a.faces, struck, a.relief)]
             d = np.unique(np.geomspace(1, min(faces[0].shape) // 4, 20).astype(int))
             s = slopes(faces, d)
             name = f"ours {material}{' struck' if struck else ''}"
@@ -158,7 +160,7 @@ def main():
         ours = np.mean([t["slope_1voxel"] for t in table.values() if t["kind"] == "ours"])
         real = {name: float(np.interp(voxel, t["distance_mm"], t["slope"])) for name, t in table.items() if t["kind"] == "real"}
         print(f"a block {width:.0f} mm wide: slope over one voxel {ours:.2f} for ours,", ", ".join(f"{k} {v:.2f}" for k, v in real.items()),
-              f"-> ours is {ours / np.mean(list(real.values())):.1f} times too steep on average", flush=True)
+              f"-> ours is {ours / np.mean(list(real.values())):.1f} times as steep on average", flush=True)
     with open(os.path.join(a.out, "table.json"), "w", encoding="utf-8") as fh:
         json.dump(table, fh, indent=1)
 

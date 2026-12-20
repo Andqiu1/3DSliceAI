@@ -54,9 +54,9 @@ The guaranteed core is finished by the end of Day 2. Stretch goals come after it
 
 The encoder and the 3D work are decided at the end of Day 3, based on results so far.
 
-**Planned for the breaking demo, not built yet**
+**Added to the breaking demo**
 
-- **Strike angle.** The hammer should come in from where you are looking, so the same point breaks differently when you turn the block first. There is no angle slider: the current view is the angle. Today a blow always goes straight into the face that was clicked, whatever the view. A slanted blow should send its cracks into the stone at a slant and knock a chip off an edge more easily, as a tilted chisel does. The blow simulation and the crack network only know straight blows, so both need the angle as an input, and the network has to be trained again.
+- **Strike angle.** The hammer comes in from where you are looking, so the same point breaks differently when you turn the block first. There is no angle slider: the current view is the angle. The cracks run into the stone along that line, and a slanted blow near an edge can knock off a chip. Up to 45 degrees from straight on, the blow goes in the way you look. Beyond that the hammer slips: it goes in at 45 degrees and loses energy. The crack network is shown the piece as the hammer sees it, so it did not need the angle as an extra input.
 
 ## How the extensions work
 

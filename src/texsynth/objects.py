@@ -47,6 +47,7 @@ TOOLS = (SAW, HAMMER)
 FLAT = (HEIGHT_MAX + 1) // 2      # height written for a saw cut; its depth is 0, so the face is flat whatever is stored
 STRIKE_MARGIN = 24                # pixels of material around a struck face that the fracture network also sees
 GRAIN = {"pine": (1.0, 0.0, 0.0)}  # direction a material splits along, in the object's frame
+LEARNED_RELIEF = 0.6              # share of a stone's learned relief that is kept, so that it is as steep as real stone
 ARM_STEP = 15                     # degrees between the directions a crack can leave the blow in
 ARM_GAP = 45                      # no two cracks leave it closer together than this
 
@@ -139,9 +140,9 @@ class FaceSource:
         the height is what ``fracture`` (a ``texsynth.fracnet.Fracture``)
         predicts: it builds the toughness of the slab around the struck face
         from the face's own colors, hashed grains and the strike, and the
-        network turns that into the break.  The slab is as thick as the cut is
-        deep, so a cut ``fracture.depth`` pixels deep is at true scale.  Cuts
-        without a strike keep the relief of ``base``.
+        network turns that into the break.  The break is scaled to the depth
+        of the cut.  ``fracnet.RELIEF * fracture.depth`` pixels make it as
+        steep as real stone.  Cuts without a strike keep the relief of ``base``.
         """
         if not fracture.handles(material):
             raise ValueError(f"the fracture network has no toughness recipe for {material!r}")
@@ -305,10 +306,13 @@ class Piece:
                skin: FaceSource | None = None) -> tuple["Piece", ...]:
         """Hit the piece at ``point``, going in along ``direction``.  Returns the pieces it falls into.
 
-        Cracks start at the point and run outward and down through the piece.
+        Cracks start at the point and run outward, and into the piece the way
+        the hammer went.  Up to 45 degrees from straight on it goes in as
+        given.  From a flatter blow it slips: it goes in at 45 degrees with
+        less energy (``cracks.drive``).
         With ``cracks``, a trained crack network, the number of cracks and
         their directions are what the network predicts from the colors of the
-        struck face and of the stone below it (``source``, and ``skin`` for a
+        surface that faces the blow and of the stone behind it (``source``, and ``skin`` for a
         blow on the outside of the object).  The piece comes back alone when
         the network says that it holds.  A hit very close to an edge counts
         as one a little further in, because a hammer head is wide.
@@ -329,7 +333,7 @@ class Piece:
         if not energy > 0:
             raise ValueError("energy must be positive")
         point, inward = np.asarray(point, np.float64), np.asarray(direction, np.float64)
-        inward = inward / np.linalg.norm(inward)
+        inward, energy = self._driven(point, inward / np.linalg.norm(inward), energy)
         grain = np.asarray(GRAIN.get(self.material, (0.0, 0.0, 0.0)))
         splits = 0 < np.linalg.norm(grain) and abs(grain @ inward) < 0.8
         lead = grain if splits else np.eye(3)[1 if abs(inward[1]) < 0.9 else 0]
@@ -396,54 +400,75 @@ class Piece:
             parts.append((a, size - gap(start, a)))
         return tuple(pieces)
 
+    def _driven(self, point, inward, energy):
+        """How a blow at ``point`` goes in: its direction and its energy, after the hammer has slipped or not."""
+        facing = [(abs(limit - normal @ point), normal) for normal, limit in self._halfspaces() if normal @ inward < -1e-9]
+        gap, normal = min(facing, key=lambda f: f[0])
+        if gap > self.break_depth / 2.0 + 2.0 / self.pixels_per_unit:       # not on the surface, so there is nothing to slip on
+            return inward, energy
+        inward, share = crackmap.drive(inward, normal)
+        return inward, energy * share
+
     def _predicted_arms(self, point, inward, across, turned, energy, source, cracks, skin):
-        """Where the crack network sends the cracks of a blow: the point they start at and their angles in degrees."""
+        """Where the crack network sends the cracks of a blow: the point they start at and their angles in degrees.
+
+        The network reads a section across the blow.  Every place of it is a
+        line through the piece along the blow, and its toughness comes from
+        the color where that line enters and the colors along the way.
+        """
         if not cracks.handles(self.material):
             raise ValueError(f"the crack network has not learned {self.material!r}")
         if not self.inside(point + inward * 2.0 / self.pixels_per_unit):
             raise ValueError("the blow does not land on this piece")
-        ppu, axes = self.pixels_per_unit, np.stack([across, turned])
-        deep = float(((self.corners() - point) @ inward).max())
-        below = point + inward * min(3.0 / ppu, 0.1 * deep)
-        edges = []                                                # the outline of the piece just below the blow, in pixels
-        for normal, limit in self._halfspaces():
-            flat = axes @ normal
-            if np.linalg.norm(flat) > 1e-6:
-                edges.append((flat / np.linalg.norm(flat), float(limit - normal @ below) * ppu / np.linalg.norm(flat)))
+        ppu, axes, rows = self.pixels_per_unit, np.stack([across, turned]), self._halfspaces()
+        edges = crackmap.outline((self.corners() - point) @ axes.T * ppu)
         point = point + crackmap.inset(edges, (0.0, 0.0)) @ axes / ppu
-        steps = crackmap.polar_points()
-        at = point + steps @ axes / ppu
+        point = point + float(crackmap.columns(rows, point, inward)[0]) * inward            # back on the surface
+        at = point + crackmap.polar_points() @ axes / ppu
+        enter, leave, through = crackmap.columns(rows, at, inward)
+        deep = float(((self.corners() - point) @ inward).max())
+        here = leave - enter > min(3.0 / ppu, 0.1 * deep)
+        tough = np.ones(here.shape)
+        if here.any():
+            soft = lambda color: cracks.softness(color / 255.0, self.material)
 
-        def colors(read, places):
-            plane = CutPlane.from_point_normal(places[0, 0], inward, ppu)
-            u, v = [np.rint(places @ axis * ppu).astype(np.int64) for axis in plane.axes]
-            there = self.inside(places)
-            found = np.zeros(places.shape)
-            if there.any():
-                u0, v0 = int(u[there].min()), int(v[there].min())
-                image = read(plane, u0, v0, int(u[there].max()) - u0 + 1, int(v[there].max()) - v0 + 1)
-                found[there] = image[v[there] - v0, u[there] - u0] / 255.0
-            return found, there
-        solid = lambda plane, u0, v0, w, h: source.window(plane, self.seed, u0, v0, w, h)[0]
-        face = next(((a, s) for a in range(3) for s in (-1, 1) if skin is not None and inward[a] * s < -0.999
-                     and abs(point[a] - s * self.size[a] / 2.0) < 1.5 / ppu), None)
+            def colors(read, plane, places):                  # places (N, 3) on a plane
+                u, v = [np.rint(places @ axis * ppu).astype(np.int64) for axis in plane.axes]
+                u0, v0 = int(u.min()), int(v.min())
+                return read(plane, u0, v0, int(u.max()) - u0 + 1, int(v.max()) - v0 + 1)[v - v0, u - u0]
+            solid = lambda plane, u0, v0, w, h: source.window(plane, self.seed, u0, v0, w, h)[0]
 
-        def outside(plane, u0, v0, w, h):
-            outer = new_object(self.material, self.seed, self.size, ppu).outer_face(*face, skin)
-            rows, cols = np.arange(v0, v0 + h) - outer.v0, np.arange(u0, u0 + w) - outer.u0
-            return outer.color[np.ix_(rows.clip(0, outer.color.shape[0] - 1), cols.clip(0, outer.color.shape[1] - 1))]
-        soft = lambda color: cracks.softness(color, self.material)
-        color, here = colors(outside if face else solid, at + inward * 1e-6)
-        tough = 0.5 * np.where(here, soft(color), 1.0)
-        for k, weight in enumerate(crackmap.depth_weights()):
-            color, here = colors(solid, at + inward * (k + 0.5) / crackmap.DEPTHS * deep)
-            tough += 0.5 * weight * np.where(here, soft(color), 1.0)
+            def outside(axis, sign):
+                outer = new_object(self.material, self.seed, self.size, ppu).outer_face(axis, sign, skin)
+
+                def read(plane, u0, v0, w, h):
+                    down, along = np.arange(v0, v0 + h) - outer.v0, np.arange(u0, u0 + w) - outer.u0
+                    return outer.color[np.ix_(down.clip(0, outer.color.shape[0] - 1), along.clip(0, outer.color.shape[1] - 1))]
+                return read
+            surface = at + enter[..., None] * inward
+            top = np.ones(here.shape)
+            for k in np.unique(through[here]):                # the first six rows are the faces of the box
+                on, (normal, limit) = here & (through == k), rows[k]
+                read = outside(k // 2, -1 if k % 2 == 0 else 1) if skin is not None and k < 6 else solid
+                top[on] = soft(colors(read, CutPlane.from_point_normal(normal * limit, normal, ppu), surface[on]))
+            low, high = float(enter[here].min()), float(leave[here].max())
+            level = float(np.ptp(enter[here])) < 1.0 / ppu and float(np.ptp(leave[here])) < 1.0 / ppu
+            layers = crackmap.DEPTHS if level else 2 * crackmap.DEPTHS
+            body, total = np.zeros(here.shape), np.zeros(here.shape)
+            for k in range(layers):
+                z = low + (k + 0.5) / layers * (high - low)
+                on = here & (enter <= z) & (z <= leave)
+                if on.any():
+                    share = np.exp(-2.0 * (z - enter[on]) / (leave[on] - enter[on]))         # as in depth_weights
+                    plane = CutPlane.from_point_normal(point + z * inward, inward, ppu)
+                    body[on] += share * soft(colors(solid, plane, at[on] + z * inward))
+                    total[on] += share
+            tough = np.where(here, 0.5 * top + 0.5 * np.where(total > 0, body / np.maximum(total, 1e-12), top), 1.0)
         section = [np.round(float(x), 2) for x in inward]
         flaws = crackmap.flaws(zlib.crc32(repr((int(self.seed), *map(float, section))).encode()) >> 1,
                                at @ across * ppu, at @ turned * ppu)
         grain = np.asarray(GRAIN.get(self.material, (0.0, 0.0, 0.0)))
-        x = crackmap.features(tough * np.exp(crackmap.DISORDER * flaws), self.inside(at + inward * min(3.0 / ppu, 0.1 * deep)),
-                              energy, axes @ grain)
+        x = crackmap.features(tough * np.exp(crackmap.DISORDER * flaws), here, energy, axes @ grain)
         arms = []
         for path in cracks.predict(x):
             far = np.arange(len(path) // 2, len(path))            # the angle of a crack: towards its far half
@@ -706,6 +731,10 @@ def break_depth_of(checkpoint: dict, pixels_per_unit: float, default_px: float =
     A model trained on simulated breaks records the depth of those breaks in
     voxels.  One trained on a weathered height map records the strength that
     fits the photographed normals.  ``default_px`` is used when it has neither.
+    Simulated breaks of stone are steeper than real ones, so only
+    ``LEARNED_RELIEF`` of their depth is used.
     """
     voxels = checkpoint.get("voxels_per_unit") or checkpoint.get("normal_strength") or default_px
+    if checkpoint.get("relief") == "fracture" and checkpoint.get("texture") not in GRAIN:
+        voxels = LEARNED_RELIEF * voxels
     return float(voxels) / float(pixels_per_unit)
