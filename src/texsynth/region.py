@@ -6,7 +6,7 @@ from .noise import build_input
 
 
 @torch.no_grad()
-def generate_region_float(model, seed, x0, y0, w, h, code=None, device="cpu"):
+def generate_region_float(model, seed, x0, y0, w, h, device="cpu", code=None):
     """Float output (out_ch, h, w) in [0, 1] for pixels [x0, x0+w) x [y0, y0+h).
 
     Hashes the noise for the region plus the exact halo, runs the network once,
@@ -28,7 +28,7 @@ def quantize(x):
     return (x.clamp(0, 1) * 255.0 + 0.5).floor().to(torch.uint8).permute(1, 2, 0).numpy()
 
 
-def generate_region(model, seed, x0, y0, w, h, code=None, tile=512, device="cpu"):
+def generate_region(model, seed, x0, y0, w, h, tile=512, device="cpu", code=None):
     """uint8 (h, w, out_ch).  Large regions are produced in `tile`-sized pieces; since
     pieces are independent and exact, the stitched result equals a single-shot render."""
     model = model.to(device).eval()
@@ -36,6 +36,6 @@ def generate_region(model, seed, x0, y0, w, h, code=None, tile=512, device="cpu"
     for ty in range(0, h, tile):
         for tx in range(0, w, tile):
             tw, th = min(tile, w - tx), min(tile, h - ty)
-            f = generate_region_float(model, seed, x0 + tx, y0 + ty, tw, th, code, device)
+            f = generate_region_float(model, seed, x0 + tx, y0 + ty, tw, th, device=device, code=code)
             out[ty:ty + th, tx:tx + tw] = quantize(f)
     return out

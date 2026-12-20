@@ -83,15 +83,15 @@ with torch.no_grad():                         # make the codes matter strongly f
 
 
 def test_codes_change_the_texture():
-    a = generate_region_float(COND, 4, 0, 0, 96, 96, COND.texture_code(0).detach())
-    b = generate_region_float(COND, 4, 0, 0, 96, 96, COND.texture_code(1).detach())
+    a = generate_region_float(COND, 4, 0, 0, 96, 96, code=COND.texture_code(0).detach())
+    b = generate_region_float(COND, 4, 0, 0, 96, 96, code=COND.texture_code(1).detach())
     assert (a - b).abs().mean().item() > 1e-3
 
 
 def test_seam_holds_with_a_texture_code():
     code = COND.texture_code(2).detach()
-    a = generate_region_float(COND, 6, 10**6 + 1, -10**6, 180, 150, code)
-    b = generate_region_float(COND, 6, 10**6 + 70, -10**6 + 33, 200, 160, code)
+    a = generate_region_float(COND, 6, 10**6 + 1, -10**6, 180, 150, code=code)
+    b = generate_region_float(COND, 6, 10**6 + 70, -10**6 + 33, 200, 160, code=code)
     pa, pb = a[:, 33:150, 69:180], b[:, :117, :111]
     assert pa.numel() > 0 and (pa - pb).abs().max().item() < TOL
 

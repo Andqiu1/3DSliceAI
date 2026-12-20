@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.dirname(__file__))
 from texsynth import checkpoint
 from texsynth.data import load_exemplar, map_path
+from texsynth.device import pick_device
 from texsynth.loss import VGGSlicedLoss, multiscale_swd, fit_whiteners
 from texsynth.region import generate_region
 from train import noise_batch, exemplar_crop, random_align
@@ -26,8 +27,10 @@ def main():
     ap.add_argument("--lr", type=float, default=2e-2)
     ap.add_argument("--w-patch", type=float, default=0.02)
     ap.add_argument("--threads", type=int, default=2)
-    ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
+    ap.add_argument("--device", default="auto",
+                    help="auto (GPU if there is one), cpu, gpu, or a torch device name such as cuda:1")
     a = ap.parse_args()
+    a.device = pick_device(a.device)
     torch.set_num_threads(a.threads)
 
     model, codes, seed = checkpoint.load(a.ckpt, a.device)
