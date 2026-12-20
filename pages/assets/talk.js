@@ -7,13 +7,18 @@
   slides.forEach((s, i) => { if (i) { const n = document.createElement("div"); n.className = "page"; n.textContent = i + 1; s.appendChild(n); } });
 
   function fit() {
-    scale = Math.min(innerWidth / 1280, innerHeight / 720);
+    const nh = $("notes").classList.contains("on") ? $("notes").offsetHeight : 0, avail = innerHeight - nh;
+    scale = Math.min(innerWidth / 1280, avail / 720);
+    stage.style.top = avail / 2 + "px";
     stage.style.transform = "scale(" + scale + ") translate(-50%, -50%)";
   }
   function show(n) {
     at = Math.max(0, Math.min(slides.length - 1, n));
     slides.forEach((s, i) => s.classList.toggle("on", i === at));
     history.replaceState(null, "", "#" + (at + 1));
+    const nt = slides[at].querySelector(".notes");
+    $("notesBody").innerHTML = nt ? nt.innerHTML : "<p>No notes for this slide.</p>";
+    $("notesHead").textContent = "Notes, slide " + (at + 1) + " of " + slides.length;
     if (slides[at].id === "panSlide") startPan();
     if (slides[at].id === "cutSlide" && !$("cGate").hidden && !$("cLoad").disabled) $("cLoad").click();
   }
@@ -25,12 +30,15 @@
     else if (e.key === "Home") show(0);
     else if (e.key === "End") show(slides.length - 1);
     else if (e.key === "f") full();
+    else if (e.key === "n") toggleNotes();
   });
   addEventListener("keyup", (e) => { if (e.key === "Escape" && e.target.blur) e.target.blur(); });
   function full() { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen(); }
   $("prev").addEventListener("click", () => show(at - 1));
   $("next").addEventListener("click", () => show(at + 1));
   $("full").addEventListener("click", full);
+  function toggleNotes() { const on = $("notes").classList.toggle("on"); $("notesBtn").setAttribute("aria-pressed", on); fit(); }
+  $("notesBtn").addEventListener("click", toggleNotes);
   let hide = 0;
   const wake = () => { $("nav").classList.add("show"); clearTimeout(hide); hide = setTimeout(() => $("nav").classList.remove("show"), 2500); };
   addEventListener("pointermove", wake); addEventListener("pointerdown", wake);
@@ -40,8 +48,9 @@
   /* ---- the pan demo: squares of 128 pixels, each generated on its own when it comes into view ---- */
   const T = 128, NAMES = { soil: "Soil", pine: "Pine", dark_rock: "Dark rock", marble: "Marble", osb: "Wood board", desert_sand: "Sand", carved_layer_stack: "Carved stone" };
   const canvas = $("tCanvas"), ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
-  let model = null, started = false, tiles = new Map(), busy = false, x = 0, y = 0, name = "soil", last = 0;
-  const key = (i, j) => name + "," + i + "," + j;
+  let model = null, started = false, tiles = new Map(), busy = false, x = 0, y = 0, name = "soil", last = 0, other = "marble", mix = 0, note = "";
+  const key = (i, j) => name + "|" + other + "|" + mix + "," + i + "," + j;
+  const setCode = () => model.setCode(name, other, mix / 100);
   async function startPan() {
     if (started) return;
     started = true;
@@ -52,13 +61,14 @@
       const b = document.createElement("button");
       b.type = "button"; b.textContent = NAMES[n] || n; b.setAttribute("aria-pressed", n === name);
       b.addEventListener("click", () => {
-        name = n; model.setCode(n);
+        name = n; setCode();
         Array.from($("tNames").children).forEach((o) => o.setAttribute("aria-pressed", o === b));
         paint();
       });
       $("tNames").appendChild(b);
     }
-    model.setCode(name); paint();
+    for (const n of model.names) { const o = document.createElement("option"); o.value = n; o.textContent = NAMES[n] || n; $("tOther").appendChild(o); }
+    $("tOther").value = other; setCode(); paint();
   }
   function paint() {
     if (!model) return;
@@ -70,7 +80,7 @@
       else { const d = Math.hypot(px + T / 2 - W / 2, py + T / 2 - H / 2); if (d < near) { near = d; want = [i, j]; } }
       if ($("tGrid").checked) { ctx.strokeStyle = "#fff"; ctx.strokeRect(px + 0.5, py + 0.5, T, T); }
     }
-    $("tInfo").textContent = "x " + x.toLocaleString("en-US") + ", y " + y.toLocaleString("en-US") + (last ? ". Last square took " + last.toFixed(0) + " ms on this computer." : "");
+    $("tInfo").textContent = "x " + x.toLocaleString("en-US") + ", y " + y.toLocaleString("en-US") + (last ? ". Last square took " + last.toFixed(0) + " ms on this computer." : "") + (note ? " " + note : "");
     if (want && !busy) { busy = true; requestAnimationFrame(() => { busy = false; make(want); }); }
   }
   function make([i, j]) {
@@ -97,7 +107,24 @@
   });
   $("tHome").addEventListener("click", () => { x = y = 0; paint(); });
   $("tFar").addEventListener("click", () => { x = y = 1000000; paint(); });
+  $("tFar2").addEventListener("click", () => { x = 2 ** 40; y = 77; paint(); });
   $("tGrid").addEventListener("change", paint);
+  $("tOther").addEventListener("change", () => { other = $("tOther").value; setCode(); paint(); });
+  $("tMix").addEventListener("input", () => { mix = +$("tMix").value; $("tMixV").textContent = mix + "%"; setCode(); paint(); });
+  /* seam check: one region in one go, and again as six pieces made on their own */
+  $("tCheck").addEventListener("click", () => {
+    if (!model) return;
+    const x0 = 1000003, y0 = -2001, w = 160, h = 96, xs = [0, 53, 107, 160], ys = [0, 37, 96];
+    const whole = model.region(x0, y0, w, h), mosaic = new Uint8ClampedArray(w * h * 4);
+    for (let j = 0; j < 2; j++) for (let i = 0; i < 3; i++) {
+      const pw = xs[i + 1] - xs[i], ph = ys[j + 1] - ys[j], piece = model.region(x0 + xs[i], y0 + ys[j], pw, ph);
+      for (let r = 0; r < ph; r++) mosaic.set(piece.subarray(r * pw * 4, (r + 1) * pw * 4), ((ys[j] + r) * w + xs[i]) * 4);
+    }
+    let diff = 0; for (let i = 0; i < w * h * 4; i += 4) if (whole[i] !== mosaic[i] || whole[i + 1] !== mosaic[i + 1] || whole[i + 2] !== mosaic[i + 2]) diff++;
+    model.clearPool(); setCode();
+    note = "Seam check: one region in one go against six pieces made on their own: " + diff + " of " + (w * h).toLocaleString("en-US") + " pixels differ.";
+    paint();
+  });
 
   fit();
   show((parseInt(location.hash.slice(1), 10) || 1) - 1);
