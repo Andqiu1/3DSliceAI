@@ -51,5 +51,5 @@ Unreal Engine is the showcase, added after the core works. The planned route exp
 
 ## Conventions
 
-- Write device-agnostic PyTorch (`device` passed in or taken from the input). Training may run on CPU or on a cloud GPU.
+- Write device-agnostic PyTorch (`device` passed in or taken from the input). Scripts take `--device auto|cpu|gpu` and resolve it with `texsynth.device.pick_device`; call `use_exact_gpu_math()` before generating regions.
 - Tensors are float32, channels first, values in [0, 1].

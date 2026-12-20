@@ -8,6 +8,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from texsynth.data import load_exemplar, map_path
+from texsynth.device import pick_device
 from texsynth.model import Generator, GenConfig
 from texsynth.noise import build_input
 from texsynth.loss import VGGSlicedLoss, multiscale_swd, fit_whiteners
@@ -53,9 +54,11 @@ def main():
     ap.add_argument("--w-patch", type=float, default=0.02, help="weight of the pixel-patch SW loss (keeps colours)")
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--threads", type=int, default=2, help="CPU threads (noise hashing, data prep); the GPU does the rest")
-    ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
+    ap.add_argument("--device", default="auto",
+                    help="auto (GPU if there is one), cpu, gpu, or a torch device name such as cuda:1")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
+    a.device = pick_device(a.device)
     torch.set_num_threads(a.threads)
     try:
         torch.set_num_interop_threads(a.threads)
