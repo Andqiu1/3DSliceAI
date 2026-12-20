@@ -12,10 +12,15 @@ button:focus-visible { outline: 3px solid var(--accent2); outline-offset: 3px; }
 .bar { height: 6px; background: #252b27; border-radius: 3px; overflow: hidden; margin: 12px 0 18px; }
 .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
 
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 14px 0; max-width: 620px; }
+.pair { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 14px 0; max-width: 620px; }
 .pick { position: relative; padding: 0; border: 3px solid transparent; border-radius: 10px; background: #000; cursor: pointer; overflow: hidden; line-height: 0; }
-.pick img { width: 100%; aspect-ratio: 1; object-fit: cover; }
+.pick img { width: 100%; aspect-ratio: 1; object-fit: cover; visibility: hidden; }
+.pick.lit img, .pick.shown img { visibility: visible; }
+.pick .ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 600 15px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: #5d645e; }
+.pick.lit .ph, .pick.shown .ph { display: none; }
+.count { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 clamp(72px, 16vw, 140px)/1 var(--sans); color: var(--accent); pointer-events: none; }
 .pick:hover:not(:disabled) { border-color: var(--accent); }
+.pick.lit { border-color: transparent; }
 .pick:disabled { cursor: default; }
 .pick.right { border-color: var(--accent2); }
 .pick.wrong { border-color: var(--warn); }
@@ -42,3 +47,4 @@ button:focus-visible { outline: 3px solid var(--accent2); outline-offset: 3px; }
 
 @media (max-width: 520px) { .pair { gap: 8px; } .panel { padding: 16px; } }
 @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+[hidden] { display: none !important; }

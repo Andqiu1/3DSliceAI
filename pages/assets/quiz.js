@@ -4,15 +4,18 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const SIZE = 256, JPEG = 0.92;
+  const STEP = 800, FLASH = 200, GAP = 300;   // ms: each countdown number, each picture, the blank between pictures
   const FILES = { soil: "soil", pine: "pine", dark_rock: "dark_rock", marble: "marble", osb: "osb", desert_sand: "desert_sand", carved_layer_stack: "carved_layer_stack" };
   const LABEL = { soil: "soil", pine: "pine", dark_rock: "dark rock", marble: "marble", osb: "wood board", desert_sand: "sand", carved_layer_stack: "carved stone" };
 
   const ROUNDS = Object.keys(FILES).length;   // one round per material, so nothing repeats
-  let model = null, photos = {}, rounds = [], at = 0, score = 0, answered = false;
+  let model = null, photos = {}, rounds = [], at = 0, score = 0, answered = false, phase = "idle", timers = [];
 
   const rand = (n) => Math.floor(Math.random() * n);
   function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = rand(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
   const wait = () => new Promise((r) => setTimeout(r, 0));
+  const later = (ms, fn) => timers.push(setTimeout(fn, ms));
+  const stopTimers = () => { timers.forEach(clearTimeout); timers = []; };
   function loadImage(src) { return new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error("could not load " + src)); im.src = src; }); }
   function toJpeg(canvas) { return canvas.toDataURL("image/jpeg", JPEG); }
 
@@ -51,23 +54,36 @@
     $("qGo").disabled = false; $("qGo").focus();
   }
 
+  /* One round: 3, 2, 1, then the first picture for 0.2 s, a short blank, the second for 0.2 s, then the question.
+   * "First" is the left tile and "second" the right one; both stay hidden until you answer. */
   function showRound() {
-    const r = rounds[at]; answered = false;
+    stopTimers();
+    const r = rounds[at]; answered = false; phase = "count";
     $("qTitle").textContent = "Round " + (at + 1) + " of " + ROUNDS;
     $("qTally").textContent = at ? score + " of " + at + " so far" : "";
-    $("qMat").textContent = LABEL[r.mat];
     $("qLimg").src = r.photoLeft ? r.photo : r.gen;
     $("qRimg").src = r.photoLeft ? r.gen : r.photo;
     for (const s of ["L", "R"]) {
-      const b = $("q" + s); b.disabled = false; b.className = "pick"; $("q" + s + "tag").textContent = ""; $("q" + s + "tag").className = "tag";
+      const b = $("q" + s); b.disabled = true; b.className = "pick"; $("q" + s + "tag").textContent = ""; $("q" + s + "tag").className = "tag";
     }
     $("qVerdict").textContent = ""; $("qVerdict").className = "verdict";
     $("qNext").hidden = true;
+    $("qAsk").textContent = "Get ready. A " + LABEL[r.mat] + " pair is coming, each picture for a fifth of a second.";
+    let t = 0;
+    for (const n of [3, 2, 1]) { const k = t; later(k, () => { $("qCount").textContent = n; }); t += STEP; }
+    later(t, () => { $("qCount").textContent = ""; $("qAsk").textContent = "Look."; $("qL").classList.add("lit"); });
+    later(t + FLASH, () => $("qL").classList.remove("lit"));
+    later(t + FLASH + GAP, () => $("qR").classList.add("lit"));
+    later(t + 2 * FLASH + GAP, () => {
+      $("qR").classList.remove("lit"); phase = "ask";
+      $("qAsk").textContent = "Which one was the real photo, the first or the second? (" + LABEL[r.mat] + ")";
+      $("qL").disabled = $("qR").disabled = false; $("qL").focus({ preventScroll: true });
+    });
   }
 
   function answer(side) {          // side is "L" or "R"
-    if (answered) return;
-    answered = true;
+    if (answered || phase !== "ask") return;
+    answered = true; phase = "done";
     const r = rounds[at], photoSide = r.photoLeft ? "L" : "R", ok = side === photoSide;
     r.picked = side; r.ok = ok; if (ok) score++;
     for (const s of ["L", "R"]) {
@@ -76,6 +92,7 @@
       if (isPhoto) b.classList.add("right"); else if (s === side) b.classList.add("wrong");
       const t = $("q" + s + "tag"); t.textContent = isPhoto ? "photo" : "generated"; t.className = "tag " + (isPhoto ? "photo" : "gen");
     }
+    $("qAsk").textContent = "The pair, in the order you saw them.";
     $("qVerdict").textContent = ok ? "Correct." : "Not quite. You picked the generated one.";
     $("qVerdict").className = "verdict " + (ok ? "ok" : "no");
     $("qTally").textContent = score + " of " + (at + 1);
