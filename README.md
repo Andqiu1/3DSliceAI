@@ -65,7 +65,7 @@ The cutting demo on the project page slices blocks that `export_block.py` genera
 
 ### Objects that are cut more than once
 
-Two models make an object. The **texture model** (the shared 2D generator) makes its outside once, when the object is made: six faces that depend on the object's seed. The **split model** (the 3D solid texture) makes every face a cut exposes. The two show the same material, but a line on the outside does not continue onto a cut face or around an edge of the box, and the outside has no height.
+One model makes an object, inside and out: the **split model** (the 3D solid texture). The outer faces of the box are views of the same 3D field as every face a cut exposes, so a vein on the outside goes on around each edge and corner and into every cut. The box is snapped to whole voxels, so faces that meet on an edge or at a corner read the same voxels there (`texsynth.cube` adds a border to each face for a texture atlas). The outside has no height. The **texture model** (the shared 2D generator) can still make the outside instead (`FaceSource.planar`), as six faces of their own, but then lines do not continue from one face to the next or into a cut.
 
 `texsynth.objects` is the record an object needs to be cut any number of times. An object is a box of one material with a seed, in a frame of its own that never moves. A cut gives two pieces, and each piece is the same record plus the cuts that bound it and the side of each it lies on. Nothing else is stored: every face is recomputed from the record, and the two sides of a cut always get the same surface. A later cut ends exactly where an earlier one passes.
 
@@ -74,30 +74,28 @@ A cut is made with a tool. A **saw** leaves a flat face. A **hammer** leaves the
 A blow needs no plane. `Piece.strike` takes the point that is hit and the direction of the blow, and the piece falls into pieces that meet along the line of the blow. The direction matters: the cracks run into the piece along it, so a slanted blow near an edge can knock off a chip. More than 45 degrees from straight on, the hammer slips: the blow goes in at 45 degrees and loses energy. The crack network (below) decides how many cracks there are and which way they run. Without it a simple rule does: cracks go where the material is darkest, more of them for a harder blow, and pine hit across its grain splits in two along it.
 
 ```python
-from texsynth import checkpoint as shared
 from texsynth.objects import FaceSource, break_depth_of, new_object
 from texsynth.solid import load_solid
 
-textures, codes, _ = shared.load("models/shared_7tex/model.pt")       # the texture model: the outside
-skin = FaceSource.planar(textures, code=codes["marble"])
-model, checkpoint = load_solid("runs/marble_split/model.pt")          # the split model: the cut faces
+model, checkpoint = load_solid("runs/marble_split/model.pt")          # the split model: inside and outside
+solid = FaceSource.solid(model)
 block = new_object("marble", seed=7, size=(0.7, 0.5, 0.5), pixels_per_unit=256,
                    break_depth=break_depth_of(checkpoint, 256))
-outside = block.outer_faces(skin)                                     # six faces, made once for this object
+outside = block.outer_faces(solid)                                    # six faces of the same 3D field
 below, above = block.hammer(point=(0, 0, 0), normal=(1, 0.2, 0.1))    # a break
 left, right = below.saw(point=(0, 0, 0), normal=(0, 0, 1))            # then a flat cut through one piece
-face = left.cut_face(0, FaceSource.solid(model))                      # color, height, outline and mesh of a face
-kept = left.outer_faces(skin, FaceSource.solid(model))                # the part of the outside this piece kept
+face = left.cut_face(0, solid)                                        # color, height, outline and mesh of a face
+kept = left.outer_faces(solid, solid)                                 # the part of the outside this piece kept
 record = left.to_dict()                                               # plain values, ready for JSON
 pieces = block.strike(point=(0.05, 0.02, 0.25), direction=(0, 0, -1),  # or hit it at a point
-                      energy=1.5, source=FaceSource.solid(model))
+                      energy=1.5, source=solid)
 ```
 
 ```
 python scripts/cut_object.py runs/marble_split/model.pt --out outputs/pieces
 ```
 
-`cut_object.py` makes an object, applies a list of saw and hammer cuts, and writes the record of every piece, a section picture with the pieces together and pulled apart, the six outer faces of the new object, and the maps and an OBJ mesh for every face of every piece. `--texture-model` picks the 2D model for the outside (the shared model in `models/` by default). The demo on the page does the same with stored blocks: `scripts/export_block.py` writes each block's outside from the texture model next to the block (`--skin-only` remakes just the outside), and keeps going up to 14 pieces. There a piece can also be picked, shown alone or deleted, which the Python record does not do. Meshes are trimmed to whole pixels, so the edge between two faces of a piece can show a gap of up to one pixel. The outer faces of the box are not exported: in the plan they come from the 2D texture model.
+`cut_object.py` makes an object, applies a list of saw and hammer cuts, and writes the record of every piece, a section picture with the pieces together and pulled apart, the six outer faces of the new object, and the maps and an OBJ mesh for every face of every piece. `--outside texture` makes the outside with the 2D texture model instead (`--texture-model` picks it). The demo on the page does the same with stored blocks: the outside of each block is its own outermost voxels (`scripts/export_block.py`, `--solid-outside`), and it keeps going up to 14 pieces. There a piece can also be picked, shown alone or deleted, which the Python record does not do. Meshes are trimmed to whole pixels, so the edge between two faces of a piece can show a gap of up to one pixel.
 
 ### Breaking stone with a network
 

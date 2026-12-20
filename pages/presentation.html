@@ -125,7 +125,7 @@
     <div style="flex:1">
       <p>When you cut a block open you see parts that were never in the photo, so we have to make those too.</p>
       <p>We trained a second network that fills in a whole 3D block. During training we take slices through the block and compare them with the photo.</p>
-      <p>The outside color comes from the first network. Anything you cut open comes from the second one.</p>
+      <p>This second network also makes the outside of the block, so a vein on the outside carries on around the edges and into every cut.</p>
       <p class="small">We didn't have a photo of the end of a pine board, so we made one using the colors of the board and drew the rings ourselves.</p>
     </div>
   </div>
@@ -141,17 +141,17 @@
 <section class="slide">
   <h2>How stone breaks</h2>
   <div class="cols">
-    <figure style="flex:1"><img src="assets/talk/break_solver.jpg" alt="Broken marble face from the physics solver"><figcaption>Our physics solver, about 8 seconds</figcaption></figure>
-    <figure style="flex:1"><img src="assets/talk/break_net_left.jpg" alt="The same face from the network"><figcaption>Our network with the same hit, 0.16 seconds</figcaption></figure>
-    <figure style="flex:1"><img src="assets/talk/break_net_right.jpg" alt="The same face hit somewhere else"><figcaption>Our network, hit lower down</figcaption></figure>
+    <figure style="flex:1"><img src="assets/talk/break_input.jpg" alt="How hard the stone is to break around the cut: veins and the edges of grains are dark"><figcaption>What the network reads: dark is weak stone</figcaption></figure>
+    <figure style="flex:1"><img src="assets/talk/break_solver.jpg" alt="Broken marble face from the physics solver"><figcaption>Our physics solver, about 3 seconds</figcaption></figure>
+    <figure style="flex:1"><img src="assets/talk/break_net.jpg" alt="The same break predicted by the network"><figcaption>Our network, 0.2 seconds</figcaption></figure>
   </div>
   <p style="margin-top:14px">Cracks take the easiest way through the stone, so they follow dark veins and go between the grains. Our solver finds that path but it's slow, so we ran it on 48 examples and trained a network to copy it.</p>
-  <p>On four new examples the network was off by 1.8 pixels on average. The red ring is where we hit it.</p>
+  <p>On four new examples the network was off by 1.8 pixels on average. Where you hit decides where the cracks go (next slide), but it only changes the face right around the hammer.</p>
   <aside class="notes">
     <p><b>About 1.5 minutes.</b> A cut with a saw is a flat plane, but stone hit with a hammer breaks along a rough surface. We want that rough surface to follow the stone: along dark veins and grain boundaries, near where you hit.</p>
-    <p>Step one is a solver: it finds the cheapest surface through the block, where "cheap" means weak veins and nearby. It takes about 8 seconds a face, too slow for a browser. Step two: train a network on 48 solved examples to predict that surface directly. It takes 0.16 seconds and runs in the browser. How many of these cracks a blow makes, and where they go, is the next slide.</p>
-    <p>The middle and right images are the network, with the blow at two different places (red ring). On four examples it had not seen, it lands 1.8 pixels from the solver on average.</p>
-    <p>All three are drawn at a third of their height, like in the demo, because the solver makes stone too steep. That is on the "Problems" slide.</p>
+    <p>Step one is a solver: it finds the cheapest surface through the block, where "cheap" means weak veins and nearby. It takes about 3 seconds for a face of 256 by 256 pixels on the H100, too slow for a browser. Step two: train a network on 48 solved examples to predict that surface directly. The same face takes it 0.2 seconds on the same GPU, and it runs in the browser. How many of these cracks a blow makes, and where they go, is the next slide.</p>
+    <p>Left is what the network gets: how hard the stone is to break around the cut. It is built from the colors (dark veins are weak) and from hashed grains, whose edges are weak too. Middle is the solver, right is the network, on a piece of stone it never saw. They should look almost the same, and they do: on four such pieces the network lands 1.8 pixels from the solver on average.</p>
+    <p>Both breaks are drawn at a third of their height, like in the demo, because the solver makes stone too steep. That is on the "Problems" slide.</p>
     <p><b>Be careful with the claim:</b> this compares the network with our own solver, not with real broken stone. We come back to that in "Problems we ran into".</p>
   </aside>
 </section>
@@ -202,7 +202,7 @@
   <aside class="notes">
     <p><b>About 2 minutes.</b> The block loads when this slide comes up. The hits are worked out in the browser: one network decides where the cracks go and another shapes the broken faces. The block itself, outside and inside, was generated ahead of time.</p>
     <p><b>Suggested run:</b> (1) Marble is selected: drag to turn the block, then click once to hit it. Cracks start at that point and spread until the block comes apart. The hammer goes in the way you are looking, so press "Undo", turn the block and hit the same spot again: it breaks differently. From a flat angle the hammer slips. (2) Use "Open" to pull the pieces apart and look at the broken faces. (3) Press "Pick a piece", click one, then "Zoom in on it". Hit it a few more times, pick what breaks off and press "Delete it", so you chip it down like with a chisel. "Show all pieces" goes back. (4) Press "Saw it instead" and move the saw tilt, turn and position sliders: that is a flat cut, for contrast with the rough break. (5) Switch to dark rock; mention wood uses an older break method.</p>
-    <p>Say out loud what is joined and what is not: the outside comes from the texture network, the inside and the break come from two other networks. A later slide comes back to that. A light tap in the middle of the block can also hold, which is correct.</p>
+    <p>Say out loud what is joined and what is not: the whole block, outside and inside, comes from one 3D network, and the cracks and the shape of a break come from two other networks. A later slide comes back to that. A light tap in the middle of the block can also hold, which is correct.</p>
     <p><b>If it fails:</b> use "Start over", or move on. A short screen recording as a backup is part of the Day 5 plan.</p>
   </aside>
 </section>
@@ -233,21 +233,19 @@
 <section class="slide">
   <h2>Which network makes what</h2>
   <table>
-    <tr><th>Part of the block</th><th>What makes it</th><th>Same network as the outside?</th></tr>
-    <tr><td>Outside faces</td><td>The texture network, one picture per face</td><td>Yes, but we made the faces ahead of time</td></tr>
-    <tr><td>Color inside a cut</td><td>A 3D network, one for each material</td><td>No</td></tr>
-    <tr><td>Where the cracks go</td><td>The crack network, trained on 6,800 simulated hits</td><td>No</td></tr>
-    <tr><td>Shape of a break</td><td>The fracture network, trained on 48 solved breaks</td><td>No</td></tr>
-    <tr><td>Height and normal maps</td><td>We only have them for cut faces</td><td>Not yet</td></tr>
+    <tr><th>Part of the block</th><th>What makes it</th></tr>
+    <tr><td>Outside faces and the color inside a cut</td><td>One 3D network for each material</td></tr>
+    <tr><td>Where the cracks go</td><td>The crack network, trained on 8,300 simulated hits</td></tr>
+    <tr><td>Shape of a break</td><td>The fracture network, trained on 48 solved breaks</td></tr>
+    <tr><td>Height and normal maps</td><td>We only have them for cut faces</td></tr>
   </table>
-  <p style="margin-top:22px">So a vein on the outside stops at the edge of the block, and it doesn't carry on into a cut.</p>
-  <p>We want to fix that by using one 3D texture for the whole block, inside and outside.</p>
+  <p style="margin-top:22px">The outside used to come from the 2D texture network, one picture per face, so a vein stopped at every edge. Now the whole block is one 3D texture, and a vein carries on around the edges and into every cut.</p>
+  <p>None of these networks share weights with the 2D one. They share how it works: every value comes from hashed noise around that point.</p>
   <aside class="notes">
     <p><b>About 1.5 minutes. This answers the question "are these really one project or two?"</b> Honest answer: one idea, two halves that are only partly joined.</p>
     <p>The shared idea: a value is a pure function of position and a seed, computed by a small network that only sees a bounded neighbourhood. That is what lets us build any piece, in any order, and have pieces line up. We use it for the surface, for the inside, and for the shape of a break.</p>
-    <p>What is actually joined today: the outside faces of the block come from the texture network. What is not: the inside colour, the cracks and the break shape come from separate networks with their own weights, and the height and normal maps are not in the shared network yet.</p>
-    <p>A visible consequence: the outside is made face by face from a 2D texture, the inside from a 3D field, so a vein on the outside does not continue onto a cut face, and the six faces do not continue into each other across the edges.</p>
-    <p>The fix we have designed but not built (it is in the repo's design notes on marble splits and cube corners): one 3D field per block, and every surface, including outside faces, edges, saw cuts and hammer breaks, is just a view of it.</p>
+    <p>What changed: the outside of the block used to come from the texture network, one picture per face. A vein on the outside stopped at every edge of the block and did not carry on into a cut. Now the outside is read from the same 3D field as the inside, so the outside faces, the edges, saw cuts and hammer breaks are all views of one field, and they match exactly.</p>
+    <p>What that costs: the block no longer uses the 2D texture network at all. The cracks and the shape of a break come from separate networks with their own weights, and the height and normal maps are not in the shared network yet.</p>
   </aside>
 </section>
 
@@ -278,7 +276,7 @@
   <table>
     <tr><th>Day</th><th>What</th><th>How we'll know it worked</th></tr>
     <tr><td>3</td><td>Teach the network a new photo by only learning a new list of 64 numbers. Decide how far to take the 3D part.</td><td>The new texture looks right.</td></tr>
-    <tr><td>4</td><td>Compare our textures with the repeated photo and measure how much they repeat. Try them in Unreal. Start joining the outside and the inside.</td><td>We have the numbers, and a big area in Unreal with no visible edges.</td></tr>
+    <tr><td>4</td><td>Compare our textures with the repeated photo and measure how much they repeat. Try them in Unreal.</td><td>We have the numbers, and a big area in Unreal with no visible edges.</td></tr>
     <tr><td>5</td><td>Clean up, record a backup video and write the report.</td><td>The demo works on a fresh computer.</td></tr>
   </table>
   <p style="margin-top:22px">If we run out of time, we'll skip running the network inside Unreal.</p>
