@@ -115,7 +115,23 @@
     </div>
   </section>
 
-  <!-- 8 -->
+  <!-- 8: latest progress -->
+  <section class="slide" data-title="Universal model" style="padding-top:56px;padding-bottom:44px">
+    <div class="eyebrow">Latest progress</div>
+    <h2>One model, seven textures</h2>
+    <p class="sub" style="font-size:23px;margin-bottom:16px;max-width:1100px">One 1.41 M-parameter network, one learned code per texture. Snapshot at step 2,000; training continues.</p>
+    <div class="body" style="justify-content:flex-start">
+      <img src="assets/img/universal_gallery.jpg" alt="Generated (top) and exemplar (bottom) for seven textures" style="width:100%;border-radius:12px;border:1px solid var(--line)">
+      <div style="display:flex;justify-content:space-between;font:14px var(--mono);color:var(--faint);margin:6px 0 14px"><span>top: generated, x = 1,000,000</span><span>bottom: exemplar</span></div>
+      <div class="row c3" style="gap:18px">
+        <div class="card" style="padding:14px 20px"><p style="font-size:18px;line-height:1.35"><b>Shared weights.</b> Soil, pine, rock, marble, OSB, sand, carved layers.</p></div>
+        <div class="card" style="padding:14px 20px"><p style="font-size:18px;line-height:1.35"><b>Runs live</b> in WebGL: pan anywhere, switch or blend textures. <a href="index.html#universal">Try it</a></p></div>
+        <div class="card" style="padding:14px 20px"><p style="font-size:18px;line-height:1.35"><b>Still early.</b> Blocky coarse noise, no long structures yet.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9 -->
   <section class="slide" data-title="Scope">
     <div class="eyebrow">Scope</div>
     <h2>Core first, stretch after</h2>
@@ -221,7 +237,7 @@
 <button class="nav" id="prev" aria-label="Previous slide"></button>
 <button class="nav" id="next" aria-label="Next slide"></button>
 <div id="bar"><i></i></div>
-<div id="hud"><span id="count">1 / 14</span><a href="index.html">project page</a><button id="fs">fullscreen</button><button id="pdf" title="Print to PDF">pdf</button></div>
+<div id="hud"><span id="count">1 / 15</span><a href="index.html">project page</a><button id="fs">fullscreen</button><button id="pdf" title="Print to PDF">pdf</button></div>
 <script src="assets/slides.js"></script>
 </body>
 </html>
