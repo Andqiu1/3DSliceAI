@@ -43,6 +43,7 @@
   const wake = () => { $("nav").classList.add("show"); clearTimeout(hide); hide = setTimeout(() => $("nav").classList.remove("show"), 2500); };
   addEventListener("pointermove", wake); addEventListener("pointerdown", wake);
   addEventListener("resize", fit);
+  fit();   // first, so a demo that fails below cannot leave the slides out of place
   addEventListener("hashchange", () => show((parseInt(location.hash.slice(1), 10) || 1) - 1));
 
   /* ---- the pan demo: squares of 128 pixels, each generated on its own when it comes into view ---- */
