@@ -38,7 +38,7 @@ button, input { font: inherit; }
 button:focus-visible, canvas:focus-visible, input:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 canvas { display: block; touch-action: none; cursor: grab; }
 canvas.drag { cursor: grabbing; }
-#tCanvas { width: 1136px; height: 440px; background: #eee; }
+#tCanvas { width: 1136px; height: 396px; background: #eee; }
 #cCanvas { width: 820px; height: 500px; }
 .side { width: 292px; font-size: var(--small); }
 .side .tools { margin-bottom: 18px; }
@@ -58,3 +58,13 @@ canvas.drag { cursor: grabbing; }
   .slide { position: relative; height: 720px; visibility: visible; break-after: page; }
   #nav { display: none; }
 }
+
+/* speaker notes: a panel over the bottom of the window, opened with N */
+.notes { display: none; }
+#notes { position: fixed; left: 0; right: 0; bottom: 0; height: 32vh; overflow: auto; padding: 14px 28px 22px; background: #111; color: #eee; font-size: 17px; line-height: 1.5; display: none; z-index: 5; }
+#notes.on { display: block; }
+#notes h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #aaa; font-weight: 600; }
+#notes p { margin: 0 0 10px; }
+#notes b { color: #fff; }
+#nav button[aria-pressed="true"] { background: var(--text); color: #fff; }
+@media print { #notes { display: none !important; } }
