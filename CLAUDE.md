@@ -19,7 +19,6 @@ No install step is needed: pytest adds `src/` to the path (see `pyproject.toml`)
 - `src/texsynth/` — the package. `data.py` loads exemplars and samples random crops.
 - `tests/` — pytest suite.
 - `assets/<material>_<kind>.png` — CC0 exemplars, 1024x1024, for six materials (`dark_rock`, `marble`, `osb`, `pine`, `soil`, `trail`). `diff` is 8-bit RGB color, `disp` is 16-bit grayscale height, `nor` is 16-bit RGB OpenGL normals.
-- `*.blend.zip` — the original material downloads the assets were extracted from.
 - `reports/` and `research_notes/` — a findings-only survey of prior work and documentation on the spec's topics, with its source notes.
 
 ## Design rules that keep the guarantees
