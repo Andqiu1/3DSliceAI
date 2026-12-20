@@ -127,3 +127,14 @@ ul.clean b{color:var(--ink)}
 footer{border-top:1px solid var(--line);padding:40px 0 60px;color:var(--mute);font-size:14px}
 footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+/* universal model demo */
+#universal .demo canvas{aspect-ratio:16/9}
+.texrow{display:grid;grid-template-columns:repeat(7,1fr);gap:8px}
+@media(max-width:760px){.texrow{grid-template-columns:repeat(4,1fr)}}
+.tex{background:var(--card);border:2px solid transparent;border-radius:10px;padding:0;cursor:pointer;color:var(--mute);font:600 12px var(--sans);overflow:hidden;text-align:center}
+.tex img{width:100%;aspect-ratio:1;object-fit:cover}
+.tex span{display:block;padding:5px 2px 6px}
+.tex[aria-pressed=true]{border-color:var(--accent);color:var(--ink)}
+.tex:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+select{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:14px var(--sans)}
