@@ -77,11 +77,11 @@ def main():
         return (np.clip(v, 0, 1) * 255).astype(np.uint8)
     W, H = 160, 90
     z = build_input(model.cfg.noise_ch, model.cfg.coarse, seed, 250_000, 0, W, H)
-    ch0 = model.cfg.noise_ch
-    for tag, start in (("fine", 0), ("mid", ch0), ("coarse", ch0 + model.cfg.coarse[0][1])):
-        im = vis(z[start:start + 3])
-        save(np.kron(im, np.ones((4, 4, 1), np.uint8)) if tag == "fine" else np.kron(im, np.ones((4, 4, 1), np.uint8)),
-             a.out, f"noise_{tag}.jpg", 90)
+    starts, at = [0], model.cfg.noise_ch
+    for _, ch in model.cfg.coarse:
+        starts.append(at); at += ch
+    for k, start in enumerate(starts):
+        save(np.kron(vis(z[start:start + 3]), np.ones((4, 4, 1), np.uint8)), a.out, f"noise_{k}.jpg", 90)
 
     # 7. generated vs exemplar, per texture
     for n in names:

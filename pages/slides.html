@@ -60,7 +60,7 @@
     <h2>Texture as a function of a <em>hashed</em> random field</h2>
     <div class="body">
       <div class="row center" style="gap:26px">
-        <div class="col" style="width:330px"><div class="ph" style="height:186px"><img src="assets/slides/noise_fine.jpg" alt="Hashed noise shown as colour"><span class="tag t">hashed noise</span></div><div class="cap">integer hash of <span class="mono">(seed, x, y)</span></div></div>
+        <div class="col" style="width:330px"><div class="ph" style="height:186px"><img src="assets/slides/noise_0.jpg" alt="Hashed noise shown as colour"><span class="tag t">hashed noise</span></div><div class="cap">integer hash of <span class="mono">(seed, x, y)</span></div></div>
         <div class="arrow">→</div>
         <div class="col" style="width:300px;align-items:center">
           <svg viewBox="0 0 300 186" width="300" height="186" role="img" aria-label="A small convolutional network conditioned on a texture code">
@@ -82,18 +82,19 @@
   <!-- 4 · noise -->
   <section class="slide" data-title="Hashed noise">
     <div class="kicker">How it works · input</div>
-    <h2>Hashed noise at three scales</h2>
+    <h2>Hashed noise at four scales</h2>
     <div class="body">
-      <div class="g3">
-        <div class="col"><div class="ph" style="height:190px"><img src="assets/slides/noise_fine.jpg" alt="Fine noise"><span class="tag t">4 px cells · 16 channels</span></div></div>
-        <div class="col"><div class="ph" style="height:190px"><img src="assets/slides/noise_mid.jpg" alt="Medium noise"><span class="tag t">16 px cells · 8 channels</span></div></div>
-        <div class="col"><div class="ph" style="height:190px"><img src="assets/slides/noise_coarse.jpg" alt="Coarse noise"><span class="tag t">64 px cells · 8 channels</span></div></div>
+      <div class="g4">
+        <div class="ph" style="height:150px"><img src="assets/slides/noise_0.jpg" alt="Fine noise"><span class="tag t">4 px cells · 16 ch</span></div>
+        <div class="ph" style="height:150px"><img src="assets/slides/noise_1.jpg" alt="16 px noise"><span class="tag t">16 px · 8 ch</span></div>
+        <div class="ph" style="height:150px"><img src="assets/slides/noise_2.jpg" alt="64 px noise"><span class="tag t">64 px · 8 ch</span></div>
+        <div class="ph" style="height:150px"><img src="assets/slides/noise_3.jpg" alt="256 px noise"><span class="tag t">256 px · 8 ch</span></div>
       </div>
-      <svg viewBox="0 0 1128 60" style="width:100%;height:60px" aria-hidden="true"><g fill="none" stroke="#6f746c" stroke-width="2"><path d="M180 0V24H948V0M564 24V50"/><path d="M556 42l8 10 8-10" fill="#6f746c"/></g></svg>
-      <div class="row center" style="margin-top:-8px"><div class="card" style="padding:14px 26px;display:flex;gap:26px;align-items:center"><span class="big">32-channel input</span><span class="cap">the coarse cells carry large-scale structure the network could never see on its own</span></div></div>
+      <svg viewBox="0 0 1128 50" style="width:100%;height:50px" aria-hidden="true"><g fill="none" stroke="#6f746c" stroke-width="2"><path d="M134 0V22H995V0M564 22V42"/><path d="M556 34l8 10 8-10" fill="#6f746c"/></g></svg>
+      <div class="row center" style="margin-top:-6px"><div class="card" style="padding:14px 26px;display:flex;gap:26px;align-items:center"><span class="big">40-channel input</span><span class="cap">the coarse cells carry large-scale structure the network could never see on its own</span></div></div>
       <div class="chips" style="justify-content:center"><span class="chip">exact at 10⁶ and 2⁴⁰</span><span class="chip">64-bit integer coordinates</span><span class="chip">value = hash(seed, level, x, y, channel)</span></div>
     </div>
-    <aside class="notes"><p>Each cell's value is an integer hash of seed, level, x, y and channel. There is no stored state and no running random generator, so any window can be computed alone. Coordinates are 64-bit integers and values come from integer arithmetic only, so cell 1,000,000 is as exact as cell 0. The three lattices (4, 16 and 64 px cells) are read by absolute cell index, so a window is always an exact crop of any larger window. The coarse levels are smoothly interpolated. The images show the first three channels of each level as colour.</p></aside>
+    <aside class="notes"><p>Each cell's value is an integer hash of seed, level, x, y and channel. There is no stored state and no running random generator, so any window can be computed alone. Coordinates are 64-bit integers and values come from integer arithmetic only, so cell 1,000,000 is as exact as cell 0. The four lattices have 4, 16, 64 and 256 px cells and are read by absolute cell index, so a window is always an exact crop of any larger window. The coarse levels are smoothly interpolated (hard-edged cells printed a visible grid into earlier versions). The 256 px level was added late in training, with its weights starting at zero, to vary crack and structure sizes from place to place. The images show the first three channels of each level as colour.</p></aside>
   </section>
 
   <!-- 5 · generator -->
@@ -105,7 +106,7 @@
         <defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f86"/></marker></defs>
         <!-- noise -->
         <g fill="#161a18" stroke="#7fb7a4" stroke-width="2"><rect x="10" y="112" width="60" height="76" rx="5"/><rect x="24" y="106" width="60" height="76" rx="5"/><rect x="38" y="100" width="60" height="76" rx="5"/></g>
-        <text x="60" y="84" fill="#7fb7a4" font-size="14" text-anchor="middle">noise</text><text x="60" y="216" fill="#a9ada4" font-size="13" text-anchor="middle">32 channels</text>
+        <text x="60" y="84" fill="#7fb7a4" font-size="14" text-anchor="middle">noise</text><text x="60" y="216" fill="#a9ada4" font-size="13" text-anchor="middle">40 channels</text>
         <path d="M112 150H168" stroke="#8a8f86" stroke-width="2" marker-end="url(#ah)"/>
         <!-- stage 1 -->
         <g fill="#161a18" stroke="#e2a65a" stroke-width="2"><rect x="190" y="108" width="40" height="84" rx="5"/><rect x="220" y="108" width="40" height="84" rx="5"/><rect x="250" y="108" width="40" height="84" rx="5"/><rect x="280" y="108" width="40" height="84" rx="5"/></g>
@@ -172,9 +173,9 @@
           <div class="big" style="color:var(--teal)">Exemplar crops</div><div class="cap">random wrap-around crops</div>
         </div>
       </div>
-      <div class="chips" style="justify-content:center"><span class="chip t">no paired data</span><span class="chip t">order ignored, so no memorizing</span><span class="chip t">12,000-step plan · batch 8 · 192 px patches</span></div>
+      <div class="chips" style="justify-content:center"><span class="chip t">no paired data</span><span class="chip t">order ignored, so no memorizing</span><span class="chip t">8,500 steps on one H100 · crops grow 256 → 512 px</span></div>
     </div>
-    <aside class="notes"><p>The exemplar is never copied. A noise window has no right answer, so only the distribution of patches is compared: both sets are described with VGG-19 features (five layers), projected onto random 1-D directions, sorted, and the sorted values are matched (sliced Wasserstein). Because order is ignored the net cannot memorize the picture; it learns the grit, grain and cracks. Generated patches are 192 px windows from random far-away positions (up to ±2^38) so the net learns the field everywhere, not one spot. A small whitened pixel-patch term keeps colours from drifting. The patches on the slide are crops of one generated and one exemplar image, for illustration.</p></aside>
+    <aside class="notes"><p>The exemplar is never copied. A noise window has no right answer, so only the distribution of patches is compared: both sets are described with VGG-19 features (five layers), projected onto random 1-D directions, sorted, and the sorted values are matched (sliced Wasserstein). Because order is ignored the net cannot memorize the picture; it learns the grit, grain and cracks. Generated patches are crops of 256, later 384 and 512 px, taken from random far-away positions (up to ±2^38) so the net learns the field everywhere, not one spot. Besides the sliced Wasserstein term there is a whitened pixel-patch term, a spectrum loss that removed a faint 4 px lattice weave, and a patchiness loss that makes crack and structure sizes vary from place to place instead of being evenly spread. The patches on the slide are crops of one generated and one exemplar image, for illustration.</p></aside>
   </section>
 
   <!-- 7 · any region -->
@@ -253,13 +254,13 @@
         <div class="col" style="gap:8px"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_carved_layer_stack.jpg" alt="Generated carved layers"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_carved_layer_stack.jpg" alt="Carved layers exemplar"></div><div class="sm" style="text-align:center">CARVED</div></div>
       </div>
       <div class="row" style="gap:18px;margin-top:6px">
-        <div class="card kpi grow"><div class="n">1.41 M</div><div class="l">parameters, shared by all seven</div></div>
+        <div class="card kpi grow"><div class="n">1.42 M</div><div class="l">parameters, shared by all seven</div></div>
         <div class="card kpi grow"><div class="n">64</div><div class="l">numbers make one texture code</div></div>
         <div class="card kpi grow"><div class="n">5.7 MB</div><div class="l">model, vs 11.5 MB for the 7 diffuse PNGs*</div></div>
-        <div class="card grow" style="display:flex;flex-direction:column;justify-content:center;gap:8px"><div class="chips"><span class="chip a">top: generated</span><span class="chip t">bottom: exemplar</span></div><div class="sm">step-6000 snapshot · x = 1,000,000</div></div>
+        <div class="card grow" style="display:flex;flex-direction:column;justify-content:center;gap:8px"><div class="chips"><span class="chip a">top: generated</span><span class="chip t">bottom: exemplar</span></div><div class="sm">step-8,500 checkpoint · x = 1,000,000</div></div>
       </div>
     </div>
-    <aside class="notes"><p>Seven materials share one network; a learned code per texture modulates every layer. Snapshot at step 6,000 of a planned 12,000. Top row of each pair: generated at x = 1,000,000. Bottom: the exemplar crop. Known problems, measured by scripts/repetition.py: a faint regular weave at the 4 px lattice period, worst on pine, also dark rock and marble; long structures such as planks and rock cracks do not appear because the receptive field is 96 px. *Size is for 1k diffuse PNGs only, with no quality comparison yet: 5,658,964 bytes for the checkpoint against 11,473,851 bytes for the seven diffuse PNGs. A new texture adds a 64-number code, 256 bytes, once the generator is frozen.</p></aside>
+    <aside class="notes"><p>Seven materials share one network; a learned code per texture modulates every layer. Checkpoint at step 8,500 (three training stages on an H100, stopped early). Top row of each pair: generated at x = 1,000,000. Bottom: the exemplar crop. Known problems, measured by scripts/repetition.py: crack and structure sizes still vary a little less than in the exemplars, most in dark rock, pine and desert sand, and long structures such as planks and rock ledges do not appear because the receptive field is 96 px. *Size is for 1k diffuse PNGs only, with no quality comparison yet: 5,705,044 bytes for the checkpoint against 11,473,851 bytes for the seven diffuse PNGs. A new texture adds a 64-number code, 256 bytes, once the generator is frozen.</p></aside>
   </section>
 
   <!-- 11 · blend -->
@@ -325,16 +326,16 @@
       <div class="g4" style="grid-auto-rows:150px">
         <div class="tile"><div class="nm">Seam test</div><div><span class="chip t">target: 0 difference</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>measured: 0 difference</div></div>
         <div class="tile"><div class="nm">Determinism</div><div><span class="chip t">target: identical</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>measured at 10⁶, 2⁴⁰</div></div>
-        <div class="tile"><div class="nm">Repetition</div><div><span class="chip">target: no peaks</span></div><div class="cap" style="font-size:14px"><span class="dot part"></span>weave found on 3 textures</div></div>
+        <div class="tile"><div class="nm">Repetition</div><div><span class="chip">target: no peaks</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>weave ≤ 1.3 on all 7</div></div>
         <div class="tile"><div class="nm">Size</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>5.7 vs 11.5 MB</div></div>
-        <div class="tile"><div class="nm">Speed</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>≈120 ms per 128 px tile in-browser</div></div>
+        <div class="tile"><div class="nm">Speed</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>≈100 ms per 128 px tile in-browser</div></div>
         <div class="tile"><div class="nm">Fidelity</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot part"></span>visual only so far</div></div>
         <div class="tile"><div class="nm">Map consistency</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot todo"></span>needs height + normals</div></div>
         <div class="tile"><div class="nm">Held-out textures</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot todo"></span>trail held out, not yet run</div></div>
       </div>
       <div class="chips"><span class="chip">compared against a tiled-exemplar baseline</span><span class="chip">targets only where a hard answer exists</span></div>
     </div>
-    <aside class="notes"><p>Each claim gets a measurement against a tiled-exemplar baseline, and targets are set only where a hard answer exists. Seam test and determinism have exact targets and pass. Repetition is measured by scripts/repetition.py on the autocorrelation of a large render; the current snapshot shows a faint weave on pine, dark rock and marble. Size is the checkpoint against the diffuse PNGs. Speed: roughly 120 ms for a 128 px tile in the in-browser port on an Apple GPU (the spec's target measurement, a 1024 × 1024 region on the target GPU, has not been run). Fidelity (sliced Wasserstein or Gram distance), map consistency and held-out generalization are still to do.</p></aside>
+    <aside class="notes"><p>Each claim gets a measurement against a tiled-exemplar baseline, and targets are set only where a hard answer exists. Seam test and determinism have exact targets and pass. Repetition is measured by scripts/repetition.py on the autocorrelation of a large render; the lattice-weave spike (1.0 means none) is at most 1.3 on all seven textures, down from 7 to 15 on pine, dark rock and marble before the spectrum loss. Size is the checkpoint against the diffuse PNGs. Speed: roughly 100 ms for a 128 px tile in the in-browser port on an Apple GPU (the spec's target measurement, a 1024 × 1024 region on the target GPU, has not been run). Fidelity (sliced Wasserstein or Gram distance), map consistency and held-out generalization are still to do.</p></aside>
   </section>
 
   <!-- 15 · status -->
@@ -359,12 +360,12 @@
         <div class="card"><div class="chip t" style="margin-bottom:14px;display:inline-block">works</div>
           <div class="cap" style="line-height:1.9;font-size:18px">Seam test: exactly 0<br>Seven textures, one model<br>Runs live in the browser<br>3D block you can cut</div></div>
         <div class="card"><div class="chip a" style="margin-bottom:14px;display:inline-block">in progress</div>
-          <div class="cap" style="line-height:1.9;font-size:18px">Training: step 6,000 of 12,000<br>Removing a faint 4 px weave<br>Height and normal maps</div></div>
+          <div class="cap" style="line-height:1.9;font-size:18px">Training: stopped at step 8,500<br>Crack sizes still too even<br>Height and normal maps</div></div>
         <div class="card"><div class="chip" style="margin-bottom:14px;display:inline-block">next</div>
           <div class="cap" style="line-height:1.9;font-size:18px">Unreal export and Nanite check<br>Fit an unseen texture<br>Final metrics table</div></div>
       </div>
     </div>
-    <aside class="notes"><p>Honest status. Day 1 exit checks: the seam test is exact (independent overlapping regions differ by exactly 0, also at 10^6 and 2^40) and single textures look plausible; the Nanite displacement check in Unreal is still open. Day 2: one shared model covers seven textures at a snapshot of step 6,000 of a planned 12,000 steps; it was trained before a spectral loss that targets the faint 4 px weave, so that weave remains on pine, dark rock and marble. Displacement and normal outputs are not built yet. Day 3 work has started in places: a live browser viewer, a 3D cut demo, and code fitting for an unseen texture. Unreal integration and the final metrics are still ahead.</p></aside>
+    <aside class="notes"><p>Honest status. Day 1 exit checks: the seam test is exact (independent overlapping regions differ by exactly 0, also at 10^6 and 2^40) and single textures look plausible; the Nanite displacement check in Unreal is still open. Day 2: one shared model covers seven textures (8,500 steps on an H100, stopped early). The faint 4 px weave is gone and a patchiness loss varies crack and structure sizes, though they still vary a little less than in the exemplars. Displacement and normal outputs are not built yet. Day 3 work has started in places: a live browser viewer, a 3D cut demo, and code fitting for an unseen texture. Unreal integration and the final metrics are still ahead.</p></aside>
   </section>
 
   <!-- 16 · Unreal -->
