@@ -1,5 +1,6 @@
 """Objects cut more than once: the record, the saw and hammer tools, and faces that stay consistent."""
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -360,3 +361,53 @@ def test_outer_mesh_lies_on_the_box_and_faces_outward():
         tri = vertices[triangles]
         out = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, axis]
         assert (sign * out > 0).all() and len(uvs) == len(vertices)
+
+
+# --- blows: cracks that leave one point ---------------------------------------------------------------
+
+def test_a_blow_breaks_the_piece_around_the_point():
+    whole, reads = block(), source()
+    half = np.asarray(whole.size) / 2
+    top = (0.05, 0.02, half[2])
+    counts = [len(whole.strike(top, (0, 0, -1), energy, reads)) for energy in (0.5, 1.0, 1.5)]
+    assert counts == [2, 3, 4]
+    pieces = whole.strike(top, (0, 0, -1), 1.5, reads)
+    for piece in pieces:
+        for cut, _ in piece.sides:              # every crack passes through the point, along the blow
+            distance = np.asarray(top) @ cut.plane.normal - cut.plane.offset_px / cut.plane.pixels_per_unit
+            assert abs(distance) <= 1.0 / cut.plane.pixels_per_unit
+            assert abs(cut.plane.normal[2]) < 0.02 and cut.strike[2] == 1.5
+        near = np.linalg.norm(piece.corners() - np.asarray(top), axis=1).min()
+        assert near <= 3.0 / whole.pixels_per_unit       # and every piece reaches it
+
+
+def test_pieces_of_a_blow_fill_the_object_once():
+    whole, reads = block(), source()
+    pieces = whole.strike((0.05, 0.02, whole.size[2] / 2), (0, 0, -1), 1.5, reads)
+    points = (np.random.default_rng(3).random((4000, 3)) - 0.5) * np.asarray(whole.size)
+    assert np.all(sum(piece.inside(points, reads).astype(int) for piece in pieces) == 1)
+
+
+def test_the_same_blow_gives_the_same_pieces_and_they_can_be_hit_again():
+    whole = block()
+    top = (0.05, 0.02, whole.size[2] / 2)
+    first = whole.strike(top, (0, 0, -1), 1.5)
+    assert first == whole.strike(top, (0, 0, -1), 1.5)
+    assert first != replace(whole, seed=whole.seed + 1).strike(top, (0, 0, -1), 1.5)
+    largest = max(first, key=lambda piece: np.ptp(piece.corners(), axis=0).prod())
+    again = largest.strike(largest.centre(), (0, 0, -1), 1.0)
+    assert len(again) == 3 and all(piece.sides[:len(largest.sides)] == largest.sides for piece in again)
+
+
+def test_wood_splits_along_its_grain():
+    pine = new_object("pine", 7, (0.7, 0.5, 0.5), 64, 0.1)
+    below, above = pine.strike((0.05, 0.02, 0.25), (0, 0, -1), 2.0)
+    assert abs(below.sides[0][0].plane.normal[0]) < 1e-6          # the crack holds the grain direction
+    assert len(pine.strike((0.35, 0.02, 0.0), (-1, 0, 0), 2.0)) == 4      # hit on the end grain, it can star
+
+
+def test_bad_blows_are_refused():
+    with pytest.raises(ValueError):
+        block().strike((0, 0, 0), (0, 0, -1), 0.0)
+    with pytest.raises(ValueError):
+        block().strike((5, 5, 5), (0, 0, -1))

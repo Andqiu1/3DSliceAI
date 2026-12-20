@@ -3,11 +3,16 @@
     python scripts/cut_object.py runs/marble_split/model.pt --out outputs/pieces
     python scripts/cut_object.py runs/pine_split/model.pt --size 0.8 0.5 0.5 \
         --cut hammer 0  0 0 0  0 0.2 1 --cut saw 1  0.1 0 0  1 0 0
+    python scripts/cut_object.py runs/marble_split/model.pt --cut strike 0  0.05 0.02 0.25  0 0 -1 --energy 1.5
 
 Each --cut is TOOL PIECE PX PY PZ NX NY NZ: the tool (saw or hammer), the number of the piece to cut,
 a point on the plane and its normal, in the object's own units and frame.  Pieces are numbered from 0.
 A cut leaves the part below the plane under the old number and gives the part above it the next free
 number.  With no --cut it makes a break, a saw cut through one half and a second break through the other.
+
+The tool strike needs no plane: PX PY PZ is the point that is hit and NX NY NZ the direction the blow goes
+in.  Cracks leave that point where the material is weakest, and --energy decides how many pieces they make:
+two below 0.8, three below 1.4, four from there.  Pine hit across its grain splits in two along it.
 
 Two models are used.  The texture model (the shared 2D generator, --texture-model) makes the outside of
 the object once, when the object is made: six faces that depend on the object's seed.  The split model
@@ -15,7 +20,7 @@ the object once, when the object is made: six faces that depend on the object's 
 cut is flat.  A hammer break has the relief the model learned, at the depth recorded in the checkpoint.
 
 With --fracture-model a third network takes part: the fracture network (scripts/train_fracture.py).
-Every hammer cut then records a strike, the point given for the cut and --energy, and the network
+Every hammer cut then records the blow, the point given for the cut and --energy, and the network
 predicts the break from the colors of the struck face and the strike.  It works on the pixels of
 the cut plane, one voxel per pixel, and the break is drawn at true scale.  It covers stone, not wood.
 
@@ -38,6 +43,7 @@ from texsynth.slicing import CutPlane, write_obj
 from texsynth.solid import load_solid
 
 DEFAULT_CUTS = [[HAMMER, 0, 0, 0, 0, 1, 0.2, 0.1], [SAW, 0, -0.1, 0.02, 0, 0.05, 1, 0.1], [HAMMER, 1, 0.1, -0.03, 0, 0.3, 1, 0.1]]
+STRIKE = "strike"                 # a blow at a point, which finds its own cracks
 BACKGROUND = (18, 20, 22)
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SIDE = {(axis, sign): "xyz"[axis] + ("p" if sign > 0 else "m") for axis in range(3) for sign in (-1, 1)}
@@ -99,7 +105,7 @@ def main():
                                                       "(default: what the checkpoint records)")
     ap.add_argument("--fracture-model", help="a fracture network from train_fracture.py: hammer cuts become strikes "
                                              "and the network predicts each break")
-    ap.add_argument("--energy", type=float, default=1.0, help="energy of every blow with --fracture-model; 1 is ordinary")
+    ap.add_argument("--energy", type=float, default=1.0, help="energy of every blow (a strike, or a hammer cut with --fracture-model); 1 is ordinary")
     ap.add_argument("--cut", nargs=8, action="append", metavar=("TOOL", "PIECE", "PX", "PY", "PZ", "NX", "NY", "NZ"),
                     help="one cut; repeat for more (see the top of this file)")
     ap.add_argument("--section", choices="xyz", default="z", help="axis the section picture looks along")
@@ -139,20 +145,23 @@ def main():
           f"break depth {depth:.3f} units ({depth * a.ppu:.0f} px), device {device}")
 
     for tool, number, *values in a.cut or DEFAULT_CUTS:
-        if tool not in TOOLS:
-            ap.error(f"tool must be one of {', '.join(TOOLS)}, not {tool}")
+        if tool not in TOOLS + (STRIKE,):
+            ap.error(f"tool must be one of {', '.join(TOOLS + (STRIKE,))}, not {tool}")
         number, values = int(number), [float(x) for x in values]
         if not 0 <= number < len(pieces):
             ap.error(f"there is no piece {number} yet: pieces are 0 to {len(pieces) - 1}")
         piece = pieces[number]
         try:
-            below, above = (piece.saw(values[:3], values[3:]) if tool == SAW
-                            else piece.hammer(values[:3], values[3:], energy=energy))
+            if tool == STRIKE:
+                parts = piece.strike(values[:3], values[3:], a.energy, source)
+            else:
+                parts = (piece.saw(values[:3], values[3:]) if tool == SAW
+                         else piece.hammer(values[:3], values[3:], energy=energy))
         except ValueError as error:
             ap.error(f"cut {tool} on piece {number}: {error}")
-        pieces[number] = below
-        pieces.append(above)
-        print(f"{tool}: piece {number} -> pieces {number} and {len(pieces) - 1}")
+        pieces[number] = parts[0]
+        pieces.extend(parts[1:])
+        print(f"{tool}: piece {number} -> pieces {', '.join(map(str, [number, *range(len(pieces) - len(parts) + 1, len(pieces))]))}")
 
     with open(os.path.join(a.out, "pieces.json"), "w", encoding="utf-8") as file:
         json.dump({"checkpoint": a.ckpt, "pieces": [piece.to_dict() for piece in pieces]}, file, indent=1)

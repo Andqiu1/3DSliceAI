@@ -232,8 +232,8 @@
 <section id="cut">
   <div class="wrap">
     <div class="eyebrow">Cutting · in progress</div>
-    <h2>Cut a block, then cut the pieces</h2>
-    <p class="lede">Two models make this block. The <b>texture model</b> from the demos above makes its outside once, when the object is made. The <b>split model</b> is a 3D solid: a field with a color and a height at every point inside the block. Every cut exposes that field. When you hit marble or dark rock with the hammer, a third one, the <b>fracture network</b>, runs in your browser and predicts how that face breaks, from its colors and from where the blow lands. The pieces on the two sides of a cut share one surface, so they fit back together.</p>
+    <h2>Hit a block and watch it crack</h2>
+    <p class="lede">Click the block to hit it. Cracks start at that point and spread through the stone until it comes apart. The outside was made by the <b>texture model</b> from the demos above. The color inside comes from the <b>split model</b>, a 3D texture that has a color at every point of the block. In marble and dark rock, the shape of each broken face is worked out in your browser by a third one, the <b>fracture network</b>. You can hit the pieces again, or saw them.</p>
 
     <div class="demo" id="cDemo">
       <div id="cGate" style="text-align:center;padding:28px 10px">
@@ -252,50 +252,39 @@
               <button type="button" data-cview="2" aria-pressed="false">Height</button>
               <button type="button" data-cview="3" aria-pressed="false">Normal</button>
             </div></div>
-          <div><div class="lbl" style="margin-bottom:6px">Tool</div>
-            <div class="seg" role="group" aria-label="Tool">
-              <button type="button" data-ctool="hammer" aria-pressed="true">Hammer</button>
-              <button type="button" data-ctool="saw" aria-pressed="false">Saw</button>
-            </div></div>
         </div>
         <div class="controls">
-          <button class="btn" id="cAgain" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Cut again</button>
-          <button class="btn" id="cOther" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Cut another piece</button>
-          <button class="btn" id="cUndo" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Undo last cut</button>
-          <button class="btn" id="cClose" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Put the pieces together</button>
-          <button class="btn" id="cReset" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Reset</button>
+          <button class="btn" id="cSaw" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Saw the biggest piece</button>
+          <button class="btn" id="cUndo" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Undo</button>
+          <button class="btn" id="cClose" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Close or open</button>
+          <button class="btn" id="cReset" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Start over</button>
         </div>
         <p class="small" id="cCutInfo" aria-live="polite" style="margin:0 0 12px;min-height:1.5em"></p>
         <div class="sliders">
-          <label><span class="row"><span class="lbl">Cut tilt</span><output id="cTiltV" for="cTilt">0°</output></span>
+          <label><span class="row"><span class="lbl">How hard you hit</span><output id="cPowerV" for="cPower"></output></span>
+            <input type="range" id="cPower" min="0.4" max="2" step="0.1" value="1.5"></label>
+          <label><span class="row"><span class="lbl">How far it opens</span><output id="cOpenV" for="cOpen"></output></span>
+            <input type="range" id="cOpen" min="0" max="100" step="1" value="60"></label>
+          <label><span class="row"><span class="lbl">Saw tilt</span><output id="cTiltV" for="cTilt"></output></span>
             <input type="range" id="cTilt" min="-75" max="75" step="1" value="0"></label>
-          <label><span class="row"><span class="lbl">Cut turn</span><output id="cTurnV" for="cTurn">0°</output></span>
+          <label><span class="row"><span class="lbl">Saw turn</span><output id="cTurnV" for="cTurn"></output></span>
             <input type="range" id="cTurn" min="-90" max="90" step="1" value="0"></label>
-          <label><span class="row"><span class="lbl">Cut position</span><output id="cPosV" for="cPos">0%</output></span>
+          <label><span class="row"><span class="lbl">Saw position</span><output id="cPosV" for="cPos"></output></span>
             <input type="range" id="cPos" min="-100" max="100" step="1" value="0"></label>
-          <label><span class="row"><span class="lbl">Blow strength</span><output id="cBlowV" for="cBlow">1×</output></span>
-            <input type="range" id="cBlow" min="0.3" max="2" step="0.1" value="1"></label>
-          <label><span class="row"><span class="lbl">Pull apart</span><output id="cGapV" for="cGap">0%</output></span>
-            <input type="range" id="cGap" min="0" max="100" step="1" value="0"></label>
-          <label><span class="row"><span class="lbl">Open</span><output id="cOpenV" for="cOpen">0°</output></span>
-            <input type="range" id="cOpen" min="0" max="80" step="1" value="0"></label>
-          <label><span class="row"><span class="lbl">Relief depth</span><output id="cReliefV" for="cRelief">0 vox</output></span>
-            <input type="range" id="cRelief" min="0" max="20" step="1" value="0"></label>
         </div>
-        <canvas id="cCanvas" tabindex="0" aria-label="A block of solid texture cut into pieces. Drag or use the arrow keys to turn it. Click a broken face to move the blow there, or the outside of a piece to move the latest cut to it."></canvas>
+        <canvas id="cCanvas" tabindex="0" aria-label="A block of stone or wood. Click it to hit it at that point, or press Enter to hit the middle of the view. Drag or use the arrow keys to turn it."></canvas>
         <p class="small" id="cStatus" aria-live="polite" style="margin:10px 0 0;min-height:1.6em"></p>
         <div class="readout" style="margin-top:4px">
           <div><div class="lbl">Block</div><div class="v" id="cSize" style="font-size:14px">–</div></div>
           <div><div class="lbl">Generator that made it</div><div class="v" id="cGen" style="font-size:14px">–</div></div>
-          <div><div class="lbl">Relief depth</div><div class="v" id="cReliefOut" style="font-size:14px">–</div></div>
         </div>
         <p class="note" id="cBlockNote" hidden></p>
       </div>
-      <p class="note">What is real here: the inside of the block is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps: slices of the volume are trained to match the photographed color of the material, and their height is trained to match a simulated break of it. The six outer faces were generated ahead of time by the shared 2D texture model, from the same seed. <b>Neither of those two networks runs here:</b> the block is stored, so there is no new object to make. The fracture network does run here, each time you move a hammer cut or a blow on marble or dark rock.</p>
+      <p class="note">What is real here: the inside of the block is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps: slices of the volume are trained to match the photographed color of the material, and their height is trained to match a simulated break of it. The six outer faces were generated ahead of time by the shared 2D texture model, from the same seed. <b>Neither of those two networks runs here:</b> the block is stored, so there is no new object to make. The fracture network does run here, once for every crack in marble or dark rock.</p>
       <p class="note">The outside and the cut faces come from different models. They show the same material, but a vein or a line of grain on the outside does not continue onto a cut face, and it does not continue around an edge of the block either, because each outer face is a texture of its own. The outside has no height, so it is lit flat. The 2D model has only seen the face of a pine board, so the ends of the pine block show board grain, not end grain.</p>
-      <p class="note">Cutting more than once: the block can be cut up to four times here, into five pieces. Each cut splits one piece, and a later cut ends where an earlier one passes. Pieces fit because they are drawn from the same numbers: every cut has one height field on its plane, and a piece is the block on one side of each cut that bounds it. The tool is chosen per cut and only changes the relief: the hammer leaves a break, the saw leaves the same plane flat, and the color on the face is the same either way. The page limits the number of cuts to keep the drawing fast. The record of an object in the code has no such limit.</p>
+      <p class="note">How a blow works: the harder you hit, the more cracks leave the point, from one crack that runs right across to four that meet there. Each crack heads the way the stone under the blow is darkest, because dark veins are weak, and no two run closer together than 50 degrees. It wanders a little as it gets further away, and the fracture network adds the broken surface, roughest around the point. <b>The directions and the wandering are rules we wrote,</b> not something a network learned. Wood hit from the side splits along its grain instead. The demo stops at seven pieces to keep the drawing fast. Pieces fit because both sides of a crack read the same numbers.</p>
       <p class="note">What is simulated and what is learned: breaks come from a physical model, not from photos of broken samples. The model looks for the surface through a slab that costs the least energy to open, where dark veins, grain boundaries and the stone around the blow are weak. The fracture network was trained on 48 slabs solved that way. On four slabs it had not seen, its surface lies 1.8 voxels from the solver's on average, where the breaks themselves have a standard deviation of 7.7, and it takes 0.2 seconds on a data-center GPU where the solver takes about 3. It covers marble and dark rock. Pine uses the relief stored in the block, which a network learned from simulated breaks with tough fibres along the grain, and its end grain was built from the colors of the board because there was no photo of it.</p>
-      <p class="note">What this leaves out: the blow is a patch of shattered stone around the point of impact, not a moving crack, so there are no flying chips, branches or shock waves. Nothing has been compared with real broken stone yet. The red ring marks the blow.</p>
+      <p class="note">What this leaves out: the cracks are not simulated moving through the stone over time. The animation shows a finished result spreading from the point. Every crack goes all the way through, and there are no chips, dust or shock waves. Nothing has been compared with real broken stone yet. The red ring marks the last blow.</p>
     </div>
   </div>
 </section>
@@ -338,7 +327,7 @@
       <tr><td>Nanite displacement</td><td><span class="tag t-todo">not started</span></td><td>First Unreal task; a normal-map-only fallback is ready.</td></tr>
       <tr><td>3D solid texture (stretch)</td><td><span class="tag t-part">partial</span></td><td>The seam, determinism and locality tests pass in 3D. Marble, dark rock and pine are trained from 2D maps, with the relief of a cut learned from simulated breaks. Their slices are softer than the 2D model's. See <a href="#cut">Cut</a>.</td></tr>
         <tr><td>Breaking stone with a network</td><td><span class="tag t-part">partial</span></td><td>A network of 1.9 M parameters predicts the break of a face from its colors and the hammer blow, for marble and dark rock. It is trained on a physics solver and runs in the <a href="#cut">demo</a>. Wood still uses the older learned relief, and the breaks have not been compared with scans of real ones.</td></tr>
-      <tr><td>Cutting an object more than once</td><td><span class="tag t-part">partial</span></td><td>The code keeps a record per object (material, seed, frame, list of saw and hammer cuts), and every piece can be cut again with faces that still fit. The outside of a new object comes from the 2D texture model and the cut faces from the 3D solid. It is tested and has a script, and the <a href="#cut">demo on this page</a> makes up to four saw or hammer cuts on blocks generated ahead of time. Nothing runs in Unreal yet.</td></tr>
+      <tr><td>Cutting an object more than once</td><td><span class="tag t-part">partial</span></td><td>The code keeps a record per object (material, seed, frame, list of saw and hammer cuts), and every piece can be cut again with faces that still fit. The outside of a new object comes from the 2D texture model and the cut faces from the 3D solid. It is tested and has a script, and the <a href="#cut">demo on this page</a> breaks blocks generated ahead of time into up to seven pieces. Nothing runs in Unreal yet.</td></tr>
     </table></div>
     <figure class="figure">
       <img src="assets/img/day1_soil.jpg" alt="Soil exemplar on the left and generated soil on the right" loading="lazy">

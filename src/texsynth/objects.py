@@ -21,8 +21,12 @@ much energy.  For such a cut the fracture network (``texsynth.fracnet``)
 predicts the break from the colors of the struck face and the strike, and
 that surface replaces the generic relief (``FaceSource.broken``).
 
-Where an object breaks is not decided here.  The caller (a physics engine or
-a rule of the game) supplies the plane, the tool and the strike.
+A cut follows a plane the caller chooses.  A blow does not need one:
+``Piece.strike`` takes the point that is hit, and cracks leave that point in
+the directions where the material is weakest, so the piece comes apart into
+two to four pieces that meet there.  Which way the cracks go is a rule written
+here, not something a network learned.  Each crack is a hammer cut through the
+point, so everything above holds for it.
 """
 
 from __future__ import annotations
@@ -40,6 +44,9 @@ SAW, HAMMER = "saw", "hammer"
 TOOLS = (SAW, HAMMER)
 FLAT = (HEIGHT_MAX + 1) // 2      # height written for a saw cut; its depth is 0, so the face is flat whatever is stored
 STRIKE_MARGIN = 24                # pixels of material around a struck face that the fracture network also sees
+GRAIN = {"pine": (1.0, 0.0, 0.0)}  # direction a material splits along, in the object's frame
+ARM_STEP = 15                     # degrees between the directions a crack can leave the blow in
+ARM_GAP = 45                      # no two cracks leave it closer together than this
 
 
 @dataclass(frozen=True)
@@ -290,6 +297,95 @@ class Piece:
         at = np.asarray(point, np.float64) * self.pixels_per_unit
         strike = (round(float(at @ u_axis) * 8.0) / 8.0, round(float(at @ v_axis) * 8.0) / 8.0, float(energy))
         return self.split(Cut(plane, HAMMER, depth, strike, (low_u, low_v, high_u - low_u, high_v - low_v)))
+
+    def strike(self, point, direction, energy: float = 1.0, source: FaceSource | None = None,
+               depth: float | None = None) -> tuple["Piece", ...]:
+        """Hit the piece at ``point``, going in along ``direction``.  Returns two, three or four pieces.
+
+        Cracks start at the point and run outward and down through the piece.
+        The first runs right across it.  From an energy of 0.8 a second one
+        leaves the point on one side of the first, and from 1.4 a third on the
+        other side.  ``source`` supplies the colors: cracks take the
+        directions in which the material below the blow is darkest, because
+        dark veins are weak.  Without it the directions follow from the
+        object's seed and the point alone.  A material with a grain that is hit
+        across it splits once, along the grain.
+
+        Every crack is a ``hammer`` cut through the point that records the
+        blow, so the fracture network can shape it.  The pieces are found from
+        the planes of the cracks; the relief is added on top of them.
+        """
+        if not energy > 0:
+            raise ValueError("energy must be positive")
+        point, inward = np.asarray(point, np.float64), np.asarray(direction, np.float64)
+        inward = inward / np.linalg.norm(inward)
+        grain = np.asarray(GRAIN.get(self.material, (0.0, 0.0, 0.0)))
+        splits = 0 < np.linalg.norm(grain) and abs(grain @ inward) < 0.8
+        lead = grain if splits else np.eye(3)[1 if abs(inward[1]) < 0.9 else 0]
+        across = lead - (lead @ inward) * inward
+        across /= np.linalg.norm(across)
+        turned = np.cross(inward, across)
+
+        def arm(degrees: float) -> np.ndarray:
+            return np.cos(np.radians(degrees)) * across + np.sin(np.radians(degrees)) * turned
+
+        if splits:
+            return self.hammer(point, arm(90), depth, energy)
+        cost, half = self._arm_costs(point, arm, source), 180 // ARM_STEP
+        # The crack that runs across the piece is the cheapest pair of opposite directions.
+        first = min(range(half), key=lambda k: cost[k] + cost[k + half])
+        if not np.isfinite(cost[first] + cost[first + half]):
+            raise ValueError("no crack from that point passes through this piece")
+        pieces = list(self.hammer(point, arm(first * ARM_STEP + 90), depth, energy))
+        # The directions between first and first + 180 degrees lie on the positive side of that crack.
+        sides = [(1, first), (0, first + half)]
+        gap = ARM_GAP // ARM_STEP
+        choices = []
+        for number, start in sides:
+            best = min(range(start + gap, start + half - gap + 1), key=lambda k: cost[k % len(cost)])
+            choices.append((cost[best % len(cost)], number, best))
+        wanted = 0 if energy < 0.8 else 1 if energy < 1.4 else 2
+        for price, number, best in sorted(choices)[:wanted]:
+            if np.isfinite(price):
+                try:
+                    pieces[number], other = pieces[number].hammer(point, arm(best * ARM_STEP + 90), depth, energy)
+                except ValueError:          # this side of the first crack is too thin there to break again
+                    continue
+                pieces.append(other)
+        return tuple(pieces)
+
+    def _arm_costs(self, point, arm, source: FaceSource | None) -> np.ndarray:
+        """How tough the piece is in every direction a crack can take from ``point``; infinite where there is none.
+
+        One value per ARM_STEP degrees: the mean brightness of the face a crack
+        that way would open, in standard deviations, plus a hashed flaw.
+        """
+        half = 180 // ARM_STEP
+        bright = np.full(2 * half, np.inf)
+        for k in range(half):                        # one plane holds two opposite directions
+            plane = CutPlane.from_point_normal(point, arm(k * ARM_STEP + 90), self.pixels_per_unit)
+            try:
+                halves = self.split(Cut(plane, SAW))
+            except ValueError:
+                continue
+            window = halves[0].face_window(len(self.sides))
+            if window is None:
+                continue
+            u0, v0, w, h = window
+            uu, vv = np.meshgrid(np.arange(u0, u0 + w), np.arange(v0, v0 + h))
+            at = plane.to_object(uu, vv)
+            inside, along = self.inside(at), (at - point) @ arm(k * ARM_STEP)
+            light = (np.zeros((h, w)) if source is None else
+                     source.window(plane, self.seed, u0, v0, w, h)[0] @ np.array([0.299, 0.587, 0.114]))
+            for index, part in ((k, along > 0), (k + half, along < 0)):
+                if (inside & part).any():
+                    bright[index] = light[inside & part].mean()
+        there = np.isfinite(bright)
+        if there.any():
+            bright[there] = (bright[there] - bright[there].mean()) / (bright[there].std() or 1.0)
+        spot = tuple(int(round(float(c) * self.pixels_per_unit)) for c in point)
+        flaws = [zlib.crc32(repr((int(self.seed), spot, k)).encode()) / 2 ** 32 for k in range(2 * half)]
+        return bright + 1.2 * np.array(flaws)
 
     def split(self, cut: Cut) -> tuple["Piece", "Piece"]:
         """The two pieces a cut leaves: the one on the negative side of the plane, then the other."""

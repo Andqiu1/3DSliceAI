@@ -69,7 +69,9 @@ Two models make an object. The **texture model** (the shared 2D generator) makes
 
 `texsynth.objects` is the record an object needs to be cut any number of times. An object is a box of one material with a seed, in a frame of its own that never moves. A cut gives two pieces, and each piece is the same record plus the cuts that bound it and the side of each it lies on. Nothing else is stored: every face is recomputed from the record, and the two sides of a cut always get the same surface. A later cut ends exactly where an earlier one passes.
 
-A cut is made with a tool. A **saw** leaves a flat face. A **hammer** leaves the learned break relief, at the depth recorded in the checkpoint. Both read the same color on the same plane. The caller decides where the plane goes (a physics engine, or a rule of the game); the record does not.
+A cut is made with a tool. A **saw** leaves a flat face. A **hammer** leaves the learned break relief, at the depth recorded in the checkpoint. Both read the same color on the same plane. The caller decides where the plane goes (a physics engine, or a rule of the game).
+
+A blow needs no plane. `Piece.strike` takes the point that is hit and the direction of the blow. Cracks leave that point where the material under it is darkest, because dark veins are weak, and the piece comes apart into two to four pieces that meet there, more of them for a harder blow. Pine hit across its grain splits in two along it. Which way the cracks go and how many there are is a rule, not something a network learned.
 
 ```python
 from texsynth import checkpoint as shared
@@ -87,6 +89,8 @@ left, right = below.saw(point=(0, 0, 0), normal=(0, 0, 1))            # then a f
 face = left.cut_face(0, FaceSource.solid(model))                      # color, height, outline and mesh of a face
 kept = left.outer_faces(skin, FaceSource.solid(model))                # the part of the outside this piece kept
 record = left.to_dict()                                               # plain values, ready for JSON
+pieces = block.strike(point=(0.05, 0.02, 0.25), direction=(0, 0, -1),  # or hit it at a point: four pieces
+                      energy=1.5, source=FaceSource.solid(model))
 ```
 
 ```
@@ -105,7 +109,7 @@ For marble and dark rock, a hammer cut can get its surface from a second network
 
 ```
 python scripts/train_fracture.py --widths 64 96 128 --dilations 1 2 4 8 16 8 4 2 1 --steps 12000 --batch 12 --device gpu
-python scripts/cut_object.py runs/marble_split/model.pt --fracture-model models/fracture_net/model.pt --energy 1.0
+python scripts/cut_object.py runs/marble_split/model.pt --fracture-model models/fracture_net/model.pt --cut strike 0  0.05 0.02 0.25  0 0 -1 --energy 1.5
 python scripts/export_fracture_web.py models/fracture_net/model.pt      # for the page's demo
 ```
 
@@ -113,12 +117,14 @@ python scripts/export_fracture_web.py models/fracture_net/model.pt      # for th
 from texsynth.fracnet import Fracture
 fracture = Fracture.load("models/fracture_net/model.pt")
 source = FaceSource.broken(FaceSource.solid(model), fracture, "marble")
-below, above = block.hammer(point=(0, 0, 0), normal=(1, 0.2, 0.1), energy=1.0)   # where it lands, and how hard
+pieces = block.strike(point=(0.05, 0.02, 0.25), direction=(0, 0, -1), energy=1.0, source=source)
 ```
 
 On four slabs kept out of training, a 256 px face takes 0.19 s on an H100 (0.003 s of it is the network) against 3.2 s for the solver. The surface lies 1.8 voxels from the solver's on average, where the breaks have a standard deviation of 7.7. Its energy is about 2% above the solver's when both get the final steps.
 
-Limits: wood keeps the relief learned by the solid. The blow is a patch of shattered stone, not a moving crack. The veins of the piece move the break by about one voxel on average, and the rest follows hashed grains. Nothing has been compared with real broken stone yet; `reports/Natural fracture surfaces with AI.md` says how that could be done.
+In the page's demo a click is a blow at that point. Its cracks can also bend at the point and wander on the way out, which `Piece.strike` does not do: there each crack follows a plane, with the break on top.
+
+Limits: wood keeps the relief learned by the solid. The network shapes each crack's surface. It does not choose where cracks go, and nothing simulates a crack moving over time. The veins of the piece move the break by about one voxel on average, and the rest follows hashed grains. Nothing has been compared with real broken stone yet; `reports/Natural fracture surfaces with AI.md` says how that could be done.
 
 ## Layout
 

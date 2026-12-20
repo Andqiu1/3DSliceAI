@@ -93,7 +93,7 @@
     <figure style="flex:1"><img src="assets/talk/break_net_left.jpg" alt="The same face from the network"><figcaption>Our network, same blow, 0.16 seconds</figcaption></figure>
     <figure style="flex:1"><img src="assets/talk/break_net_right.jpg" alt="The same face hit somewhere else"><figcaption>Our network, hit lower down (red ring)</figcaption></figure>
   </div>
-  <p style="margin-top:18px">A crack takes the cheapest way through: along dark veins, between grains, near the blow. We solve for that surface, then train a network on 48 solved examples to predict it directly.</p>
+  <p style="margin-top:18px">A crack takes the cheapest way through: along dark veins, between grains, near the blow. We solve for that surface, then train a network on 48 solved examples to predict it directly. A hammer blow starts up to four of these cracks at one point.</p>
   <p>On four examples it had not seen, it lands 1.8 pixels from the solver on average. The breaks themselves go about 8 pixels up or down.</p>
 </section>
 
@@ -103,21 +103,20 @@
   <div id="cApp" hidden>
     <div class="cols" style="gap:24px">
       <div>
-        <canvas id="cCanvas" data-paper="1" tabindex="0" aria-label="A block cut into pieces. Drag or use the arrow keys to turn it. Click a broken face to hit it there."></canvas>
+        <canvas id="cCanvas" data-paper="1" tabindex="0" aria-label="A block of stone or wood. Click it to hit it at that point, or press Enter to hit the middle of the view. Drag or use the arrow keys to turn it."></canvas>
         <p class="small" id="cStatus" aria-live="polite" style="margin:4px 0 0;min-height:1.4em"></p>
       </div>
       <div class="side">
         <div class="tools" id="cBlocks" role="group" aria-label="Material"></div>
-        <div class="tools" role="group" aria-label="Tool"><button type="button" data-ctool="hammer" aria-pressed="true">Hammer</button><button type="button" data-ctool="saw" aria-pressed="false">Saw</button></div>
-        <label><span>How hard <output id="cBlowV" for="cBlow"></output></span><input type="range" id="cBlow" min="0.3" max="2" step="0.1" value="1"></label>
-        <label><span>Tilt <output id="cTiltV" for="cTilt"></output></span><input type="range" id="cTilt" min="-75" max="75" step="1" value="0"></label>
-        <label><span>Turn <output id="cTurnV" for="cTurn"></output></span><input type="range" id="cTurn" min="-90" max="90" step="1" value="0"></label>
-        <label><span>Position <output id="cPosV" for="cPos"></output></span><input type="range" id="cPos" min="-100" max="100" step="1" value="0"></label>
-        <label><span>Open <output id="cOpenV" for="cOpen"></output></span><input type="range" id="cOpen" min="0" max="80" step="1" value="0"></label>
-        <div class="tools" style="margin-top:14px"><button type="button" id="cAgain">Cut again</button><button type="button" id="cUndo">Undo</button><button type="button" id="cClose">Close it up</button><button type="button" id="cReset">Reset</button></div>
+        <label><span>How hard <output id="cPowerV" for="cPower"></output></span><input type="range" id="cPower" min="0.4" max="2" step="0.1" value="1.5"></label>
+        <label><span>Open <output id="cOpenV" for="cOpen"></output></span><input type="range" id="cOpen" min="0" max="100" step="1" value="60"></label>
+        <div class="tools" style="margin:14px 0"><button type="button" id="cUndo">Undo</button><button type="button" id="cClose">Close or open</button><button type="button" id="cReset">Start over</button><button type="button" id="cSaw">Saw it instead</button></div>
+        <label><span>Saw tilt <output id="cTiltV" for="cTilt"></output></span><input type="range" id="cTilt" min="-75" max="75" step="1" value="0"></label>
+        <label><span>Saw turn <output id="cTurnV" for="cTurn"></output></span><input type="range" id="cTurn" min="-90" max="90" step="1" value="0"></label>
+        <label><span>Saw position <output id="cPosV" for="cPos"></output></span><input type="range" id="cPos" min="-100" max="100" step="1" value="0"></label>
       </div>
     </div>
-    <div hidden><button type="button" id="cOther"></button><input type="range" id="cGap" min="0" max="100" value="6"><output id="cGapV"></output><input type="range" id="cRelief" min="0" max="54" value="0"><output id="cReliefV"></output><span id="cCutInfo"></span><span id="cSize"></span><span id="cGen"></span><span id="cReliefOut"></span><span id="cBlockNote"></span></div>
+    <div hidden><span id="cCutInfo"></span><span id="cSize"></span><span id="cGen"></span><span id="cBlockNote"></span></div>
   </div>
 </section>
 
@@ -143,7 +142,7 @@
     <tr><td>Generator that lines up everywhere</td><td>Works. Checked out to coordinate 2<sup>40</sup>.</td></tr>
     <tr><td>Many materials in one network</td><td>Seven, color only. A faint 4 pixel weave still shows on pine.</td></tr>
     <tr><td>Height and normal maps</td><td>Work for cut faces. Not in the shared network yet.</td></tr>
-    <tr><td>Cutting and breaking</td><td>Saw and hammer, up to four cuts in the demo. The fracture network does marble and dark rock. Wood uses an older method.</td></tr>
+    <tr><td>Cutting and breaking</td><td>Cracks spread from where you hit. The fracture network shapes them in marble and dark rock. We picked the rule for how many cracks and which way. Wood uses an older method.</td></tr>
     <tr><td>Long cracks and planks</td><td>Not solved.</td></tr>
     <tr><td>Running inside Unreal Engine</td><td>Not started.</td></tr>
     <tr><td>Comparing breaks with real scanned rock</td><td>Next. We found six free scans to test against.</td></tr>
