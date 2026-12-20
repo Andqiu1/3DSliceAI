@@ -4,7 +4,7 @@
   --accent: #c2410c; --accent-soft: #fbe9e0; --blue: #005adc;
   --ok: #2c7a4b; --mid: #a8680d; --bad: #b3342a;
   --night: #121214; --night-quiet: #a9a69e;
-  --title: 46px; --lede: 28px; --body: 24px; --small: 18px; --eyebrow: 15px;
+  --title: 46px; --big: 40px; --lede: 28px; --body: 24px; --small: 18px; --eyebrow: 15px;
   --edge: 72px; --gap: 36px; --radius: 10px;
   --shadow: 0 1px 2px rgba(20,18,12,.10), 0 10px 28px rgba(20,18,12,.12);
   --font: -apple-system, "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -154,3 +154,10 @@ canvas.drag { cursor: grabbing; }
 #notes b { color: #fff; }
 #nav button[aria-pressed="true"] { background: var(--ink); color: #fff; }
 @media print { #notes { display: none !important; } }
+
+/* the two points a slide makes */
+.ticks.points li { font-size: var(--lede); padding-bottom: 16px; }
+.ticks.points li::before { top: 14px; }
+.ticks.points.big { margin-top: 40px; }
+.ticks.points.big li { font-size: var(--big); padding: 0 0 26px 42px; }
+.ticks.points.big li::before { top: 18px; width: 16px; height: 16px; }
