@@ -432,7 +432,7 @@ void main() {
       $("cSize").textContent = W + " \u00d7 " + H + " \u00d7 " + D + " voxels, " + ((c.bytes + h.bytes + (k ? k.bytes : 0)) / 1e6).toFixed(1) + " MB";
       const M = (n) => (n / 1e6).toFixed(2) + " M parameters";
       $("cGen").textContent = "Inside: split model" + (b.params > 0 ? ", " + M(b.params) : "") + (b.steps > 0 ? ", step " + fmt(b.steps) : "") +
-        ". Outside: " + (b.skin ? "texture model" + (b.skin.params > 0 ? ", " + M(b.skin.params) : "") : "the same model") + "." +
+        ". Outside: " + (b.skin ? "texture model" + (b.skin.params > 0 ? ", " + M(b.skin.params) : "") : b.outside === "solid" ? "the same solid, so edges and corners match" : "the same model") + "." +
         " Where it cracks: crack network, " + M(cracks.man.params) + "." +
         (predicts() ? " Broken faces: fracture network, " + M(net.man.params) + "." : "");
       const note = $("cBlockNote");

@@ -1,6 +1,7 @@
 # Marble splits and cube corners: ideas
 
-Status: design notes. Nothing here is implemented yet. They are written to settle the approach before
+Status: design notes. Idea A (the outside from the solid, snapped faces, edge gutters) is implemented: see
+"Implemented" at the end. Ideas B and C are not. They are written to settle the approach before
 building. "Today" below means the code when this was written (`src/texsynth/objects.py`, `slicing.py`,
 `solid.py`, `toughness.py`, `scripts/cut_object.py`, `scripts/export_block.py`).
 
@@ -121,3 +122,25 @@ Separate what must agree from what should differ:
 2. Check the learned marble solid; add the analytic vein layer if it fails.
 3. Per-split variation with locked veins, sampling at the displaced surface.
 4. Fracture toughness from the 3D vein field.
+
+## Implemented
+
+Idea A, step 1 of the order above:
+
+- `FaceSource.solid` is marked `volumetric`. `Piece.outer_face` given such a skin reads the solid directly on the
+  face plane (no 2D-style turning of the x faces), so the outside is the same field as every cut.
+- `Piece.half` / `Piece.half_px` snap the box to whole pixels (at most half a pixel; nothing changes when the box is
+  already whole pixels). `inside`, the half-spaces and `outer_face` all use it, so faces that meet on an edge own
+  the same voxels and the three faces at a corner own the same voxel. Without it a side that rounds up lost a row
+  of pixels on its neighbour.
+- `texsynth/cube.py`: `padded_outer_faces(piece, skin, pad)` adds an unfolded gutter from the neighbouring face to
+  each face; the diagonal pixels past a corner are filled from the neighbour across the first edge they pass.
+- `tests/test_cube.py`: all 12 edges and 8 corners agree (for boxes that round up, down and are whole), the outside
+  equals `solid_block` voxels, veins match between an outer face and a saw cut, gutters unfold correctly.
+
+- The page: `scripts/export_block.py --solid-outside` (default: marble) leaves the 2D skin out and records
+  `"outside": "solid"`; `cut.js` then shows the block's own voxels on the six faces, one 3D texture, so edges and
+  corners agree and no gutter is needed. Dark rock and pine keep the 2D skin (pine has a grain).
+  `padded_outer_faces` is for atlas consumers.
+
+Not done: Ideas B and C; checking the learned marble solid for 3D coherence.

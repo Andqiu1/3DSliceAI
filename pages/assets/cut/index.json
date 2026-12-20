@@ -25,15 +25,7 @@
     -500000
    ],
    "note": "The relief of the cut is learned from a simulated break of this material, not a photographed one.",
-   "skin": {
-    "file": "marble_skin.jpg",
-    "cell": [
-     224,
-     160
-    ],
-    "model": "shared_7tex",
-    "params": 1412099
-   }
+   "outside": "solid"
   },
   {
    "name": "dark_rock",
