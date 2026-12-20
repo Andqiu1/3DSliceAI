@@ -10,11 +10,12 @@
 <main id="stage">
 
 <!-- 1 -->
-<section class="slide">
-  <h1 style="margin-top:34px">Infinite textures<br>and breakable blocks</h1>
-  <figure style="margin:44px calc(-1 * var(--edge)) 0">
+<section class="slide dark bare">
+  <p class="eyebrow" style="margin-top:96px">Class project &middot; work in progress</p>
+  <h1 style="font-size:88px">Infinite textures<br>and breakable blocks</h1>
+  <figure style="position:absolute;left:0;right:0;bottom:0">
     <img src="assets/talk/strip.jpg" alt="Seven generated materials side by side: soil, pine, dark rock, marble, wood board, sand and carved stone">
-    <figcaption style="margin-left:var(--edge)">Our network made all seven of these.</figcaption>
+    <figcaption style="position:absolute;left:var(--edge);bottom:calc(100% + 14px);margin:0;color:var(--night-quiet);font-size:20px">All seven made by one small network</figcaption>
   </figure>
   <aside class="notes">
     <p><b>About 30 seconds.</b> Introduce the project in one sentence: we are testing whether a small neural network can make a texture for any place on demand, and whether the same idea gives us the inside of a block and the shape of a break.</p>
@@ -25,10 +26,11 @@
 
 <!-- 2 -->
 <section class="slide">
-  <h2>Why not just repeat a photo?</h2>
-  <div class="cols">
-    <figure style="flex:1"><img src="assets/talk/tiled_desert_sand.jpg" alt="Sand made by repeating one photo"><figcaption>This is one photo repeated, which is what most games do. You keep seeing the same dark ridge.</figcaption></figure>
-    <figure style="flex:1"><img src="assets/talk/ours_desert_sand.jpg" alt="Sand made by our network"><figcaption>This is ours at the same size. It doesn't repeat, but the ridges come out too short.</figcaption></figure>
+  <p class="eyebrow">Why</p>
+  <h2>A repeated photo repeats</h2>
+  <div class="cols" style="gap:40px">
+    <figure style="flex:1"><img src="assets/talk/tiled_desert_sand.jpg" alt="Sand made by repeating one photo"><span class="tag">One photo, repeated</span><figcaption>You keep seeing the same dark ridge.</figcaption></figure>
+    <figure style="flex:1"><img src="assets/talk/ours_desert_sand.jpg" alt="Sand made by our network"><span class="tag us">Our network</span><figcaption>Never repeats. The ridges come out too short, for now.</figcaption></figure>
   </div>
   <aside class="notes">
     <p><b>About 1 minute.</b> Games and simulators cover terrain, roads and cliffs with a few small textures. Left is the cheap answer: one photo repeated. It is the same photo, shrunk to fit, so you can spot the repeat pattern.</p>
@@ -40,15 +42,21 @@
 
 <!-- 3 -->
 <section class="slide">
-  <h2>How it works</h2>
-  <div class="cols">
-    <figure style="width:330px"><img src="assets/talk/noise.png" alt="Colored noise"><figcaption>We turn x, y and a seed into random numbers.</figcaption></figure>
-    <figure style="width:330px"><img src="assets/talk/noise_out.jpg" alt="Generated marble"><figcaption>A small convolutional network turns those numbers into color.</figcaption></figure>
-    <div style="flex:1">
-      <p>We never save a picture. If you want a square that's a million pixels away, we work out the random numbers for that square and run the network on them.</p>
-      <p>That's why it takes the same time everywhere, and why you get the same square back if you ask again.</p>
-      <p>The network has about 1.4 million parameters. On the H100 we rented, a 1024 by 1024 square takes 0.09 seconds.</p>
-    </div>
+  <p class="eyebrow">The idea</p>
+  <h2>Noise in, texture out</h2>
+  <div class="flow" style="margin-top:6px">
+    <div class="node"><div class="box code" style="width:250px;height:230px;align-items:flex-start;padding:0 26px;font-size:20px">x = 1,000,000<br>y = 1,000,000<br>seed</div><div class="lab">Any place you ask for</div></div>
+    <svg class="arrow" viewBox="0 0 44 24" aria-hidden="true"><path d="M2 12h36m-9-9 9 9-9 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="node"><img src="assets/talk/noise.png" alt="Colored noise" style="width:230px"><div class="lab">Random numbers for that square</div></div>
+    <svg class="arrow" viewBox="0 0 44 24" aria-hidden="true"><path d="M2 12h36m-9-9 9 9-9 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="node"><div class="box net" style="width:190px;height:230px"><strong>Small network</strong><span>1.4 million<br>parameters</span></div><div class="lab">Turns noise into color</div></div>
+    <svg class="arrow" viewBox="0 0 44 24" aria-hidden="true"><path d="M2 12h36m-9-9 9 9-9 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="node"><img src="assets/talk/noise_out.jpg" alt="Generated marble" style="width:230px"><div class="lab">The texture</div></div>
+  </div>
+  <div class="stats" style="margin-top:58px;justify-content:space-between">
+    <div class="stat sm"><b>0.09 s</b><span>for a 1024 &times; 1024 square on the H100</span></div>
+    <div class="stat sm"><b>Same cost</b><span>at coordinate 0 or a million</span></div>
+    <div class="stat sm"><b>Same square</b><span>every time you ask for it</span></div>
   </div>
   <aside class="notes">
     <p><b>About 1.5 minutes. This is the main idea, so slow down.</b> The texture is a function of position. Take the x and y coordinates and a seed, run them through an integer hash, and you get random numbers. The same place always gets the same numbers, so we never store or sample anything.</p>
@@ -61,14 +69,17 @@
 
 <!-- 4 -->
 <section class="slide">
-  <h2>Checking the edges</h2>
-  <div class="cols">
-    <figure style="width:600px"><img src="assets/talk/seam.jpg" alt="Two overlapping squares of marble, one outlined in blue and one in red"></figure>
+  <p class="eyebrow">The guarantee</p>
+  <h2>Squares made separately agree</h2>
+  <div class="cols mid" style="gap:56px">
+    <figure style="width:520px;flex:none"><img src="assets/talk/seam.jpg" alt="Two overlapping squares of marble, one outlined in blue and one in red"><figcaption>Blue square first, red square second. We compare the overlap.</figcaption></figure>
     <div style="flex:1">
-      <p>We made the blue square first and then the red one, and compared the part where they overlap.</p>
-      <p>The biggest difference was 0.</p>
-      <p>For this to work, a pixel can't know where the square ends. So our network doesn't use padding or normalization. We make each square a bit bigger than we need and trim it.</p>
-      <p>We have a test for this that we run whenever we change the code.</p>
+      <div class="stat" style="margin-bottom:26px"><b style="font-size:150px">0</b><span>pixels differ in the overlap</span></div>
+      <ul class="ticks">
+        <li>No padding, no normalization</li>
+        <li>Each square made a bit big, then trimmed</li>
+        <li>Tested on every code change</li>
+      </ul>
     </div>
   </div>
   <aside class="notes">
@@ -81,12 +92,16 @@
 
 <!-- 5 -->
 <section class="slide">
-  <h2>The seven materials</h2>
-  <figure><img src="assets/img/universal_gallery.jpg" alt="Top row generated, bottom row photos, for seven materials">
+  <p class="eyebrow">Results</p>
+  <h2 style="margin-bottom:20px">Seven materials, one network</h2>
+  <figure><img src="assets/img/universal_gallery.jpg" alt="Top row generated, bottom row photos, for seven materials" style="border-radius:var(--radius);box-shadow:var(--shadow)">
     <div class="names"><span>soil</span><span>pine</span><span>dark rock</span><span>marble</span><span>wood board</span><span>sand</span><span>carved stone</span></div>
+    <figcaption style="text-align:center">Top row: ours. Bottom row: the photos we trained on.</figcaption>
   </figure>
-  <p style="margin-top:26px">The top row is ours and the bottom row is the photos we trained on.</p>
-  <p>They all use the same network. The only thing that changes is a list of 64 numbers for each material, which the network also learns. If you mix two of the lists you get something in between.</p>
+  <div class="cols" style="gap:48px;margin-top:16px">
+    <div class="callout" style="flex:1;padding:12px 22px;font-size:24px"><b>64 numbers</b> per material</div>
+    <div class="callout" style="flex:1;padding:12px 22px;font-size:24px">Mix two and get <b>something in between</b></div>
+  </div>
   <aside class="notes">
     <p><b>About 1 minute.</b> Top row is generated, bottom row is the photo each column learned from. They are not copies: it learned the grain, the cracks and the colour, and then makes new patches.</p>
     <p>The key fact: all seven textures use the same network weights. A material is just 64 numbers, a code, that steers every layer. That is why you can blend two codes and get something in between, which we will do in the demo.</p>
@@ -95,9 +110,8 @@
   </aside>
 </section>
 
-<!-- 6 -->
-<section class="slide" id="panSlide">
-  <h2 style="margin-bottom:14px">Demo: moving around</h2>
+<section class="slide bare" id="panSlide">
+  <h2 style="margin-bottom:14px">Demo: moving around</h2><span class="demotag">Live demo</span>
   <canvas id="tCanvas" width="1136" height="396" tabindex="0" aria-label="Generated texture. Drag, or use the arrow keys, to move over it."></canvas>
   <div class="tools" style="margin-top:12px"><span id="tNames" class="tools" role="group" aria-label="Material"></span></div>
   <div class="tools" style="margin-top:8px">
@@ -119,16 +133,19 @@
 
 <!-- 7 -->
 <section class="slide">
-  <h2>The inside of a block</h2>
-  <div class="cols">
-    <figure style="width:640px"><img src="assets/talk/cut.jpg" alt="A marble block sawn in two, showing the inside"></figure>
+  <p class="eyebrow">The inside</p>
+  <h2>Cut a block open and the inside is new</h2>
+  <div class="cols mid" style="gap:48px">
+    <figure style="width:620px;flex:none"><img src="assets/talk/cut.jpg" alt="A marble block sawn in two, showing the inside"></figure>
     <div style="flex:1">
-      <p>When you cut a block open you see parts that were never in the photo, so we have to make those too.</p>
-      <p>We trained a second network that fills in a whole 3D block. During training we take slices through the block and compare them with the photo.</p>
-      <p>The outside color comes from the first network. Anything you cut open comes from the second one.</p>
-      <p class="small">We didn't have a photo of the end of a pine board, so we made one using the colors of the board and drew the rings ourselves.</p>
+      <ol class="steps">
+        <li><b>Outside</b>from the first network</li>
+        <li><b>Inside</b>from a second network that fills a 3D block</li>
+        <li><b>Trained on flat slices</b>compared with the photo</li>
+      </ol>
     </div>
   </div>
+  <p class="small" style="margin:20px 0 0">Pine end grain is a stand-in: we drew the rings ourselves.</p>
   <aside class="notes">
     <p><b>About 1.5 minutes. This is where the second half of the project starts.</b> Same idea, one dimension up. Hash noise from (x, y, z, seed) the same way, run a 3D network, and you get a colour at every point of a block, not just on a surface. Cut anywhere and the cut face is a slice through that volume.</p>
     <p>The problem: nobody has a 3D photo of marble. We only have flat photos. So the training trick is to generate a small volume, cut random flat slices from it, and train until each slice looks like the photo. The network is never shown 3D data.</p>
@@ -139,14 +156,14 @@
 
 <!-- 8 -->
 <section class="slide">
-  <h2>How stone breaks</h2>
-  <div class="cols">
-    <figure style="flex:1"><img src="assets/talk/break_solver.jpg" alt="Broken marble face from the physics solver"><figcaption>Our physics solver, about 8 seconds</figcaption></figure>
-    <figure style="flex:1"><img src="assets/talk/break_net_left.jpg" alt="The same face from the network"><figcaption>Our network with the same hit, 0.16 seconds</figcaption></figure>
-    <figure style="flex:1"><img src="assets/talk/break_net_right.jpg" alt="The same face hit somewhere else"><figcaption>Our network, hit lower down</figcaption></figure>
+  <p class="eyebrow">Breaking</p>
+  <h2 style="margin-bottom:14px">How stone breaks</h2>
+  <p class="lede">Cracks take the easiest path: along dark veins and between grains.</p>
+  <div class="cols" style="gap:34px">
+    <figure style="flex:1"><img src="assets/talk/break_solver.jpg" alt="Broken marble face from the physics solver"><span class="tag">Physics solver</span><div class="stat sm" style="margin-top:14px"><b class="old">8 s</b><span>per face, too slow for a browser</span></div></figure>
+    <figure style="flex:1"><img src="assets/talk/break_net_left.jpg" alt="The same face from the network"><span class="tag us">Our network</span><div class="stat sm" style="margin-top:14px"><b>0.16 s</b><span>1.8 pixels off on average</span></div></figure>
+    <figure style="flex:1"><img src="assets/talk/break_net_right.jpg" alt="The same face hit somewhere else"><span class="tag us">Hit lower down</span><div class="stat sm" style="margin-top:14px"><b>0.16 s</b><span>same network, red ring is the blow</span></div></figure>
   </div>
-  <p style="margin-top:14px">Cracks take the easiest way through the stone, so they follow dark veins and go between the grains. Our solver finds that path but it's slow, so we ran it on 48 examples and trained a network to copy it.</p>
-  <p>On four new examples the network was off by 1.8 pixels on average. The red ring is where we hit it.</p>
   <aside class="notes">
     <p><b>About 1.5 minutes.</b> A cut with a saw is a flat plane, but stone hit with a hammer breaks along a rough surface. We want that rough surface to follow the stone: along dark veins and grain boundaries, near where you hit.</p>
     <p>Step one is a solver: it finds the cheapest surface through the block, where "cheap" means weak veins and nearby. It takes about 8 seconds a face, too slow for a browser. Step two: train a network on 48 solved examples to predict that surface directly. It takes 0.16 seconds and runs in the browser. How many of these cracks a blow makes, and where they go, is the next slide.</p>
@@ -158,26 +175,27 @@
 
 <!-- 9 -->
 <section class="slide">
-  <h2>Where the cracks go</h2>
-  <div class="cols">
-    <figure style="width:640px"><img src="assets/talk/cracks.jpg" alt="Four hammer hits seen from above. Top row: the cracks in the simulation. Bottom row: the cracks our network drew."><figcaption>Four hits seen from above. The top row is the simulation and the bottom row is our network.</figcaption></figure>
+  <p class="eyebrow">Breaking</p>
+  <h2 style="margin-bottom:14px">Where the cracks go</h2>
+  <p class="lede">We simulate the hit, then train a network to copy it.</p>
+  <div class="cols mid" style="gap:56px">
+    <figure style="width:640px;flex:none"><img src="assets/talk/cracks.jpg" alt="Four hammer hits seen from above. Top row: the cracks in the simulation. Bottom row: the cracks our network drew."><figcaption>Four hits from above. Top: simulation. Bottom: our network.</figcaption></figure>
     <div style="flex:1">
-      <p>When you hit a block we also have to know how many cracks there are and which way they run. At first we wrote a rule for that ourselves.</p>
-      <p>Now we simulate the hit. The hammer pushes the stone apart at one point, and it cracks wherever the pull gets too strong. We simulated about 8,300 hits and trained a small network on them.</p>
-      <p>On 768 new hits, half of them at a slant, it found 75% of the cracks. Our own rule found 42%. It also got right whether the block breaks or holds 94% of the time.</p>
+      <div class="stat" style="margin-bottom:28px"><b>75%</b><span>of cracks found<br><span class="old" style="display:inline;font-size:inherit;margin:0">our old rule: 42%</span></span></div>
+      <div class="stat"><b>94%</b><span>right about break or hold</span></div>
     </div>
   </div>
+  <p class="small" style="margin:14px 0 0">On 768 new simulated hits, half at a slant.</p>
   <aside class="notes">
     <p><b>About 1 minute.</b> The last slide was about the shape of one crack. This one is about how many cracks a hit makes and which way they go. Our first version was a rule we wrote: cracks go where the stone is darkest.</p>
     <p>Now we simulate it. Waves run out from the hammer and the stone cracks where it is pulled too hard. Nobody tells the simulation how many cracks to make. It takes seconds on the H100, so we trained a small network (0.5 million parameters) on about 8,300 of these hits, and that runs in the browser.</p>
-    <p>The numbers are for 768 hits the network had not seen, half of them at a slant. A crack counts as found when the network's crack is within 15 degrees of the real one. In the picture on the far right it missed a fork.</p>
+    <p>The numbers are for 768 hits the network had not seen, half of them at a slant. A crack counts as found when the network's crack is within 15 degrees of the real one. On the slide: 75% of the cracks found against 42% for our old rule (darkest direction), and 94% right about whether the block breaks or holds, against 77% for the old rule. In the picture on the far right it missed a fork.</p>
     <p><b>If asked "is this real physics?"</b> The simulation is, but it is flat: it averages the block along the direction of the hit. We have not checked it against real hits.</p>
   </aside>
 </section>
 
-<!-- 10 -->
-<section class="slide" id="cutSlide">
-  <h2 style="margin-bottom:12px">Demo: hitting it with a hammer</h2>
+<section class="slide bare" id="cutSlide">
+  <h2 style="margin-bottom:12px">Demo: hitting it with a hammer</h2><span class="demotag">Live demo</span>
   <div id="cGate"><p class="tools"><button type="button" id="cLoad">Load the block</button> <span id="cErr" role="alert"></span></p></div>
   <div id="cApp" hidden>
     <div class="cols" style="gap:24px">
@@ -209,18 +227,25 @@
 
 <!-- 11 -->
 <section class="slide">
+  <p class="eyebrow">Honest problems</p>
   <h2>Problems we ran into</h2>
-  <div class="cols">
-    <div style="width:430px">
-      <div class="cols" style="gap:8px"><img style="width:211px" src="assets/talk/tiled_marble.jpg" alt="Repeated photo of marble"><img style="width:211px" src="assets/talk/ours_marble.jpg" alt="Our marble from far away, with only short cracks"></div>
-      <p class="small" style="margin-top:9px">Marble from far away. The repeated photo is on the left and ours is on the right.</p>
+  <div class="cards">
+    <div class="card">
+      <div class="top"><div class="cols" style="gap:8px;width:100%"><img src="assets/talk/tiled_marble.jpg" alt="Repeated photo of marble from far away"><img src="assets/talk/ours_marble.jpg" alt="Our marble from far away, with only short cracks"></div></div>
+      <h3>Long cracks come out short</h3>
+      The network only sees about 96 pixels at a time. Left: photo. Right: ours.
     </div>
-    <div style="flex:1">
-      <p><b>Long cracks come out too short.</b> The network only looks at about 96 pixels at a time, so it can't follow a long crack in the marble or a long ridge in the sand. Our first version was almost plain grey from far away. The newest one is better but it's still not there.</p>
+    <div class="card">
+      <div class="top"><div class="stat"><b>20%</b></div></div>
+      <h3>Our score had a loophole</h3>
+      One network &ldquo;beat&rdquo; the solver by 20% but looked like sandpaper. We fixed the formula and retrained.
+    </div>
+    <div class="card">
+      <div class="top"><div class="stat"><b>3&times;</b></div></div>
+      <h3>Our stone was too rough</h3>
+      Real broken rock is much flatter. Now we flatten ours to a third of its height.
     </div>
   </div>
-  <p style="margin-top:16px"><b>Our score had a mistake in it.</b> We score a break by how much energy it takes. One version of the network beat the physics solver by 20%, but it looked like sandpaper. It turned out our formula missed zigzags that are one pixel wide, so we fixed it and trained again.</p>
-  <p><b>Our stone was too rough.</b> We compared it with 3D scans of six real broken rocks, and our bumps were about three times too steep. Now we flatten them to a third of their height, and they match the scans on average.</p>
   <aside class="notes">
     <p><b>About 1.5 minutes. Do not skip this slide: it is the part peers will remember as honest.</b> Three problems.</p>
     <p><b>1. Long structures are missing.</b> Zoom out and our marble becomes an even grey scatter of small cracks, while the photo has long cracks across it. The network sees only 96 pixels at a time, so it cannot learn anything longer. We added coarser noise (cells up to 256 pixels) and a loss against even, patchless output, which helped with the weave, but the long cracks and planks are still not solved. Same for the sand ridges. The fix may need a larger view or a second, coarser pass.</p>
@@ -231,17 +256,17 @@
 
 <!-- 12 -->
 <section class="slide">
-  <h2>Which network makes what</h2>
+  <p class="eyebrow">How it fits together</p>
+  <h2 style="margin-bottom:14px">Which network makes what</h2>
   <table>
-    <tr><th>Part of the block</th><th>What makes it</th><th>Same network as the outside?</th></tr>
-    <tr><td>Outside faces</td><td>The texture network, one picture per face</td><td>Yes, but we made the faces ahead of time</td></tr>
-    <tr><td>Color inside a cut</td><td>A 3D network, one for each material</td><td>No</td></tr>
-    <tr><td>Where the cracks go</td><td>The crack network, trained on 6,800 simulated hits</td><td>No</td></tr>
-    <tr><td>Shape of a break</td><td>The fracture network, trained on 48 solved breaks</td><td>No</td></tr>
-    <tr><td>Height and normal maps</td><td>We only have them for cut faces</td><td>Not yet</td></tr>
+    <tr><th>Part of the block</th><th>Made by</th><th>With the texture network?</th></tr>
+    <tr><td>Outside faces</td><td>The texture network<span class="q">faces are made ahead of time</span></td><td><span class="chip ok">Joined</span></td></tr>
+    <tr><td>Color inside a cut</td><td>A 3D network per material</td><td><span class="chip no">Separate</span></td></tr>
+    <tr><td>Where the cracks go</td><td>Crack network<span class="q">8,300 simulated hits</span></td><td><span class="chip no">Separate</span></td></tr>
+    <tr><td>Shape of a break</td><td>Fracture network<span class="q">48 solved breaks</span></td><td><span class="chip no">Separate</span></td></tr>
+    <tr><td>Height and normal maps</td><td>Only for cut faces</td><td><span class="chip mid">Not yet</span></td></tr>
   </table>
-  <p style="margin-top:22px">So a vein on the outside stops at the edge of the block, and it doesn't carry on into a cut.</p>
-  <p>We want to fix that by using one 3D texture for the whole block, inside and outside.</p>
+  <div class="callout" style="margin-top:22px">A vein on the outside stops at the edge. <b>Next: one 3D texture for the whole block.</b></div>
   <aside class="notes">
     <p><b>About 1.5 minutes. This answers the question "are these really one project or two?"</b> Honest answer: one idea, two halves that are only partly joined.</p>
     <p>The shared idea: a value is a pure function of position and a seed, computed by a small network that only sees a bounded neighbourhood. That is what lets us build any piece, in any order, and have pieces line up. We use it for the surface, for the inside, and for the shape of a break.</p>
@@ -253,18 +278,18 @@
 
 <!-- 13 -->
 <section class="slide">
-  <h2>Where we are so far</h2>
-  <table>
-    <tr><th>What we planned</th><th>How it's going</th></tr>
-    <tr><td>Squares that line up everywhere</td><td>Works. We've checked it out to coordinate 2<sup>40</sup>.</td></tr>
-    <tr><td>Many materials in one network</td><td>It does seven, but only the color so far.</td></tr>
-    <tr><td>Height and normal maps</td><td>We have them for the cut faces. They aren't in the main network yet.</td></tr>
-    <tr><td>Cutting and breaking</td><td>You can saw a block or hit it from any side, and delete the pieces you don't want. One network picks where the cracks go, and another makes the broken faces of marble and dark rock. Broken wood still uses an older method.</td></tr>
-    <tr><td>A texture the network hasn't seen</td><td>We haven't tested this yet.</td></tr>
-    <tr><td>Long cracks and whole planks</td><td>Not working yet.</td></tr>
-    <tr><td>Running it in Unreal Engine</td><td>We haven't started.</td></tr>
-    <tr><td>Comparing with real broken rock</td><td>We compared ours with six scans. Ours were three times too steep, so now we flatten them to match.</td></tr>
-  </table>
+  <p class="eyebrow">Status</p>
+  <h2 style="margin-bottom:10px">Where we are so far</h2>
+  <div class="board">
+    <div class="item"><span class="chip ok">Works</span><div><b>Squares that line up</b><span>Checked out to coordinate 2<sup>40</sup></span></div></div>
+    <div class="item"><span class="chip mid">Partly</span><div><b>Many materials, one network</b><span>Seven, but color only</span></div></div>
+    <div class="item"><span class="chip mid">Partly</span><div><b>Cutting and breaking</b><span>Wood still uses an older method</span></div></div>
+    <div class="item"><span class="chip mid">Partly</span><div><b>Height and normal maps</b><span>For cut faces, not the main network</span></div></div>
+    <div class="item"><span class="chip ok">Done</span><div><b>Compared with real rock</b><span>Ours were 3&times; too steep, now flattened</span></div></div>
+    <div class="item"><span class="chip no">Not yet</span><div><b>A texture it hasn't seen</b><span>Not tested yet</span></div></div>
+    <div class="item"><span class="chip bad">Problem</span><div><b>Long cracks, whole planks</b><span>Not working yet</span></div></div>
+    <div class="item"><span class="chip no">Not yet</span><div><b>Running in Unreal Engine</b><span>We haven't started</span></div></div>
+  </div>
   <aside class="notes">
     <p><b>About 1 minute.</b> Read the table top to bottom; it is the same list we planned on day 1 against where we are now.</p>
     <p>Works: the generator and its guarantees (seams exact, checked at far coordinates). Partly works: seven materials in one network (colour only, long structures missing); height and normal maps (they work for cut faces, but they are not in the shared network yet); cutting and breaking (one network decides where the cracks go and another shapes them in marble and dark rock). We compared the breaks with real rock and flattened ours to match. Not done: a texture the network has not seen, long cracks and planks, and Unreal.</p>
@@ -274,14 +299,14 @@
 
 <!-- 14 -->
 <section class="slide">
+  <p class="eyebrow">Plan</p>
   <h2>What we're doing next</h2>
-  <table>
-    <tr><th>Day</th><th>What</th><th>How we'll know it worked</th></tr>
-    <tr><td>3</td><td>Teach the network a new photo by only learning a new list of 64 numbers. Decide how far to take the 3D part.</td><td>The new texture looks right.</td></tr>
-    <tr><td>4</td><td>Compare our textures with the repeated photo and measure how much they repeat. Try them in Unreal. Start joining the outside and the inside.</td><td>We have the numbers, and a big area in Unreal with no visible edges.</td></tr>
-    <tr><td>5</td><td>Clean up, record a backup video and write the report.</td><td>The demo works on a fresh computer.</td></tr>
-  </table>
-  <p style="margin-top:22px">If we run out of time, we'll skip running the network inside Unreal.</p>
+  <div class="cards">
+    <div class="card dayc"><div class="day">Day<b>3</b></div><h3>A new photo, a new list of 64 numbers</h3>Decide how far to take the 3D part.<div class="done"><b>Done when</b> the new texture looks right.</div></div>
+    <div class="card dayc"><div class="day">Day<b>4</b></div><h3>Measure, then try it in Unreal</h3>Compare with the repeated photo. Start joining outside and inside.<div class="done"><b>Done when</b> we have the numbers and a big area with no visible edges.</div></div>
+    <div class="card dayc"><div class="day">Day<b>5</b></div><h3>Clean up and write it up</h3>Record a backup video and write the report.<div class="done"><b>Done when</b> the demo works on a fresh computer.</div></div>
+  </div>
+  <p class="small" style="margin:22px 0 0">If we run out of time, we skip running the network inside Unreal.</p>
   <aside class="notes">
     <p><b>About 1.5 minutes.</b> Three days left, each ends with a check that has to pass.</p>
     <p><b>Day 3:</b> fit a new texture. We freeze the network and learn only the 64-number code for a photo it has never seen (we kept the trail texture out of training for this). A script for it exists; the test is whether the result looks right. If it does not, the "one network for many materials" idea is weaker than it looks and we say so. Also on Day 3 we decide whether to build an encoder (a network that predicts the code straight from a photo) and how far to take the 3D work.</p>
@@ -292,11 +317,12 @@
 </section>
 
 <!-- 15 -->
-<section class="slide">
-  <h1 style="margin-top:34px">Questions?</h1>
-  <p style="margin-top:30px">The slides and both demos are at <a href="https://andqiu1.github.io/3DSliceAI/pages/presentation.html">andqiu1.github.io/3DSliceAI/pages/presentation.html</a></p>
-  <p>The code is at <a href="https://github.com/Andqiu1/3DSliceAI">github.com/Andqiu1/3DSliceAI</a></p>
-  <p class="small" style="margin-top:40px">The photos we trained on are free to use (CC0), from sites like Poly Haven and ambientCG. The rock scans are by Kristofer Marsch, TU Berlin (<a href="https://doi.org/10.14279/depositonce-9592.3">CC BY 4.0</a>).<br>There's more detail on the <a href="index.html">project page</a>, and the <a href="slides.html">technical slides</a> go through the network layer by layer.</p>
+<section class="slide dark">
+  <p class="eyebrow" style="margin-top:34px">Thank you</p>
+  <h1>Questions?</h1>
+  <p style="margin-top:44px;font-size:26px">Slides and both demos<br><a href="https://andqiu1.github.io/3DSliceAI/pages/presentation.html">andqiu1.github.io/3DSliceAI/pages/presentation.html</a></p>
+  <p style="font-size:26px">Code<br><a href="https://github.com/Andqiu1/3DSliceAI">github.com/Andqiu1/3DSliceAI</a></p>
+  <p class="small" style="position:absolute;left:var(--edge);right:var(--edge);bottom:58px;margin:0">The photos we trained on are free to use (CC0), from sites like Poly Haven and ambientCG. The rock scans are by Kristofer Marsch, TU Berlin (<a href="https://doi.org/10.14279/depositonce-9592.3">CC BY 4.0</a>). More detail on the <a href="index.html">project page</a>, and the <a href="slides.html">technical slides</a> go through the network layer by layer.</p>
   <aside class="notes">
     <p><b>Likely questions.</b></p>
     <p><b>Why not use a bigger photo, or an existing procedural tool?</b> A bigger photo is the gigabyte option and still repeats. Procedural noise is cheap but does not reproduce a specific photographed material. We are testing whether a small network sits between them.</p>
