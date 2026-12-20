@@ -23,7 +23,7 @@
 <main class="wrap quiz">
   <p class="eyebrow">Quiz · one network, seven materials</p>
   <h1>Photo or generated?</h1>
-  <p class="lede" id="intro">Seven pairs, one for each material. In each pair one picture is a piece of the photo our network learned from, and the other was made a moment ago on your computer by the network. Click the photo. Every round is different.</p>
+  <p class="lede" id="intro">Seven pairs, one for each material. In each pair one picture is a piece of the photo our network learned from, and the other was made a moment ago on your computer by the network. Each round counts down 3, 2, 1, flashes the two pictures one after the other for a fifth of a second each, and then asks which one was the real photo. Every round is different.</p>
 
   <!-- loading / start -->
   <section id="qStart" class="panel">
@@ -38,14 +38,15 @@
       <h2 id="qTitle">Round 1 of 7</h2>
       <span class="mono muted" id="qTally" aria-live="polite"></span>
     </div>
-    <p class="muted" id="qAsk">Which one is the photo? (<span id="qMat"></span>)</p>
-    <div class="pair" role="group" aria-label="Two pictures. Pick the photo.">
-      <button type="button" class="pick" id="qL" aria-label="Left picture"><img alt="" id="qLimg"><span class="tag" id="qLtag"></span></button>
-      <button type="button" class="pick" id="qR" aria-label="Right picture"><img alt="" id="qRimg"><span class="tag" id="qRtag"></span></button>
+    <p class="muted" id="qAsk" aria-live="polite"></p>
+    <div class="pair" role="group" aria-label="The first and second picture. Pick the real photo.">
+      <button type="button" class="pick" id="qL" aria-label="First picture" disabled><img alt="" id="qLimg"><span class="ph">first</span><span class="tag" id="qLtag"></span></button>
+      <button type="button" class="pick" id="qR" aria-label="Second picture" disabled><img alt="" id="qRimg"><span class="ph">second</span><span class="tag" id="qRtag"></span></button>
+      <span class="count" id="qCount" aria-hidden="true"></span>
     </div>
     <p class="verdict" id="qVerdict" aria-live="polite"></p>
     <p><button type="button" class="btn primary" id="qNext" hidden>Next</button></p>
-    <p class="small">Keys: left and right arrow to choose, Enter for the next round.</p>
+    <p class="small">Keys: left arrow for the first picture, right arrow for the second, Enter for the next round.</p>
   </section>
 
   <!-- results -->
