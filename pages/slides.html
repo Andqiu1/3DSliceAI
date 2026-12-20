@@ -14,15 +14,15 @@
   <!-- 1 -->
   <section class="slide title" data-title="Title">
     <canvas id="titleCanvas" aria-hidden="true"></canvas>
-    <div class="eyebrow">Project spec · 2026-12-19</div>
+    <div class="eyebrow">A five-day project · spec 2026-12-19</div>
     <h1>Infinite texture <em>synthesis</em></h1>
-    <p class="sub" style="margin:0">Any region of an unbounded texture, on demand. No tiling, the same output every time, the same cost at any coordinate.</p>
+    <p class="sub" style="margin:0">We are testing a generator for any region of an unbounded texture, on demand. No tiling, the same output every time, the same cost at any coordinate.</p>
     <div class="meta">← → to navigate · F for fullscreen · <a href="index.html">project page</a></div>
   </section>
 
   <!-- 2 -->
   <section class="slide" data-title="Problem">
-    <div class="eyebrow">The problem</div>
+    <div class="eyebrow">Motivation</div>
     <h2>Large surfaces, small textures</h2>
     <p class="sub">Terrain, roads and cliffs are covered with a few small textures. Every usual option costs something.</p>
     <div class="body"><div class="row c3">
@@ -187,13 +187,13 @@
       <div class="day"><div class="d">DAY 2</div><h3>Maps and many textures</h3><p>Displacement + normals, multi-scale noise, embeddings, pan viewer.</p><div class="gate">Core works end to end</div></div>
       <div class="day"><div class="d">DAY 3</div><h3>Extend</h3><p>New-texture fit, paint-a-map blending, start the encoder.</p><div class="gate">Go / no-go on encoder and 3D</div></div>
       <div class="day"><div class="d">DAY 4</div><h3>Integrate, evaluate</h3><p>Held-out vs tiled baseline, tiles into Unreal with Nanite tessellation.</p><div class="gate">No visible seams in engine</div></div>
-      <div class="day"><div class="d">DAY 5</div><h3>Ship</h3><p>Polish, backup video, final metrics, report, pitch.</p><div class="gate">Runs from a clean start</div></div>
+      <div class="day"><div class="d">DAY 5</div><h3>Wrap up</h3><p>Polish, backup video, final metrics, report, final presentation.</p><div class="gate">Runs from a clean start</div></div>
     </div></div>
   </section>
 
   <!-- 12 -->
   <section class="slide" data-title="Unreal Engine">
-    <div class="eyebrow">Showcase</div>
+    <div class="eyebrow">Planned demo</div>
     <h2>Unreal Engine, after the core works</h2>
     <div class="body"><div class="row c3">
       <div class="card"><div class="k">Nanite</div><h3>Via tessellation</h3><p>Nanite handles geometry. Tessellation displaces a mesh with our displacement map.</p></div>
@@ -219,17 +219,17 @@
   </section>
 
   <!-- 14 -->
-  <section class="slide" data-title="Applications">
-    <div class="eyebrow">Applications</div>
-    <h2>Where repetition is the visible problem</h2>
-    <p class="sub">Each benefit is a hypothesis until the matching metric is measured.</p>
+  <section class="slide" data-title="Possible uses">
+    <div class="eyebrow">Possible uses</div>
+    <h2>Where this could help, if it works</h2>
+    <p class="sub">None has been tried in a real application. Each is a hypothesis until the matching metric is measured.</p>
     <div class="body"><div class="row c2">
-      <div class="card"><h3>Open-world games and engines</h3><p>No visible tiling, and a small model instead of large texture libraries.</p></div>
-      <div class="card"><h3>Robotics and autonomy simulators</h3><p>Endless varied ground; any test world reproducible from its seed.</p></div>
-      <div class="card"><h3>Surface inspection</h3><p>Flag where a real photo deviates from a model of the normal material.</p></div>
-      <div class="card"><h3>Streaming worlds</h3><p>Chunks generated in any order that still match at their borders.</p></div>
+      <div class="card"><h3>Open-world games and engines</h3><p>Could remove visible tiling, with a small model instead of large texture libraries.</p></div>
+      <div class="card"><h3>Robotics and autonomy simulators</h3><p>Ground that could vary without end; any test world reproducible from its seed.</p></div>
+      <div class="card"><h3>Surface inspection</h3><p>Might flag where a real photo deviates from a model of the normal material.</p></div>
+      <div class="card"><h3>Streaming worlds</h3><p>Chunks that could be generated in any order and still match at their borders.</p></div>
     </div></div>
-    <div class="fn">Spec: <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">github.com/Andqiu1/3DSliceAI</a> · <a href="index.html">project page</a></div>
+    <div class="fn">A five-day project, not a product · Spec:<a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">github.com/Andqiu1/3DSliceAI</a> · <a href="index.html">project page</a></div>
   </section>
 
 </main>

@@ -2,7 +2,7 @@
 
 A texture generator that produces any region of an unbounded texture on demand, with no tiling, the same output every time, and the same cost at any coordinate. A small convolutional network turns a hashed random field into texture, so regions generated independently match at their edges.
 
-The project spec and five-day roadmap are in [roadmap.md](roadmap.md).
+This is a five-day project in progress, not a product. The [project page](https://andqiu1.github.io/3DSliceAI/pages/) has the live demos and the current status. The project spec and five-day roadmap are in [roadmap.md](roadmap.md).
 
 ## Setup
 

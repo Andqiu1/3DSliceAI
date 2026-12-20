@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Infinite Texture Synthesis</title>
-<meta name="description" content="A texture generator that produces any region of an unbounded texture on demand: no tiling, the same output every time, and the same cost at any coordinate.">
-<meta property="og:title" content="Infinite Texture Synthesis">
-<meta property="og:description" content="Any region of an unbounded texture, on demand. No tiling, deterministic, seamless, constant cost.">
+<title>Infinite Texture Synthesis · a five-day project</title>
+<meta name="description" content="A five-day project, in progress. We are testing a texture generator that produces any region of an unbounded texture on demand: no tiling, the same output every time, and the same cost at any coordinate.">
+<meta property="og:title" content="Infinite Texture Synthesis · a five-day project">
+<meta property="og:description" content="A five-day project, in progress: any region of an unbounded texture, on demand. Not a product.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 </head>
@@ -14,14 +14,15 @@
 
 <nav>
   <div class="wrap">
-    <a class="brand" href="#top">tex-synth</a>
+    <a class="brand" href="#top">tex-synth <span class="what">a five-day project</span></a>
     <a class="l" href="#idea">Idea</a>
     <a class="l" href="#demo">Demo</a>
     <a class="l" href="#universal">Live model</a>
     <a class="l" href="#maps">Materials</a>
     <a class="l" href="#status">Status</a>
     <a class="l" href="#plan">Plan</a>
-    <a class="cta" href="slides.html">Slides</a>
+    <a class="l" href="slides.html">Slides</a>
+    <a class="cta" href="https://github.com/Andqiu1/3DSliceAI">Source</a>
   </div>
 </nav>
 
@@ -29,21 +30,35 @@
   <canvas id="heroCanvas" aria-hidden="true"></canvas>
   <div class="ticker mono" id="ticker" aria-hidden="true">x = 1,000,000</div>
   <div class="wrap">
-    <div class="eyebrow">Infinite texture synthesis · project spec 2026-12-19</div>
-    <h1>Any region of an unbounded texture, <em>on demand.</em></h1>
-    <p class="lede">A small neural network turns a hashed random field into material maps. Neighboring regions agree at their edges with no stitching and no shared state, and a region at coordinate 1,000,000 costs the same as one at 0.</p>
+    <div class="eyebrow">A five-day project · work in progress</div>
+    <h1>Infinite Texture <em>Synthesis</em></h1>
+    <p class="lede">We are testing one idea: a small neural network that turns a hashed random field into material maps, so that any region of an unbounded texture can be generated on demand, with no stitching and at the same cost at coordinate 1,000,000 as at 0. This page shows the plan, what works so far and what does not yet.</p>
     <div class="btns">
-      <a class="btn primary" href="slides.html">View the presentation</a>
-      <a class="btn" href="#demo">Try the concept demo</a>
+      <a class="btn primary" href="#demo">Try the concept demo</a>
       <a class="btn" href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Read the spec</a>
+      <a class="btn" href="https://github.com/Andqiu1/3DSliceAI">Source code</a>
+      <a class="btn" href="slides.html">Slides</a>
     </div>
     <div class="chips"><span class="chip">deterministic</span><span class="chip">random access</span><span class="chip">seamless</span><span class="chip">not tiled</span></div>
   </div>
 </header>
 
+<section id="about">
+  <div class="wrap">
+    <div class="eyebrow">About</div>
+    <h2>A project, not a product</h2>
+    <p class="lede">Infinite Texture Synthesis is a five-day project by two people. We want to find out whether a small network can generate textures that never repeat, come out the same every time and can be produced in any order.</p>
+    <div class="grid g3" style="margin-top:28px">
+      <div class="card"><div class="k">What it is</div><h3>An experiment</h3><p class="muted">A spec, a small PyTorch codebase with tests, and the demos on this page. The code and the plan are public in the repository.</p></div>
+      <div class="card"><div class="k">What it is not</div><h3>Nothing for sale</h3><p class="muted">There is no company behind this, nothing to buy and nothing to sign up for.</p></div>
+      <div class="card"><div class="k">Where it stands</div><h3>Early</h3><p class="muted">The seam and determinism tests pass. Texture quality is still rough. <a href="#status">Status</a> lists what works and what does not.</p></div>
+    </div>
+  </div>
+</section>
+
 <section id="problem">
   <div class="wrap">
-    <div class="eyebrow">The problem</div>
+    <div class="eyebrow">Motivation</div>
     <h2>Large surfaces, small textures</h2>
     <p class="lede">Games and simulators cover terrain, roads and cliffs with a few small textures. Every usual option costs something.</p>
     <div class="grid g3" style="margin-top:28px">
@@ -51,7 +66,7 @@
       <div class="card"><div class="k">Unique textures</div><h3>Gigabytes</h3><p class="muted">Storing a huge unique texture for every surface does not fit in memory or in a download.</p></div>
       <div class="card"><div class="k">Procedural noise</div><h3>Cheap, but generic</h3><p class="muted">Classic noise does not by itself reproduce the look of a specific photographed material.</p></div>
     </div>
-    <p class="note">Random-access synthesis fills the gap: any chunk can be generated independently, in any order, on any machine, and the chunks join exactly. That enables streaming, reproducible test worlds and small asset sizes.</p>
+    <p class="note">The idea we are testing is random-access synthesis: any chunk can be generated independently, in any order, on any machine, and the chunks join exactly. If it works well enough, it would allow streaming, reproducible test worlds and small asset sizes.</p>
   </div>
 </section>
 
@@ -273,7 +288,7 @@
       <tr><td>2</td><td>Maps and many textures</td><td>Displacement output, normals computed from it, joint training. Multi-scale noise and embeddings for 5 to 10 textures. Pan viewer with lighting. Measure size and speed.</td><td>Seam test passes on all maps. Lit render looks right. Core works end to end.</td></tr>
       <tr><td>3</td><td>Extend</td><td>Fit a new embedding for an unseen texture. Paint-a-map blending demo. Start the encoder.</td><td>New-texture fit works. Go or no-go on encoder and 3D recorded.</td></tr>
       <tr><td>4</td><td>Integrate and evaluate</td><td>Held-out textures against the tiled baseline, repetition metric. Export tiles to Unreal on a landscape with Nanite tessellation. Check chunk borders in-engine.</td><td>Unreal demo shows a large patch with displacement and no visible seams. Metrics table filled.</td></tr>
-      <tr><td>5</td><td>Ship</td><td>Polish, backup video, final metrics, report, pitch.</td><td>Demo runs from a clean start. Backup recording exists.</td></tr>
+      <tr><td>5</td><td>Wrap up</td><td>Polish, backup video, final metrics, report, final presentation.</td><td>Demo runs from a clean start. Backup recording exists.</td></tr>
     </table></div>
 
     <h3 style="margin-top:56px">Scope</h3>
@@ -300,9 +315,9 @@
 
 <section id="unreal">
   <div class="wrap">
-    <div class="eyebrow">Showcase</div>
+    <div class="eyebrow">Planned demo</div>
     <h2>Unreal Engine, after the core works</h2>
-    <p class="lede">The research core stays in Python so it can be tested and iterated quickly. Unreal is the showcase.</p>
+    <p class="lede">The research core stays in Python so it can be tested and iterated quickly. Unreal is where we plan to show the result.</p>
     <div class="grid g3" style="margin-top:28px">
       <div class="card"><div class="k">Nanite</div><h3>Via tessellation</h3><p class="muted">Nanite handles geometry, not textures. Tessellation displaces a Nanite mesh with a displacement map, and the generator outputs one, so the same deterministic field drives displaced terrain.</p></div>
       <div class="card"><div class="k">Offline route (planned)</div><h3>Export tiles</h3><p class="muted">Generate tiles in Python, export them as images and import them as textures for a landscape material.</p></div>
@@ -333,22 +348,22 @@
 
 <section id="apps">
   <div class="wrap">
-    <div class="eyebrow">Applications</div>
-    <h2>Where repetition is the visible problem</h2>
-    <p class="lede">Each benefit below is a hypothesis until the matching metric is measured.</p>
+    <div class="eyebrow">Possible uses</div>
+    <h2>Where this could help, if it works</h2>
+    <p class="lede">None of these has been tried in a real application. Each one is a hypothesis until the matching metric is measured.</p>
     <div class="grid g2" style="margin-top:28px">
-      <div class="card"><h3>Open-world games and engines</h3><p class="muted">Terrain, roads and cliffs with no visible tiling, and a small model in place of large texture libraries.</p></div>
-      <div class="card"><h3>Simulators for robotics and autonomy</h3><p class="muted">Endless varied ground appearance, with any test world reproducible exactly from its seed.</p></div>
-      <div class="card"><h3>Surface inspection</h3><p class="muted">A model of a normal material can flag where a real photo deviates from it, which suits fabric, wood and metal.</p></div>
-      <div class="card"><h3>Streaming worlds</h3><p class="muted">Chunks that can be generated in any order and still match at their borders.</p></div>
+      <div class="card"><h3>Open-world games and engines</h3><p class="muted">Terrain, roads and cliffs could be covered with no visible tiling, with a small model in place of large texture libraries.</p></div>
+      <div class="card"><h3>Simulators for robotics and autonomy</h3><p class="muted">Ground appearance could vary without end, and any test world could be reproduced exactly from its seed.</p></div>
+      <div class="card"><h3>Surface inspection</h3><p class="muted">A model of a normal material might flag where a real photo deviates from it, which would suit fabric, wood and metal.</p></div>
+      <div class="card"><h3>Streaming worlds</h3><p class="muted">Chunks could be generated in any order and still match at their borders.</p></div>
     </div>
   </div>
 </section>
 
 <footer>
   <div class="wrap">
-    <div>Infinite Texture Synthesis · <a href="slides.html">Presentation</a> · <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Project spec</a> · <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></div>
-    <div>Exemplar materials are CC0.</div>
+    <div>Infinite Texture Synthesis, a five-day project in progress · <a href="slides.html">Slides</a> · <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Project spec</a> · <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></div>
+    <div>Not a product. Exemplar materials are CC0.</div>
   </div>
 </footer>
 
