@@ -4,7 +4,8 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const SIZE = 256, JPEG = 0.92;
-  const STEP = 800, FLASH = 200, GAP = 300;   // ms: each countdown number, each picture, the blank between pictures
+  const STEP = 800, GAP = 300;                 // ms: each countdown number, the blank between two pictures shown one after the other
+  const TOGETHER_FROM = 1000;                  // from 1 s up, both pictures are shown at once; below that, one after the other
   const FILES = { soil: "soil", pine: "pine", dark_rock: "dark_rock", marble: "marble", osb: "osb", desert_sand: "desert_sand", carved_layer_stack: "carved_layer_stack" };
   const LABEL = { soil: "soil", pine: "pine", dark_rock: "dark rock", marble: "marble", osb: "wood board", desert_sand: "sand", carved_layer_stack: "carved stone" };
 
@@ -54,29 +55,42 @@
     $("qGo").disabled = false; $("qGo").focus();
   }
 
-  /* One round: 3, 2, 1, then the first picture for 0.2 s, a short blank, the second for 0.2 s, then the question.
-   * "First" is the left tile and "second" the right one; both stay hidden until you answer. */
+  const seconds = (ms) => ms / 1000 + (ms === 1000 ? " second" : " seconds");
+  const chosen = () => +document.querySelector('input[name="qDur"]:checked').value;
+
+  /* One round: 3, 2, 1, then the pictures, then the question. Up to 0.5 s the first picture is shown, then a short
+   * blank, then the second, each for the chosen time. From 1 s up both are shown together for that time.
+   * The left tile is "first" (or "left"), the right one "second" (or "right"); both stay hidden until you answer. */
   function showRound() {
     stopTimers();
     const r = rounds[at]; answered = false; phase = "count";
+    const dur = r.dur = chosen(), together = dur >= TOGETHER_FROM, a = together ? "left" : "first", b = together ? "right" : "second";
     $("qTitle").textContent = "Round " + (at + 1) + " of " + ROUNDS;
     $("qTally").textContent = at ? score + " of " + at + " so far" : "";
     $("qLimg").src = r.photoLeft ? r.photo : r.gen;
     $("qRimg").src = r.photoLeft ? r.gen : r.photo;
+    $("qLph").textContent = a; $("qRph").textContent = b;
+    $("qL").setAttribute("aria-label", a + " picture"); $("qR").setAttribute("aria-label", b + " picture");
     for (const s of ["L", "R"]) {
-      const b = $("q" + s); b.disabled = true; b.className = "pick"; $("q" + s + "tag").textContent = ""; $("q" + s + "tag").className = "tag";
+      const bt = $("q" + s); bt.disabled = true; bt.className = "pick"; $("q" + s + "tag").textContent = ""; $("q" + s + "tag").className = "tag";
     }
     $("qVerdict").textContent = ""; $("qVerdict").className = "verdict";
     $("qNext").hidden = true;
-    $("qAsk").textContent = "Get ready. A " + LABEL[r.mat] + " pair is coming, each picture for a fifth of a second.";
+    $("qAsk").textContent = "Get ready. A " + LABEL[r.mat] + " pair is coming, " + (together ? "both pictures for " : "each picture for ") + seconds(dur) + ".";
     let t = 0;
     for (const n of [3, 2, 1]) { const k = t; later(k, () => { $("qCount").textContent = n; }); t += STEP; }
-    later(t, () => { $("qCount").textContent = ""; $("qAsk").textContent = "Look."; $("qL").classList.add("lit"); });
-    later(t + FLASH, () => $("qL").classList.remove("lit"));
-    later(t + FLASH + GAP, () => $("qR").classList.add("lit"));
-    later(t + 2 * FLASH + GAP, () => {
-      $("qR").classList.remove("lit"); phase = "ask";
-      $("qAsk").textContent = "Which one was the real photo, the first or the second? (" + LABEL[r.mat] + ")";
+    later(t, () => { $("qCount").textContent = ""; $("qAsk").textContent = "Look."; $("qL").classList.add("lit"); if (together) $("qR").classList.add("lit"); });
+    let end = t + dur;
+    if (together) later(end, () => { $("qL").classList.remove("lit"); $("qR").classList.remove("lit"); });
+    else {
+      later(end, () => $("qL").classList.remove("lit"));
+      later(end + GAP, () => $("qR").classList.add("lit"));
+      end += GAP + dur;
+      later(end, () => $("qR").classList.remove("lit"));
+    }
+    later(end, () => {
+      phase = "ask";
+      $("qAsk").textContent = "Which one was the real photo, the " + a + " or the " + b + "? (" + LABEL[r.mat] + ")";
       $("qL").disabled = $("qR").disabled = false; $("qL").focus({ preventScroll: true });
     });
   }
@@ -92,7 +106,7 @@
       if (isPhoto) b.classList.add("right"); else if (s === side) b.classList.add("wrong");
       const t = $("q" + s + "tag"); t.textContent = isPhoto ? "photo" : "generated"; t.className = "tag " + (isPhoto ? "photo" : "gen");
     }
-    $("qAsk").textContent = "The pair, in the order you saw them.";
+    $("qAsk").textContent = rounds[at].dur >= TOGETHER_FROM ? "The pair, as you saw it." : "The pair, in the order you saw them.";
     $("qVerdict").textContent = ok ? "Correct." : "Not quite. You picked the generated one.";
     $("qVerdict").className = "verdict " + (ok ? "ok" : "no");
     $("qTally").textContent = score + " of " + (at + 1);
@@ -110,6 +124,7 @@
     $("qRound").hidden = true; $("qEnd").hidden = false;
     const pct = Math.round(score / ROUNDS * 100);
     $("qScore").textContent = score + " of " + ROUNDS + " correct (" + pct + "%)";
+    $("qSetting").textContent = "Pictures shown for " + seconds(rounds[0].dur) + (rounds[0].dur >= TOGETHER_FROM ? ", both together." : " each, one after the other.");
     $("qMeaning").textContent =
       score >= 6 ? "You can tell them apart. Look at the ones you got wrong, and at what gave the generated ones away." :
       score === 5 ? "A little better than guessing, which gives 3 or 4 of 7, but that can happen by luck." :
