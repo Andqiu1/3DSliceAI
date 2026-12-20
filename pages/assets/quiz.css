@@ -48,3 +48,12 @@ button:focus-visible { outline: 3px solid var(--accent2); outline-offset: 3px; }
 @media (max-width: 520px) { .pair { gap: 8px; } .panel { padding: 16px; } }
 @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 [hidden] { display: none !important; }
+
+.dur { border: 0; padding: 0; margin: 4px 0 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dur legend { padding: 0; margin-bottom: 8px; color: var(--mute); }
+.dur label { position: relative; }
+.dur input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.dur span { display: inline-block; min-width: 64px; text-align: center; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; font: 600 15px var(--mono); color: var(--ink); background: #12161420; }
+.dur input:checked + span { background: var(--accent); border-color: var(--accent); color: #1a1209; }
+.dur input:focus-visible + span { outline: 3px solid var(--accent2); outline-offset: 3px; }
+.dur input:hover:not(:checked) + span { border-color: var(--accent); }
