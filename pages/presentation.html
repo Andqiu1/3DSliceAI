@@ -229,18 +229,18 @@
 <!-- 12 -->
 <section class="slide">
   <h2>Which network makes what</h2>
-  <div class="cols mid" style="gap:56px">
-    <figure style="width:560px;flex:none"><img src="assets/slides/cut_marble.jpg" alt="A marble block hit with a hammer and broken into four pieces"></figure>
-    <div style="flex:1">
-      <ul class="ticks points">
-    <li>One 3D network makes the whole block, inside and out</li>
-    <li>Two more decide where cracks go and how the break looks</li>
-  </ul>
-    </div>
+  <div class="cols" style="gap:32px">
+    <figure style="width:420px;flex:none"><img src="assets/talk/ours_desert_sand.jpg" alt="Sand made by the 2D texture network"></figure>
+    <figure style="width:461px;flex:none"><img src="assets/slides/cut_marble.jpg" alt="A marble block hit with a hammer and broken into four pieces"></figure>
   </div>
+  <ul class="ticks points" style="margin-top:30px">
+    <li>Endless surfaces: the 2D texture network</li>
+    <li>Breakable blocks: a 3D network for the color, two more for cracks and breaks</li>
+  </ul>
   <aside class="notes">
     <p><b>1 minute. This answers &ldquo;is this one project or two?&rdquo;</b></p>
-    <p>The color of the block, outside and inside, comes from one 3D network per material. A vein on the outside carries on around the edges and into the cracks. Before, the outside came from the 2D network, one picture per face, and veins stopped at every edge.</p>
+    <p><b>Surfaces:</b> the 2D texture network is my partner&rsquo;s model. It makes the surfaces: the endless ground in the first demo, and what a game would put on terrain, roads and cliffs. One network for all seven materials.</p>
+    <p><b>Blocks:</b> the color of the block, outside and inside, comes from one 3D network per material. A vein on the outside carries on around the edges and into the cracks. Before, the outside came from the 2D network, one picture per face, and veins stopped at every edge.</p>
     <p>Where the cracks go comes from the crack network, and the shape of a break from the fracture network. They have their own weights.</p>
     <p>What they share is the idea: every value is worked out from hashed noise around that point, so any piece can be made on its own and the pieces line up.</p>
     <p>Still missing: height and normal maps only exist for cut faces, not in the main network.</p>
