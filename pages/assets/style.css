@@ -153,3 +153,7 @@ select{background:var(--card);color:var(--ink);border:1px solid var(--line);bord
 .sliders input[type=range]{display:block;width:100%;margin:6px 0 0;accent-color:var(--accent)}
 .sliders input[type=range]:focus-visible{outline:2px solid var(--accent2);outline-offset:3px}
 @media(max-width:620px){#cut .demo canvas{aspect-ratio:4/3}}
+
+/* one-project overview */
+.layers .layer img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;margin-bottom:14px;border:1px solid var(--line)}
+.layers .layer .small{margin-top:12px}

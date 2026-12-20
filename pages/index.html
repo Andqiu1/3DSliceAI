@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Infinite Texture Synthesis · a five-day project</title>
-<meta name="description" content="A five-day project, in progress. We are testing a texture generator that produces any region of an unbounded texture on demand: no tiling, the same output every time, and the same cost at any coordinate.">
+<meta name="description" content="A five-day project, in progress. One idea, three layers: a texture that is a function of position gives the surface of a material, the inside of a block, and the shape of the break. Any region on demand, the same every time, at the same cost anywhere.">
 <meta property="og:title" content="Infinite Texture Synthesis · a five-day project">
-<meta property="og:description" content="A five-day project, in progress: any region of an unbounded texture, on demand. Not a product.">
+<meta property="og:description" content="A five-day project, in progress: infinite textures, and blocks you can cut and break, from one idea. Not a product.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 </head>
@@ -15,7 +15,7 @@
 <nav>
   <div class="wrap">
     <a class="brand" href="#top">tex-synth <span class="what">a five-day project</span></a>
-    <a class="l" href="#idea">Idea</a>
+    <a class="l" href="#oneproject">Overview</a>
     <a class="l" href="#demo">Demo</a>
     <a class="l" href="#universal">Live model</a>
     <a class="l" href="#cut">Cut</a>
@@ -31,11 +31,13 @@
   <canvas id="heroCanvas" aria-hidden="true"></canvas>
   <div class="ticker mono" id="ticker" aria-hidden="true">x = 1,000,000</div>
   <div class="wrap">
-    <div class="eyebrow">A five-day project · work in progress</div>
+    <div class="eyebrow">A five-day project · work in progress · one idea, three layers</div>
     <h1>Infinite Texture <em>Synthesis</em></h1>
-    <p class="lede">We are testing one idea: a small neural network that turns a hashed random field into material maps, so that any region of an unbounded texture can be generated on demand, with no stitching and at the same cost at coordinate 1,000,000 as at 0. This page shows the plan, what works so far and what does not yet.</p>
+    <p class="lede">We are testing one idea: a texture can be a function of position, a small neural network that turns a hashed random field into a material. That gives the <b>surface</b> of any region of an unbounded texture on demand, the <b>inside</b> of a block you can cut open, and the shape of the <b>break</b> when it cracks, all computed where they are needed, with no stitching. This page shows the plan, what works so far and what does not yet.</p>
     <div class="btns">
-      <a class="btn primary" href="#demo">Try the concept demo</a>
+      <a class="btn primary" href="#oneproject">How it fits together</a>
+      <a class="btn" href="#universal">Try the live model</a>
+      <a class="btn" href="#cut">Hit a block</a>
       <a class="btn" href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Read the spec</a>
       <a class="btn" href="https://github.com/Andqiu1/3DSliceAI">Source code</a>
       <a class="btn" href="presentation.html">Presentation</a>
@@ -48,12 +50,45 @@
   <div class="wrap">
     <div class="eyebrow">About</div>
     <h2>A project, not a product</h2>
-    <p class="lede">Infinite Texture Synthesis is a five-day project by two people. We want to find out whether a small network can generate textures that never repeat, come out the same every time and can be produced in any order.</p>
+    <p class="lede">Infinite Texture Synthesis is a five-day project by two people. We want to find out whether one small recipe can give a material its look everywhere: on its surface, inside it and where it breaks, with textures that never repeat, come out the same every time and can be produced in any order.</p>
     <div class="grid g3" style="margin-top:28px">
       <div class="card"><div class="k">What it is</div><h3>An experiment</h3><p class="muted">A spec, a small PyTorch codebase with tests, and the demos on this page. The code and the plan are public in the repository.</p></div>
       <div class="card"><div class="k">What it is not</div><h3>Nothing for sale</h3><p class="muted">There is no company behind this, nothing to buy and nothing to sign up for.</p></div>
       <div class="card"><div class="k">Where it stands</div><h3>Early</h3><p class="muted">The seam and determinism tests pass. Texture quality is still rough. <a href="#status">Status</a> lists what works and what does not.</p></div>
     </div>
+  </div>
+</section>
+
+<section id="oneproject">
+  <div class="wrap">
+    <div class="eyebrow">One project</div>
+    <h2>A texture for every point: outside, inside, and where it breaks</h2>
+    <p class="lede">The project looks like two things, endless textures and blocks you can break, but it is one idea applied three times. In each layer a value is a pure function of position and a seed, computed by a small network that only ever looks at a bounded neighborhood. That is why every layer can be generated in any order, in any piece, and the pieces still join.</p>
+    <div class="grid g3 layers" style="margin-top:28px">
+      <div class="card layer"><img src="assets/slides/far_1e6.jpg" alt="Generated marble surface at x = 1,000,000" loading="lazy">
+        <div class="k">Layer 1 · surface</div><h3>What the outside looks like</h3>
+        <p class="muted">Hashed 2D noise goes through a convolutional generator, conditioned on a learned code per material. Any region of an endless plane, seamless and the same every time.</p>
+        <p class="small"><span class="tag t-ok">working</span> <a href="#universal">Try the live model</a></p></div>
+      <div class="card layer"><img src="assets/slides/cut_marble.jpg" alt="A block of marble cut in two, showing continuous veins inside" loading="lazy">
+        <div class="k">Layer 2 · interior</div><h3>What a cut reveals</h3>
+        <p class="muted">The same recipe one dimension up: hashed 3D noise and 3D convolutions give a color at every point of a block. It is trained from the 2D photos alone, by comparing flat slices of the volume with the photo.</p>
+        <p class="small"><span class="tag t-part">in progress</span> <a href="#cut">Cut a block</a></p></div>
+      <div class="card layer"><img src="assets/slides/break.jpg" alt="A broken stone face predicted by the fracture network" loading="lazy">
+        <div class="k">Layer 3 · break</div><h3>What a break looks like</h3>
+        <p class="muted">A solver finds the cheapest crack surface through a toughness map taken from the photo. A network trained on 48 solved breaks predicts that surface directly, in a fraction of a second, so it can run in your browser.</p>
+        <p class="small"><span class="tag t-part">in progress</span> <a href="#cut">Hit a block</a></p></div>
+    </div>
+    <div class="diagram" style="margin-top:26px">
+      <svg viewBox="0 0 960 200" role="img" aria-label="One block uses all three layers: the outside from the surface model, the color inside from the solid model, the shape of broken faces from the fracture network. All three share hashed coordinates and the same photos.">
+        <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6f746c"/></marker></defs>
+        <g stroke="#2a312d" fill="#1a1f1c"><rect x="20" y="20" width="920" height="46" rx="12"/><rect x="20" y="134" width="920" height="46" rx="12"/></g>
+        <g fill="#ebe8e1" font-size="14" font-weight="700" text-anchor="middle"><text x="480" y="48">Shared: hashed coordinates, small valid-convolution networks, no stored state</text><text x="480" y="162">Shared: the same photos as the only data, and seams and determinism tested in 2D and in 3D</text></g>
+        <g stroke="#2a312d" fill="#1a1f1c"><rect x="60" y="82" width="250" height="38" rx="10"/><rect x="355" y="82" width="250" height="38" rx="10"/><rect x="650" y="82" width="250" height="38" rx="10"/></g>
+        <g fill="#a2a59c" font-size="13" text-anchor="middle"><text x="185" y="106">outside of the block</text><text x="480" y="106">color inside the block</text><text x="775" y="106">shape of the broken faces</text></g>
+        <g stroke="#6f746c" stroke-width="2" marker-end="url(#ar3)"><path d="M185 68V80"/><path d="M480 68V80"/><path d="M775 68V80"/><path d="M185 122V132"/><path d="M480 122V132"/><path d="M775 122V132"/></g>
+      </svg>
+    </div>
+    <p class="note">One block in the <a href="#cut">cutting demo</a> uses all three: the outside comes from the surface model, the color of every cut from the solid model, and the relief of the broken faces from the fracture network. What is not yet joined: the solid and fracture models are trained per material, outside the shared seven-texture network, and height and normal maps are not in the shared network yet. Folding them in is the next step of the plan.</p>
   </div>
 </section>
 
@@ -135,7 +170,7 @@
 
 <section id="demo">
   <div class="wrap">
-    <div class="eyebrow">Concept demo</div>
+    <div class="eyebrow">Layer 1 · surface · concept demo</div>
     <h2>Random access, in your browser</h2>
     <p class="lede">Drag the texture, or jump to a far-away coordinate. In <b>Chunked</b> mode every 64 px chunk is generated on its own, in random order, from hashed noise plus a halo, then cropped. The page compares the result with a single-shot render of the whole view.</p>
 
@@ -171,7 +206,7 @@
 
 <section id="universal">
   <div class="wrap">
-    <div class="eyebrow">Latest progress</div>
+    <div class="eyebrow">Layer 1 · surface · latest progress</div>
     <h2>One universal model, extended in your browser</h2>
     <p class="lede">Seven materials now share <b>one</b> network. A learned code per texture steers every layer, and the noise is the same hashed field for all of them. The viewer below runs the <b>real trained network</b> in your browser through WebGL: nothing is pre-rendered, and each tile is generated on demand from hashed noise plus a halo.</p>
     <div class="grid g3" style="margin-top:22px">
@@ -231,9 +266,9 @@
 
 <section id="cut">
   <div class="wrap">
-    <div class="eyebrow">Cutting · in progress</div>
+    <div class="eyebrow">Layers 2 and 3 · interior and break · in progress</div>
     <h2>Hit a block and watch it crack</h2>
-    <p class="lede">Click the block to hit it. Cracks start at that point and spread through the stone until it comes apart. The outside was made by the <b>texture model</b> from the demos above. The color inside comes from the <b>split model</b>, a 3D texture that has a color at every point of the block. In marble and dark rock, the shape of each broken face is worked out in your browser by a third one, the <b>fracture network</b>. You can hit the pieces again, or saw them.</p>
+    <p class="lede">This is layers 2 and 3 of <a href="#oneproject">the project</a>. Click the block to hit it. Cracks start at that point and spread through the stone until it comes apart. The outside was made by the <b>texture model</b> from the demos above. The color inside comes from the <b>split model</b>, a 3D texture that has a color at every point of the block. In marble and dark rock, the shape of each broken face is worked out in your browser by a third one, the <b>fracture network</b>. You can hit the pieces again, or saw them.</p>
 
     <div class="demo" id="cDemo">
       <div id="cGate" style="text-align:center;padding:28px 10px">

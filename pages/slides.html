@@ -79,6 +79,21 @@
     <aside class="notes"><p>Random-access synthesis: the texture is a learned function of a hashed random field. The noise comes from an integer hash of the coordinates, so the same place always gets the same noise. A small fully convolutional network, about 1.4 million parameters, turns that noise into colour. A learned code per texture selects the material. Because each output pixel depends only on a bounded neighbourhood of noise, any chunk can be generated independently, in any order, on any machine, and chunks join exactly.</p></aside>
   </section>
 
+  <!-- 3b · one project -->
+  <section class="slide" data-title="One project">
+    <div class="kicker">One project</div>
+    <h2>One idea, <em>three layers</em></h2>
+    <div class="body">
+      <div class="g3">
+        <div class="col"><div class="ph" style="height:230px"><img src="assets/slides/far_1e6.jpg" alt="Generated marble surface"><span class="tag a">1 · surface</span></div><div class="big">The outside</div><div class="cap">2D generator, endless, seamless</div></div>
+        <div class="col"><div class="ph" style="height:230px"><img src="assets/slides/cut_marble.jpg" alt="Marble block cut open" style="object-position:50% 40%"><span class="tag a">2 · interior</span></div><div class="big">What a cut shows</div><div class="cap">the same recipe in 3D, learned from photos</div></div>
+        <div class="col"><div class="ph" style="height:230px"><img src="assets/slides/break.jpg" alt="Broken stone face"><span class="tag a">3 · break</span></div><div class="big">Where it breaks</div><div class="cap">a network predicts the crack surface</div></div>
+      </div>
+      <div class="chips" style="justify-content:center"><span class="chip t">position + seed in, value out</span><span class="chip t">bounded neighborhood, no stored state</span><span class="chip t">any piece, any order, pieces join</span></div>
+    </div>
+    <aside class="notes"><p>The project looks like two things, endless textures and blocks you can break, but it is one idea applied three times: a value is a pure function of position and a seed, computed by a small network that only sees a bounded neighbourhood. Layer 1 colours the outside. Layer 2 is the same recipe in 3D and colours whatever a cut opens up; it is trained from the 2D photos only, by comparing flat slices of the volume with the photo. Layer 3 predicts the relief of a broken face: a solver finds the cheapest crack surface through a toughness map taken from the photo, and a network trained on 48 solved breaks predicts it directly. One block in the demo uses all three. Not yet joined: the solid and fracture models are trained per material, outside the shared seven-texture network.</p></aside>
+  </section>
+
   <!-- 4 · noise -->
   <section class="slide" data-title="Hashed noise">
     <div class="kicker">How it works · input</div>
@@ -302,20 +317,20 @@
   </section>
 
   <!-- 13 · 3D -->
-  <section class="slide" data-title="Solid textures">
-    <div class="kicker">Stretch · 3D</div>
-    <h2>Solid textures you can <em>cut open</em></h2>
+  <section class="slide" data-title="Inside and break">
+    <div class="kicker">Layers 2 and 3 · interior and break</div>
+    <h2>Cut it open, then <em>break</em> it</h2>
     <div class="body">
       <div class="row" style="gap:40px;align-items:center">
         <div class="col" style="width:380px;gap:22px">
-          <div><div class="big">Cut anywhere</div><div class="cap">The inside of the block matches its outside.</div></div>
-          <div><div class="big">Marble, pine, dark rock</div><div class="cap">Three generated blocks so far.</div></div>
+          <div><div class="big">The inside matches the outside</div><div class="cap">Marble, pine and dark rock blocks have a color at every point.</div></div>
+          <div><div class="big">Cracks follow the stone</div><div class="cap">A network predicts the break surface in 0.16 s; the solver takes about 8 s.</div></div>
           <div class="chips"><span class="chip t">interactive on the project page</span></div>
         </div>
         <div class="ph" style="width:660px;height:482px"><img src="assets/slides/cut_marble.jpg" alt="A block of solid marble texture cut in two and opened"><span class="tag t">live demo capture · marble block, cut and opened</span></div>
       </div>
     </div>
-    <aside class="notes"><p>A stretch goal from the spec: 3D solid textures, so a cut face shows plausible material instead of a stretched surface texture. The page has an interactive version: blocks are generated ahead of time and a WebGL shader ray casts them, with the cut tilt, turn, position, gap and opening angle adjustable. The picture is a captured frame of that demo.</p></aside>
+    <aside class="notes"><p>Layers 2 and 3 of the project. The page has an interactive version: blocks are generated ahead of time and a WebGL shader ray casts them, with the cut tilt, turn, position, gap and opening angle adjustable. The inside colour comes from the solid model; the shape of each broken face in marble and dark rock comes from the fracture network, which runs in the browser. Known problems: our stone is probably too jagged compared with the few real broken faces we found measurements for, and wood still uses an older method. The picture is a captured frame of the demo.</p></aside>
   </section>
 
   <!-- 14 · measuring -->
@@ -436,7 +451,7 @@
 <button class="nav" id="next" aria-label="Next slide"></button>
 <div id="bar"><i></i></div>
 <div id="notes" aria-live="polite"></div>
-<div id="hud"><span id="count">1 / 18</span><a href="index.html">project page</a><button id="nt" title="Toggle speaker notes (N)">notes</button><button id="fs">fullscreen</button><button id="pdf" title="Print to PDF">pdf</button></div>
+<div id="hud"><span id="count">1 / 19</span><a href="index.html">project page</a><button id="nt" title="Toggle speaker notes (N)">notes</button><button id="fs">fullscreen</button><button id="pdf" title="Print to PDF">pdf</button></div>
 <script src="assets/slides.js"></script>
 </body>
 </html>

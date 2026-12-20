@@ -1,6 +1,12 @@
 # Infinite Texture Synthesis
 
-A texture generator that produces any region of an unbounded texture on demand, with no tiling, the same output every time, and the same cost at any coordinate. A small convolutional network turns a hashed random field into texture, so regions generated independently match at their edges.
+One idea, applied three times: a texture is a function of position. A small convolutional network turns a hashed random field into a material, so any region can be generated on demand, with no tiling, the same output every time, and the same cost at any coordinate. Regions generated independently match at their edges.
+
+- **Surface.** The 2D generator (`texsynth.model`, `texsynth.region`): any region of an unbounded texture, seven materials in one network.
+- **Interior.** The same recipe in 3D (`texsynth.solid`): a color at every point of a block, trained from the 2D photos by comparing slices of the volume with the photo, so a cut shows continuous structure.
+- **Break.** A solver finds the cheapest crack surface through a toughness map taken from the photo, and a network (`texsynth.fracnet`) learns to predict it, so the faces of broken stone get their shape in the browser.
+
+One block in the cutting demo uses all three: the outside from the surface model, the color of every cut from the solid model, the relief of broken faces from the fracture network. The solid and fracture models are still trained per material, outside the shared seven-texture network.
 
 This is a five-day project in progress, not a product. The [project page](https://andqiu1.github.io/3DSliceAI/pages/) has the live demos and the current status. The project spec and five-day roadmap are in [roadmap.md](roadmap.md).
 
