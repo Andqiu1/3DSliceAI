@@ -1,0 +1,295 @@
+# Next steps: how to fix the open problems
+
+Written 2026-12-20. Status: a plan. Nothing here is implemented or run. Items marked **to check** are
+guesses from reading the code, to be confirmed before building on them.
+
+The goal is one model that extends any texture. The open problems, and where each is handled below:
+
+| Problem | Section |
+|---|---|
+| Bricks, tiles, planks and cobbles come out as blotches | [1](#1-a-lattice-set-per-texture) |
+| Structure larger than about 40 px is lost | [2](#2-training-that-can-see-large-structure) |
+| Unseen textures are 7x the floor, trained ones 1.6x | [3](#3-generalisation-to-unseen-textures) |
+| Periodic grid at 4 to 8 px with the lattice | [4](#4-the-4-to-8-px-grid) |
+| Slow steps, rough comparisons | [5](#5-speed) and [6](#6-measurement) |
+| H100 disk is deleted on 2026-12-24 03:30 UTC | [7](#7-h100-copy-off) |
+| Outside and cut faces of marble do not match | [8](#8-marble-and-cube-corners) |
+| Uncommitted work, no `.gitignore`, shared files | [9](#9-repo) |
+| No displacement or normals in the universal model | [10](#10-displacement-and-normals) |
+
+## Order of work
+
+1. Copy the models off the H100, add `.gitignore`, commit the working tree on a branch (sections 7 and 9).
+2. Fixed test set, the regular-structure metric and a profile of one training step (sections 6 and 5).
+3. The two cheap diagnostics: the lattice ablation (section 4) and the code fit (section 3).
+4. Parametric lattice, 512 px crops and the coarse loss, compared on short paired runs (sections 1 and 2).
+5. One long run that finishes before 2026-12-23, leaving a day to copy it off.
+6. Outside faces from the solid (section 8). It needs no GPU, so it can run alongside.
+
+Every model change must keep the guarantees in `CLAUDE.md`: run `python -m pytest -k "seam or noise"` after
+each one.
+
+## 1. A lattice set per texture
+
+**What is wrong today** (`src/texsynth/noise.py`, `lattice_field`; `src/texsynth/model.py`, `Generator.gate`):
+
+- The lattice is a bank of 14 fixed pitches (19 to 205 px). A texture's real pitch can be up to 9% away from
+  the nearest one.
+- The bank is 252 input channels (112 stripe, 140 brick) next to 40 noise channels. The first convolution is
+  mostly lattice, which probably explains why the full 146-texture mix dilutes it.
+- The gate is `2 * sigmoid(Linear(code))`, initialised near 1 for every channel. Nothing in the loss pushes
+  it to choose, so it picks about the same pitches for every texture.
+- Each brick row is shifted by a random amount (`roff`). Real brick alternates by half a brick and tile does
+  not shift at all.
+
+**The change:** one lattice whose shape is a few numbers per texture, in place of the bank and the gate.
+
+| Parameter | Meaning | Examples |
+|---|---|---|
+| `pitch_x`, `pitch_y` | cell width and height in px | brick 120 x 40, tile 96 x 96, plank 600 x 70 |
+| `bond` | shift of each row, as a fraction of `pitch_x` | 0 tile, 0.5 running-bond brick, 0.33 third bond |
+| `jitter` | how far cell centres move at random, 0 to 1 | 0 tile and brick, 1 cobbles |
+| `strength` | 0 turns the lattice off | 0 for soil, sand, bark |
+
+Channels per pixel (about 8 instead of 252): random value of the cell, distance to the nearest border along
+x and along y, position inside the cell as sin and cos on each axis, and with jitter the distance to the
+second-nearest centre minus the nearest.
+
+**Keeping it exact at any distance:**
+
+- Hold the pitches as integers in units of 1/64 px. The cell index is `floor((64 * x + offset) / pitch)` in
+  int64, as the bank does today with whole pixels.
+- The row shift is `(row * bond_units) mod pitch`, also in integers.
+- For jitter, hash one centre per cell, look at the 3 x 3 cells around the pixel, and compute distances from
+  the pixel's offset inside its own cell (small numbers), never from absolute coordinates.
+- The parameters are constant over space, so locality and the seam guarantee are unchanged. Add to
+  `tests/test_noise.py`: for random parameters, a window equals the crop of a larger window, also at 10^6.
+
+**Where the parameters come from:**
+
+- `floor` and the hash have no useful gradient, so the pitch cannot be learned through the generator. Give
+  the encoder a second small head that predicts the five numbers, trained with a direct loss against labels.
+- Labels: hand-label the 42 structured textures (about 20 minutes with an image viewer and a ruler tool),
+  and use `strength = 0` for the rest. This is more reliable than the estimator, which failed on
+  `brick_wall_04` and `floor_tiles_08`.
+- A better estimator, for textures outside the labelled set: take the edge-energy autocorrelation of the
+  full 1024 px exemplar (`loss.axis_autocorr` on `loss._edge_energy`), and for each candidate pitch p score
+  the comb `mean(ac[p], ac[2p], ac[3p]) - mean(ac[p/2], ac[3p/2], ac[5p/2])`. Take the best p per axis. The
+  first-peak rule locks onto half-bricks and mortar width; the comb does not.
+- While training the generator, feed it the label, not the head's prediction, and resize exemplar crops by a
+  random factor of 0.5 to 2 with the label scaled to match. The generator then sees a continuous range of
+  pitches from 42 textures. A 90 degree rotation in `Aug` swaps the x and y labels.
+
+**Storing and using it:** save the five numbers per texture next to the code in the checkpoint
+(`checkpoint.save`), and pass them through `generate_region` to `build_input`. The web demo needs the same
+arithmetic in JavaScript before a lattice model can go live.
+
+## 2. Training that can see large structure
+
+**What is wrong today:** the renderer sees 96 px. Training patches are 248 px (`--patch 256` minus `ALIGN`)
+and the correlation loss stops at 96 px (`--ac-lag 96`), so no loss can tell a 60 px brick from a 150 px
+one. The layout network reaches about 700 px, but with these patches almost nothing rewards it. Judge runs D
+and E with that in mind: no gain there does not show the layout idea is wrong.
+
+**Changes, cheapest first:**
+
+1. **Larger crops.** `--patch 512 --enc-crop 512 --ac-lag 224 --w-ac <as in the lattice run>`. A 512 px patch
+   costs 4 times a 256 px one, so drop the batch to about 8, or alternate: even steps at 256 px with batch
+   24, odd steps at 512 px with batch 6.
+2. **VGG loss at coarse scale.** In `scripts/train_universal.py`, next to `l_vgg = vgg(gen, ref)`:
+
+   ```python
+   l_vgg = l_vgg + sum(vgg(F.avg_pool2d(gen, s), F.avg_pool2d(ref, s)) for s in (2, 4))
+   ```
+
+   On a 2x or 4x smaller image, VGG's features cover 2 or 4 times the area, so a 150 px brick looks to it
+   like a 40 px one, which it handles.
+3. **Train the layout network directly.** Add a 1 x 1 convolution from the layout output to RGB. On some
+   steps, run only the layout network over 64 x 64 cells (1024 px of texture, almost free) and compare with
+   the exemplar shrunk 16 times, using `multiscale_swd` (2 levels), `color_stats_loss` and `autocorr_loss`.
+   The exemplars tile, so a wrap-around crop of the whole 1024 px tile is valid.
+4. **If the layout network still does not help:** add a coarser stage to the renderer itself (a fourth entry
+   in `--widths`, stride 8). The halo grows, the guarantees do not change.
+
+The patchiness bands at 192 and 256 px in `loss.PATCHY_BANDS` are skipped below about 512 px crops, so
+change 1 also switches those on.
+
+## 3. Generalisation to unseen textures
+
+**First find which part is weak.** For each held-out texture, start from the encoder's code and fit only the
+code with the generator frozen, then evaluate with `eval_universal.py --code`.
+
+- `scripts/fit_texture.py` needs three small changes first: read a texture from `assets/polyhaven/`
+  (it uses `map_path`, which only finds `assets/<name>_diff.png`), start from `enc.encode(exemplar)` instead
+  of the mean code, and pass the layout noise when the model has a layout network.
+- If the fitted code closes most of the gap to the trained textures (1.6x), the encoder is the weak part.
+- If it does not, the generator cannot make that texture with any code, and the fix is on the generator side.
+
+**If the encoder is weak:**
+
+- More textures. 134 is few. `python scripts/fetch_polyhaven.py --count 600` takes most of Poly Haven;
+  ambientCG has roughly 2,000 more CC0 materials (needs its own fetch script).
+- Give the encoder scale: VGG statistics of the exemplar at 1x, 2x and 4x shrink, not only at 1x, plus
+  `--enc-ac` with the longer lag from section 2.
+
+**If the generator is weak:**
+
+- A larger code (`embed_dim` 64 to 256).
+- The random-resize augmentation from section 1 for every texture, so sizes between the training textures
+  are covered.
+
+**Either way**, the realistic route to "any texture" is: encode, then fit the code for a minute or two.
+Record both numbers (encoder only, encoder plus fit) in every evaluation.
+
+## 4. The 4 to 8 px grid
+
+Spike 5.9 on `denmin_fabric_02` with the lattice, 1.4 without. **To check**, in this order:
+
+1. **Is it real?** Denim is a weave. Run `repetition.lattice_spike` on the exemplar itself. If the exemplar's
+   own spike is high, report generated over exemplar in `eval_universal.py`, not the raw value.
+2. **Does it come from the lattice channels?** Zero them at generation time and measure again. No training:
+
+   ```python
+   from texsynth.noise import N_LATTICE
+   n0 = model.cfg.noise_ch + sum(ch for _, ch in model.cfg.coarse)
+   def drop(mod, args):
+       z = args[0].clone(); z[:, n0:n0 + N_LATTICE] = 0
+       return (z,) + args[1:]
+   hook = model.register_forward_pre_hook(drop)      # hook.remove() afterwards
+   ```
+
+   Then zero one kind at a time (cell value, sin and cos, border distance) to find which carries it.
+3. **Likely cause:** the lattice features are sampled once per 4 px cell (`lattice_field`, `stride=4`) with
+   hard edges. Pitches such as 19, 23 and 33 px are not multiples of 4, so every border snaps to the 4 px
+   grid in a repeating pattern.
+
+**Fix if confirmed:** make each feature the average over its 4 px cell (the exact fraction of the cell on
+each side of a border) instead of the value at the centre pixel, or compute the lattice per pixel and feed
+it into the last stage as well. Do this as part of the new lattice in section 1.
+
+## 5. Speed
+
+A step is about 1 s at batch 24 for a network of a few million parameters, which is slow for an H100.
+**To check:** the noise and the 252 lattice channels are built with numpy on the CPU in three Python threads
+(`make_batch` in `train_universal.py`), and Python threads mostly run one at a time.
+
+1. **Profile one step first.** Time `make_batch`, the forward and backward pass, and each loss, with
+   `torch.cuda.synchronize()` before each reading. Also check `nvidia-smi` for the partner's jobs: sharing
+   has slowed a run from 0.6 to 1.85 s per step before.
+2. **If the CPU is the limit:** hash on the GPU. int64 multiplication in torch wraps the same way as uint64
+   in numpy; a right shift by k must be followed by `& ((1 << (64 - k)) - 1)` to be a logical shift, and
+   constants above 2^63 are written as their signed value. Test bit-for-bit equality with the numpy path on
+   random windows, including negative coordinates. The lattice in section 1 also cuts the work by about 30x.
+3. **If the GPU is the limit:**
+   - `torch.autocast("cuda", dtype=torch.bfloat16)` around the generator and VGG. Keep the FFT losses and
+     the sorts in float32.
+   - Batch the VGG loss. `VGGSlicedLoss.forward` loops over samples and layers (120 sorts per step); take
+     the same number of points per sample, stack to (N, M, C) and sort once per layer.
+   - `model.to(memory_format=torch.channels_last)` and `torch.compile(model)`.
+4. **Usable checkpoints from stopped runs:** keep an averaged copy of the weights
+   (`torch.optim.swa_utils.AveragedModel` with `get_ema_multi_avg_fn(0.999)`) and save that as `model.pt`.
+   For short tests set `--steps` to the real length, so the learning-rate schedule completes.
+
+## 6. Measurement
+
+1. **One fixed test set.** Write about 24 held-out names to `docs/eval_set.txt`: 8 with no regular structure,
+   8 regular (brick, tile, plank, weave), 8 with large structure. Pass the same list to every run with
+   `--hold-names`, and evaluate every run with the same command:
+
+   ```bash
+   python scripts/eval_universal.py runs/<run>/model.pt --train 12 --out runs/<run>/eval
+   ```
+
+   The evaluation already uses fixed crops and a fixed seed; the differences between earlier comparisons came
+   from different hold-out lists.
+2. **A metric for regular structure.** Add to `eval_universal.py`, for exemplar and generated image at
+   1024 px: the comb pitch from section 1 on each axis and the height of the comb. Report the pitch error
+   `|log(pitch_gen / pitch_real)|` and the strength ratio, only for textures whose exemplar comb is clearly
+   above noise. VGG distance stays as the general measure.
+3. **Coarse VGG distance.** Also report the VGG distance on 2x and 4x shrunk images. It responds to
+   structure size where the full-size one does not.
+4. **Comparing two runs:** compare texture by texture on the same set (how many of the 24 improved), not
+   two means. Use 3,000-step runs only to rank ideas, and confirm the winner at full length.
+
+## 7. H100 copy-off
+
+The box ends 2026-12-24 03:30 UTC and its disk is deleted. Connection details are in the README outside this
+repo (`uncategorized/`). The key never goes into the repo.
+
+```bash
+rsync -av -e "ssh -i <key>" --include='*/' --include='model.pt' --include='state.pt' --include='train.log' --include='holdout.json' --include='samples_*.png' --exclude='*' ubuntu@<host>:~/checkpoints/ runs/h100/
+```
+
+- Run it now, after every finished run, and a last time on 2026-12-23.
+- `state.pt` is what `--resume` needs to continue a run elsewhere; `model.pt` is enough to generate.
+- `runs/` is not committed. Models worth sharing go into `models/<name>/` with a short README, as
+  `models/shared_7tex` does, or onto a GitHub release if they are large.
+- Only `~/texsynth-shared` and `~/checkpoints` are ours on the box. Leave the partner's folders and tmux
+  sessions alone.
+
+## 8. Marble and cube corners
+
+The design is in [marble-splits-and-cube-corners.md](marble-splits-and-cube-corners.md) (on `origin/main`).
+The steps, in order:
+
+1. **Get a marble solid model.** Ask the partner for the checkpoint and its settings, or train one while the
+   H100 lasts: `python scripts/train_solid.py --texture marble --steps 10000 --device gpu`.
+2. **Check that veins hold together in 3D** before building on it. Render slices one voxel apart
+   (`solid.solid_block`) and flip through them: veins should slide, not flicker. Render a cube with three
+   faces showing. If veins flicker, give the solid a 3D input that forms sheets (warped 3D noise, with a
+   vein where it crosses zero), the 3D counterpart of the 2D lattice.
+3. **Outside faces from the solid.** In `scripts/cut_object.py` and `scripts/export_block.py`, build `skin`
+   with `FaceSource.solid` instead of `FaceSource.planar` for marble. Check that `Piece.outer_face` places
+   faces on whole voxels, so two faces read the same voxels along their shared edge. Add a test: the edge
+   pixels of two neighbouring faces are equal, and so is the corner pixel of three.
+4. **Colour on rough breaks.** Generate a slab as thick as the relief and read each pixel's colour at its
+   break height, with linear interpolation between layers, instead of on the flat plane.
+5. **Materials with no solid** (brick, wood with a grain) keep the 2D model on the outside.
+
+`objects.py`, `slicing.py`, `solid.py` and `fracnet.py` are the partner's. Agree the changes first, or put
+new code in a new module that calls theirs through one function (colour and height of the solid at a list
+of 3D points).
+
+## 9. Repo
+
+State on 2026-12-20: local `main` is 1 commit ahead of GitHub (`24bbc31`, the encoder) and 6 behind; the
+lattice, loss, encoder and layout changes are uncommitted; there is no `.gitignore`.
+
+1. **`.gitignore` before anything else**, so `git add -A` cannot commit the 255 MB of Poly Haven images:
+
+   ```
+   assets/polyhaven/
+   runs/
+   .venv/
+   .pytest_cache/
+   .DS_Store
+   *_key
+   *_key.pub
+   ```
+
+2. **Commit the working tree on a branch**, after `python -m pytest` passes, as four commits: lattice
+   channels and their tests; the autocorrelation loss; the encoder's autocorrelation input; the layout
+   network.
+3. **Catch up with GitHub:** `git fetch`, then `git rebase origin/main`. The 6 remote commits touch the
+   pages, the slides, `models/shared_7tex`, one doc and one new script (`scripts/make_slide_images.py`), and
+   none of the files changed locally, so conflicts are unlikely.
+4. **Open a pull request** instead of pushing to `main`, since the repo is shared.
+5. **The demo model** (`models/shared_7tex`, `pages/assets/model/`) changes only when a new model beats it
+   on those 7 textures on the fixed test set. `scripts/export_web.py` and `pages/assets/site.js` need the
+   encoder codes and, for a lattice model, the lattice arithmetic.
+
+## 10. Displacement and normals
+
+1. **Data:** `scripts/fetch_polyhaven.py` downloads only `["Diffuse"]["1k"]["png"]`. Also fetch the height
+   map from the same files listing (check the key name in the JSON) as `<name>_disp.png`. The 7 original
+   textures already have `disp` and `nor` maps.
+2. **Model:** `out_ch = 4` (RGB and height). Normals are computed from height by `normals.py`, as the spec
+   says. `scripts/train_maps.py` already does this for one model and is the place to copy from.
+3. **Loss:** the VGG loss takes 3 channels. Keep it on RGB, and add a second VGG term on a random mix of the
+   4 channels into 3 (a random 3 x 4 matrix per step, the same for generated and real). A mix only matches
+   when colour and height line up, so this keeps the two maps aligned. `multiscale_swd` on the stacked 4
+   channels does the same at small scale.
+4. **Encoder:** it keeps reading RGB only, so a user can supply a photo with no height map. The height
+   scale differs per texture: normalise each height map to unit range for training and store the scale.
+5. **Check:** the map-consistency test in `CLAUDE.md`: normals from the generated height against the
+   exemplar's normals, and a lit render as the light moves.
