@@ -83,6 +83,10 @@ def main():
     ap.add_argument("--resume", action="store_true", help="continue from <out>/state.pt (saved every 500 steps)")
     a = ap.parse_args()
     a.device = pick_device(a.device)
+    if a.device.startswith("cuda"):                 # training does not need exact math (generation does)
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.backends.cudnn.benchmark = True
     torch.set_num_threads(a.threads)
     try:
         torch.set_num_interop_threads(a.threads)
