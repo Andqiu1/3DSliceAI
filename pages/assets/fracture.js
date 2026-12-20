@@ -338,5 +338,6 @@ void main(){
     for (let i = 0; i < n; i++) z[i] = Math.min(top, Math.max(0.5, z[i]));
   }
 
-  global.FractureModel = FractureModel;
+  // The crack network (cracks.js) uses the same hash and the same weight format.
+  global.FractureModel = Object.assign(FractureModel, { noiseVolume, floats16, setHash: (z) => { CZ = z; } });
 })(window);

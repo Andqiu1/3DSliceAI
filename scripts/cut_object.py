@@ -11,8 +11,10 @@ A cut leaves the part below the plane under the old number and gives the part ab
 number.  With no --cut it makes a break, a saw cut through one half and a second break through the other.
 
 The tool strike needs no plane: PX PY PZ is the point that is hit and NX NY NZ the direction the blow goes
-in.  Cracks leave that point where the material is weakest, and --energy decides how many pieces they make:
-two below 0.8, three below 1.4, four from there.  Pine hit across its grain splits in two along it.
+in.  With --crack-model the crack network (scripts/train_cracks.py) decides how many cracks leave that point
+and which way they go, or that the piece holds.  Without it a simple rule does: cracks go where the material
+is darkest, --energy below 0.8 makes two pieces, below 1.4 three, from there four, and pine hit across its
+grain splits in two along it.
 
 Two models are used.  The texture model (the shared 2D generator, --texture-model) makes the outside of
 the object once, when the object is made: six faces that depend on the object's seed.  The split model
@@ -36,6 +38,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from texsynth import checkpoint as shared
+from texsynth.cracks import Cracks
 from texsynth.device import pick_device, use_exact_gpu_math
 from texsynth.fracnet import Fracture
 from texsynth.objects import HAMMER, SAW, TOOLS, FaceSource, break_depth_of, new_object
@@ -105,6 +108,7 @@ def main():
                                                       "(default: what the checkpoint records)")
     ap.add_argument("--fracture-model", help="a fracture network from train_fracture.py: hammer cuts become strikes "
                                              "and the network predicts each break")
+    ap.add_argument("--crack-model", help="a crack network from train_cracks.py: it decides where the cracks of a strike go")
     ap.add_argument("--energy", type=float, default=1.0, help="energy of every blow (a strike, or a hammer cut with --fracture-model); 1 is ordinary")
     ap.add_argument("--cut", nargs=8, action="append", metavar=("TOOL", "PIECE", "PX", "PY", "PZ", "NX", "NY", "NZ"),
                     help="one cut; repeat for more (see the top of this file)")
@@ -133,6 +137,7 @@ def main():
             print(f"fracture network: {fracture.net.n_params():,} parameters, blows of energy {energy:g}")
         else:
             print(f"fracture network: no toughness recipe for {material}, so hammer cuts keep the learned relief")
+    cracks = Cracks.load(a.crack_model) if a.crack_model else None
     pieces = [new_object(material, a.object_seed, a.size, a.ppu, depth)]
     skin = None
     if a.texture_model != "none":
@@ -153,12 +158,15 @@ def main():
         piece = pieces[number]
         try:
             if tool == STRIKE:
-                parts = piece.strike(values[:3], values[3:], a.energy, source)
+                parts = piece.strike(values[:3], values[3:], a.energy, source, cracks=cracks, skin=skin)
             else:
                 parts = (piece.saw(values[:3], values[3:]) if tool == SAW
                          else piece.hammer(values[:3], values[3:], energy=energy))
         except ValueError as error:
             ap.error(f"cut {tool} on piece {number}: {error}")
+        if len(parts) == 1:
+            print(f"{tool}: piece {number} held")
+            continue
         pieces[number] = parts[0]
         pieces.extend(parts[1:])
         print(f"{tool}: piece {number} -> pieces {', '.join(map(str, [number, *range(len(pieces) - len(parts) + 1, len(pieces))]))}")

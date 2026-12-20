@@ -2,7 +2,7 @@
 
 A texture generator that produces any region of an unbounded texture on demand, with no tiling, the same output every time, and the same cost at any coordinate. A small convolutional network turns a hashed random field into texture, so regions generated independently match at their edges.
 
-This is a five-day project in progress, not a product. The [project page](https://andqiu1.github.io/3DSliceAI/pages/) has the live demos and the current status. The project spec and five-day roadmap are in [roadmap.md](roadmap.md).
+This is a project in progress, not a product. The [project page](https://andqiu1.github.io/3DSliceAI/pages/) has the live demos and the current status. The project spec and roadmap are in [roadmap.md](roadmap.md).
 
 ## Setup
 
@@ -71,7 +71,7 @@ Two models make an object. The **texture model** (the shared 2D generator) makes
 
 A cut is made with a tool. A **saw** leaves a flat face. A **hammer** leaves the learned break relief, at the depth recorded in the checkpoint. Both read the same color on the same plane. The caller decides where the plane goes (a physics engine, or a rule of the game).
 
-A blow needs no plane. `Piece.strike` takes the point that is hit and the direction of the blow. Cracks leave that point where the material under it is darkest, because dark veins are weak, and the piece comes apart into two to four pieces that meet there, more of them for a harder blow. Pine hit across its grain splits in two along it. Which way the cracks go and how many there are is a rule, not something a network learned.
+A blow needs no plane. `Piece.strike` takes the point that is hit and the direction of the blow, and the piece falls into pieces that meet at that point. The crack network (below) decides how many cracks there are and which way they run. Without it a simple rule does: cracks go where the material is darkest, more of them for a harder blow, and pine hit across its grain splits in two along it.
 
 ```python
 from texsynth import checkpoint as shared
@@ -89,7 +89,7 @@ left, right = below.saw(point=(0, 0, 0), normal=(0, 0, 1))            # then a f
 face = left.cut_face(0, FaceSource.solid(model))                      # color, height, outline and mesh of a face
 kept = left.outer_faces(skin, FaceSource.solid(model))                # the part of the outside this piece kept
 record = left.to_dict()                                               # plain values, ready for JSON
-pieces = block.strike(point=(0.05, 0.02, 0.25), direction=(0, 0, -1),  # or hit it at a point: four pieces
+pieces = block.strike(point=(0.05, 0.02, 0.25), direction=(0, 0, -1),  # or hit it at a point
                       energy=1.5, source=FaceSource.solid(model))
 ```
 
@@ -97,7 +97,7 @@ pieces = block.strike(point=(0.05, 0.02, 0.25), direction=(0, 0, -1),  # or hit 
 python scripts/cut_object.py runs/marble_split/model.pt --out outputs/pieces
 ```
 
-`cut_object.py` makes an object, applies a list of saw and hammer cuts, and writes the record of every piece, a section picture with the pieces together and pulled apart, the six outer faces of the new object, and the maps and an OBJ mesh for every face of every piece. `--texture-model` picks the 2D model for the outside (the shared model in `models/` by default). The demo on the page does the same with stored blocks: `scripts/export_block.py` writes each block's outside from the texture model next to the block (`--skin-only` remakes just the outside), and the page makes up to four cuts. Meshes are trimmed to whole pixels, so the edge between two faces of a piece can show a gap of up to one pixel. The outer faces of the box are not exported: in the plan they come from the 2D texture model.
+`cut_object.py` makes an object, applies a list of saw and hammer cuts, and writes the record of every piece, a section picture with the pieces together and pulled apart, the six outer faces of the new object, and the maps and an OBJ mesh for every face of every piece. `--texture-model` picks the 2D model for the outside (the shared model in `models/` by default). The demo on the page does the same with stored blocks: `scripts/export_block.py` writes each block's outside from the texture model next to the block (`--skin-only` remakes just the outside), and keeps going up to 14 pieces. There a piece can also be picked, shown alone or deleted, which the Python record does not do. Meshes are trimmed to whole pixels, so the edge between two faces of a piece can show a gap of up to one pixel. The outer faces of the box are not exported: in the plan they come from the 2D texture model.
 
 ### Breaking stone with a network
 
@@ -122,9 +122,52 @@ pieces = block.strike(point=(0.05, 0.02, 0.25), direction=(0, 0, -1), energy=1.0
 
 On four slabs kept out of training, a 256 px face takes 0.19 s on an H100 (0.003 s of it is the network) against 3.2 s for the solver. The surface lies 1.8 voxels from the solver's on average, where the breaks have a standard deviation of 7.7. Its energy is about 2% above the solver's when both get the final steps.
 
-In the page's demo a click is a blow at that point. Its cracks can also bend at the point and wander on the way out, which `Piece.strike` does not do: there each crack follows a plane, with the break on top.
+### Where the cracks of a blow go
 
-Limits: wood keeps the relief learned by the solid. The network shapes each crack's surface. It does not choose where cracks go, and nothing simulates a crack moving over time. The veins of the piece move the break by about one voxel on average, and the rest follows hashed grains. Nothing has been compared with real broken stone yet; `reports/Natural fracture surfaces with AI.md` says how that could be done.
+A blow can crack a piece in two, star it, or leave it whole. A third network decides, and it learned that from a simulation.
+
+- **Simulation** (`texsynth.blow`): a section of the piece in the plane of the struck face. A small hole under the hammer is pushed open for a moment, waves run out from it, and cracks open where the stress is too high for the material (a phase-field model of fracture). The number of cracks, their directions and their bends all come out of it. Wood is about 5.6 times dearer to cut across its fibres than to split along them.
+- **Input:** a map of the piece around the point, 64 distances by 128 directions (`texsynth.cracks`): toughness from the generated colors of the face and of the stone below it, the outline of the piece, the fibres, and the energy of the blow.
+- **Output:** the chance of a crack at every place of the map, from a small convolutional network with 0.49 M parameters. `trace` then follows the cracks from the point to the edge. With fewer than two of them the piece holds.
+- **Training:** 6,842 simulated blows on random pieces of marble, dark rock and pine. Another 384 decide when to stop, and training ends after 6,000 steps, before it starts to memorize.
+
+```
+python scripts/train_cracks.py --solids runs/marble_split/model.pt runs/dark_rock_split/model.pt runs/pine_split/model.pt --device gpu
+python scripts/cut_object.py runs/marble_split/model.pt --crack-model models/crack_net/model.pt --fracture-model models/fracture_net/model.pt --cut strike 0  0.05 0.02 0.25  0 0 -1 --energy 1.5
+python scripts/export_cracks_web.py models/crack_net/model.pt           # for the page's demo
+```
+
+On 384 simulated blows kept out of training (a crack counts as found when one of the network's lies within 15 degrees of it on average):
+
+| | Network | The old rule (darkest direction) |
+|---|---|---|
+| Cracks found | 75% | 40% |
+| Cracks drawn that are real | 77% | 36% |
+| Right number of cracks | 59% | 42% |
+| Right about breaking or holding | 96% | 88% |
+| Median angle to the true crack | 4 degrees | 18 degrees |
+
+The simulation is not exact either. When the toughness is changed by 5%, the simulation itself finds 90% of its own cracks again.
+
+In the page's demo a click is a blow at that point, and its cracks follow the bends the network draws. `Piece.strike` takes the number and the directions from the network, but there each crack follows a plane, with the break on top.
+
+Limits: wood keeps the relief learned by the solid. The blow simulation is flat and treats the piece as the same all the way down, and it keeps one branch of a crack that forks. The veins of the piece move the break by about one voxel on average, and the rest follows hashed grains. Where the cracks go has not been compared with real blows.
+
+### Compared with real stone
+
+`scripts/compare_breaks.py` compares our broken faces with 3D scans of six real ones (tension fractures by Kristofer Marsch, TU Berlin, [CC BY 4.0](https://doi.org/10.14279/depositonce-9592.3), 440 MB, not in this repository; reading them needs `scipy`). It measures the typical slope between two points of a face for every distance between them.
+
+| Face | Roughness exponent H | Slope over one voxel, if the block is 20 cm wide |
+|---|---|---|
+| Granite | 0.73 | 0.27 |
+| Basalt | 0.71 | 0.20 |
+| Limestone | 0.86 | 0.33 |
+| Schist | 0.66 | 0.22 |
+| Medium sandstone | 0.62 | 0.21 |
+| Fine sandstone | 0.61 | 0.08 |
+| Ours, marble and dark rock | 0.76 | 0.70 |
+
+The exponent says how fast the bumps shrink with their size, and ours is inside the range of the real ones. The bumps themselves are about three times too steep. There was no scan of marble, so limestone is the closest.
 
 ## Layout
 

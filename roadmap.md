@@ -54,6 +54,10 @@ The guaranteed core is finished by the end of Day 2. Stretch goals come after it
 
 The encoder and the 3D work are decided at the end of Day 3, based on results so far.
 
+**Planned for the breaking demo, not built yet**
+
+- **Strike angle.** The hammer should come in from where you are looking, so the same point breaks differently when you turn the block first. There is no angle slider: the current view is the angle. Today a blow always goes straight into the face that was clicked, whatever the view. A slanted blow should send its cracks into the stone at a slant and knock a chip off an edge more easily, as a tilted chisel does. The blow simulation and the crack network only know straight blows, so both need the angle as an input, and the network has to be trained again.
+
 ## How the extensions work
 
 This section says how each piece beyond the single-texture diffuse generator is built, so that every one of them keeps the four guarantees (deterministic, random access, seamless, not tiled). The rule throughout: anything added to the network must be a bounded-neighborhood operation, or constant over space, and the halo bookkeeping must be updated so the seam test stays exact.

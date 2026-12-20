@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from texsynth import cracks as crackmap
 from texsynth.model import GenConfig, Generator
 from texsynth.objects import (FLAT, HAMMER, SAW, Cut, FaceSource, Piece, break_depth_of, new_object)
 from texsynth.slicing import HEIGHT_MAX, CutPlane, solid_cut_face
@@ -411,3 +412,54 @@ def test_bad_blows_are_refused():
         block().strike((0, 0, 0), (0, 0, -1), 0.0)
     with pytest.raises(ValueError):
         block().strike((5, 5, 5), (0, 0, -1))
+
+
+class KnownCracks:
+    """Stands in for the crack network: cracks at the given angles, and a note of what it was shown."""
+
+    def __init__(self, *degrees):
+        self.degrees, self.shown = degrees, None
+
+    def handles(self, material):
+        return True
+
+    def softness(self, color, material):
+        return 0.5 + 0.5 * color.mean(-1)
+
+    def predict(self, x):
+        self.shown = x
+        return [np.full(20, d / 360 * crackmap.ANGLES) for d in self.degrees]
+
+
+def test_the_crack_network_decides_the_number_and_the_directions():
+    whole, reads = block(), source()
+    top, down = np.array([0.05, 0.02, whole.size[2] / 2]), (0, 0, -1)
+    assert whole.strike(top, down, 1.0, reads, cracks=KnownCracks()) == (whole,)
+    assert whole.strike(top, down, 1.0, reads, cracks=KnownCracks(40)) == (whole,)        # one crack alone leaves it whole
+    asked = KnownCracks(10, 100, 170, 290)
+    pieces = whole.strike(top, down, 1.5, reads, cracks=asked)
+    assert len(pieces) == 4
+    points = (np.random.default_rng(3).random((4000, 3)) - 0.5) * np.asarray(whole.size)
+    assert np.all(sum(piece.inside(points, reads).astype(int) for piece in pieces) == 1)
+    # Angles are counted from the y axis towards the direction of the blow crossed with it.
+    across, turned = np.array([0, 1.0, 0]), np.cross(down, [0, 1.0, 0])
+    normals = {tuple(cut.plane.normal_q): cut.plane.normal for piece in pieces for cut, _ in piece.sides}.values()
+    for degrees in (10, 170):                     # 100 and 290 are nearly opposite, so they share one plane
+        way = np.cos(np.radians(degrees)) * across + np.sin(np.radians(degrees)) * turned
+        assert min(abs(n @ way) for n in normals) < 0.02
+    x = asked.shown
+    assert x.shape == (crackmap.CHANNELS, crackmap.RINGS, crackmap.ANGLES) and np.isfinite(x).all()
+    assert x[1][0].min() == 1.0 and x[1][-1].max() == 0.0             # the piece ends inside the map
+
+
+def test_the_crack_network_sees_the_outside_and_the_grain():
+    whole, reads = new_object("pine", 7, SIZE, PPU, DEPTH), source()
+    top, down = (0.0, 0.0, SIZE[2] / 2), (0, 0, -1)
+    bare, dressed = KnownCracks(0, 180), KnownCracks(0, 180)
+    whole.strike(top, down, 1.0, reads, cracks=bare)
+    whole.strike(top, down, 1.0, reads, cracks=dressed, skin=skin())
+    assert not np.allclose(bare.shown[0], dressed.shown[0]) and np.allclose(bare.shown[1:], dressed.shown[1:])
+    # Angles are counted from the direction of the fibres in wood.
+    assert dressed.shown[4][0].argmax() in (0, crackmap.ANGLES // 2) and np.isclose(dressed.shown[4].max(), 1.0)
+    with pytest.raises(ValueError):
+        whole.strike(top, down, 1.0, cracks=bare)

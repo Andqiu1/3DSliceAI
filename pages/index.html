@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Infinite Texture Synthesis · a five-day project</title>
-<meta name="description" content="A five-day project, in progress. We are testing a texture generator that produces any region of an unbounded texture on demand: no tiling, the same output every time, and the same cost at any coordinate.">
-<meta property="og:title" content="Infinite Texture Synthesis · a five-day project">
-<meta property="og:description" content="A five-day project, in progress: any region of an unbounded texture, on demand. Not a product.">
+<title>Infinite Texture Synthesis</title>
+<meta name="description" content="A student project in progress. A small network makes any part of an endless texture, without repeating, and the blocks it covers can be broken with a hammer.">
+<meta property="og:title" content="Infinite Texture Synthesis">
+<meta property="og:description" content="A student project in progress: textures that never repeat, and blocks you can break with a hammer.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 </head>
@@ -14,7 +14,7 @@
 
 <nav>
   <div class="wrap">
-    <a class="brand" href="#top">tex-synth <span class="what">a five-day project</span></a>
+    <a class="brand" href="#top">tex-synth <span class="what">a student project</span></a>
     <a class="l" href="#idea">Idea</a>
     <a class="l" href="#demo">Demo</a>
     <a class="l" href="#universal">Live model</a>
@@ -31,7 +31,7 @@
   <canvas id="heroCanvas" aria-hidden="true"></canvas>
   <div class="ticker mono" id="ticker" aria-hidden="true">x = 1,000,000</div>
   <div class="wrap">
-    <div class="eyebrow">A five-day project · work in progress</div>
+    <div class="eyebrow">Work in progress</div>
     <h1>Infinite Texture <em>Synthesis</em></h1>
     <p class="lede">We are testing one idea: a small neural network that turns a hashed random field into material maps, so that any region of an unbounded texture can be generated on demand, with no stitching and at the same cost at coordinate 1,000,000 as at 0. This page shows the plan, what works so far and what does not yet.</p>
     <div class="btns">
@@ -48,7 +48,7 @@
   <div class="wrap">
     <div class="eyebrow">About</div>
     <h2>A project, not a product</h2>
-    <p class="lede">Infinite Texture Synthesis is a five-day project by two people. We want to find out whether a small network can generate textures that never repeat, come out the same every time and can be produced in any order.</p>
+    <p class="lede">There are two of us working on this. We want to know if a small network can make textures that never repeat, come out the same every time and can be made in any order.</p>
     <div class="grid g3" style="margin-top:28px">
       <div class="card"><div class="k">What it is</div><h3>An experiment</h3><p class="muted">A spec, a small PyTorch codebase with tests, and the demos on this page. The code and the plan are public in the repository.</p></div>
       <div class="card"><div class="k">What it is not</div><h3>Nothing for sale</h3><p class="muted">There is no company behind this, nothing to buy and nothing to sign up for.</p></div>
@@ -233,11 +233,11 @@
   <div class="wrap">
     <div class="eyebrow">Cutting · in progress</div>
     <h2>Hit a block and watch it crack</h2>
-    <p class="lede">Click the block to hit it. Cracks start at that point and spread through the stone until it comes apart. The outside was made by the <b>texture model</b> from the demos above. The color inside comes from the <b>split model</b>, a 3D texture that has a color at every point of the block. In marble and dark rock, the shape of each broken face is worked out in your browser by a third one, the <b>fracture network</b>. You can hit the pieces again, or saw them.</p>
+    <p class="lede">Click the block to hit it. Cracks start at that point and run out to the edges until the block comes apart. A small network, the <b>crack network</b>, decides how many there are and where they go. The outside was made by the <b>texture model</b> from the demos above. The color inside comes from the <b>split model</b>, a 3D texture that has a color at every point of the block. In marble and dark rock, the shape of each broken face is worked out in your browser by another one, the <b>fracture network</b>. You can hit the pieces again, or saw them. Choose <b>Pick a piece</b> to zoom in on one piece or delete it, so you can chip a block down bit by bit.</p>
 
     <div class="demo" id="cDemo">
       <div id="cGate" style="text-align:center;padding:28px 10px">
-        <p class="muted" style="max-width:560px;margin:0 auto 16px">Downloads one block of a solid texture and the fracture network (a few MB each) and runs them on your GPU. Needs WebGL2, which most desktop browsers and recent phones have.</p>
+        <p class="muted" style="max-width:560px;margin:0 auto 16px">Downloads one block of a solid texture (a few MB), the fracture network (4 MB) and the crack network (1 MB), and runs them on your computer. Needs WebGL2, which most desktop browsers and recent phones have.</p>
         <button class="btn primary" id="cLoad" style="cursor:pointer;font:inherit;font-weight:600">Load a block and start</button>
         <p class="small" id="cErr" style="margin-top:14px;color:var(--warn)" role="alert"></p>
       </div>
@@ -252,6 +252,16 @@
               <button type="button" data-cview="2" aria-pressed="false">Height</button>
               <button type="button" data-cview="3" aria-pressed="false">Normal</button>
             </div></div>
+        </div>
+        <div class="controls">
+          <div><div class="lbl" style="margin-bottom:6px">What a click does</div>
+            <div class="seg" role="group" aria-label="What a click does">
+              <button type="button" data-ctool="hit" aria-pressed="true">Hit</button>
+              <button type="button" data-ctool="pick" aria-pressed="false">Pick a piece</button>
+            </div></div>
+          <div><div class="lbl" style="margin-bottom:6px">The picked piece</div>
+            <button class="btn" id="cZoom" type="button" disabled style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Zoom in on it</button>
+            <button class="btn" id="cDelete" type="button" disabled style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Delete it</button></div>
         </div>
         <div class="controls">
           <button class="btn" id="cSaw" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Saw the biggest piece</button>
@@ -272,7 +282,7 @@
           <label><span class="row"><span class="lbl">Saw position</span><output id="cPosV" for="cPos"></output></span>
             <input type="range" id="cPos" min="-100" max="100" step="1" value="0"></label>
         </div>
-        <canvas id="cCanvas" tabindex="0" aria-label="A block of stone or wood. Click it to hit it at that point, or press Enter to hit the middle of the view. Drag or use the arrow keys to turn it."></canvas>
+        <canvas id="cCanvas" tabindex="0" aria-label="A block of stone or wood. Click it to hit it at that point or to pick a piece, or press Enter to do that in the middle of the view. Press Delete to delete the picked piece. Drag or use the arrow keys to turn it."></canvas>
         <p class="small" id="cStatus" aria-live="polite" style="margin:10px 0 0;min-height:1.6em"></p>
         <div class="readout" style="margin-top:4px">
           <div><div class="lbl">Block</div><div class="v" id="cSize" style="font-size:14px">–</div></div>
@@ -280,11 +290,11 @@
         </div>
         <p class="note" id="cBlockNote" hidden></p>
       </div>
-      <p class="note">What is real here: the inside of the block is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps: slices of the volume are trained to match the photographed color of the material, and their height is trained to match a simulated break of it. The six outer faces were generated ahead of time by the shared 2D texture model, from the same seed. <b>Neither of those two networks runs here:</b> the block is stored, so there is no new object to make. The fracture network does run here, once for every crack in marble or dark rock.</p>
+      <p class="note">What is real here: the inside of the block is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps: slices of the volume are trained to match the photographed color of the material, and their height is trained to match a simulated break of it. The six outer faces were generated ahead of time by the shared 2D texture model, from the same seed. <b>Neither of those two networks runs here:</b> the block is stored, so there is no new object to make. The crack network does run here, once for every blow, and so does the fracture network, once for every crack in marble or dark rock.</p>
       <p class="note">The outside and the cut faces come from different models. They show the same material, but a vein or a line of grain on the outside does not continue onto a cut face, and it does not continue around an edge of the block either, because each outer face is a texture of its own. The outside has no height, so it is lit flat. The 2D model has only seen the face of a pine board, so the ends of the pine block show board grain, not end grain.</p>
-      <p class="note">How a blow works: the harder you hit, the more cracks leave the point, from one crack that runs right across to four that meet there. Each crack heads the way the stone under the blow is darkest, because dark veins are weak, and no two run closer together than 50 degrees. It wanders a little as it gets further away, and the fracture network adds the broken surface, roughest around the point. <b>The directions and the wandering are rules we wrote,</b> not something a network learned. Wood hit from the side splits along its grain instead. The demo stops at seven pieces to keep the drawing fast. Pieces fit because both sides of a crack read the same numbers.</p>
+      <p class="note">How a blow works: the crack network gets a map of the piece around the point you hit. The map holds how tough the material is in every direction (dark veins are weak), where the piece ends, which way the fibers run in wood, and how hard you hit. The network marks where cracks run, and the page follows each one from the point to the edge. Cracks that would stop inside the piece are left out, and if fewer than two get through, the piece holds. The network learned this from 6,842 simulated blows. In the simulation the hammer pushes the stone apart at the point, and cracks open wherever the pull gets too strong. On 384 simulated blows it had not seen, the network found 75% of the cracks to within 15 degrees, and 77% of the cracks it drew were real. The rule we used before found 40%. It told a blow that breaks the piece from one that does not 96% of the time. The fracture network then makes the broken surface. The demo stops at 14 pieces to keep the drawing fast. Deleting pieces makes room for more. Pieces fit because both sides of a crack read the same numbers.</p>
       <p class="note">What is simulated and what is learned: breaks come from a physical model, not from photos of broken samples. The model looks for the surface through a slab that costs the least energy to open, where dark veins, grain boundaries and the stone around the blow are weak. The fracture network was trained on 48 slabs solved that way. On four slabs it had not seen, its surface lies 1.8 voxels from the solver's on average, where the breaks themselves have a standard deviation of 7.7, and it takes 0.2 seconds on a data-center GPU where the solver takes about 3. It covers marble and dark rock. Pine uses the relief stored in the block, which a network learned from simulated breaks with tough fibres along the grain, and its end grain was built from the colors of the board because there was no photo of it.</p>
-      <p class="note">What this leaves out: the cracks are not simulated moving through the stone over time. The animation shows a finished result spreading from the point. Every crack goes all the way through, and there are no chips, dust or shock waves. Nothing has been compared with real broken stone yet. The red ring marks the last blow.</p>
+      <p class="note">What this leaves out: the simulation is flat. It looks at the face you hit and treats the block as the same all the way down, so the cracks go straight through in the direction of the blow. A crack that forks keeps only one branch. There are no chips or dust, and the animation is only a drawing of the finished result spreading from the point. We compared the broken faces with 3D scans of six real broken rocks (<a href="https://doi.org/10.14279/depositonce-9592.3">Kristofer Marsch, TU Berlin, CC BY 4.0</a>). How the bumps get smaller with their size is about right, but ours are about three times too steep. Where the cracks go has not been compared with real hits. The red ring marks the last blow.</p>
     </div>
   </div>
 </section>
@@ -326,8 +336,9 @@
       <tr><td>One texture looks right</td><td><span class="tag t-part">partial</span></td><td>Soil is plausible but not crisp (image below).</td></tr>
       <tr><td>Nanite displacement</td><td><span class="tag t-todo">not started</span></td><td>First Unreal task; a normal-map-only fallback is ready.</td></tr>
       <tr><td>3D solid texture (stretch)</td><td><span class="tag t-part">partial</span></td><td>The seam, determinism and locality tests pass in 3D. Marble, dark rock and pine are trained from 2D maps, with the relief of a cut learned from simulated breaks. Their slices are softer than the 2D model's. See <a href="#cut">Cut</a>.</td></tr>
-        <tr><td>Breaking stone with a network</td><td><span class="tag t-part">partial</span></td><td>A network of 1.9 M parameters predicts the break of a face from its colors and the hammer blow, for marble and dark rock. It is trained on a physics solver and runs in the <a href="#cut">demo</a>. Wood still uses the older learned relief, and the breaks have not been compared with scans of real ones.</td></tr>
-      <tr><td>Cutting an object more than once</td><td><span class="tag t-part">partial</span></td><td>The code keeps a record per object (material, seed, frame, list of saw and hammer cuts), and every piece can be cut again with faces that still fit. The outside of a new object comes from the 2D texture model and the cut faces from the 3D solid. It is tested and has a script, and the <a href="#cut">demo on this page</a> breaks blocks generated ahead of time into up to seven pieces. Nothing runs in Unreal yet.</td></tr>
+        <tr><td>Breaking stone with a network</td><td><span class="tag t-part">partial</span></td><td>A network of 1.9 M parameters predicts the break of a face from its colors and the hammer blow, for marble and dark rock. It is trained on a physics solver and runs in the <a href="#cut">demo</a>. Wood still uses the older learned relief. Compared with scans of six real broken rocks, our breaks are about three times too steep.</td></tr>
+      <tr><td>Choosing where the cracks go</td><td><span class="tag t-part">partial</span></td><td>A network of 0.49 M parameters decides how many cracks leave the point you hit and where they run, for marble, dark rock and pine. It is trained on simulated blows and runs in the <a href="#cut">demo</a>.</td></tr>
+      <tr><td>Cutting an object more than once</td><td><span class="tag t-part">partial</span></td><td>The code keeps a record per object (material, seed, frame, list of saw and hammer cuts), and every piece can be cut again with faces that still fit. The outside of a new object comes from the 2D texture model and the cut faces from the 3D solid. It is tested and has a script, and the <a href="#cut">demo on this page</a> breaks blocks generated ahead of time into up to 14 pieces, which can be worked on one by one or deleted. Nothing runs in Unreal yet.</td></tr>
     </table></div>
     <figure class="figure">
       <img src="assets/img/day1_soil.jpg" alt="Soil exemplar on the left and generated soil on the right" loading="lazy">
@@ -344,10 +355,10 @@
 <section id="plan">
   <div class="wrap">
     <div class="eyebrow">Plan</div>
-    <h2>Five days, a gate at the end of each</h2>
-    <p class="lede">The guaranteed core is finished by the end of Day 2. Stretch goals come after it, and none may put the core at risk.</p>
+    <h2>What we planned for each day</h2>
+    <p class="lede">The main part should be done by the end of Day 2. The extras come after that.</p>
     <div class="tw"><table>
-      <tr><th>Day</th><th>Goal</th><th>Main tasks</th><th>Exit check</th></tr>
+      <tr><th>Day</th><th>Topic</th><th>What we do</th><th>Done when</th></tr>
       <tr><td>1 <span class="tag t-part">in progress</span></td><td>Foundation</td><td>Pick 8 to 10 CC0 materials. Hash noise and generator with halo and stride alignment. Train one texture. In parallel, test Nanite displacement in Unreal.</td><td>Seam test exact. One texture looks right. Nanite works, or fallback chosen.</td></tr>
       <tr><td>2</td><td>Maps and many textures</td><td>Displacement output, normals computed from it, joint training. Multi-scale noise and embeddings for 5 to 10 textures. Pan viewer with lighting. Measure size and speed.</td><td>Seam test passes on all maps. Lit render looks right. Core works end to end.</td></tr>
       <tr><td>3</td><td>Extend</td><td>Fit a new embedding for an unseen texture. Paint-a-map blending demo. Start the encoder.</td><td>New-texture fit works. Go or no-go on encoder and 3D recorded.</td></tr>
@@ -426,7 +437,7 @@
 
 <footer>
   <div class="wrap">
-    <div>Infinite Texture Synthesis, a five-day project in progress · <a href="quiz.html">Photo or generated? quiz</a> · <a href="presentation.html">Presentation</a> · <a href="slides.html">Technical slides</a> · <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Project spec</a> · <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></div>
+    <div>Infinite Texture Synthesis, a project in progress · <a href="quiz.html">Photo or generated? quiz</a> · <a href="presentation.html">Presentation</a> · <a href="slides.html">Technical slides</a> · <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Project spec</a> · <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></div>
     <div>Not a product. Exemplar materials are CC0.</div>
   </div>
 </footer>
@@ -435,6 +446,7 @@
 <script src="assets/universal.js"></script>
 <script src="assets/universal-ui.js"></script>
 <script src="assets/fracture.js"></script>
+<script src="assets/cracks.js"></script>
 <script src="assets/cut.js"></script>
 </body>
 </html>

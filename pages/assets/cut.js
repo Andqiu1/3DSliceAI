@@ -4,16 +4,19 @@
  * were generated ahead of time.  Each block is two atlases of its z slices (color as JPEG, height as 8-bit
  * PNG), repacked into one RGBA 3D texture: rgb = color, a = height.
  *
- * A click is a hammer blow.  Cracks start at that point and run outward and down through the block, in the
- * directions where the stone under the blow is weakest, so a blow leaves two to four pieces that meet at
- * the point.  Each crack is a surface given as a height over a plane through the blow: a bend where two
- * cracks leave the point at an angle, a slow wander, and the break itself.  In marble and dark rock the
- * break is predicted here by the fracture network (fracture.js).  Wood splits along its grain and takes the
- * relief stored in the block, and so does stone in a browser that cannot run the network.  A saw cut is a
- * flat plane.
+ * A click is a hammer blow.  The crack network (cracks.js) looks at the piece around that point and decides
+ * how many cracks leave it, which way they go and how they bend on the way to the edge, or that the piece
+ * holds.  The cracks run down through the piece, so it falls into pieces that meet at the point.  Each crack
+ * is a surface given as a height over a plane through the blow: the path the network drew, and the break
+ * itself.  In marble and dark rock the break is predicted here by the fracture network (fracture.js).  Wood
+ * takes the relief stored in the block, and so does stone in a browser that cannot run that network.  A saw
+ * cut is a flat plane.
  *
  * A fragment shader ray casts the pieces.  A piece is the block on one chosen side of every surface that
  * bounds it.  The pieces on the two sides of a crack read the same heights, so they fit together.
+ *
+ * A click can pick a piece instead.  The picked piece can be shown alone, which is how you work on it up
+ * close, or deleted, which is how you chisel.
  */
 (function () {
   "use strict";
@@ -26,9 +29,11 @@
   const MAX_PIXELS = 1.5e6;                       // drawing-buffer budget, for integrated graphics
   const FILL = 0.88;                              // share of the view the block may fill
   const DEFAULTS = { open: 60, yaw: 0.42, pitch: 0.46 };
-  const MAXC = 6, MAXP = MAXC + 1;                // surfaces and pieces: must match the shader
+  const MAXC = 24, MAXP = 14;                     // surfaces and pieces: must match the shader
+  const FINE = 40, CLOSEST = 0.16;                // steps of the dense grid over a small piece; the smallest half height of the view
   const PLANES = [[0, 0], [8, 82], [68, 18], [-12, -42], [30, 60], [-50, 10]];   // tilt and turn of each new saw cut
-  const GRAIN = { pine: [1, 0, 0] };              // wood splits along this direction
+  const GRAIN = { pine: [1, 0, 0] };              // the direction of the fibres in wood
+  const INSET = 14, ARMS = 5, STEEPEST = 2;       // voxels a blow keeps from an edge; cracks a blow may draw; slope of a crack over its plane
   const WINDOW = 512, MARGIN = 24;                // texels a side that hold one crack; voxels computed past its edge
   const RELIEF_CAP = 0.24;                        // deepest stored relief, as a share of the longest side
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -42,8 +47,8 @@ void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
 precision highp float;
 precision highp sampler3D;
 precision highp sampler2DArray;
-const int MAXC = 6;                                  // cracks and saw cuts
-const int MAXP = 7;                                  // pieces: every one of them adds a piece
+const int MAXC = 24;                                 // cracks and saw cuts
+const int MAXP = 14;                                 // pieces
 const int STEPS = 120;
 uniform sampler3D uVol;                              // the solid: what a cut exposes
 uniform sampler2DArray uSkinTex;                     // the outside: six faces made by the 2D texture model
@@ -52,44 +57,54 @@ uniform vec3 uDim;                                   // voxels along x, y, z
 uniform vec2 uRes, uTan;
 uniform vec3 uCam, uRight, uUp, uFwd, uHalf;
 uniform int uNP, uNC;
-uniform vec3 uCN[MAXC], uCT1[MAXC], uCT2[MAXC];      // each surface: the normal of its plane, two directions along it,
-uniform float uCD[MAXC], uCR[MAXC];                  // the plane's offset, and the range of the heights over it (0: flat)
+uniform vec4 uCN[MAXC], uCT1[MAXC], uCT2[MAXC];      // each surface: the normal of its plane and two directions along it.  The last
+#define CN(c) uCN[c].xyz                             // numbers are the offset of the plane, the range of the heights over it (0: flat)
+#define CT1(c) uCT1[c].xyz                           // and 1 for the cracks to draw as lines on the outside.
+#define CT2(c) uCT2[c].xyz
+#define CD(c) uCN[c].w
+#define CR(c) uCT1[c].w
+#define FRESH(c) uCT2[c].w
 uniform sampler2DArray uBreak;                       // those heights, one layer per crack, 0.5 on the plane
 uniform vec4 uBR[MAXC];                              // where a layer starts on the plane, and its size, in voxels
-uniform float uFresh[MAXC];                          // 1 for the cracks to draw as lines on the outside
 uniform vec3 uHit;                                   // where that blow landed
 uniform float uFront, uMark;                         // how far those lines reach from it, and 1 to mark the point
 uniform mat3 uPRot[MAXP];                            // each piece: how it is turned,
 uniform vec3 uPOff[MAXP];                            // how far it is moved before that,
-uniform float uPSide[MAXP * MAXC];                   // and its side of each surface: -1, +1, or 0 where that does not bound it
+uniform uvec2 uPSide[MAXP];                          // and one bit per surface: whether it bounds the piece, and on which side
+uniform int uPicked;                                 // the piece to tint, or -1
 uniform vec3 uBack;                                  // the page behind the block, or negative for the dark default
 uniform vec2 uPick;                                  // modes 10 to 13 read back the point drawn at this place
 uniform float uLod, uVox;
 uniform int uMode;
 out vec4 o;
 
+// The side of surface c that piece i lies on: -1, +1, or 0 where the surface does not bound it.
+float side(int i, int c) {
+  uint bit = 1u << uint(c);
+  return (uPSide[i].x & bit) == 0u ? 0.0 : (uPSide[i].y & bit) == 0u ? -1.0 : 1.0;
+}
 vec3 tc(vec3 p) { return vec3(p.x / uHalf.x, -p.y / uHalf.y, p.z / uHalf.z) * 0.5 + 0.5; }
 
 // Height of surface c over the point p of its plane.
 float cutH(int c, vec3 p) {
-  if (uCR[c] <= 0.0) return 0.5;
+  if (CR(c) <= 0.0) return 0.5;
   vec4 b = uBR[c];
-  vec2 at = vec2(dot(uCT1[c], p), dot(uCT2[c], p)) / uVox - b.xy;
+  vec2 at = vec2(dot(CT1(c), p), dot(CT2(c), p)) / uVox - b.xy;
   return textureLod(uBreak, vec3(clamp(at, vec2(0.5), b.zw - 0.5) / 512.0, float(c)), 0.0).r;
 }
 // Offset of p from surface c: negative on its first side, positive on its second.
 float surf(int c, vec3 p) {
-  float u = dot(uCN[c], p) - uCD[c];
-  return u - (cutH(c, p - u * uCN[c]) - 0.5) * uCR[c];
+  float u = dot(CN(c), p) - CD(c);
+  return u - (cutH(c, p - u * CN(c)) - 0.5) * CR(c);
 }
 // How far p is inside piece i, measured across its nearest bounding surface: negative outside it.
 float within(int i, vec3 p) {
   float least = 1e9;
   for (int c = 0; c < MAXC; c++) {
     if (c >= uNC) break;
-    float s = uPSide[i * MAXC + c];
+    float s = side(i, c);
     if (s == 0.0) continue;
-    float w = s * (dot(uCN[c], p) - uCD[c]), hr = 0.5 * uCR[c];
+    float w = s * (dot(CN(c), p) - CD(c)), hr = 0.5 * CR(c);
     least = min(least, w >= hr ? w : s * surf(c, p));   // past the range of the heights no texture read is needed
   }
   return least;
@@ -99,7 +114,7 @@ int cutAt(int i, vec3 p) {
   int best = -1; float least = 1e9;
   for (int c = 0; c < MAXC; c++) {
     if (c >= uNC) break;
-    if (uPSide[i * MAXC + c] == 0.0) continue;
+    if (side(i, c) == 0.0) continue;
     float a = abs(surf(c, p));
     if (a < least) { least = a; best = c; }
   }
@@ -124,10 +139,10 @@ bool trace(int i, vec3 ro, vec3 rd, out float tHit, out vec3 p, out vec3 fn, out
   float ts = t0, tx = t1, sa = t0, sb = t1;
   for (int c = 0; c < MAXC; c++) {
     if (c >= uNC) break;
-    float s = uPSide[i * MAXC + c];
+    float s = side(i, c);
     if (s == 0.0) continue;
-    float hr = 0.5 * uCR[c];
-    float w0 = s * (dot(uCN[c], ro) - uCD[c]), dw = s * dot(uCN[c], rd);
+    float hr = 0.5 * CR(c);
+    float w0 = s * (dot(CN(c), ro) - CD(c)), dw = s * dot(CN(c), rd);
     if (dw > 0.0) { ts = max(ts, (-hr - w0) / dw); sa = max(sa, (hr - w0) / dw); }
     else if (dw < 0.0) { tx = min(tx, (-hr - w0) / dw); sb = min(sb, (hr - w0) / dw); }
     else { if (w0 < -hr) return false; if (w0 < hr) sb = -1.0; }
@@ -169,7 +184,7 @@ void main() {
     float t; int cut; vec3 p, fn;
     if (trace(i, ro2, rd2, t, p, fn, cut) && t < best) {
       best = t; P = p; FN = fn; CUT = cut; R = rot; PART = i;
-      SG = cut < 0 ? 0.0 : uPSide[i * MAXC + cut];
+      SG = cut < 0 ? 0.0 : side(i, cut);
     }
   }
   if (uMode == 10) {
@@ -186,10 +201,10 @@ void main() {
   // surface in it.  The outer faces are flat: nothing has broken them.
   vec3 A, B, N0; vec2 g = vec2(0.0);
   if (CUT >= 0) {
-    vec3 n = uCN[CUT], q = P - (dot(n, P) - uCD[CUT]) * n;
-    A = SG * uCT1[CUT]; B = uCT2[CUT]; N0 = -SG * n;
+    vec3 n = CN(CUT), q = P - (dot(n, P) - CD(CUT)) * n;
+    A = SG * CT1(CUT); B = CT2(CUT); N0 = -SG * n;
     float e = uVox * max(1.0, exp2(uLod));
-    g = -SG * uCR[CUT] / (2.0 * e) * vec2(cutH(CUT, q + A * e) - cutH(CUT, q - A * e), cutH(CUT, q + B * e) - cutH(CUT, q - B * e));
+    g = -SG * CR(CUT) / (2.0 * e) * vec2(cutH(CUT, q + A * e) - cutH(CUT, q - A * e), cutH(CUT, q + B * e) - cutH(CUT, q - B * e));
   } else {
     vec3 an = abs(FN);
     if (an.y > an.x && an.y > an.z) { N0 = vec3(0.0, sign(FN.y), 0.0); B = vec3(0.0, 0.0, -N0.y); }
@@ -217,16 +232,17 @@ void main() {
   vec3 col;
   if (uMode == 0) col = tex.rgb * (0.28 + 0.66 * max(dot(N, key), 0.0) + 0.28 * max(dot(N, fill), 0.0));
   else if (uMode == 1) col = tex.rgb;
-  else if (uMode == 2) col = vec3(CUT >= 0 ? cutH(CUT, P - (dot(uCN[CUT], P) - uCD[CUT]) * uCN[CUT]) : 0.5);
+  else if (uMode == 2) col = vec3(CUT >= 0 ? cutH(CUT, P - (dot(CN(CUT), P) - CD(CUT)) * CN(CUT)) : 0.5);
   else col = ts * 0.5 + 0.5;
   float away = distance(P, uHit);
   if (CUT < 0 && uFront > 0.0 && away < uFront) {     // cracks that are spreading, or closed up
     for (int c = 0; c < MAXC; c++) {
       if (c >= uNC) break;
-      if (uFresh[c] == 0.0 || uPSide[PART * MAXC + c] == 0.0) continue;
+      if (FRESH(c) == 0.0 || side(PART, c) == 0.0) continue;
       col *= mix(0.12, 1.0, smoothstep(0.7, 1.9, abs(surf(c, P)) / uVox));
     }
   }
+  if (PART == uPicked && uMode < 2) col = mix(col, vec3(0.20, 0.48, 0.95), 0.34);
   if (uMark > 0.0 && uMode < 2) col = mix(vec3(0.86, 0.16, 0.10), col, smoothstep(0.8, 1.6, abs(away / uVox - 5.0)));
   o = vec4(col, 1.0);
 }`;
@@ -249,15 +265,24 @@ void main() {
   const canvas = $("cCanvas");
   let gl = null, prog = null, uni = {}, tex = null, skinTex = null, skinFit = [1, 1, 0], breakTex = null, pickFbo = null;
   let blocks = [], block = null, loading = null, half = [1, 1, 1], vox = 1, loadToken = 0;
-  let voxels = null;                              // the block's voxels, for the colors along a crack
+  let voxels = null, skin = null;                 // the block's voxels and its outside, for the colors along a crack
+  let cracks = null;                              // the crack network
   let net = null, netFailed = false;              // the fracture network, if this browser can run it
-  const st = Object.assign({ mode: 0, power: 1.5 }, DEFAULTS);
-  let ops = [];                                   // saw cuts and blows, in the order they were made
+  const st = Object.assign({ mode: 0, power: 1.5, tool: "hit" }, DEFAULTS);
+  let ops = [];                                   // saw cuts, blows and deleted pieces, in the order they were made
+  let picked = -1, focus = null;                  // the picked piece, and the pieces to show (a Set) when zoomed in
+  let slots = [], glide = null;                   // the surface in each place of the shader; a move of the camera under way
   let grid = [], laid = null;                     // points of the block, and the layout they were last sorted into
   let view = null, busy = false, front = -1;      // camera of the last frame; a blow is being worked out or shown
   let pending = 0, quick = false, settle = 0;
   const last = () => ops[ops.length - 1];
-  const used = () => ops.reduce((n, op) => n + (op.tool === "saw" ? 1 : op.cracks.length), 0);
+  const alive = () => layout().pieces.filter((p) => !p.gone);
+  const shown = () => alive().filter((p) => !focus || focus.has(p.id));
+  const room = () => {                            // how many more cracks can be drawn; each one adds a piece
+    const left = alive(), bounds = new Set();
+    for (const p of left) for (const [k] of p.sides) bounds.add(k);
+    return Math.min(MAXC - bounds.size, MAXP - left.length);
+  };
   const predicts = () => !!(net && block && net.handles(block.name));
 
   function fail(message) {
@@ -290,7 +315,7 @@ void main() {
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);   // one triangle over the view
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    tex = skinTex = breakTex = pickFbo = null;
+    tex = skinTex = breakTex = pickFbo = null; slots = [];
   }
 
   // ---- loading a block -------------------------------------------------------------------------
@@ -345,6 +370,7 @@ void main() {
   const press = (name) => document.querySelectorAll("#cBlocks button").forEach((o) => o.setAttribute("aria-pressed", o.dataset.name === name));
 
   async function loadNet() {
+    if (!cracks) { status("Downloading the crack network\u2026"); cracks = await CrackModel.load("assets/cracks/"); }
     if (net || netFailed || !self.FractureModel) return;
     status("Downloading the fracture network\u2026");
     try { net = await FractureModel.load("assets/fracture/"); }
@@ -399,15 +425,16 @@ void main() {
         p.rim = x % G === 0 || y % G === 0 || z % G === 0;
         grid.push(p);
       }
-      ops = []; changed();                                     // a new block is whole
+      ops = []; whole(); changed();                            // a new block is whole
       $("cSize").textContent = W + " \u00d7 " + H + " \u00d7 " + D + " voxels, " + ((c.bytes + h.bytes + (k ? k.bytes : 0)) / 1e6).toFixed(1) + " MB";
       const M = (n) => (n / 1e6).toFixed(2) + " M parameters";
       $("cGen").textContent = "Inside: split model" + (b.params > 0 ? ", " + M(b.params) : "") + (b.steps > 0 ? ", step " + fmt(b.steps) : "") +
         ". Outside: " + (b.skin ? "texture model" + (b.skin.params > 0 ? ", " + M(b.skin.params) : "") : "the same model") + "." +
-        (predicts() ? " Breaks: fracture network, " + M(net.man.params) + ", running here." : "");
+        " Where it cracks: crack network, " + M(cracks.man.params) + "." +
+        (predicts() ? " Broken faces: fracture network, " + M(net.man.params) + "." : "");
       const note = $("cBlockNote");
       note.hidden = !b.note || predicts(); note.textContent = b.note || "";
-      status("Click the block to hit it with a hammer. Drag to turn it.");
+      status(START);
       refresh();
     } catch (e) {
       if (token !== loadToken) return;
@@ -427,7 +454,7 @@ void main() {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     if (!image) {
       gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-      skinFit = [1, 1, 0];
+      skinFit = [1, 1, 0]; skin = null;
     } else {
       const [cw, ch] = b.skin.cell;
       const canvas2 = document.createElement("canvas");
@@ -438,7 +465,7 @@ void main() {
       for (let i = 0; i < 6; i++) layers.set(ctx.getImageData((i % 2) * cw, (i >> 1) * ch, cw, ch).data, i * cw * ch * 4);
       gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, cw, ch, 6, 0, gl.RGBA, gl.UNSIGNED_BYTE, layers);
       gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-      skinFit = [cw, ch, 1];
+      skinFit = [cw, ch, 1]; skin = { cw, ch, layers };
     }
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, image ? gl.LINEAR_MIPMAP_LINEAR : gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, image ? gl.LINEAR : gl.NEAREST);
@@ -465,16 +492,17 @@ void main() {
   // and path the part of each operation it belongs to, which is how it moves when the block is opened.
   function layout() {
     if (laid) return laid;
-    const geo = [], pieces = [{ sides: [], path: [] }];
+    const geo = [], pieces = [{ id: 0, sides: [], path: [] }];
     const split = (target, k) => {
       const base = pieces[target];
-      pieces[target] = { sides: base.sides.concat([[k, -1]]), path: base.path };
-      pieces.push({ sides: base.sides.concat([[k, 1]]), path: base.path });
+      pieces[target] = { id: target, sides: base.sides.concat([[k, -1]]), path: base.path };
+      pieces.push({ id: pieces.length, sides: base.sides.concat([[k, 1]]), path: base.path });
       return pieces.length - 1;
     };
     const part = (i, o, b) => { pieces[i].path = pieces[i].path.concat([[o, b]]); };
     ops.forEach((op, o) => {
       const at = op.target = Math.max(0, Math.min(op.target, pieces.length - 1));
+      if (op.tool === "delete") { pieces[at].gone = true; return; }       // its number stays taken, so the others keep theirs
       if (op.tool === "saw") {
         const tilt = op.tilt * Math.PI / 180, turn = op.turn * Math.PI / 180;
         const n = [Math.cos(tilt) * Math.cos(turn), Math.sin(tilt), Math.cos(tilt) * Math.sin(turn)];
@@ -500,7 +528,39 @@ void main() {
     for (const p of grid) for (const piece of pieces) if (inPiece(piece.sides, geo, p)) { piece.count++; if (p.rim) piece.rim.push(p); break; }
     return (laid = { geo, pieces });
   }
-  function changed() { laid = null; }
+  function changed() {                                 // also drops what no longer exists, after an undo or a delete
+    laid = null;
+    const there = new Set(alive().map((p) => p.id));
+    if (!there.has(picked)) picked = -1;
+    if (focus) { focus = new Set([...focus].filter((id) => there.has(id))); if (!focus.size || focus.size === there.size) focus = null; }
+  }
+  function whole() { picked = -1; focus = null; st.tool = "hit"; }
+
+  // Points in a piece: those of the coarse grid, or of a fine one where the piece is too small for that.
+  function pointsIn(piece) {
+    if (piece.points) return piece.points;
+    const { geo } = layout();
+    let points = grid.filter((p) => inPiece(piece.sides, geo, p));
+    if (points.length < 200) {
+      points = [];
+      for (let x = 0; x <= FINE; x++) for (let y = 0; y <= FINE; y++) for (let z = 0; z <= FINE; z++) {
+        const p = [(2 * x / FINE - 1) * half[0], (2 * y / FINE - 1) * half[1], (2 * z / FINE - 1) * half[2]];
+        if (inPiece(piece.sides, geo, p)) points.push(p);
+      }
+    }
+    return (piece.points = points);
+  }
+  // The outermost points of a piece, for fitting it into the view.
+  function corners(piece) {
+    if (piece.corners) return piece.corners;
+    const points = pointsIn(piece), out = new Set();
+    if (points.length) for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) for (let z = -2; z <= 2; z++) {
+      let best = points[0], most = -1e9;
+      for (const p of points) { const v = p[0] * x + p[1] * y + p[2] * z; if (v > most) { most = v; best = p; } }
+      out.add(best);
+    }
+    return (piece.corners = [...out]);
+  }
 
   // How one part of an operation moves when the block is opened: a rotation about a point, then a shift.
   function motion(op, o, b) {
@@ -517,20 +577,24 @@ void main() {
   const turned = (m) => [0, 1, 2].map((i) => [m[0][i], m[1][i], m[2][i]]);
 
   function scene() {
-    const { geo, pieces } = layout(), pts = [];
-    const parts = pieces.map((piece) => {
+    const { geo } = layout(), pts = [], cuts = new Set();
+    const parts = shown().map((piece) => {
       let rot = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move = [0, 0, 0];     // x -> rot x + move, latest operation first
       for (const [o, b] of piece.path.slice().reverse()) {
         const m = motion(ops[o], o, b);
         move = add(add(apply(m.rot, add(move, m.about, -1)), m.about, 1), m.shift, 1);
         rot = product(m.rot, rot);
       }
-      for (const p of piece.rim) pts.push(add(apply(rot, p), move, 1));
-      return { sides: piece.sides, rot, off: apply(turned(rot), move) };
+      for (const p of focus ? corners(piece) : piece.rim) pts.push(add(apply(rot, p), move, 1));
+      const sides = piece.sides.map(([k, side]) => [geo[k], side]);
+      for (const [g] of sides) cuts.add(g);
+      return { id: piece.id, sides, rot, off: apply(turned(rot), move) };
     });
     const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
     for (const p of pts) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); }
-    return { geo, parts, pts, centre: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2] };
+    if (!pts.length) { pts.push([0, 0, 0]); lo.fill(0); hi.fill(0); }
+    place(cuts);
+    return { parts, pts, centre: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2] };
   }
 
   // ---- the hammer ---------------------------------------------------------------------------------
@@ -539,60 +603,120 @@ void main() {
     h = Math.imul(h ^ (h >>> 15), 0x2C1B3C6D); h = Math.imul(h ^ (h >>> 12), 0x297A2D39);
     return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
   }
-  function drift(seed, x, y) {                         // smooth hashed noise in [-1, 1]
-    const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, s = f * f * (3 - 2 * f), t = g * g * (3 - 2 * g);
-    const a = hash(seed, i, j) * (1 - s) + hash(seed, i + 1, j) * s, b = hash(seed, i, j + 1) * (1 - s) + hash(seed, i + 1, j + 1) * s;
-    return 2 * (a * (1 - t) + b * t) - 1;
-  }
   function voxelAt(p) {
     const [W, H, D] = block.size, at = (t, n) => Math.min(n - 1, Math.max(0, Math.floor((t * 0.5 + 0.5) * n)));
     return 4 * ((at(p[2] / half[2], D) * H + at(-p[1] / half[1], H)) * W + at(p[0] / half[0], W));
   }
 
-  // Which way the cracks leave the point: angles around the axis of the blow, the first two of which share
-  // one surface.  Every direction is scored by how pale, so how tough, the stone under it is, down to the far
-  // side.  The cheapest set whose cracks keep 50 degrees apart wins, so cracks follow dark veins.
-  function chooseArms(op, count, sides, geo) {
-    const N = 36, cost = [];
-    for (let a = 0; a < N; a++) {
-      const dir = op.arm(a * 10); let sum = 0, n = 0;
-      for (let r = 0.04; r < 2.6; r += 0.05) for (let z = 0.02; z < op.depth; z += 0.08) {
-        const p = add(add(op.point, dir, r), op.inward, z);
-        if (Math.abs(p[0]) > half[0] || Math.abs(p[1]) > half[1] || Math.abs(p[2]) > half[2] || !inPiece(sides, geo, p)) continue;
-        const i = voxelAt(p); sum += 0.299 * voxels[i] + 0.587 * voxels[i + 1] + 0.114 * voxels[i + 2]; n++;
-      }
-      cost.push(n ? sum / n : 255);
-    }
-    const mean = cost.reduce((a, b) => a + b, 0) / N, spread = Math.sqrt(cost.reduce((a, b) => a + (b - mean) ** 2, 0) / N) || 1;
-    const c = cost.map((v, a) => (v - mean) / spread + 1.2 * hash(op.seed, a, 5));   // flaws the color does not show
-    let best = null, least = 1e9;
-    const between = (from, to) => {                    // the cheapest direction well inside the sector from..to
-      let arm = -1, v = 1e9;
-      for (let a = from + 5; a <= to - 5; a++) if (c[a % N] < v) { v = c[a % N]; arm = a; }
-      return [arm, v];
-    };
-    for (let i = 0; i < N; i++) for (let j = i + 13; j <= i + 23; j++) {
-      let v = c[i] + c[j % N]; const arms = [i, j];
-      if (count > 2) { const [a, w] = between(i, j); if (a < 0) continue; arms.push(a); v += w; }
-      if (count > 3) { const [a, w] = between(j, i + N); if (a < 0) continue; arms.push(a); v += w; }
-      v += count === 3 ? Math.max(0, N - (j - i) - 20) * 2 : 0;      // three cracks leave no side much wider than half
-      if (v < least) { least = v; best = arms; }
-    }
-    return best.map((a) => a * 10);
+  // The color of the block's outside at a point of face `axis`, `sign`, as an index into skin.layers.
+  function skinAt(p, axis, sign) {
+    const at = (a, flip) => ((flip ? -1 : 1) * p[a] / half[a] * 0.5 + 0.5) * block.size[a];
+    const s = axis === 0 ? at(2) : at(0), v = axis === 1 ? at(2) : at(1, true), keep = (x, n) => Math.min(n - 1, Math.max(0, Math.floor(x)));
+    return 4 * (((axis * 2 + (sign > 0 ? 1 : 0)) * skin.ch + keep(v, skin.ch)) * skin.cw + keep(s, skin.cw));
   }
 
-  // The heights of one crack over its plane, in block units: the bend at the point, a slow wander that grows
-  // with the distance from it, and the break.  Returns the milliseconds the network took.
-  function breakAlong(op, g, points, layer, seed) {
+  // Ask the network where the cracks of a blow go.  (e1, e2) are directions along the struck face.  A hammer
+  // head is wide, so a blow close to an edge is first moved INSET voxels in.  Returns the cracks as lists of
+  // [du, dv], in voxels from op.point.
+  function findCracks(op, sides, geo, e1, e2) {
+    const there = (p) => Math.abs(p[0]) <= half[0] && Math.abs(p[1]) <= half[1] && Math.abs(p[2]) <= half[2] && inPiece(sides, geo, p);
+    const step = (p, u, v, z) => add(add(add(p, e1, u * vox), e2, v * vox), op.inward, z * vox);
+    const turn = (k, n) => [Math.cos(2 * Math.PI * k / n), Math.sin(2 * Math.PI * k / n)], below = Math.min(3, 0.1 * op.depth / vox);
+    const room = (p, r) => { for (let k = 0; k < 16; k++) { const [c, s] = turn(k, 16); if (!there(step(p, r * c, r * s, below))) return false; } return true; };
+    search: for (const r of [INSET, INSET / 2, INSET / 4]) {
+      for (let d = 0; d <= 2.5 * r; d += 1) for (let k = 0; k < (d ? 24 : 1); k++) {
+        const [c, s] = turn(k, 24), p = step(op.point, d * c, d * s, 0);
+        if (room(p, r)) { op.point = p; break search; }
+      }
+    }
+    const axis = [0, 1, 2].find((a) => Math.abs(op.inward[a]) > 0.999), grain = GRAIN[block.name];
+    const onSkin = skin && axis !== undefined && Math.abs(Math.abs(op.point[axis]) - half[axis]) < 1.5 * vox;
+    const at = [dot(op.point, e1) / vox, dot(op.point, e2) / vox], deep = op.depth / vox;
+    const x = cracks.features({
+      material: block.name, energy: op.power, at, grain: grain ? [dot(grain, e1), dot(grain, e2)] : [0, 0],
+      seed: Math.floor(hash(Math.round(op.inward[0] * 50), Math.round(op.inward[1] * 50), Math.round(op.inward[2] * 50)) * 2147483647),
+      inside: (u, v) => there(step(op.point, u - at[0], v - at[1], below)),
+      color: (u, v, k) => {
+        const p = step(op.point, u - at[0], v - at[1], k < 0 ? 0 : (k + 0.5) / CrackModel.DEPTHS * deep);
+        if (k < 0 && onSkin) { const i = skinAt(p, axis, -op.inward[axis]); return [skin.layers[i], skin.layers[i + 1], skin.layers[i + 2]]; }
+        const i = voxelAt(p); return [voxels[i], voxels[i + 1], voxels[i + 2]];
+      },
+    });
+    return cracks.predict(x);
+  }
+
+  // A crack as a height over a plane: h(u) at whole voxels u along the plane, from the points [u, h] of the
+  // crack on one side of the blow.  A height has one value at every u, so a crack that doubles back is cut
+  // short there, and slopes stay under STEEPEST, which the ray caster counts on.
+  function profile(points, reach) {
+    const h = new Float32Array(reach + 1); let u0 = 0, h0 = 0, u = 0;
+    for (const [pu, ph] of points) {
+      const u1 = Math.max(pu, u0 + Math.abs(ph - h0) / STEEPEST);
+      if (u1 <= u0) continue;
+      for (; u <= Math.min(reach, u1); u++) h[u] = h0 + (ph - h0) * (u - u0) / (u1 - u0);
+      u0 = u1; h0 = ph;
+    }
+    for (; u <= reach; u++) h[u] = h0;
+    return h;
+  }
+  function shapeOf(ahead, behind) {                    // the two sides joined, with the corner at the point rounded off
+    const reach = WINDOW; let h = new Float32Array(2 * reach + 1);
+    const a = profile(ahead, reach), b = profile(behind, reach);
+    for (let u = 0; u <= reach; u++) { h[reach + u] = a[u]; h[reach - u] = b[u]; }
+    for (let k = 0; k < 4; k++) h = h.map((v, i) => (i && i < 2 * reach ? 0.25 * h[i - 1] + 0.5 * v + 0.25 * h[i + 1] : v));
+    return (u) => { const x = Math.min(2 * reach - 1e-3, Math.max(0, u + reach)), i = Math.floor(x); return h[i] * (1 - x + i) + h[i + 1] * (x - i); };
+  }
+
+  // Turn the network's cracks into surfaces.  The two that run most nearly opposite each other share the
+  // first one.  Every further crack is one more surface that splits the part it runs into.
+  function buildCracks(op, paths, e1, e2) {
+    const arms = paths.map((path) => {                 // the angle of a crack: towards its far half
+      let x = 0, y = 0;
+      for (const p of path.slice(path.length >> 1)) { x += p[0]; y += p[1]; }
+      return { path, angle: (Math.atan2(y, x) * 180 / Math.PI + 360) % 360 };
+    });
+    const arm = (deg) => add(add([0, 0, 0], e1, Math.cos(deg * Math.PI / 180)), e2, Math.sin(deg * Math.PI / 180));
+    const gap = (a, b) => (((b - a) % 360) + 360) % 360;
+    // The points of a crack over the plane with directions t (along) and n (across), given as angles.
+    const over = (path, t) => { const c = Math.cos(t * Math.PI / 180), s = Math.sin(t * Math.PI / 180); return path.map(([x, y]) => [x * c + y * s, y * c - x * s]); };
+    let pair = [0, 1];
+    for (let i = 0; i < arms.length; i++) for (let j = i + 1; j < arms.length; j++) {
+      if (Math.abs(gap(arms[i].angle, arms[j].angle) - 180) < Math.abs(gap(arms[pair[0]].angle, arms[pair[1]].angle) - 180)) pair = [i, j];
+    }
+    let [i, j] = pair.map((k) => arms[k]);
+    if (gap(i.angle, j.angle) > 180) [i, j] = [j, i];
+    const wide = gap(i.angle, j.angle), mid = i.angle + wide / 2, along = mid + 90;       // the plane runs from i to j
+    const first = frame(arm(mid), arm(along), op.point);
+    const right = (points) => points.map(([u, h]) => [u, -h]);                            // heights count towards the side of mid
+    first.shape = shapeOf(right(over(j.path, along)), right(over(i.path, along)).map(([u, h]) => [-u, h]));
+    op.cracks = [first];
+    const parts = [{ from: j.angle, size: 360 - wide }, { from: i.angle, size: wide }];
+    arms.forEach((a, k) => {
+      if (pair.includes(k)) return;
+      const id = parts.findIndex((s) => gap(s.from, a.angle) < s.size), s = parts[id], before = gap(s.from, a.angle);
+      // Behind the point this surface must stay out of the part it splits, so it bends into the rest there.
+      const rest = 360 - s.size, centre = s.from + s.size + rest / 2, back = a.angle + 180;
+      const off = gap(centre, back + 180) - 180, free = Math.max(0, rest / 2 - 15), lean = Math.max(-free, Math.min(free, off)) - off;
+      const slope = Math.tan(Math.max(-60, Math.min(60, lean)) * Math.PI / 180);
+      const g = frame(arm(a.angle + 90), arm(a.angle), op.point);
+      g.shape = shapeOf(over(a.path, a.angle), [[WINDOW, -slope * WINDOW]]);
+      g.part = id; op.cracks.push(g);
+      parts[id] = { from: s.from, size: before }; parts.push({ from: a.angle, size: s.size - before });
+    });
+    op.away = parts.map((s) => arm(s.from + s.size / 2));
+  }
+
+  // The heights of one crack over its plane, in block units: the path the crack network drew and the break.
+  // Returns the milliseconds the fracture network took.
+  function breakAlong(op, g, points, seed) {
     const us = points.map((p) => dot(p, g.t1) / vox), vs = points.map((p) => dot(p, g.t2) / vox);
     const u0 = Math.floor(Math.min.apply(null, us)) - MARGIN, v0 = Math.floor(Math.min.apply(null, vs)) - MARGIN;
     const size = (list, from) => Math.min(WINDOW, Math.ceil((Math.max.apply(null, list) + MARGIN - from) / 4) * 4);
     const w = size(us, u0), h = size(vs, v0), data = new Float32Array(w * h), color = new Uint8Array(w * h * 4), stored = new Float32Array(w * h);
-    const pu = dot(op.point, g.t1), pv = dot(op.point, g.t2), wood = GRAIN[block.name], sway = wood ? 0.025 : 0.085;
+    const pu = dot(op.point, g.t1), pv = dot(op.point, g.t2), path = Float32Array.from({ length: w }, (_, x) => g.shape(u0 + x + 0.5 - pu / vox) * vox);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const u = (u0 + x + 0.5) * vox, v = (v0 + y + 0.5) * vox, du = u - pu, r = Math.hypot(du, v - pv), k = y * w + x;
-      const reach = Math.min(1, r / 0.7);
-      data[k] = g.bend * (Math.sqrt(du * du + 0.0016) - 0.04) + sway * reach * reach * (3 - 2 * reach) * drift(seed, u / 0.5 + 40, v / 0.5 + 40);
+      const u = (u0 + x + 0.5) * vox, v = (v0 + y + 0.5) * vox, k = y * w + x;
+      data[k] = path[x];
       const i = voxelAt(add(add(add([0, 0, 0], g.n, g.d + data[k]), g.t1, u), g.t2, v));
       color[4 * k] = voxels[i]; color[4 * k + 1] = voxels[i + 1]; color[4 * k + 2] = voxels[i + 2]; color[4 * k + 3] = 255;
       stored[k] = voxels[i + 3] / 255 - 0.5;
@@ -607,11 +731,20 @@ void main() {
     const deep = Math.min(Number.isFinite(block.relief) ? Math.abs(block.relief) : 16, RELIEF_CAP * Math.max.apply(null, block.size));
     let most = 0;
     for (let k = 0; k < data.length; k++) { data[k] += (predicted ? predicted[k] : stored[k] * deep) * vox; most = Math.max(most, Math.abs(data[k])); }
-    g.win = [u0, v0, w, h]; g.data = data; g.range = 2.02 * most + 1e-6; g.layer = layer;
-    upload(g);
+    g.win = [u0, v0, w, h]; g.data = data; g.range = 2.02 * most + 1e-6;
     return spent;
   }
-  function upload(g) {
+  // Give every surface that is drawn a place in the shader's lists.  Those that keep bounding something stay put.
+  function place(cuts) {
+    for (let k = 0; k < MAXC; k++) if (!cuts.has(slots[k])) slots[k] = null;
+    for (const g of cuts) if (!slots.includes(g)) {
+      const k = slots.indexOf(null);
+      if (k < 0) throw new Error("more surfaces than the shader can draw");
+      slots[k] = g;
+      if (g.data) upload(g, k);
+    }
+  }
+  function upload(g, layer) {
     const [, , w, h] = g.win, linear = !!gl.getExtension("OES_texture_float_linear");
     gl.activeTexture(gl.TEXTURE2);
     if (!breakTex) {
@@ -623,51 +756,44 @@ void main() {
     }
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, breakTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, g.layer, w, h, 1, gl.RED, gl.FLOAT, g.data.map((v) => v / g.range + 0.5));
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, w, h, 1, gl.RED, gl.FLOAT, g.data.map((v) => v / g.range + 0.5));
     gl.activeTexture(gl.TEXTURE0);
   }
 
-  // One blow at a point of a piece, going in along `inward`.  The harder it is, the more cracks leave the point.
+  // One blow at a point of a piece, going in along `inward`.
   async function strike(target, point, inward) {
-    const room = MAXC - used();
     if (busy || !block) return;
-    if (room < 1) { status("That is as many pieces as this demo can draw. Undo or start over to hit it again."); return; }
+    const left = room();
+    if (left < 1) { status("That is as many pieces as this demo can draw. Delete some, undo, or start over."); return; }
     busy = true; labels();
     status("Cracking\u2026");
-    const { geo, pieces } = layout(), sides = pieces[target].sides, points = grid.filter((p) => inPiece(sides, geo, p));
+    const { geo, pieces } = layout(), sides = pieces[target].sides, points = pointsIn(pieces[target]), before = pieces.length;
     const op = { tool: "hammer", target, point, inward, power: st.power, cracks: [], grow: 0 };
     op.seed = Math.floor(hash(Math.round(point[0] * 500), Math.round(point[1] * 500), Math.round(point[2] * 500)) * 2147483647);
     op.depth = Math.max.apply(null, points.concat([point]).map((p) => dot(add(p, point, -1), inward)));
-    op.far = add(point, inward, op.depth);
-    const grain = GRAIN[block.name], along = grain ? dot(grain, inward) : 0, split = grain && Math.abs(along) < 0.8;
-    const lead = split ? add(grain, inward, -along) : Math.abs(inward[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const lead = Math.abs(inward[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
     const e1 = norm(add(lead, inward, -dot(lead, inward))), e2 = cross(inward, e1);
-    op.arm = (deg) => add(add([0, 0, 0], e1, Math.cos(deg * Math.PI / 180)), e2, Math.sin(deg * Math.PI / 180));
     await new Promise((r) => setTimeout(r, 20));
-    const count = Math.min(room + 1, st.power < 0.8 ? 2 : st.power < 1.4 ? 3 : 4);
-    const arms = split ? [0, 180] : chooseArms(op, count, sides, geo);   // wood hit from the side only splits along its grain
-
-    const [i, j] = arms, wide = (j - i) * Math.PI / 180, first = frame(op.arm((i + j) / 2), norm(add(op.arm(j), op.arm(i), -1)), point);
-    first.bend = Math.cos(wide / 2) / Math.sin(wide / 2);
-    op.cracks.push(first);
-    op.away = [op.arm((i + j) / 2 + 180), op.arm((i + j) / 2)];
-    arms.slice(2).forEach((a, m) => {                                    // the third arm runs between the first two, the fourth outside them
-      const g = frame(op.arm(a + 90), op.arm(a), point), [from, to] = m ? [j, i + 360] : [i, j];
-      g.bend = 0; g.part = m ? 0 : 1; op.cracks.push(g);
-      op.away[g.part] = op.arm((from + a) / 2); op.away.push(op.arm((a + to) / 2));
-    });
-    let spent = 0; const layer = used();
+    const found = findCracks(op, sides, geo, e1, e2);
+    if (found.paths.length < 2) {                                        // one crack alone does not take a piece apart
+      busy = false; labels();
+      status(st.power < 1.6 ? "It held. Try hitting it harder, or closer to an edge." : "It held. Try hitting it closer to an edge.");
+      return;
+    }
+    op.far = add(op.point, inward, op.depth);
+    buildCracks(op, found.paths.slice(0, Math.min(left + 1, ARMS)), e1, e2);
+    let spent = found.ms;
     for (let k = 0; k < op.cracks.length; k++) {
-      const g = op.cracks[k], on = k ? points.filter((p) => (g.part ? offsetAt(first, p) >= 0 : offsetAt(first, p) < 0)) : points;
-      spent += breakAlong(op, g, on.concat([point, op.far]), layer + k, (op.seed + 977 * k) >>> 0);
+      const g = op.cracks[k], on = k ? points.filter((p) => (g.part === 0 ? offsetAt(op.cracks[0], p) < 0 : offsetAt(op.cracks[0], p) >= 0) || g.part > 1) : points;
+      spent += breakAlong(op, g, on.concat([op.point, op.far]), (op.seed + 977 * k) >>> 0);
       await new Promise((r) => setTimeout(r));
       if (!busy) return;                                                 // the block was changed meanwhile
     }
-    ops.push(op); changed(); labels();
+    ops.push(op); picked = -1;
+    if (focus) for (let id = before; id < before + op.cracks.length; id++) focus.add(id);   // zoomed in, the new pieces stay in view
+    changed(); labels();
     const parts = op.cracks.length + 1;
-    status((split ? "Wood splits along its grain, so this blow left 2 pieces." : parts === 2 ? "One crack runs through the point and leaves 2 pieces."
-        : parts + " cracks run out from the point and leave " + parts + " pieces.") +
-      (spent ? " The network took " + (spent / 1000).toFixed(1) + " seconds." : ""));
+    status((parts === 2 ? "It split in two." : parts + " cracks, " + parts + " pieces.") + " The networks took " + (spent / 1000).toFixed(1) + " seconds.");
     show(op);
   }
   // The cracks run out from the point, then the pieces fall apart.
@@ -704,10 +830,10 @@ void main() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     draw(false);
     if (!id[0]) return null;
-    const piece = id[0] - 1, cut = id[1] - 1, inward = [0, 0, 0];
-    if (cut >= 0) {
-      const side = view.s.parts[piece].sides.find(([k]) => k === cut);
-      return { piece, point: at, inward: add(inward, view.s.geo[cut].n, side ? side[1] : 1) };
+    const part = view.s.parts[id[0] - 1], piece = part.id, cut = slots[id[1] - 1], inward = [0, 0, 0];
+    if (cut) {
+      const side = part.sides.find(([g]) => g === cut);
+      return { piece, point: at, inward: add(inward, cut.n, side ? side[1] : 1) };
     }
     inward[id[2] >> 1] = id[2] & 1 ? -1 : 1;
     return { piece, point: at, inward };
@@ -744,9 +870,15 @@ void main() {
       dist = Math.max(dist, Math.abs(dot(v, right)) / (FOV_TAN * aspect * FILL) + near,
                             Math.abs(dot(v, up)) / (FOV_TAN * FILL) + near);
     }
-    const cam = add(s.centre, dir, dist);
+    let centre = s.centre; dist = Math.max(dist, CLOSEST / FOV_TAN);
+    if (glide) {                                     // on the way from one fit to the next
+      const t = Math.min(1, (performance.now() - glide.start) / 450), e = t * t * (3 - 2 * t);
+      centre = add(add([0, 0, 0], glide.centre, 1 - e), s.centre, e); dist = glide.dist + (dist - glide.dist) * e;
+      if (t < 1) draw(true); else glide = null;
+    }
+    const cam = add(centre, dir, dist);
     const lod = Math.min(4, Math.max(0, Math.log2(2 * dist * FOV_TAN / bh / vox)));
-    view = { s };
+    view = { s, centre, dist };
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, bw, bh);
@@ -757,23 +889,25 @@ void main() {
     gl.uniform3fv(uni.uSkinFit, skinFit); gl.uniform3fv(uni.uDim, block.size); gl.uniform3fv(uni.uHalf, half);
     gl.uniform2f(uni.uRes, bw, bh); gl.uniform2f(uni.uTan, FOV_TAN * aspect, FOV_TAN);
     gl.uniform3fv(uni.uCam, cam); gl.uniform3fv(uni.uRight, right); gl.uniform3fv(uni.uUp, up); gl.uniform3fv(uni.uFwd, fwd);
-    const list = (n) => new Float32Array(n), CN = list(MAXC * 3), CT1 = list(MAXC * 3), CT2 = list(MAXC * 3), CD = list(MAXC), CR = list(MAXC), BR = list(MAXC * 4), fresh = list(MAXC);
-    const op = last(), blow = op && op.tool === "hammer" ? op : null, shut = st.open === 0 && front < 0;
-    s.geo.forEach((g, k) => {
-      CN.set(g.n, 3 * k); CT1.set(g.t1, 3 * k); CT2.set(g.t2, 3 * k); CD[k] = g.d; CR[k] = g.range;
+    const list = (n) => new Float32Array(n), CN = list(MAXC * 4), CT1 = list(MAXC * 4), CT2 = list(MAXC * 4), BR = list(MAXC * 4);
+    const op = ops.filter((k) => k.tool !== "delete").pop(), blow = op && op.tool === "hammer" ? op : null, shut = st.open === 0 && front < 0;
+    let count = 0;
+    slots.forEach((g, k) => {
+      if (!g) return;
+      count = k + 1;
+      CN.set(g.n, 4 * k); CN[4 * k + 3] = g.d; CT1.set(g.t1, 4 * k); CT1[4 * k + 3] = g.range;
+      CT2.set(g.t2, 4 * k); CT2[4 * k + 3] = shut || (blow && blow.cracks.includes(g)) ? 1 : 0;
       if (g.win) BR.set(g.win, 4 * k);
-      if (shut || (blow && blow.cracks.includes(g))) fresh[k] = 1;
     });
-    const PRot = list(MAXP * 9), POff = list(MAXP * 3), PSide = list(MAXP * MAXC);
+    const PRot = list(MAXP * 9), POff = list(MAXP * 3), PSide = new Uint32Array(MAXP * 2);
     s.parts.forEach((part, i) => {
       PRot.set(columns(part.rot), 9 * i); POff.set(part.off, 3 * i);
-      for (const [k, sg] of part.sides) PSide[i * MAXC + k] = sg;
+      for (const [g, sg] of part.sides) { const k = slots.indexOf(g); PSide[2 * i] |= 1 << k; if (sg > 0) PSide[2 * i + 1] |= 1 << k; }
     });
-    gl.uniform1i(uni.uNP, s.parts.length); gl.uniform1i(uni.uNC, s.geo.length);
-    gl.uniform3fv(uni.uCN, CN); gl.uniform3fv(uni.uCT1, CT1); gl.uniform3fv(uni.uCT2, CT2);
-    gl.uniform1fv(uni.uCD, CD); gl.uniform1fv(uni.uCR, CR); gl.uniform4fv(uni.uBR, BR); gl.uniform1fv(uni.uFresh, fresh);
+    gl.uniform1i(uni.uNP, s.parts.length); gl.uniform1i(uni.uNC, count); gl.uniform1i(uni.uPicked, s.parts.findIndex((p) => p.id === picked));
+    gl.uniform4fv(uni.uCN, CN); gl.uniform4fv(uni.uCT1, CT1); gl.uniform4fv(uni.uCT2, CT2); gl.uniform4fv(uni.uBR, BR);
     gl.uniform3fv(uni.uHit, blow ? blow.point : [9, 9, 9]); gl.uniform1f(uni.uFront, shut ? 99 : front); gl.uniform1f(uni.uMark, blow ? 1 : 0);
-    gl.uniformMatrix3fv(uni.uPRot, false, PRot); gl.uniform3fv(uni.uPOff, POff); gl.uniform1fv(uni.uPSide, PSide);
+    gl.uniformMatrix3fv(uni.uPRot, false, PRot); gl.uniform3fv(uni.uPOff, POff); gl.uniform2uiv(uni.uPSide, PSide);
     gl.uniform3fv(uni.uBack, canvas.dataset.paper ? [1, 1, 1] : [-1, -1, -1]);
     gl.uniform1f(uni.uLod, lod); gl.uniform1f(uni.uVox, vox); gl.uniform1i(uni.uMode, st.mode);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -789,12 +923,45 @@ void main() {
     }
     $("cPower").value = st.power; $("cPowerV").textContent = st.power < 0.8 ? "a tap" : st.power < 1.4 ? "medium" : "hard";
     $("cOpen").value = st.open; $("cOpenV").textContent = st.open + "%";
-    const blows = ops.filter((k) => k.tool === "hammer").length, cuts = ops.length - blows;
+    const made = (tool) => ops.filter((k) => k.tool === tool).length, blows = made("hammer"), cuts = made("saw"), gone = made("delete");
+    const left = alive().length;
     const many = (n, word) => n + " " + word + (n === 1 ? "" : "s");
-    $("cCutInfo").textContent = ops.length ? [blows && many(blows, "blow"), cuts && many(cuts, "saw cut")].filter(Boolean).join(" and ") + ", " + (used() + 1) + " pieces" : "The block is whole";
-    $("cSaw").disabled = busy || used() >= MAXC; $("cUndo").disabled = busy || !ops.length; $("cReset").disabled = busy;
+    $("cCutInfo").textContent = ops.length ? [blows && many(blows, "blow"), cuts && many(cuts, "saw cut"), gone && many(gone, "piece") + " deleted"].filter(Boolean).join(", ") + ", " + many(left, "piece") + " left" : "The block is whole";
+    document.querySelectorAll("[data-ctool]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.ctool === st.tool); b.disabled = b.dataset.ctool === "pick" && left < 2; });
+    canvas.style.cursor = st.tool === "pick" ? "pointer" : "";
+    const alone = picked >= 0 && focus && focus.size === 1;
+    $("cZoom").textContent = focus && (picked < 0 || alone) ? "Show all pieces" : "Zoom in on it"; $("cZoom").disabled = busy || (!focus && picked < 0);
+    $("cDelete").disabled = busy || picked < 0 || left < 2;
+    $("cSaw").disabled = busy || room() < 1; $("cUndo").disabled = busy || !ops.length; $("cReset").disabled = busy;
   }
   const refresh = () => { labels(); draw(false); };
+  const START = "Click the block to hit it with a hammer. Drag to turn it.";
+
+  // ---- working on one piece ----------------------------------------------------------------------
+  function useTool(tool) {
+    st.tool = tool; if (tool === "hit") picked = -1;
+    status(tool === "pick" ? "Click a piece to pick it." : START); refresh();
+  }
+  function choose(id) {
+    picked = id === picked ? -1 : id;
+    status(picked < 0 ? "Click a piece to pick it." : "Zoom in on this piece, or delete it."); refresh();
+  }
+  function reframe(change) {                           // change what is shown, and move the camera there
+    const from = view; change();
+    glide = from && !calm.matches ? { centre: from.centre, dist: from.dist, start: performance.now() } : null;
+    refresh();
+  }
+  function zoom() {
+    if (busy || (picked < 0 && !focus)) return;
+    const into = picked >= 0 && !(focus && focus.size === 1);
+    reframe(() => { focus = into ? new Set([picked]) : null; picked = -1; if (into) st.tool = "hit"; });
+    status(into ? "Only this piece is shown. Click it to hit it, or pick what breaks off and delete it." : "");
+  }
+  function remove() {
+    if (busy || picked < 0 || alive().length < 2) return;
+    reframe(() => { ops.push({ tool: "delete", target: picked }); changed(); if (shown().length < 2) st.tool = "hit"; });
+    status(st.tool === "hit" ? "Deleted. Click to hit what is left." : "Deleted. Pick another piece, or go back to hitting.");
+  }
 
   function wire() {
     for (const [id, key] of SAW) $(id).addEventListener("input", (e) => { const op = last(); if (busy || !op || op.tool !== "saw") return; op[key] = +e.target.value; changed(); labels(); draw(true); });
@@ -806,21 +973,29 @@ void main() {
       draw(false);
     }));
     $("cSaw").addEventListener("click", () => {                          // through the piece with the most material
-      if (busy || used() >= MAXC) return;
-      const { pieces } = layout(), [tilt, turn] = PLANES[ops.length % PLANES.length];
-      const target = pieces.reduce((best, p, i) => (p.count > pieces[best].count ? i : best), 0);
-      ops.push({ tool: "saw", target, tilt, turn, pos: 0 });
+      if (busy || room() < 1) return;
+      const [tilt, turn] = PLANES[ops.length % PLANES.length], before = layout().pieces.length;
+      const target = picked >= 0 ? picked : shown().reduce((best, p) => (p.count > best.count ? p : best)).id;
+      ops.push({ tool: "saw", target, tilt, turn, pos: 0 }); picked = -1;
+      if (focus) focus.add(before);
       status("Move the cut with the sliders."); changed(); refresh();
     });
-    $("cUndo").addEventListener("click", () => { if (busy) return; ops.pop(); changed(); status(ops.length ? "" : "Click the block to hit it with a hammer."); refresh(); });
+    $("cUndo").addEventListener("click", () => { if (busy) return; reframe(() => { ops.pop(); changed(); if (alive().length < 2) whole(); }); status(ops.length ? "" : START); });
     $("cClose").addEventListener("click", () => { st.open = st.open ? 0 : DEFAULTS.open; refresh(); });
-    $("cReset").addEventListener("click", () => { if (busy) return; Object.assign(st, DEFAULTS); ops = []; changed(); status("Click the block to hit it with a hammer."); refresh(); });
+    $("cReset").addEventListener("click", () => { if (busy) return; Object.assign(st, DEFAULTS); reframe(() => { ops = []; whole(); changed(); }); status(START); });
+    document.querySelectorAll("[data-ctool]").forEach((b) => b.addEventListener("click", () => { if (!busy) useTool(b.dataset.ctool); }));
+    $("cZoom").addEventListener("click", zoom); $("cDelete").addEventListener("click", remove);
 
     let drag = null;
     const orbit = (dyaw, dpitch) => {
       st.yaw += dyaw; st.pitch = Math.max(-1.45, Math.min(1.45, st.pitch + dpitch)); if (!busy) draw(true);
     };
-    const hit = (x, y) => { if (busy || loading) return; const at = pick(x, y); if (at) strike(at.piece, at.point, at.inward); };
+    const hit = (x, y) => {
+      if (busy || loading) return;
+      const at = pick(x, y);
+      if (st.tool === "pick") choose(at ? at.piece : -1);
+      else if (at) strike(at.piece, at.point, at.inward);
+    };
     canvas.addEventListener("pointerdown", (e) => {
       drag = { x: e.clientX, y: e.clientY, moved: 0 }; canvas.setPointerCapture(e.pointerId); canvas.classList.add("drag");
     });
@@ -828,7 +1003,7 @@ void main() {
       if (!drag) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag = { x: e.clientX, y: e.clientY, moved: drag.moved + Math.abs(dx) + Math.abs(dy) };
-      if (drag.moved > 4) orbit(-dx * 0.008, dy * 0.008);          // a press that does not move is a blow
+      if (drag.moved > 4) orbit(-dx * 0.008, dy * 0.008);          // a press that does not move is a click
     });
     const release = () => { drag = null; canvas.classList.remove("drag"); };
     canvas.addEventListener("pointerup", (e) => {
@@ -840,7 +1015,8 @@ void main() {
     canvas.addEventListener("keydown", (e) => {
       const step = 0.09, move = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
       if (move) { e.preventDefault(); orbit(move[0], move[1]); }
-      else if (e.key === "Enter" || e.key === " ") {                // a blow in the middle of the view
+      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); remove(); }
+      else if (e.key === "Enter" || e.key === " ") {                // a click in the middle of the view
         e.preventDefault(); const r = canvas.getBoundingClientRect(); hit(r.left + r.width / 2, r.top + r.height / 2);
       }
     });
