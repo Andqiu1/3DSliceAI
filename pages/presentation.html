@@ -185,7 +185,7 @@
 </section>
 
 <section class="slide bare" id="cutSlide">
-  <h2 style="margin-bottom:12px">Demo: hitting it with a hammer</h2><span class="demotag">Live demo</span>
+  <h2 style="margin-bottom:12px">Breaking demo</h2><span class="demotag">Live demo</span>
   <div id="cGate"><p class="tools"><button type="button" id="cLoad">Load the block</button> <span id="cErr" role="alert"></span></p></div>
   <div id="cApp" hidden>
     <div class="cols" style="gap:24px">
@@ -270,6 +270,29 @@
     <p>Partly: height and normal maps work for cut faces, but they aren't in the main network yet. We compared our breaks with real rock and flattened them to match.</p>
     <p>Not yet: a material the network hasn't seen, long cracks and whole planks, and Unreal Engine.</p>
     <p><b>If asked about Unreal:</b> we haven't started. It would use the height map to push the surface in and out, so it needs height from the main network first. If we run short on time, it's the first thing we drop.</p>
+  </aside>
+</section>
+
+<!-- games -->
+<section class="slide">
+  <h2>In games, and in Unreal Engine</h2>
+  <div class="flow" style="margin-top:6px">
+    <div class="node"><div class="box net" style="width:230px;height:200px"><strong>Our network</strong></div></div>
+    <svg class="arrow" viewBox="0 0 44 24" aria-hidden="true"><path d="M2 12h36m-9-9 9 9-9 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="node"><img src="assets/talk/noise_out.jpg" alt="A square of generated marble" style="width:200px"></div>
+    <svg class="arrow" viewBox="0 0 44 24" aria-hidden="true"><path d="M2 12h36m-9-9 9 9-9 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="node"><div class="box net" style="width:230px;height:200px"><strong>Unreal Engine</strong></div></div>
+  </div>
+  <ul class="ticks points" style="margin-top:56px">
+    <li>Games get ground that never repeats, and rocks you can break open</li>
+    <li>Unreal: load our squares as pictures first, then run the network inside it</li>
+  </ul>
+  <aside class="notes">
+    <p><b>1 minute.</b> Who would use this: games. Open-world games cover huge areas of ground, roads and cliffs with a few small textures, and you can see them repeat. Our network is about 6 MB and makes any part of the ground when it's needed. It never repeats, and the same seed always gives the same world, so a game can load the world in pieces in any order and the pieces still line up.</p>
+    <p>Breaking: in most games a rock or a wall that breaks was split into pieces ahead of time, and the inside is a plain texture. Ours makes the inside and the shape of the break when you hit it, and it matches the outside.</p>
+    <p>Unreal, step 1: make squares in Python and save them as pictures (color, height and normals). Put them on a landscape in Unreal. The height map moves the surface in and out with Nanite tessellation, so the bumps are real shape, not just lighting. Nanite tessellation has had bugs on landscapes in some versions, so we test it first and keep a version that only uses normal maps.</p>
+    <p>Step 2, if there's time: export the network to ONNX and run it inside Unreal with its Neural Network Engine, so squares are made while the player walks around. Training stays in PyTorch.</p>
+    <p>The catch: our main network only makes color so far, so it needs height first. How we'll know it worked: a big area in Unreal with no visible edges between squares. We haven't started on Unreal yet.</p>
   </aside>
 </section>
 
