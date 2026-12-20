@@ -19,7 +19,7 @@
   const FOV_TAN = Math.tan(16 * Math.PI / 180);   // half the vertical field of view
   const MAX_PIXELS = 1.5e6;                       // drawing-buffer budget, for integrated graphics
   const FILL = 0.88;                              // share of the view the block may fill
-  const DEFAULTS = { tilt: 0, turn: 0, pos: 0, gap: 6, open: 52, relief: null, yaw: 0.16, pitch: 0.42 };
+  const DEFAULTS = { tilt: 0, turn: 0, pos: 0, gap: 6, open: 52, relief: null, tool: "hammer", yaw: 0.16, pitch: 0.42 };
   const fmt = (n) => Math.round(n).toLocaleString("en-US");
 
   const VS = `#version 300 es
@@ -34,7 +34,7 @@ uniform vec2 uRes, uTan;
 uniform vec3 uCam, uRight, uUp, uFwd;
 uniform vec3 uHalf, uN, uT1, uT2, uHinge;
 uniform mat3 uRotA, uRotB;
-uniform float uD, uGap, uRelief, uLod, uVox;
+uniform float uD, uGap, uRelief, uSkin, uLod, uVox;
 uniform int uMode;
 out vec4 o;
 const int STEPS = 64;
@@ -127,7 +127,7 @@ void main() {
     else if (an.x > an.z) { N0 = vec3(sign(FN.x), 0.0, 0.0); B = vec3(0.0, 1.0, 0.0); }
     else { N0 = vec3(0.0, 0.0, sign(FN.z)); B = vec3(0.0, 1.0, 0.0); }
     A = cross(B, N0);
-    k = 0.5 * uRelief;                              // shading only: the outer faces stay flat
+    k = uSkin;                                      // shading only: the outer faces stay flat
   }
   float e = uVox * max(1.0, exp2(uLod));
   vec2 g = k * vec2(hgt(q + A * e) - hgt(q - A * e), hgt(q + B * e) - hgt(q - B * e)) / (2.0 * e);
@@ -283,7 +283,7 @@ void main() {
       block = b; loading = null;
       const big = Math.max(W, H, D);
       half = [W / big, H / big, D / big]; vox = 2 / big;       // the longest side spans -1..1
-      reliefMax = Math.round(0.16 * big);                      // relief depth is set in voxels
+      reliefMax = Math.round(RELIEF_CAP * big);                // relief depth is set in voxels
       $("cRelief").max = reliefMax;
       st.relief = startRelief(b);                              // a property of the material: set it per block
       $("cRelief").value = st.relief;
@@ -310,7 +310,11 @@ void main() {
     const t1 = norm(cross(n, [0, 1, 0])), t2 = cross(t1, n);
     const reach = (v) => Math.abs(v[0]) * half[0] + Math.abs(v[1]) * half[1] + Math.abs(v[2]) * half[2];
     const d = st.pos / 100 * 0.9 * reach(n);
-    const gap = st.gap / 100, relief = st.relief * vox, open = st.open * Math.PI / 180;
+    // A saw leaves the face flat.  A hammer leaves the learned relief.  Same plane, same color either way.
+    const gap = st.gap / 100, relief = st.tool === "saw" ? 0 : st.relief * vox, open = st.open * Math.PI / 180;
+    // The outer faces are lit with half the relief of a surface map.  A height that stands for a break
+    // says nothing about faces that were never broken, so those are lit flat.
+    const skin = block && block.reliefSource === "fracture" ? 0 : 0.5 * relief;
     const rotA = rotation(t2, -open), rotB = rotation(t2, open);
 
     // Corners of the two halves: the box corners on each side, and the points where the plane crosses an edge.
@@ -335,7 +339,7 @@ void main() {
     const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
     for (const p of pts) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); }
     const centre = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
-    return { n, t1, t2, d, gap, relief, hinge, rotA, rotB, centre, pts };
+    return { n, t1, t2, d, gap, relief, skin, hinge, rotA, rotB, centre, pts };
   }
 
   // ---- drawing ---------------------------------------------------------------------------------
@@ -381,30 +385,40 @@ void main() {
     gl.uniform3fv(uni.uHalf, half); gl.uniform3fv(uni.uN, s.n); gl.uniform3fv(uni.uT1, s.t1); gl.uniform3fv(uni.uT2, s.t2);
     gl.uniform3fv(uni.uHinge, s.hinge);
     gl.uniformMatrix3fv(uni.uRotA, false, columns(s.rotA)); gl.uniformMatrix3fv(uni.uRotB, false, columns(s.rotB));
-    gl.uniform1f(uni.uD, s.d); gl.uniform1f(uni.uGap, s.gap); gl.uniform1f(uni.uRelief, s.relief);
+    gl.uniform1f(uni.uD, s.d); gl.uniform1f(uni.uGap, s.gap); gl.uniform1f(uni.uRelief, s.relief); gl.uniform1f(uni.uSkin, s.skin);
     gl.uniform1f(uni.uLod, lod); gl.uniform1f(uni.uVox, vox); gl.uniform1i(uni.uMode, st.mode);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
   // ---- controls --------------------------------------------------------------------------------
-  // The first view of a block uses the depth measured from the photographed normal map, so it does not
-  // exaggerate.  A material measured as flat (the pine) starts flat, because its height is only noise.
+  // The first view of a block uses its own depth, so it does not exaggerate.  b.relief is the voxels of depth
+  // that the full height range stands for: measured from the photographed normal map (reliefSource "photo"),
+  // or the depth of the simulated break the height was trained on ("fracture").  A material measured as
+  // flat starts flat, because its height is then only noise.
+  const RELIEF_CAP = 0.24;                                     // deepest relief on screen, as a share of the longest side
   function startRelief(b) {
     const big = Math.max.apply(null, b.size);
-    const measured = Number.isFinite(b.relief) ? Math.abs(b.relief) : 0.07 * big;
-    return Math.min(Math.round(measured), Math.round(0.16 * big));
+    const own = Number.isFinite(b.relief) ? Math.abs(b.relief) : 0.07 * big;
+    return Math.min(Math.round(own), Math.round(RELIEF_CAP * big));
   }
   const SLIDERS = [["cTilt", "tilt"], ["cTurn", "turn"], ["cPos", "pos"], ["cGap", "gap"], ["cOpen", "open"], ["cRelief", "relief"]];
   function labels() {
     $("cTiltV").textContent = st.tilt + "°"; $("cTurnV").textContent = st.turn + "°";
     $("cPosV").textContent = (st.pos > 0 ? "+" : "") + st.pos + "%";
     $("cGapV").textContent = st.gap + "%"; $("cOpenV").textContent = st.open + "°";
-    $("cReliefV").textContent = st.relief + " vox";
-    const measured = block && Number.isFinite(block.relief) ? Math.abs(block.relief) : null;
-    $("cReliefOut").textContent = st.relief + " voxels on screen · " +
-      (measured == null ? "not measured" : measured < 0.5 ? "under 1 voxel measured" : "about " + Math.round(measured) + " measured");
+    const sawn = st.tool === "saw";
+    $("cReliefV").textContent = sawn ? "flat" : st.relief + " vox";
+    $("cRelief").disabled = sawn;
+    const own = block && Number.isFinite(block.relief) ? Math.abs(block.relief) : null;
+    const simulated = block && block.reliefSource === "fracture";
+    $("cReliefOut").textContent = sawn ? "flat · a saw cut has no relief" : st.relief + " voxels on screen · " +
+      (own == null ? "not measured" : simulated ? "about " + Math.round(own) + " in the simulated break"
+        : own < 0.5 ? "under 1 voxel measured" : "about " + Math.round(own) + " measured");
   }
-  function syncSliders() { for (const [id, key] of SLIDERS) $(id).value = st[key]; }
+  function syncSliders() {
+    for (const [id, key] of SLIDERS) $(id).value = st[key];
+    document.querySelectorAll("[data-ctool]").forEach((o) => o.setAttribute("aria-pressed", o.dataset.ctool === st.tool));
+  }
 
   function wire() {
     for (const [id, key] of SLIDERS) {
@@ -414,6 +428,10 @@ void main() {
       st.mode = +b.dataset.cview;
       document.querySelectorAll("[data-cview]").forEach((o) => o.setAttribute("aria-pressed", o === b));
       draw(false);
+    }));
+    document.querySelectorAll("[data-ctool]").forEach((b) => b.addEventListener("click", () => {
+      st.tool = b.dataset.ctool;
+      syncSliders(); labels(); draw(false);
     }));
     $("cReset").addEventListener("click", () => {
       Object.assign(st, DEFAULTS, { relief: block ? startRelief(block) : null });

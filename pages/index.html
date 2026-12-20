@@ -252,6 +252,11 @@
               <button type="button" data-cview="2" aria-pressed="false">Height</button>
               <button type="button" data-cview="3" aria-pressed="false">Normal</button>
             </div></div>
+          <div><div class="lbl" style="margin-bottom:6px">Tool</div>
+            <div class="seg" role="group" aria-label="Tool">
+              <button type="button" data-ctool="hammer" aria-pressed="true">Hammer</button>
+              <button type="button" data-ctool="saw" aria-pressed="false">Saw</button>
+            </div></div>
           <button class="btn" id="cClose" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Close the halves</button>
           <button class="btn" id="cReset" type="button" style="padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit">Reset</button>
         </div>
@@ -278,8 +283,9 @@
         </div>
         <p class="note" id="cBlockNote" hidden></p>
       </div>
-      <p class="note">What is real here: the block is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps of the material: slices of the volume are trained to match the color and height statistics of the photographed surface. <b>This page does not run that network.</b> It only slices the stored block, so there is no new material to pan to.</p>
-      <p class="note">The two halves fit because they are drawn from the same numbers: there is one height field on the cutting plane, and each half is the block on one side of it. Nothing is measured here. The relief slider exaggerates: the readout shows the depth on screen next to the depth measured from the photographed normal map. That height comes from a weathered surface, and a real break in stone is rougher.</p>
+      <p class="note">What is real here: the block is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps: slices of the volume are trained to match the photographed color of the material, and their height is trained to match a simulated break of it. <b>This page does not run that network.</b> It only slices the stored block, so there is no new material to pan to.</p>
+      <p class="note">The two halves fit because they are drawn from the same numbers: there is one height field on the cutting plane, and each half is the block on one side of it. The outer faces are drawn flat, as if sawn. The tool only changes the relief: the hammer leaves the learned break, the saw leaves the same plane flat, and the color on the face is the same either way.</p>
+      <p class="note">What is simulated and what is learned: the relief comes from a physical model, not from photos of broken samples. A break is computed as the least-energy surface through a slab whose toughness follows the photo, with weak seams and grain boundaries in stone and tough fibres along the grain in wood. The network then learns the statistics of those surfaces, so a cut anywhere and in any direction gets relief of that kind. The model is quasi-static: there is no hammer blow, no impact point and no flying chips, and nothing is measured from a real broken sample. For pine there is no photo of the end grain, so that face was built from the colors of the board. The readout shows the depth on screen next to the depth of the simulated break.</p>
     </div>
   </div>
 </section>
@@ -320,7 +326,8 @@
       <tr><td>Seam test exact</td><td><span class="tag t-ok">passing</span></td><td>Independent overlapping regions differ by exactly 0, including at 10<sup>6</sup> and 2<sup>40</sup>.</td></tr>
       <tr><td>One texture looks right</td><td><span class="tag t-part">partial</span></td><td>Soil is plausible but not crisp (image below).</td></tr>
       <tr><td>Nanite displacement</td><td><span class="tag t-todo">not started</span></td><td>First Unreal task; a normal-map-only fallback is ready.</td></tr>
-      <tr><td>3D solid texture (stretch)</td><td><span class="tag t-part">partial</span></td><td>The seam, determinism and locality tests pass in 3D. Marble, dark rock and pine are trained from 2D maps, and their slices are softer than the 2D model's. See <a href="#cut">Cut</a>.</td></tr>
+      <tr><td>3D solid texture (stretch)</td><td><span class="tag t-part">partial</span></td><td>The seam, determinism and locality tests pass in 3D. Marble, dark rock and pine are trained from 2D maps, with the relief of a cut learned from simulated breaks. Their slices are softer than the 2D model's. See <a href="#cut">Cut</a>.</td></tr>
+      <tr><td>Cutting an object more than once</td><td><span class="tag t-part">partial</span></td><td>The code keeps a record per object (material, seed, frame, list of saw and hammer cuts), and every piece can be cut again with faces that still fit. It is tested and has a script, but the demo on this page makes one cut, and nothing runs in Unreal yet.</td></tr>
     </table></div>
     <figure class="figure">
       <img src="assets/img/day1_soil.jpg" alt="Soil exemplar on the left and generated soil on the right" loading="lazy">

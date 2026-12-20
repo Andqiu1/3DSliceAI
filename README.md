@@ -52,9 +52,41 @@ python scripts/slice_demo.py --solid runs/marble_solid/model.pt --normal 0.2 0.1
 python scripts/export_block.py runs/marble_solid/model.pt        # a block for the page's cutting demo
 ```
 
+The relief of a cut face can be learned from a simulated break instead of the weathered height map. `make_fracture_maps.py` computes a break as the least-energy surface through a slab whose toughness follows the photo (weak seams and grain boundaries in stone, tough fibres along the grain in wood; `texsynth.fracture`), and writes it to `assets/fracture/` as a height map aligned with the color photo. For wood it also builds an end-grain face, because there is no photo of one. `train_solid.py --relief fracture` then trains the height on those maps, with an extra loss on their normal maps to keep facets and ridges sharp. The model is quasi-static: it has no impact point and no dynamics.
+
+```
+python scripts/make_fracture_maps.py --materials marble dark_rock pine --device gpu
+python scripts/train_solid.py --texture pine --relief fracture --device gpu
+```
+
 `slice_demo.py` writes the face's color, 16-bit height and normal map (one per half), a lit preview and an OBJ mesh per half. Normal maps are computed from the height (`texsynth.normals`), in the OpenGL convention of the exemplars.
 
 The cutting demo on the project page slices blocks that `export_block.py` generated ahead of time. It does not run the network in the browser.
+
+### Objects that are cut more than once
+
+`texsynth.objects` is the record an object needs to be cut any number of times. An object is a box of one material with a seed, in a frame of its own that never moves. A cut gives two pieces, and each piece is the same record plus the cuts that bound it and the side of each it lies on. Nothing else is stored: every face is recomputed from the record, and the two sides of a cut always get the same surface. A later cut ends exactly where an earlier one passes.
+
+A cut is made with a tool. A **saw** leaves a flat face. A **hammer** leaves the learned break relief, at the depth recorded in the checkpoint. Both read the same color on the same plane. The caller decides where the plane goes (a physics engine, or a rule of the game); the record does not.
+
+```python
+from texsynth.objects import FaceSource, break_depth_of, new_object
+from texsynth.solid import load_solid
+
+model, checkpoint = load_solid("runs/marble_split/model.pt")
+block = new_object("marble", seed=7, size=(0.7, 0.5, 0.5), pixels_per_unit=256,
+                   break_depth=break_depth_of(checkpoint, 256))
+below, above = block.hammer(point=(0, 0, 0), normal=(1, 0.2, 0.1))    # a break
+left, right = below.saw(point=(0, 0, 0), normal=(0, 0, 1))            # then a flat cut through one piece
+face = left.cut_face(0, FaceSource.solid(model))                      # color, height, outline and mesh of a face
+record = left.to_dict()                                               # plain values, ready for JSON
+```
+
+```
+python scripts/cut_object.py runs/marble_split/model.pt --out outputs/pieces
+```
+
+`cut_object.py` makes an object, applies a list of saw and hammer cuts, and writes the record of every piece, a section picture with the pieces together and pulled apart, and the maps and an OBJ mesh for every cut face. Meshes are trimmed to whole pixels, so the edge between two faces of a piece can show a gap of up to one pixel. The outer faces of the box are not exported: in the plan they come from the 2D texture model.
 
 ## Layout
 

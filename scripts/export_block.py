@@ -9,8 +9,11 @@ sits at column k % cols, row k // cols.  index.json lists the blocks for
 pages/assets/cut.js, which only slices them; it does not run the network.
 
 "relief" in index.json is how many voxels of height a height value of 1
-stands for.  It is measured from the material's photographed normal map
-(texsynth.normals.fit_normal_strength), not from the network.
+stands for, and "reliefSource" says where that number comes from.  "photo":
+measured from the material's photographed normal map
+(texsynth.normals.fit_normal_strength).  "fracture": the scale of the
+simulated break the height was trained on (scripts/make_fracture_maps.py).
+Neither is measured from the network.
 """
 import argparse
 import json
@@ -67,9 +70,16 @@ def to_atlas(volume, cols, rows):
     return atlas
 
 
-def untrained_note(axes):
-    """A sentence for the page when some slice direction had no photo to learn from."""
+def block_note(ck):
+    """A sentence for the page about what this block's cut faces were trained on, where it needs saying."""
+    axes = ck["axes"]
     missing = sorted(set("xyz") - set(axes))
+    if ck.get("end_grain"):
+        return ("The relief of the cut is learned from a simulated break, not a photographed one. There is no photo "
+                "of the end grain either: cuts across the grain were trained on an end-grain face built from the "
+                "colors of the photographed board, with growth rings drawn at 45 degrees.")
+    if ck.get("relief") == "fracture" and not missing:
+        return "The relief of the cut is learned from a simulated break of this material, not a photographed one."
     if not missing:
         return None
     if missing == ["x"]:
@@ -107,20 +117,26 @@ def main():
                                                           quality=a.quality, optimize=True)
         height8 = ((height.astype(np.uint32) + 128) // 257).astype(np.uint8)          # 16 bits -> 8, rounded
         Image.fromarray(to_atlas(height8, cols, rows)).save(os.path.join(a.out, f"{texture}_height.png"), optimize=True)
-        relief, angle = measured_relief(texture)
+        source = "fracture" if ck.get("relief") == "fracture" else "photo"
+        if source == "fracture":
+            relief, angle = float(ck["voxels_per_unit"]), None
+        else:
+            relief, angle = measured_relief(texture)
         block = {"name": texture, "label": LABELS.get(texture, texture.replace("_", " ").capitalize()),
                  "size": [w, h, d], "cols": cols, "rows": rows,
                  "color": f"{texture}_color.jpg", "height": f"{texture}_height.png",
-                 "relief": round(relief, 2), "normalAngleDeg": round(angle, 2),
+                 "relief": round(relief, 2), "reliefSource": source,
                  "steps": int(ck["step"]), "params": model.n_params(), "axes": ck["axes"],
                  "receptiveField": model.receptive_field(), "seed": int(ck["seed"]), "origin": list(a.origin)}
-        note = untrained_note(ck["axes"])
+        if angle is not None:
+            block["normalAngleDeg"] = round(angle, 2)
+        note = block_note(ck)
         if note:
             block["note"] = note
         blocks.append(block)
         megabytes = sum(os.path.getsize(os.path.join(a.out, block[k])) for k in ("color", "height")) / 1e6
         print(f"{texture}: {w} x {h} x {d} voxels in {seconds:.0f} s on {device}, step {block['steps']}, "
-              f"{megabytes:.1f} MB, measured relief {relief:.1f} voxels", flush=True)
+              f"{megabytes:.1f} MB, relief {relief:.1f} voxels ({source})", flush=True)
 
     with open(os.path.join(a.out, "index.json"), "w", encoding="utf-8") as fh:
         json.dump({"blocks": blocks}, fh, indent=1)

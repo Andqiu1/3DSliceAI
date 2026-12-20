@@ -1,0 +1,373 @@
+"""Objects that can be cut more than once.
+
+An object is a box of one material with a seed, in a frame of its own that
+never moves.  Cutting it gives two pieces.  A piece is the same record plus
+the cuts that bound it and the side of each it lies on, so a piece can be cut
+again and every piece keeps reading the material in the original frame.
+Nothing else is stored: the color and relief of every face are recomputed
+from the record whenever they are needed, and they come out the same each
+time.
+
+A cut is made with a tool.  A saw leaves a flat face.  A hammer leaves the
+learned break relief at the depth the material breaks with.  Both use the
+same plane bookkeeping, so the two sides of any cut share one surface and fit
+back together, and a later cut ends exactly where an earlier one passes.
+
+Where an object breaks is not decided here.  The caller (a physics engine or
+a rule of the game) supplies the plane and the tool.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from itertools import combinations
+
+import numpy as np
+
+from .normals import flip_normals, normal_map_uint8
+from .slicing import HEIGHT_MAX, CutPlane, cap_mesh, cut_face, flip_faces, solid_cut_face
+
+SAW, HAMMER = "saw", "hammer"
+TOOLS = (SAW, HAMMER)
+FLAT = (HEIGHT_MAX + 1) // 2      # height written for a saw cut; its depth is 0, so the face is flat whatever is stored
+
+
+@dataclass(frozen=True)
+class Cut:
+    """One cut: the plane, the tool, and the full depth of the relief in object units."""
+
+    plane: CutPlane
+    tool: str = HAMMER
+    depth: float = 0.0
+
+    def __post_init__(self):
+        if self.tool not in TOOLS:
+            raise ValueError(f"tool must be one of {TOOLS}, not {self.tool!r}")
+        if self.depth < 0:
+            raise ValueError("depth cannot be negative")
+        if self.tool == SAW and self.depth != 0:
+            raise ValueError("a saw cut is flat: its depth is 0")
+
+    def to_dict(self) -> dict:
+        return {"normal_q": list(self.plane.normal_q), "offset_px": self.plane.offset_px,
+                "tool": self.tool, "depth": self.depth}
+
+    @classmethod
+    def from_dict(cls, d: dict, pixels_per_unit: float) -> "Cut":
+        plane = CutPlane(tuple(int(c) for c in d["normal_q"]), int(d["offset_px"]), float(pixels_per_unit))
+        return cls(plane, d["tool"], float(d["depth"]))
+
+
+class FaceSource:
+    """Reads the color and relief of cut planes from a model, and keeps what it has read.
+
+    ``read(plane, object_seed, u0, v0, w, h)`` returns ``(color, height)`` as
+    uint8 (h, w, 3) and uint16 (h, w) for a window of the plane's lattice.
+    Later requests inside a window already read cost nothing.
+    """
+
+    def __init__(self, read):
+        self._read = read
+        self._kept = {}
+
+    @classmethod
+    def solid(cls, model, device: str = "cpu", tile: int = 96) -> "FaceSource":
+        """Faces read from a 3D solid texture: every face of an object shows the same field."""
+        return cls(lambda plane, seed, u0, v0, w, h: solid_cut_face(plane, seed, u0, v0, w, h, model,
+                                                                    tile=tile, device=device))
+
+    @classmethod
+    def planar(cls, color_model, height_model=None, code=None, device: str = "cpu", tile: int = 512) -> "FaceSource":
+        """Faces from a 2D generator: each plane gets a texture of its own, seeded by the object and the plane."""
+        return cls(lambda plane, seed, u0, v0, w, h: cut_face(plane, seed, u0, v0, w, h, color_model,
+                                                              height_model=height_model, tile=tile,
+                                                              device=device, code=code))
+
+    def window(self, plane: CutPlane, seed: int, u0: int, v0: int, w: int, h: int):
+        """Color and height for the lattice window [u0, u0+w) x [v0, v0+h)."""
+        key = (plane, int(seed))
+        kept = self._kept.get(key)
+        if kept is None or not (kept[0] <= u0 and kept[1] <= v0 and u0 + w <= kept[0] + kept[2].shape[1]
+                                and v0 + h <= kept[1] + kept[2].shape[0]):
+            a0, b0, a1, b1 = u0, v0, u0 + w, v0 + h
+            if kept is not None:        # grow the kept window to cover both, so a plane is held as one piece
+                a0, b0 = min(a0, kept[0]), min(b0, kept[1])
+                a1, b1 = max(a1, kept[0] + kept[2].shape[1]), max(b1, kept[1] + kept[2].shape[0])
+            color, height = self._read(plane, int(seed), a0, b0, a1 - a0, b1 - b0)
+            kept = self._kept[key] = (a0, b0, color, height)
+        ku, kv, color, height = kept
+        rows, cols = slice(v0 - kv, v0 - kv + h), slice(u0 - ku, u0 - ku + w)
+        return color[rows, cols], height[rows, cols]
+
+    def lift(self, cut: Cut, seed: int, u, v) -> np.ndarray:
+        """How far the cut's surface stands off its plane at lattice positions (u, v), in object units.
+
+        Positions may fall between lattice points.  The height is read
+        bilinearly, so the surface is the one ``cap_mesh`` builds.
+        """
+        u, v = np.asarray(u, np.float64), np.asarray(v, np.float64)
+        if cut.depth == 0 or u.size == 0:
+            return np.zeros(u.shape)
+        iu, iv = np.floor(u).astype(np.int64), np.floor(v).astype(np.int64)
+        u0, v0 = int(iu.min()), int(iv.min())
+        _, height = self.window(cut.plane, seed, u0, v0, int(iu.max()) - u0 + 2, int(iv.max()) - v0 + 2)
+        height = height.astype(np.float64)
+        i, j, fu, fv = iu - u0, iv - v0, u - iu, v - iv
+        top = height[j, i] * (1.0 - fu) + height[j, i + 1] * fu
+        bottom = height[j + 1, i] * (1.0 - fu) + height[j + 1, i + 1] * fu
+        return ((top * (1.0 - fv) + bottom * fv) / HEIGHT_MAX - 0.5) * cut.depth
+
+
+@dataclass
+class Face:
+    """The face one cut left on one piece.
+
+    ``color`` (uint8), ``height`` (uint16) and ``mask`` cover the lattice
+    window that starts at (u0, v0) on the cut's plane.  ``mask`` marks the
+    pixels that belong to this piece: the rest of the window lies outside the
+    object or beyond another cut.  The pixel grid is the same for the pieces
+    on both sides.  ``side`` is -1 for the piece on the negative side of the
+    plane, which sees the face from the positive side, and +1 for the other.
+    """
+
+    cut: Cut
+    side: int
+    u0: int
+    v0: int
+    color: np.ndarray
+    height: np.ndarray
+    mask: np.ndarray
+    _height_wide: np.ndarray        # the height with one more pixel all round, for the normal map
+
+    @property
+    def depth_px(self) -> float:
+        return self.cut.depth * self.cut.plane.pixels_per_unit
+
+    def normal_map(self) -> np.ndarray:
+        """uint8 normal map of the face as this piece shows it."""
+        normal = normal_map_uint8(self._height_wide, self.depth_px)
+        return normal if self.side < 0 else flip_normals(normal)
+
+    def mesh(self, step: int = 1):
+        """Triangles of this piece's part of the cut surface: ``(vertices, uvs, faces)``.
+
+        Triangles are kept where all three corners belong to the piece, so the
+        edge follows whole pixels.  They face out of the piece.
+        """
+        vertices, uvs, faces = cap_mesh(self.cut.plane, self.height, self.u0, self.v0, self.cut.depth, step)
+        keep = self.mask[::step, ::step].reshape(-1)
+        faces = faces[keep[faces].all(1)]
+        used = np.unique(faces)
+        index = np.full(len(vertices), -1, np.int64)
+        index[used] = np.arange(len(used))
+        faces = index[faces]
+        return vertices[used], uvs[used], faces if self.side < 0 else flip_faces(faces)
+
+
+@dataclass(frozen=True)
+class Piece:
+    """An object, or a piece of one: the uncut box plus the cuts that bound this piece.
+
+    ``size`` is the uncut box in object units, centered on the origin of the
+    object's frame.  ``break_depth`` is the relief depth of a hammer break in
+    this material, in object units.  ``sides`` holds each cut with the side
+    of it the piece lies on (-1 or +1), in the order the cuts were made.
+    """
+
+    material: str
+    seed: int
+    size: tuple[float, float, float]
+    pixels_per_unit: float
+    break_depth: float = 0.0
+    sides: tuple[tuple[Cut, int], ...] = ()
+
+    # --- cutting ------------------------------------------------------------------------------------
+
+    def saw(self, point, normal) -> tuple["Piece", "Piece"]:
+        """Cut flat through ``point`` across ``normal``.  Returns the pieces below and above the plane."""
+        return self.split(Cut(CutPlane.from_point_normal(point, normal, self.pixels_per_unit), SAW))
+
+    def hammer(self, point, normal, depth: float | None = None) -> tuple["Piece", "Piece"]:
+        """Break along the plane through ``point`` across ``normal``, with the material's relief.
+
+        ``depth`` overrides the material's break depth.  Returns the pieces below and above the plane.
+        """
+        depth = self.break_depth if depth is None else depth
+        return self.split(Cut(CutPlane.from_point_normal(point, normal, self.pixels_per_unit), HAMMER, depth))
+
+    def split(self, cut: Cut) -> tuple["Piece", "Piece"]:
+        """The two pieces a cut leaves: the one on the negative side of the plane, then the other."""
+        if cut.plane.pixels_per_unit != self.pixels_per_unit:
+            raise ValueError("the cut must use the object's pixels per unit")
+        if any(cut.plane == made.plane for made, _ in self.sides):
+            raise ValueError("this piece already ends at that plane")
+        distance = self.corners() @ cut.plane.normal - cut.plane.offset_px / self.pixels_per_unit
+        reach = 1.0 / self.pixels_per_unit
+        if distance.size == 0 or distance.min() > -reach or distance.max() < reach:
+            raise ValueError("the plane does not pass through this piece")
+        return (replace(self, sides=self.sides + ((cut, -1),)),
+                replace(self, sides=self.sides + ((cut, +1),)))
+
+    # --- the record ---------------------------------------------------------------------------------
+
+    def to_dict(self) -> dict:
+        """The whole record as plain values, ready for JSON."""
+        return {"material": self.material, "seed": int(self.seed), "size": [float(s) for s in self.size],
+                "pixels_per_unit": float(self.pixels_per_unit), "break_depth": float(self.break_depth),
+                "cuts": [dict(cut.to_dict(), side=side) for cut, side in self.sides]}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Piece":
+        ppu = float(d["pixels_per_unit"])
+        sides = tuple((Cut.from_dict(c, ppu), int(c["side"])) for c in d.get("cuts", ()))
+        if any(side not in (-1, 1) for _, side in sides):
+            raise ValueError("side must be -1 or +1")
+        return cls(d["material"], int(d["seed"]), tuple(float(s) for s in d["size"]), ppu,
+                   float(d.get("break_depth", 0.0)), sides)
+
+    # --- geometry -----------------------------------------------------------------------------------
+
+    def _halfspaces(self, skip: int | None = None, grow: float = 0.0):
+        """Rows (normal, limit) with ``normal . p <= limit`` for the box and the planes of the cuts.
+
+        Relief is left out.  With ``skip`` the cut of that index is left out,
+        and every limit moves outward by ``grow`` plus half the relief depth
+        of its own cut, which makes the region a safe outer bound of the piece.
+        """
+        rows = []
+        for axis in range(3):
+            for sign in (-1.0, 1.0):
+                normal = np.zeros(3)
+                normal[axis] = sign
+                rows.append((normal, self.size[axis] / 2.0 + grow))
+        for index, (cut, side) in enumerate(self.sides):
+            if index == skip:
+                continue
+            extra = grow + cut.depth / 2.0 if skip is not None else 0.0
+            rows.append((-side * cut.plane.normal, -side * cut.plane.offset_px / self.pixels_per_unit + extra))
+        return rows
+
+    @staticmethod
+    def _meet(rows, fixed=()):
+        """Points where three of the planes meet and no half-space is violated."""
+        normals = np.array([n for n, _ in rows])
+        limits = np.array([limit for _, limit in rows])
+        found = []
+        for chosen in combinations(range(len(rows)), 3 - len(fixed)):
+            a = np.array([n for n, _ in fixed] + [normals[k] for k in chosen])
+            if abs(np.linalg.det(a)) < 1e-9:
+                continue
+            point = np.linalg.solve(a, np.array([d for _, d in fixed] + [limits[k] for k in chosen]))
+            if np.all(normals @ point <= limits + 1e-9):
+                found.append(point)
+        return np.array(found).reshape(-1, 3)
+
+    def corners(self) -> np.ndarray:
+        """Corners of the piece with every cut taken as its flat plane, as (N, 3) object-space points."""
+        return self._meet(self._halfspaces())
+
+    def centre(self) -> np.ndarray:
+        """Middle of the piece's corners.  Useful for pulling pieces apart in a picture."""
+        corners = self.corners()
+        return corners.mean(0) if len(corners) else np.zeros(3)
+
+    def offset(self, index: int, points, source: FaceSource | None = None) -> np.ndarray:
+        """Signed distance of points from the surface of cut ``index``, along its normal.
+
+        Negative on the negative side.  The relief is read from ``source``;
+        without one the cut counts as its flat plane.
+        """
+        cut = self.sides[index][0]
+        p = np.asarray(points, np.float64)
+        flat = p.reshape(-1, 3)
+        plane = cut.plane
+        s = flat @ plane.normal - plane.offset_px / self.pixels_per_unit
+        if cut.depth > 0 and source is not None:
+            near = np.abs(s) <= cut.depth / 2.0         # elsewhere the relief cannot change the sign
+            if near.any():
+                u_axis, v_axis = plane.axes
+                q = flat[near] * self.pixels_per_unit
+                s[near] -= source.lift(cut, self.seed, q @ u_axis, q @ v_axis)
+        return s.reshape(p.shape[:-1])
+
+    def inside(self, points, source: FaceSource | None = None, skip: int | None = None) -> np.ndarray:
+        """Which object-space points (..., 3) belong to this piece.
+
+        Every point of the uncut box belongs to exactly one of the pieces it
+        was cut into, apart from points exactly on a cut surface.  With
+        ``skip`` the cut of that index is not tested.
+        """
+        p = np.asarray(points, np.float64)
+        flat = p.reshape(-1, 3)
+        half = np.asarray(self.size, np.float64) / 2.0
+        ok = np.all(np.abs(flat) <= half + 1e-9, axis=-1)
+        for index, (_, side) in enumerate(self.sides):
+            if index != skip and ok.any():
+                ok[ok] = side * self.offset(index, flat[ok], source) > 0
+        return ok.reshape(p.shape[:-1])
+
+    # --- faces --------------------------------------------------------------------------------------
+
+    def face_window(self, index: int) -> tuple[int, int, int, int] | None:
+        """Lattice window (u0, v0, w, h) on the plane of cut ``index`` that holds this piece's face.
+
+        None when the piece does not reach that cut.  The window is an outer
+        bound, and ``cut_face`` marks the pixels that really belong.
+        """
+        cut = self.sides[index][0]
+        plane = cut.plane
+        rows = self._halfspaces(skip=index, grow=cut.depth / 2.0)
+        points = self._meet(rows, fixed=[(plane.normal, plane.offset_px / self.pixels_per_unit)])
+        if len(points) < 3:
+            return None
+        u_axis, v_axis = plane.axes
+        u, v = points @ u_axis * self.pixels_per_unit, points @ v_axis * self.pixels_per_unit
+        u0, v0 = int(np.floor(u.min())) - 1, int(np.floor(v.min())) - 1
+        return u0, v0, int(np.ceil(u.max())) + 2 - u0, int(np.ceil(v.max())) + 2 - v0
+
+    def cut_face(self, index: int, source: FaceSource) -> Face | None:
+        """Color, relief and outline of the face that cut ``index`` left on this piece.
+
+        The pieces on the two sides of a cut get the same color and height on
+        the same pixel grid.  Returns None when the piece does not reach the cut.
+        """
+        window = self.face_window(index)
+        if window is None:
+            return None
+        cut, side = self.sides[index]
+        u0, v0, w, h = window
+        color, wide = source.window(cut.plane, self.seed, u0 - 1, v0 - 1, w + 2, h + 2)
+        color = color[1:-1, 1:-1]
+        if cut.depth == 0:
+            wide = np.full_like(wide, FLAT)
+        height = wide[1:-1, 1:-1]
+        lift = (height.astype(np.float64) / HEIGHT_MAX - 0.5) * cut.depth
+        uu, vv = np.meshgrid(np.arange(u0, u0 + w), np.arange(v0, v0 + h))
+        mask = self.inside(cut.plane.to_object(uu, vv, lift), source, skip=index)
+        return Face(cut, side, u0, v0, color, height, mask, wide) if mask.any() else None
+
+    def faces(self, source: FaceSource) -> dict[int, Face]:
+        """Every cut face of this piece, by the index of its cut."""
+        found = {index: self.cut_face(index, source) for index in range(len(self.sides))}
+        return {index: face for index, face in found.items() if face is not None}
+
+
+def new_object(material: str, seed: int, size, pixels_per_unit: float, break_depth: float = 0.0) -> Piece:
+    """An uncut object: a box of ``size`` object units of one material, with its own seed and frame."""
+    size = tuple(float(s) for s in size)
+    if len(size) != 3 or min(size) <= 0:
+        raise ValueError("size must be three positive lengths")
+    if pixels_per_unit <= 0 or break_depth < 0:
+        raise ValueError("pixels_per_unit must be positive and break_depth cannot be negative")
+    return Piece(material, int(seed), size, float(pixels_per_unit), float(break_depth))
+
+
+def break_depth_of(checkpoint: dict, pixels_per_unit: float, default_px: float = 30.0) -> float:
+    """Relief depth of a hammer break, in object units, for a model trained by scripts/train_solid.py.
+
+    A model trained on simulated breaks records the depth of those breaks in
+    voxels.  One trained on a weathered height map records the strength that
+    fits the photographed normals.  ``default_px`` is used when it has neither.
+    """
+    voxels = checkpoint.get("voxels_per_unit") or checkpoint.get("normal_strength") or default_px
+    return float(voxels) / float(pixels_per_unit)

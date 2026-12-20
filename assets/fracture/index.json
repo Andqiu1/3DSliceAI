@@ -1,0 +1,54 @@
+{
+ "dark_rock": {
+  "depth": 64,
+  "disorder": 0.6,
+  "iterations": [
+   3000,
+   1500,
+   800
+  ],
+  "kind": "stone",
+  "seed": 1234,
+  "span_voxels": 49.93,
+  "voxels_per_unit": 49.93
+ },
+ "marble": {
+  "depth": 64,
+  "disorder": 0.6,
+  "iterations": [
+   3000,
+   1500,
+   800
+  ],
+  "kind": "stone",
+  "seed": 1234,
+  "span_voxels": 51.52,
+  "voxels_per_unit": 51.52
+ },
+ "pine": {
+  "depth": 64,
+  "disorder": 0.6,
+  "iterations": [
+   3000,
+   1500,
+   800
+  ],
+  "kind": "wood",
+  "seed": 1234,
+  "span_voxels": 34.57,
+  "voxels_per_unit": 34.57
+ },
+ "pine_end": {
+  "depth": 64,
+  "disorder": 0.6,
+  "iterations": [
+   3000,
+   1500,
+   800
+  ],
+  "kind": "wood",
+  "seed": 1234,
+  "span_voxels": 14.0,
+  "voxels_per_unit": 34.57
+ }
+}

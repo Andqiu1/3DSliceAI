@@ -12,8 +12,8 @@
    "rows": 15,
    "color": "marble_color.jpg",
    "height": "marble_height.png",
-   "relief": 12.4,
-   "normalAngleDeg": 4.87,
+   "relief": 51.52,
+   "reliefSource": "fracture",
    "steps": 5000,
    "params": 961476,
    "axes": "zyx",
@@ -23,7 +23,8 @@
     1000000,
     0,
     -500000
-   ]
+   ],
+   "note": "The relief of the cut is learned from a simulated break of this material, not a photographed one."
   },
   {
    "name": "dark_rock",
@@ -37,8 +38,8 @@
    "rows": 15,
    "color": "dark_rock_color.jpg",
    "height": "dark_rock_height.png",
-   "relief": 20.64,
-   "normalAngleDeg": 9.28,
+   "relief": 49.93,
+   "reliefSource": "fracture",
    "steps": 5000,
    "params": 961476,
    "axes": "zyx",
@@ -48,7 +49,8 @@
     1000000,
     0,
     -500000
-   ]
+   ],
+   "note": "The relief of the cut is learned from a simulated break of this material, not a photographed one."
   },
   {
    "name": "pine",
@@ -62,11 +64,11 @@
    "rows": 15,
    "color": "pine_color.jpg",
    "height": "pine_height.png",
-   "relief": -0.0,
-   "normalAngleDeg": 2.43,
+   "relief": 34.57,
+   "reliefSource": "fracture",
    "steps": 5000,
    "params": 961476,
-   "axes": "zy",
+   "axes": "zyx",
    "receptiveField": 56,
    "seed": 1234,
    "origin": [
@@ -74,7 +76,7 @@
     0,
     -500000
    ],
-   "note": "Only cuts that run along the grain (the long axis) were trained. There is no photo of the end grain, so a cut straight across the grain shows what the network made up."
+   "note": "The relief of the cut is learned from a simulated break, not a photographed one. There is no photo of the end grain either: cuts across the grain were trained on an end-grain face built from the colors of the photographed board, with growth rings drawn at 45 degrees."
   }
  ]
 }

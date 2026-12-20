@@ -1,0 +1,281 @@
+"""Objects cut more than once: the record, the saw and hammer tools, and faces that stay consistent."""
+import json
+
+import numpy as np
+import pytest
+import torch
+
+from texsynth.model import GenConfig, Generator
+from texsynth.objects import (FLAT, HAMMER, SAW, Cut, FaceSource, Piece, break_depth_of, new_object)
+from texsynth.slicing import HEIGHT_MAX, CutPlane, solid_cut_face
+from texsynth.solid import SolidConfig, SolidGenerator
+
+torch.manual_seed(0)
+SOLID = SolidGenerator(SolidConfig(noise_ch=4, coarse=((4, 2),), widths=(8, 8, 8),
+                                   dilations=((1, 2), (1,), (1,)))).eval()
+PPU = 100.0
+SIZE = (0.6, 0.4, 0.4)
+DEPTH = 0.08
+
+
+def block(seed=7):
+    return new_object("marble", seed, SIZE, PPU, break_depth=DEPTH)
+
+
+def source():
+    return FaceSource.solid(SOLID, tile=32)
+
+
+def random_points(n=6000, seed=0):
+    return (np.random.default_rng(seed).random((n, 3)) - 0.5) * np.array(SIZE)
+
+
+def four_pieces():
+    """A hammer break, then a saw cut through one half and another break through the other."""
+    below, above = block().hammer((0, 0, 0), (1, 0.2, 0.1))
+    return [*below.saw((-0.1, 0, 0), (0, 0, 1)), *above.hammer((0.1, 0, 0), (0.3, 1, 0))]
+
+
+def on_canvas(face, u0, v0, w, h):
+    """The face's mask placed on a shared window of the plane's lattice."""
+    canvas = np.zeros((h, w), bool)
+    rows, cols = face.mask.shape
+    canvas[face.v0 - v0:face.v0 - v0 + rows, face.u0 - u0:face.u0 - u0 + cols] = face.mask
+    return canvas
+
+
+# --- the record -----------------------------------------------------------------------------------------
+
+def test_pieces_inherit_the_object_and_add_one_cut_each():
+    whole = block()
+    below, above = whole.hammer((0, 0, 0), (0, 0, 1))
+    assert whole.sides == ()
+    for piece, side in ((below, -1), (above, +1)):
+        assert (piece.material, piece.seed, piece.size, piece.pixels_per_unit) == ("marble", 7, SIZE, PPU)
+        assert len(piece.sides) == 1 and piece.sides[0][1] == side
+    left, right = below.saw((0, 0, 0), (1, 0, 0))
+    assert left.sides[0] == below.sides[0] and len(left.sides) == 2 and right.sides[1][1] == +1
+
+
+def test_record_survives_json():
+    for piece in [block(), *four_pieces()]:
+        assert Piece.from_dict(json.loads(json.dumps(piece.to_dict()))) == piece
+
+
+def test_the_same_cut_however_described():
+    whole = block()
+    first = whole.hammer((0.1, 0.0, 0.05), (1, 2, 3))
+    second = whole.hammer((0.1, 0.3, -0.15), (-2, -4, -6))        # another point of the plane, normal reversed
+    assert first == second
+
+
+def test_tools():
+    whole = block()
+    sawn = whole.saw((0, 0, 0), (0, 1, 0))[0].sides[0][0]
+    broken = whole.hammer((0, 0, 0), (0, 1, 0))[0].sides[0][0]
+    deeper = whole.hammer((0, 0, 0), (0, 1, 0), depth=0.2)[0].sides[0][0]
+    assert (sawn.tool, sawn.depth) == (SAW, 0.0)
+    assert (broken.tool, broken.depth) == (HAMMER, DEPTH)          # the material's own break depth
+    assert deeper.depth == 0.2 and sawn.plane == broken.plane
+    plane = CutPlane.from_point_normal((0, 0, 0), (0, 1, 0), PPU)
+    with pytest.raises(ValueError):
+        Cut(plane, "laser")
+    with pytest.raises(ValueError):
+        Cut(plane, SAW, 0.1)
+    with pytest.raises(ValueError):
+        Cut(plane, HAMMER, -0.1)
+
+
+def test_bad_cuts_are_refused():
+    whole = block()
+    with pytest.raises(ValueError):
+        whole.saw((0, 0, 5.0), (0, 0, 1))                          # the plane misses the object
+    below, above = whole.saw((0, 0, 0), (0, 0, 1))
+    with pytest.raises(ValueError):
+        below.saw((0, 0, 0.1), (0, 0, 1))                          # this plane lies in the other piece
+    with pytest.raises(ValueError):
+        below.hammer((0, 0, 0), (0, 0, 1))                         # the piece already ends there
+    with pytest.raises(ValueError):
+        whole.split(Cut(CutPlane.from_point_normal((0, 0, 0), (0, 0, 1), 2 * PPU), SAW))
+    with pytest.raises(ValueError):
+        new_object("marble", 1, (1, 0, 1), PPU)
+
+
+def test_break_depth_comes_from_the_checkpoint():
+    assert break_depth_of({"voxels_per_unit": 50.0}, 200.0) == 0.25
+    assert break_depth_of({"voxels_per_unit": None, "normal_strength": 12.0}, 240.0) == 0.05
+    assert break_depth_of({}, 300.0, default_px=30.0) == 0.1
+
+
+# --- geometry -------------------------------------------------------------------------------------------
+
+def test_corners_and_centre():
+    whole = block()
+    assert len(np.unique(whole.corners().round(9), axis=0)) == 8
+    below, above = whole.saw((0.1, 0, 0), (1, 0, 0))
+    assert np.allclose(below.centre(), (-0.1, 0, 0)) and np.allclose(above.centre(), (0.2, 0, 0))
+
+
+def test_every_point_belongs_to_exactly_one_piece():
+    points, faces = random_points(), source()
+    count = sum(piece.inside(points, faces).astype(int) for piece in four_pieces())
+    assert count.min() == 1 and count.max() == 1
+    assert all(piece.inside(points, faces).sum() > 300 for piece in four_pieces())
+
+
+def test_the_order_of_cuts_does_not_matter():
+    whole, points, faces = block(), random_points(2000, 1), source()
+    a = whole.hammer((0, 0, 0), (1, 0.2, 0.1))[0].hammer((0, 0.05, 0), (0.2, 1, 0))[1]
+    b = whole.hammer((0, 0.05, 0), (0.2, 1, 0))[1].hammer((0, 0, 0), (1, 0.2, 0.1))[0]
+    assert set(a.sides) == set(b.sides)
+    assert np.array_equal(a.inside(points, faces), b.inside(points, faces))
+
+
+def test_a_hammer_break_is_not_flat_and_a_saw_cut_is():
+    points, faces = random_points(), source()
+    broken = block().hammer((0, 0, 0), (0, 0, 1))[0]
+    sawn = block().saw((0, 0, 0), (0, 0, 1))[0]
+    assert np.array_equal(sawn.inside(points, faces), points[:, 2] < 0)
+    moved = broken.inside(points, faces) != (points[:, 2] < 0)
+    assert moved.any() and np.abs(points[moved, 2]).max() <= DEPTH / 2
+    assert np.array_equal(broken.inside(points), points[:, 2] < 0)     # without a source: the flat plane
+
+
+def test_inside_takes_one_point_or_a_grid():
+    piece = block().saw((0, 0, 0), (0, 0, 1))[0]
+    assert piece.inside((0.0, 0.0, -0.1)) and not piece.inside((0.0, 0.0, 0.1))
+    grid = np.zeros((3, 5, 3))
+    grid[..., 2] = -0.1
+    assert piece.inside(grid).shape == (3, 5) and piece.inside(grid).all()
+
+
+# --- faces ----------------------------------------------------------------------------------------------
+
+def test_both_sides_of_a_cut_get_the_same_face():
+    faces = source()
+    below, above = block().hammer((0, 0, 0), (1, 0.2, 0.1))
+    a, b = below.cut_face(0, faces), above.cut_face(0, faces)
+    assert (a.u0, a.v0, a.side, b.side) == (b.u0, b.v0, -1, +1)
+    assert np.array_equal(a.color, b.color) and np.array_equal(a.height, b.height)
+    assert np.array_equal(a.mask, b.mask) and 0.3 < a.mask.mean() < 0.9
+    # A source of its own reads the same face.
+    c = above.cut_face(0, source())
+    assert np.abs(a.color.astype(int) - c.color.astype(int)).max() <= 1
+    assert np.abs(a.height.astype(int) - c.height.astype(int)).max() <= 16
+
+
+def test_face_is_the_solid_on_the_plane():
+    faces = source()
+    face = block().hammer((0, 0, 0), (1, 0.2, 0.1))[0].cut_face(0, faces)
+    rows, cols = face.mask.shape
+    color, height = solid_cut_face(face.cut.plane, 7, face.u0, face.v0, cols, rows, SOLID, tile=32)
+    assert np.abs(face.color.astype(int) - color.astype(int)).max() <= 1
+    assert np.abs(face.height.astype(int) - height.astype(int)).max() <= 16
+
+
+def test_saw_face_is_flat_and_keeps_the_color():
+    faces = source()
+    sawn = block().saw((0, 0, 0), (1, 0.2, 0.1))[0].cut_face(0, faces)
+    broken = block().hammer((0, 0, 0), (1, 0.2, 0.1))[0].cut_face(0, faces)
+    assert (sawn.height == FLAT).all() and broken.height.std() > 0
+    assert set(map(tuple, sawn.normal_map().reshape(-1, 3))) == {(128, 128, 255)}
+    assert len(np.unique(broken.normal_map().reshape(-1, 3), axis=0)) > 10
+    # Same plane, so the same color where the two faces overlap; only the relief differs.
+    du, dv = sawn.u0 - broken.u0, sawn.v0 - broken.v0
+    rows, cols = sawn.mask.shape
+    assert du >= 0 and dv >= 0
+    assert np.array_equal(sawn.color, broken.color[dv:dv + rows, du:du + cols])
+    both = sawn.mask & broken.mask[dv:dv + rows, du:du + cols]
+    assert both.sum() > 0.8 * sawn.mask.sum()
+
+
+def test_a_later_cut_splits_the_earlier_face_between_the_new_pieces():
+    faces = source()
+    below, _ = block().hammer((0, 0, 0), (1, 0.2, 0.1))
+    left, right = below.hammer((0, 0.02, 0), (0.1, 1, 0.3))
+    whole_face = below.cut_face(0, faces)
+    window = (whole_face.u0 - 2, whole_face.v0 - 2, whole_face.mask.shape[1] + 4, whole_face.mask.shape[0] + 4)
+    parts = [on_canvas(piece.cut_face(0, faces), *window) for piece in (left, right)]
+    assert not (parts[0] & parts[1]).any()
+    assert np.array_equal(parts[0] | parts[1], on_canvas(whole_face, *window))
+    assert min(part.sum() for part in parts) > 100
+    # The new cut's face is the same on both new pieces and stops at the earlier break.
+    a, b = left.cut_face(1, faces), right.cut_face(1, faces)
+    assert np.array_equal(a.mask, b.mask) and np.array_equal(a.height, b.height)
+    uncut = block().hammer((0, 0.02, 0), (0.1, 1, 0.3))[0].cut_face(0, faces)
+    assert 0.2 * uncut.mask.sum() < a.mask.sum() < 0.8 * uncut.mask.sum()
+
+
+def test_face_points_lie_on_the_piece_and_on_its_neighbour():
+    # Just inside either side of a masked face pixel is one piece or the other.
+    faces = source()
+    pieces = four_pieces()
+    face = pieces[0].cut_face(0, faces)
+    rows, cols = np.nonzero(face.mask)
+    lift = (face.height[rows, cols].astype(np.float64) / HEIGHT_MAX - 0.5) * face.cut.depth
+    surface = face.cut.plane.to_object(face.u0 + cols, face.v0 + rows, lift)
+    step = 0.3 / PPU * face.cut.plane.normal
+    assert pieces[0].inside(surface - step, faces).mean() > 0.95
+    assert sum(piece.inside(surface + step, faces) for piece in pieces[2:]).mean() > 0.95
+
+
+def test_piece_that_does_not_reach_a_cut_has_no_face_there():
+    faces = source()
+    _, above = block().saw((0, 0, 0), (0, 0, 1))
+    near, far = above.saw((0, 0, 0.1), (0, 0, 1))
+    assert near.cut_face(0, faces) is not None and far.cut_face(0, faces) is None
+    assert set(near.faces(faces)) == {0, 1} and set(far.faces(faces)) == {1}
+
+
+def test_mesh_matches_on_both_sides_and_faces_out_of_each_piece():
+    faces = source()
+    below, above = block().hammer((0, 0, 0), (1, 0.2, 0.1))
+    va, _, fa = below.cut_face(0, faces).mesh(step=2)
+    vb, uvb, fb = above.cut_face(0, faces).mesh(step=2)
+    assert np.array_equal(va, vb) and np.array_equal(fa, fb[:, ::-1])
+    assert fa.max() == len(va) - 1 and len(uvb) == len(vb)
+    assert below.inside(va, faces, skip=0).all()                       # every vertex is on the piece's face
+    normal = below.sides[0][0].plane.normal
+    tri = va[fa]
+    out = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]) @ normal
+    assert (out > 0).all()                                             # the lower piece's face looks up the normal
+    assert np.abs((va @ normal)).max() <= DEPTH / 2 + 1e-9
+
+
+def test_different_objects_break_differently():
+    faces = source()
+    a = block(1).hammer((0, 0, 0), (0, 0, 1))[0].cut_face(0, faces)
+    b = block(2).hammer((0, 0, 0), (0, 0, 1))[0].cut_face(0, faces)
+    assert not np.array_equal(a.height, b.height) and not np.array_equal(a.color, b.color)
+
+
+def test_faces_from_a_2d_generator():
+    torch.manual_seed(1)
+    model = Generator(GenConfig(out_ch=4, n_textures=1, widths=(16, 12, 8))).eval()
+    faces = FaceSource.planar(model)
+    below, above = block().hammer((0, 0, 0), (0, 0, 1))
+    a, b = below.cut_face(0, faces), above.cut_face(0, faces)
+    assert np.array_equal(a.height, b.height) and a.height.std() > 0
+    points = random_points(2000, 2)
+    assert (below.inside(points, faces) ^ above.inside(points, faces)).all()
+
+
+def test_source_reads_a_window_once_and_grows_it():
+    calls = []
+
+    def read(plane, seed, u0, v0, w, h):
+        calls.append((u0, v0, w, h))
+        uu, vv = np.meshgrid(np.arange(u0, u0 + w), np.arange(v0, v0 + h))
+        return np.zeros((h, w, 3), np.uint8), (uu * 7 + vv * 13).astype(np.uint16)
+
+    faces, plane = FaceSource(read), CutPlane.from_point_normal((0, 0, 0), (0, 0, 1), PPU)
+    first = faces.window(plane, 1, 0, 0, 8, 8)[1]
+    assert np.array_equal(faces.window(plane, 1, 2, 3, 4, 4)[1], first[3:7, 2:6]) and len(calls) == 1
+    grown = faces.window(plane, 1, -4, 2, 6, 10)[1]
+    assert calls[-1] == (-4, 0, 12, 12) and grown[0, 0] == (-4 * 7 + 2 * 13) % 65536
+    faces.window(plane, 2, 0, 0, 8, 8)
+    assert len(calls) == 3                                             # another object reads again
+    # Between lattice points the relief is read bilinearly.
+    cut = Cut(plane, HAMMER, 1.0)
+    lift = faces.lift(cut, 1, np.array([1.5]), np.array([2.0]))
+    assert np.isclose(lift[0], (1.5 * 7 + 2 * 13) / HEIGHT_MAX - 0.5)

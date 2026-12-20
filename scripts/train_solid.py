@@ -32,9 +32,10 @@ import torch
 from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-from texsynth.data import has_end_grain, load_color_and_break, load_color_and_height
+from texsynth.data import has_end_grain, load_color_and_break, load_color_and_height, load_exemplar, map_path
 from texsynth.device import pick_device
 from texsynth.loss import VGGSlicedLoss, fit_whiteners, multiscale_swd
+from texsynth.normals import encode_normals, fit_normal_strength, normals_from_height
 from texsynth.solid import SolidConfig, SolidGenerator, solid_input, solid_region_float
 
 # Generated slices are cut down by a random 0..ALIGN-1 voxels before the loss, as train.py does in 2D, so that
@@ -95,6 +96,11 @@ def exemplar_crops(exemplar, bs, patch, rng):
     return torch.stack(crops)
 
 
+def normal_image(height, strength):
+    """Heights (N, H, W) -> their normal maps as images (N, 3, H-2, W-2): what a light sees of the relief."""
+    return encode_normals(normals_from_height(height, strength))
+
+
 def take_slice(volume, axis, crop, patch):
     """The slice from the network output as images (N, C, patch, patch)."""
     size = {k: patch for k in "xyz"}
@@ -135,6 +141,9 @@ def main():
     ap.add_argument("--white-eps", type=float, default=1e-2, help="patch whitening strength (0 = off)")
     ap.add_argument("--w-patch", type=float, default=0.5, help="weight of the patch loss on color + height")
     ap.add_argument("--w-vgg", type=float, default=1.0, help="weight of the VGG feature loss on the color")
+    ap.add_argument("--w-normal", type=float, default=None,
+                    help="weight of the VGG feature loss on the normal map of the height, which is what keeps "
+                         "ridges and facets sharp (default: 1 for --relief fracture, 0 for weathered)")
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--threads", type=int, default=0, help="CPU threads (0 = PyTorch default)")
     ap.add_argument("--save-every", type=int, default=1000)
@@ -157,18 +166,22 @@ def main():
 
     torch.manual_seed(0)
     # One exemplar per slice direction.  Only wood has a second one: the end of the board.
+    # `strength` is how many voxels of depth a height value of 1 stands for, which sets the slopes.
     height_range = voxels_per_unit = None
+    w_normal = a.w_normal if a.w_normal is not None else (1.0 if a.relief == "fracture" else 0.0)
     if a.relief == "fracture":
         exemplar, voxels_per_unit = load_color_and_break(a.texture)
         exemplars = {k: exemplar for k in axes}
         if "x" in axes and has_end_grain(a.texture):
             exemplars["x"] = load_color_and_break(a.texture, end_grain=True)[0]
+        strength = voxels_per_unit
     else:
         exemplar, height_range = load_color_and_height(a.texture)
         exemplars = {k: exemplar for k in axes}
+        strength = fit_normal_strength(exemplar[3], load_exemplar(map_path(a.texture, "nor"))) if w_normal > 0 else 0.0
     cfg = SolidConfig(widths=tuple(a.widths)) if a.widths else SolidConfig()
     model = SolidGenerator(cfg).to(device)
-    vgg = VGGSlicedLoss().to(device) if a.w_vgg > 0 else None
+    vgg = VGGSlicedLoss().to(device) if a.w_vgg > 0 or w_normal > 0 else None
     whiteners = {}
     for k in axes:
         fitted = fit_whiteners(exemplars[k], eps=a.white_eps) if a.white_eps > 0 else None
@@ -191,14 +204,17 @@ def main():
             gen = take_slice(model(noise.to(device)), axis, crop, a.patch)[..., top:top + side, left:left + side]
             ref = exemplar_crops(exemplars[axis], a.batch, side, crop_rng)
             l_patch = multiscale_swd(gen, ref, whiteners[axis])
-            l_vgg = vgg(gen[:, :3], ref[:, :3]) if vgg is not None else gen.new_zeros(())
-            ((a.w_patch * l_patch + a.w_vgg * l_vgg) / len(axes)).backward()
-            log[axis] = (l_patch.item(), l_vgg.item(), gen[:, 3].std().item())
+            l_vgg = vgg(gen[:, :3], ref[:, :3]) if a.w_vgg > 0 else gen.new_zeros(())
+            l_normal = (vgg(normal_image(gen[:, 3], strength), normal_image(ref[:, 3], strength))
+                        if w_normal > 0 else gen.new_zeros(()))
+            ((a.w_patch * l_patch + a.w_vgg * l_vgg + w_normal * l_normal) / len(axes)).backward()
+            log[axis] = (l_patch.item(), l_vgg.item(), l_normal.item(), gen[:, 3].std().item())
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
         sched.step()
         if step % 50 == 0 or step == 1:
-            parts = "  ".join(f"{k}: patch {p:.4f} vgg {v:.4f} h-std {s:.3f}" for k, (p, v, s) in log.items())
+            parts = "  ".join(f"{k}: patch {p:.4f} vgg {v:.4f} normal {n:.4f} h-std {s:.3f}"
+                              for k, (p, v, n, s) in log.items())
             print(f"step {step:5d}  {parts}  {time.time() - start:5.0f}s", flush=True)
         if step % a.save_every == 0 or step == a.steps:
             Image.fromarray(sample_sheet(model, a.seed, 256, device)).save(os.path.join(out, f"sample_{step:05d}.png"))
@@ -206,6 +222,7 @@ def main():
                         "axes": "".join(axes), "seed": a.seed, "relief": a.relief,
                         "maps": ["diff", "frac" if a.relief == "fracture" else "disp"],
                         "height_range": height_range, "voxels_per_unit": voxels_per_unit,
+                        "normal_strength": strength, "w_normal": w_normal,
                         "end_grain": a.relief == "fracture" and "x" in axes and has_end_grain(a.texture),
                         "step": step}, os.path.join(out, "model.pt"))
     stream.close()
