@@ -48,9 +48,9 @@
   /* ---- the pan demo: squares of 128 pixels, each generated on its own when it comes into view ---- */
   const T = 128, NAMES = { soil: "Soil", pine: "Pine", dark_rock: "Dark rock", marble: "Marble", osb: "Wood board", desert_sand: "Sand", carved_layer_stack: "Carved stone" };
   const canvas = $("tCanvas"), ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
-  let model = null, started = false, tiles = new Map(), busy = false, x = 0, y = 0, name = "soil", last = 0, other = "marble", mix = 0, note = "";
-  const key = (i, j) => name + "|" + other + "|" + mix + "," + i + "," + j;
-  const setCode = () => model.setCode(name, other, mix / 100);
+  let model = null, started = false, tiles = new Map(), busy = false, x = 0, y = 0, name = "soil", last = 0, note = "";
+  const key = (i, j) => name + "," + i + "," + j;
+  const setCode = () => model.setCode(name);
   async function startPan() {
     if (started) return;
     started = true;
@@ -67,8 +67,7 @@
       });
       $("tNames").appendChild(b);
     }
-    for (const n of model.names) { const o = document.createElement("option"); o.value = n; o.textContent = NAMES[n] || n; $("tOther").appendChild(o); }
-    $("tOther").value = other; setCode(); paint();
+    setCode(); paint();
   }
   function paint() {
     if (!model) return;
@@ -109,8 +108,6 @@
   $("tFar").addEventListener("click", () => { x = y = 1000000; paint(); });
   $("tFar2").addEventListener("click", () => { x = 2 ** 40; y = 77; paint(); });
   $("tGrid").addEventListener("change", paint);
-  $("tOther").addEventListener("change", () => { other = $("tOther").value; setCode(); paint(); });
-  $("tMix").addEventListener("input", () => { mix = +$("tMix").value; $("tMixV").textContent = mix + "%"; setCode(); paint(); });
   /* seam check: one region in one go, and again as six pieces made on their own */
   $("tCheck").addEventListener("click", () => {
     if (!model) return;

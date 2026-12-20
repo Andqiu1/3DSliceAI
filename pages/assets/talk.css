@@ -131,7 +131,6 @@ canvas.drag { cursor: grabbing; }
 .side label { display: block; margin-bottom: 6px; }
 .side label span { display: flex; justify-content: space-between; }
 .side input { width: 100%; accent-color: var(--accent); }
-#tMix { accent-color: var(--accent); }
 [hidden] { display: none !important; }
 
 #nav { position: fixed; left: 14px; bottom: 10px; display: flex; gap: 6px; opacity: 0; transition: opacity .2s; z-index: 4; }

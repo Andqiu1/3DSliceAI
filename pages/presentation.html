@@ -98,13 +98,10 @@
     <div class="names"><span>soil</span><span>pine</span><span>dark rock</span><span>marble</span><span>wood board</span><span>sand</span><span>carved stone</span></div>
     <figcaption style="text-align:center">Top row: ours. Bottom row: the photos we trained on.</figcaption>
   </figure>
-  <div class="cols" style="gap:48px;margin-top:16px">
-    <div class="callout" style="flex:1;padding:12px 22px;font-size:24px"><b>64 numbers</b> per material</div>
-    <div class="callout" style="flex:1;padding:12px 22px;font-size:24px">Mix two and get <b>something in between</b></div>
-  </div>
+  <div class="callout" style="margin-top:16px;padding:12px 22px;font-size:24px">One network. Each material is just <b>64 numbers</b>.</div>
   <aside class="notes">
     <p><b>About 1 minute.</b> Top row is generated, bottom row is the photo each column learned from. They are not copies: it learned the grain, the cracks and the colour, and then makes new patches.</p>
-    <p>The key fact: all seven textures use the same network weights. A material is just 64 numbers, a code, that steers every layer. That is why you can blend two codes and get something in between, which we will do in the demo.</p>
+    <p>The key fact: all seven textures use the same network weights. A material is just 64 numbers, a code, that steers every layer.</p>
     <p>It also means a new texture should only need a new code, not a new network. That is the Day 3 test: fit a code for a photo the network has never seen. We held out one material, called trail, for this.</p>
     <p>Honest caveats: colour only so far, no height or normal maps in this network yet. The checkpoint is at step 8,500 of training, stopped early. The earlier 4-pixel weave pattern is fixed, but crack and structure sizes still vary a little less than in the photos.</p>
   </aside>
@@ -120,12 +117,11 @@
     <button type="button" id="tFar2">Go to 2<sup>40</sup></button>
     <button type="button" id="tCheck">Check seams</button>
     <label><input type="checkbox" id="tGrid"> show the squares</label>
-    <label>blend in <select id="tOther"></select> <input type="range" id="tMix" min="0" max="100" value="0" style="width:110px;vertical-align:middle" aria-label="Blend amount"> <span id="tMixV">0%</span></label>
   </div>
   <p id="tInfo" class="small" style="margin:8px 0 0" aria-live="polite">Drag the picture. It's being made on this computer.</p>
   <aside class="notes">
     <p><b>About 2 minutes. Load this slide before the talk so the model is already downloaded (a few MB).</b> Everything on screen is being generated live on this computer's GPU, one 128 pixel square at a time.</p>
-    <p><b>Suggested run:</b> (1) drag around at 0, 0 and tick "show the squares" so people see it is built from separate squares. (2) Click "Go to 1,000,000, 1,000,000" and then "Go to 2 to the 40": same quality, same speed, nothing precomputed. (3) Click "Check seams": it makes one region in one go and again as six pieces on their own and reports how many pixels differ, which should say 0. (4) Switch material, then use "blend in" and the slider to move between two textures.</p>
+    <p><b>Suggested run:</b> (1) drag around at 0, 0 and tick "show the squares" so people see it is built from separate squares. (2) Click "Go to 1,000,000, 1,000,000" and then "Go to 2 to the 40": same quality, same speed, nothing precomputed. (3) Click "Check seams": it makes one region in one go and again as six pieces on their own and reports how many pixels differ, which should say 0. (4) Switch between the materials.</p>
     <p>Point at the "last square took ... ms" readout: that is the cost per square, and it does not change with distance.</p>
     <p><b>If it fails:</b> the browser may not support WebGL2 with float textures. Say so and move on; the stills on the previous slides show the same thing. Chrome on a laptop is the safest.</p>
   </aside>
