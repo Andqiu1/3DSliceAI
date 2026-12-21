@@ -144,6 +144,10 @@ def main():
                     help="F > 1: show textures at a random scale between 1/F and F (log-uniform), lattice pitches scaled to match")
     ap.add_argument("--rescale-p", type=float, default=0.8, help="probability that a sample is rescaled")
     ap.add_argument("--color-aug", type=float, default=0.3, help="probability of a random hue rotation / gain")
+    ap.add_argument("--focus", default="", help="training textures to draw more often (comma-separated names)")
+    ap.add_argument("--focus-frac", type=float, default=0.5, help="share of each batch drawn from --focus")
+    ap.add_argument("--no-lattice", default="", help="textures whose measured lattice is false: train them with none "
+                    "(the label is stored in model.pt, so --texture renders use it)")
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--prefetch", type=int, default=3, help="steps of noise/crops prepared ahead in background threads")
@@ -200,6 +204,8 @@ def main():
     if a.plattice:
         for n, x in {**exemplars, **hold_ex}.items():
             labels[n] = lattice_params(x.permute(1, 2, 0).numpy().astype(np.float64) / 255.0)
+        for n in (v for v in a.no_lattice.split(",") if v):
+            labels[n] = (0.0, 0.0, 0.0, 0, 0.0, 0.0)
         json.dump(labels, open(os.path.join(a.out, "lattice_labels.json"), "w"), indent=1)
         tr = [labels[n] for n in names]
         print(f"lattice labels: {sum(1 for p in tr if p[4] and p[5])} textures with both axes, "
@@ -255,12 +261,16 @@ def main():
 
     t0 = time.time()
     n_out = a.patch - ALIGN
+    focus = [n for n in a.focus.split(",") if n]
+    assert all(n in names for n in focus), f"--focus names not in training: {[n for n in focus if n not in names]}"
 
     def make_batch(step):
         """Everything for one step that needs no GPU (noise, lattice, crops, augmentation), as a pure function
         of the step, so a few steps can be prepared in background threads while the GPU works."""
         r = random.Random(a.seed * 1_000_003 + step)
-        idx = [names[r.randrange(len(names))] for _ in range(a.batch)]
+        # with --focus, a share of the batch comes from those textures (the random stream is unchanged without it)
+        idx = [focus[r.randrange(len(focus))] if focus and r.random() < a.focus_frac else names[r.randrange(len(names))]
+               for _ in range(a.batch)]
         augs = [Aug(r, a.color_aug) for _ in idx]
         scales = [float(np.exp(r.uniform(-np.log(a.rescale), np.log(a.rescale)))) if a.rescale > 1 and r.random() < a.rescale_p
                   else 1.0 for _ in idx]

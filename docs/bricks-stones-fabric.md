@@ -266,6 +266,50 @@ What it showed:
 - **Open question.** Whether a fully trained model with these inputs beats L needs the whole run, several hours on
   this box.
 
+## Runs O and O2: the universal model on the seven original textures
+
+On the seven original textures (osb, pine, dark rock, marble, desert sand, soil, carved layers), run L was 2 to 7
+times worse than the specialized `models/shared_7tex` model. That model was trained on these seven only. The cause
+is training, not the encoder: L's stored codes and its codes from the photo score about the same. In L's training
+the seven are 7 of 135 textures, about 5% of samples, with no 512 px stage.
+
+Two fine-tunes from L on the H100, each 3,000 steps at learning rate 1e-4, with all 135 textures still in training:
+- **Run O:** half of every batch from the seven (`--focus`, `--focus-frac 0.5`), rescaling on half the samples
+  (`--rescale-p 0.5`), batch 16, 384 px crops.
+- **Run O2:** from O, at batch 12 with 512 px crops (the size `shared_7tex` ended on) and rescaling on 30% of samples.
+  `desert_sand`'s false lattice (pitches 265 and 256 px) is cleared with `--no-lattice`.
+
+VGG distance to the photo over the floor (the photo against itself, shifted), mean of 4 crops, stored code. Lower is
+better:
+
+| Texture | Specialized | L | O | O2 |
+|---|---|---|---|---|
+| osb | 5.44 | 12.59 | 5.39 | **4.36** |
+| pine | 0.80 | 1.93 | 1.55 | 1.34 |
+| dark_rock | 1.78 | 3.01 | 1.83 | **1.64** |
+| marble | 3.75 | 13.38 | 7.32 | 5.79 |
+| desert_sand | 0.89 | 6.20 | 4.80 | 5.42 |
+| soil | 0.39 | 0.91 | 0.68 | 0.42 |
+| carved_layer_stack | 0.71 | 1.95 | 1.39 | 1.18 |
+| median | 0.89 | 3.01 | 1.83 | 1.64 |
+
+O2 matches or beats the specialized model on osb, dark rock and soil, and is within 1.7 times on pine and carved
+layers. Marble (white blotches instead of fine cracks) and desert sand (wide flat vertical bands instead of ripples)
+are still well behind. Clearing the sand's lattice did not fix the bands. `shared_7tex` has a 256 px noise level, and
+L's coarsest is 64 px, which may be what the sand's large ripples need.
+
+On the 16 held-out textures (`pitch_check.py`), nothing got worse:
+
+| Check | L | O | O2 |
+|---|---|---|---|
+| Pitch found / missing / wrong of 64 | 58 / 6 / 0 | 59 / 5 / 0 | 59 / 5 / 0 |
+| Invented on plain textures | 0/16 | 0/16 | 0/16 |
+| VGG/floor, structured, vs L in the same run | — | 4.1 vs 4.4 | 4.4 vs 4.7 |
+| VGG/floor, plain, vs L in the same run | — | 7.1 vs 6.6 | 5.3 vs 7.1 |
+
+The models are in `runs/proto_O/model.pt` and `runs/proto_O2/model.pt` (not committed), and on the H100 in
+`~/checkpoints/proto_O` and `proto_O2` until 2026-12-24.
+
 ## Tried and reverted: dropping pitches with no visible repeat
 
 A pitch that repeats fewer than 5 times across the photo had to repeat in brightness as well (autocorrelation at
