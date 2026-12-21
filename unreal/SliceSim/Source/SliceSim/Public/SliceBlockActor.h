@@ -62,9 +62,11 @@ public:
 	/** How far the pieces stand apart without physics, as the browser's slider (0..100). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0", ClampMax = "100")) double Open = 100.0;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bUseFractureNetwork = true;
-	/** Without physics, leave chips lying where they came off; by default they fall away and are gone.  With physics
-	 * chips always fall and stay. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bKeepChips = false;
+	/** A chip the chisel knocks off deletes itself: with physics once it has fallen for ChipSeconds, without physics
+	 * once it has come out of the face.  Off, chips stay where they land.  Undo brings a chip back with its cut. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bChipsDeleteThemselves = true;
+	/** With physics, how many seconds a chip falls before it deletes itself. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0")) float ChipSeconds = 1.5f;
 	/** Steps of the fracture network's polish; -1 for its own number, 0 for none (quicker on a slow CPU). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") int32 PolishSteps = -1;
 	/** Gravity and collisions: the pieces fall and knock into each other.  Off, they hold still. */
@@ -147,6 +149,8 @@ private:
 	TArray<FString> PendingKeys;
 	bool bRemesh = false;
 	FSliceOpRef Growing;
+	// With physics: chips falling, and when each deletes itself (-1 until its piece is made).
+	TArray<TPair<FSliceOpRef, double>> FallingChips;
 	// With physics: where a piece that is new, or made again, starts, and how fast it starts moving.
 	TMap<int32, FTransform> StartAt;
 	TMap<int32, FVector> Push;
@@ -175,6 +179,8 @@ private:
 	void ApplyMeshes(TArray<FSlicePieceMesh>&& Built);
 	void PlacePieces();
 	void NoteNewPieces();
+	void ForgetGonePieces();   // the picked, hovered and zoomed-in pieces that are no longer there
+	void DropFallenChips();
 	void StartRefine();
 	void ApplyRefine(FSliceRefined&& Done);
 	void SetBody(UDynamicMeshComponent* M, bool bSimulate);

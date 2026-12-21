@@ -543,6 +543,7 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 			Sim.Commit(Result.Op);
 			if (Result.Op->Cracks.ContainsByPredicate([](const FSliceSurfaceRef& G) { return G->Refine.IsValid(); })) ToRefine.Add(Result.Op);
 			if (!bPhysics) Growing = Result.Op;
+			else if (Result.Op->Tool == ESliceTool::Chip) FallingChips.Emplace(Result.Op, -1.0);   // its clock starts once it is made
 			NoteNewPieces();
 			PendingMessage = Result.Message;
 			Say(Result.Message + TEXT(" Making the pieces..."));
@@ -582,15 +583,17 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 		Growing->Grow = FMath::Min(1.0, Growing->Grow + DeltaSeconds / 0.6);
 		if (Growing->Grow >= 1.0 && !PendingMeshes.IsValid())   // the layout is remade below: not while a build reads it
 		{
-			if (Growing->Tool == ESliceTool::Chip && !bKeepChips && !bPhysics)   // the chip falls away
+			if (Growing->Tool == ESliceTool::Chip && bChipsDeleteThemselves && !bPhysics)   // the chip falls away
 			{
 				Growing->bOff = true;
 				Sim.Refresh();
+				ForgetGonePieces();
 				Remesh();
 			}
 			Growing.Reset();
 		}
 	}
+	DropFallenChips();
 	const double PlaceStart = FPlatformTime::Seconds();
 	PlacePieces();
 	const double Now = FPlatformTime::Seconds();
@@ -773,12 +776,43 @@ void ASliceBlockActor::UndoLast()
 	if (!Sim.Undo()) return;
 	Growing.Reset();
 	Remesh();
+	ForgetGonePieces();
+	Say(TEXT("Undone."));
+}
+
+void ASliceBlockActor::ForgetGonePieces()
+{
 	const FSliceLayout& L = Sim.Layout();
 	auto Gone = [&L](int32 Id) { return !L.Pieces.IsValidIndex(Id) || L.Pieces[Id].bGone; };
 	if (Gone(Picked)) Picked = -1;
 	if (Gone(Highlight)) Highlight = -1;
 	for (auto It = Focus.CreateIterator(); It; ++It) if (Gone(*It)) It.RemoveCurrent();
-	Say(TEXT("Undone."));
+}
+
+// With physics a chip falls for ChipSeconds and then deletes itself, as it does without physics once it has come
+// out of the face.  Its chisel cut stays in the record, marked off, so one undo brings back the chip and the cut.
+// The layout is made again, so not while a strike or a mesh build reads it.  A chip's clock starts when no mesh
+// build is left after its chisel, that is once its piece is there to see.
+void ASliceBlockActor::DropFallenChips()
+{
+	if (!FallingChips.Num() || PendingStrike.IsValid() || PendingMeshes.IsValid() || Growing.IsValid()) return;
+	const UWorld* World = GetWorld();
+	const double Clock = World ? World->GetTimeSeconds() : FPlatformTime::Seconds();   // game time, as the fall
+	bool bDropped = false;
+	for (int32 I = FallingChips.Num() - 1; I >= 0; --I)
+	{
+		if (FallingChips[I].Value < 0.0) FallingChips[I].Value = Clock + ChipSeconds;
+		if (FallingChips[I].Value > Clock) continue;
+		const FSliceOpRef Op = FallingChips[I].Key;
+		FallingChips.RemoveAt(I);
+		if (!bChipsDeleteThemselves || Op->bOff || !Sim.Ops().Contains(Op)) continue;   // kept, or undone since
+		Op->bOff = true;
+		bDropped = true;
+	}
+	if (!bDropped) return;
+	Sim.Refresh();
+	ForgetGonePieces();
+	Remesh();
 }
 
 void ASliceBlockActor::ResetBlock()
@@ -786,6 +820,7 @@ void ASliceBlockActor::ResetBlock()
 	if (!bReady || IsBusy()) return;
 	Sim.Reset();
 	Growing.Reset();
+	FallingChips.Reset();
 	Highlight = Picked = -1;
 	Focus.Reset();
 	StartAt.Reset();

@@ -21,7 +21,7 @@ class USpringArmComponent;
 UENUM()
 enum class ESliceDemoCommand : uint8
 {
-	None, Hammer, Chisel, Saw, Pick, Light, Medium, Hard, Gravity, Open, Delete, Zoom, Undo, NewBlock
+	None, Hammer, Chisel, Saw, Pick, Light, Medium, Hard, Gravity, Open, Delete, Zoom, Undo, NewBlock, Chips
 };
 
 UCLASS()

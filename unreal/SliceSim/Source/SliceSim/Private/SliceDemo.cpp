@@ -89,6 +89,7 @@ void ASliceDemoController::Run(ESliceDemoCommand Command)
 	case ESliceDemoCommand::Medium: B->Power = 1.5; break;
 	case ESliceDemoCommand::Hard: B->Power = 2.4; break;
 	case ESliceDemoCommand::Gravity: B->SetPhysics(!B->bPhysics); break;
+	case ESliceDemoCommand::Chips: B->bChipsDeleteThemselves = !B->bChipsDeleteThemselves; break;
 	case ESliceDemoCommand::Open:
 		if (!B->bPhysics) B->SetOpen(B->Open > 0.0 ? 0.0 : 100.0);
 		break;
@@ -123,7 +124,7 @@ void ASliceDemoController::PlayerTick(float DeltaTime)
 		{ EKeys::H, ESliceDemoCommand::Hammer }, { EKeys::C, ESliceDemoCommand::Chisel }, { EKeys::S, ESliceDemoCommand::Saw },
 		{ EKeys::V, ESliceDemoCommand::Pick }, { EKeys::One, ESliceDemoCommand::Light }, { EKeys::Two, ESliceDemoCommand::Medium },
 		{ EKeys::Three, ESliceDemoCommand::Hard }, { EKeys::G, ESliceDemoCommand::Gravity }, { EKeys::O, ESliceDemoCommand::Open },
-		{ EKeys::X, ESliceDemoCommand::Delete }, { EKeys::Delete, ESliceDemoCommand::Delete }, { EKeys::BackSpace, ESliceDemoCommand::Delete },
+		{ EKeys::K, ESliceDemoCommand::Chips }, { EKeys::X, ESliceDemoCommand::Delete }, { EKeys::Delete, ESliceDemoCommand::Delete }, { EKeys::BackSpace, ESliceDemoCommand::Delete },
 		{ EKeys::F, ESliceDemoCommand::Zoom }, { EKeys::Z, ESliceDemoCommand::Undo }, { EKeys::R, ESliceDemoCommand::NewBlock } };
 	for (const auto& K : Keys)
 	{
@@ -245,6 +246,10 @@ void ASliceDemoHUD::DrawHUD()
 		const bool bApart = B->Open > 0.0;
 		Choices({ { TEXT("Apart"), ESliceDemoCommand::Open, bApart, !bApart }, { TEXT("Together"), ESliceDemoCommand::Open, !bApart, bApart } });
 	}
+	Label(TEXT("Chisel chips (K)"), Faint);
+	const bool bChipsGo = B->bChipsDeleteThemselves;
+	Choices({ { TEXT("Delete themselves"), ESliceDemoCommand::Chips, bChipsGo, !bChipsGo },
+		{ TEXT("Stay"), ESliceDemoCommand::Chips, !bChipsGo, bChipsGo } });
 	Label(TEXT("Picked piece"), Faint);
 	Label(Picked >= 0 ? FString::Printf(TEXT("Piece %d, %s"), Picked, *Share(Picked)) : FString(TEXT("None. Choose Pick a piece, then click one.")), Ink);
 	const bool bCanDelete = (Picked >= 0 || Under >= 0) && Pieces > 1;

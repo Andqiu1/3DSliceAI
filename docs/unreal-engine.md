@@ -122,7 +122,8 @@ level's game mode to `SliceDemoGameMode`. In Play:
 - left click uses the tool or a button of the menu; left drag turns the camera around the block; the wheel zooms
 - H hammer, C chisel, S saw, V pick a piece, 1 2 3 how hard
 - X (or Delete) deletes the picked piece, or the one under the mouse; F zooms in on the picked piece or shows them all
-- G gravity on or off, O pieces apart or together (without gravity), Z undo, R new block
+- G gravity on or off, O pieces apart or together (without gravity), K chisel chips delete themselves or stay,
+  Z undo, R new block
 
 The menu in the top right corner shows the tool, how hard, gravity, the picked piece and its share of the block,
 and the piece under the mouse; its buttons do the same as the keys. The last news is along the bottom.
@@ -130,7 +131,8 @@ and the piece under the mouse; its buttons do the same as the keys. The last new
 With gravity (the default) the block is set down on the floor when play starts, and the pieces are simulated
 bodies: they fall, knock into each other and come to rest. New pieces start where their parent was, and every
 split adds 100 units a second (`PushApart`) to each of its new pieces, away from the crack; a chip gets it out of
-the face. Friction comes from Unreal's default physical material (friction 0.7, bounce 0.3), with a little
+the face. A chip deletes itself after falling for 1.5 seconds (`bChipsDeleteThemselves`, `ChipSeconds`; K in
+Play switches it), and undo brings it back with its cut. Friction comes from Unreal's default physical material (friction 0.7, bounce 0.3), with a little
 damping, so a piece pushed along the floor slides about 7 units; measured, the two halves of a split ended about
 19 units apart. Each bigger piece collides as six convex parts: k-means groups points inside the piece on a
 coarse grid, and each group gets the hull of its points and of the surface vertices nearest to it. The parts
