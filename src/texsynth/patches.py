@@ -174,7 +174,11 @@ def lattice_for(rgb):
     lat = find_lattice(rgb)
     if lat:
         return lat
-    return tuple(v for v in (vx, vy) if v)
+    # Without a measured stagger the pattern may still alternate from one cell to the next (a basketweave turns
+    # every square): twice the pitches is a period either way, if it still repeats often enough.
+    vx2 = (2 * vx[0], 0.0) if vx and W / (2 * vx[0]) >= FALLBACK_MIN_REPEATS else vx
+    vy2 = (0.0, 2 * vy[1]) if vy and H / (2 * vy[1]) >= FALLBACK_MIN_REPEATS else vy
+    return tuple(v for v in (vx2, vy2) if v)
 
 
 def _ramp(t):

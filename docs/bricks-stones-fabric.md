@@ -49,8 +49,10 @@ every brick or paver is a real one:
 - **Staggered bonds** (`lattice_for`). When `pitch.lattice_params` measures a stagger, the lattice is (px, 0) and
   (bond x px, py). In the 2-D autocorrelation the stagger peak sits on the ridge of the bed joints and drifts
   along it: `whitewashed_brick` gave (51, 36) instead of (57, 37), and the copies showed half-brick joints.
-- **Fallback.** When the 2-D search finds nothing, the axis pitches of `pitch.lattice_params` are used. This covers
-  courses of irregular bricks (`brick_wall_005`).
+- **Fallback.** When the 2-D search finds nothing, the axis pitches of `pitch.lattice_params` are used, doubled
+  when the doubled pitch still repeats 5 times. Without a measured stagger the pattern may alternate from one cell
+  to the next: a basketweave turns every square (`double_brick_floor`), and twice the pitch is a period either
+  way. This also covers courses of irregular bricks (`brick_wall_005`).
 - Pitches must repeat at least 5 times across the photo. A pitch of a quarter of the photo leaves only a few source
   positions, and a false one would then repeat the same few patches. So large structures (formwork panels,
   corrugated iron, a wall's planks at 256 px) are not kept across cells.
@@ -93,7 +95,7 @@ A 2048 x 2048 region takes 1.5 s on the CPU.
 | Rocky ground turning into bricks or noise | Fixed: real rocks |
 | Diagonal bricks and planks (`diagonal_parquet`) | Fixed: lattice found along the diagonals |
 | Basketweave (`patterned_paving`) | Fixed: exact |
-| Basketweave (`double_brick_floor`) | Squares line up; a square's turn can repeat at a seam |
+| Basketweave (`double_brick_floor`) | Fixed: squares and their turns line up |
 | Large planks (`brown_planks_04`) | Real planks, rows lined up (a joint can jog 1 to 2 px) |
 | Fabric grain, plaits, lines, seams | Kept inside each cell; a seam or line ends at a cell border |
 | Invented bricks | None: nothing is drawn that is not in the photo |
