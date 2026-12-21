@@ -71,8 +71,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") int32 PolishSteps = -1;
 	/** Gravity and collisions: the pieces fall and knock into each other.  Off, they hold still. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bPhysics = true;
-	/** Convex parts per piece for its collision: more follow a broken face more closely, 1 is quickest. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "1", ClampMax = "16")) int32 CollisionParts = 6;
+	/** Convex parts per piece for its collision (each of at most 40 points): more follow a broken face more
+	 * closely, so pieces lie on each other with smaller gaps; 1 is quickest. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "1", ClampMax = "16")) int32 CollisionParts = 10;
 	/** With physics: the speed every split adds to its new pieces, away from the crack, in units a second.  Floor
 	 * friction (0.7 by default) stops a piece pushed at 100 after about 7 units. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0")) float PushApart = 100.0f;

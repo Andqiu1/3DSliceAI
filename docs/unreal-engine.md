@@ -134,9 +134,13 @@ split adds 100 units a second (`PushApart`) to each of its new pieces, away from
 the face. A chip deletes itself after falling for 1.5 seconds (`bChipsDeleteThemselves`, `ChipSeconds`; K in
 Play switches it), and undo brings it back with its cut. Friction comes from Unreal's default physical material (friction 0.7, bounce 0.3), with a little
 damping, so a piece pushed along the floor slides about 7 units; measured, the two halves of a split ended about
-19 units apart. Each bigger piece collides as six convex parts: k-means groups points inside the piece on a
-coarse grid, and each group gets the hull of its points and of the surface vertices nearest to it. The parts
-follow a broken face, so pieces that fit together do not push each other away. Without gravity the pieces hold
+19 units apart. Each bigger piece collides as ten convex parts (`CollisionParts`): k-means groups points inside
+the piece on a coarse grid, and each group gets the hull of its points and of the surface vertices nearest to
+it. A hull keeps only its farthest point along each of 40 directions, so a part has at most 40 points instead
+of up to 280, and every point moves three quarters of a voxel towards the middle of its part. The parts follow
+a broken face, so pieces that fit together rest on each other with no gap to speak of, and they no longer
+overlap where the faces meet, so they do not push each other away. Making the bodies on the game thread
+takes a third of the time it did (20 to 70 ms for a break instead of 30 to 190). Without gravity the pieces hold
 still, and "apart" slides them straight away from their cracks without turning them, so rough faces do not pass
 through each other.
 
@@ -214,8 +218,17 @@ nothing else running), from the click to the pieces on screen:
 | chisel chip | 8.7 s | 1.1 s | 0.1 s (networks 0.04 s) |
 
 Timings swing 2 to 4 times with what else runs: with Zoom and Discord open, the same split took 1.1 to 1.5 s
-before these changes. The editor runs a game at 10 to 17 frames a second on this laptop and checks for finished
-work once a frame, which adds up to a frame or two to each number; the plugin's own tick takes under 2 ms of it.
+before these changes. The editor runs a game at 17 to 22 frames a second on this laptop with 1 to 16
+pieces and checks for finished work once a frame, which adds up to a frame or two to each number; the
+plugin's own tick takes under 2 ms of it.
+
+Most of a frame is drawing. With the engine's default anti-aliasing (TSR) a frame took 83 ms, and half of
+that was TSR: TAA took 44 ms and FXAA 40 ms, while turning off Lumen, virtual shadow maps, ambient occlusion,
+motion blur or bloom changed nothing that could be measured. So set
+`r.AntiAliasingMethod=2` (TAA) in `Config/DefaultEngine.ini`, under `[/Script/Engine.RendererSettings]`
+(Project Settings > Rendering > Anti-Aliasing Method); 1 (FXAA) is a little quicker with rougher edges. The
+plugin used to set each piece's material every frame, and a dynamic mesh makes its render data again on every
+`SetMaterial`, so frames got slower with every piece (124 ms with 14); it now sets one only when it changes.
 
 | Class | What it does |
 | --- | --- |

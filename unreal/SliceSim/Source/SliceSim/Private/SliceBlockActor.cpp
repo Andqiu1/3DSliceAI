@@ -405,7 +405,9 @@ void ASliceBlockActor::PlacePieces()
 		const bool bAlive = L.Pieces.IsValidIndex(I) && !L.Pieces[I].bGone;
 		const bool bShow = bAlive && (!Focus.Num() || Focus.Contains(I));
 		M->SetVisibility(bShow);
-		M->SetMaterial(0, I == Picked && PickedMaterial ? PickedMaterial.Get() : (I == Highlight && HoverMaterial ? HoverMaterial.Get() : Material.Get()));
+		// Only on a change: a dynamic mesh's SetMaterial makes its render data again (all its triangles) every time.
+		UMaterialInterface* Look = I == Picked && PickedMaterial ? PickedMaterial.Get() : (I == Highlight && HoverMaterial ? HoverMaterial.Get() : Material.Get());
+		if (M->GetMaterial(0) != Look) M->SetMaterial(0, Look);
 		if (bPhysics)   // the physics moves them; a piece kept out of view by a zoom still holds up the others
 		{
 			SetBody(M, bAlive);

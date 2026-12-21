@@ -11,16 +11,61 @@ using namespace UE::Geometry;
 
 namespace
 {
-	// The points a convex hull of these points keeps, or none when they are flat.
-	TArray<FVector> HullOf(TArrayView<const FVector3d> Points)
+	// Directions spread evenly over the sphere (a Fibonacci spiral).
+	const TArray<FVector3d>& HullDirections()
+	{
+		static const TArray<FVector3d> Directions = []()
+		{
+			TArray<FVector3d> D;
+			const int32 N = 40;
+			const double Turn = PI * (3.0 - FMath::Sqrt(5.0));
+			for (int32 I = 0; I < N; ++I)
+			{
+				const double Z = 1.0 - (I + 0.5) * 2.0 / N, R = FMath::Sqrt(FMath::Max(0.0, 1.0 - Z * Z));
+				D.Add(FVector3d(R * FMath::Cos(Turn * I), R * FMath::Sin(Turn * I), Z));
+			}
+			return D;
+		}();
+		return Directions;
+	}
+
+	// The points of a convex part around these points, or none when they are flat.  A hull around thousands of
+	// surface points keeps hundreds of them, which are slow to make into a body on the game thread and slow in
+	// every contact; so it keeps only the farthest point along each of 40 directions (at most 40 points, a
+	// little inside the full hull).  Each point then moves Inset towards the middle of the part, so the parts of
+	// pieces that fit together, across a rough crack, overlap less and do not push each other about.
+	TArray<FVector> HullOf(TArrayView<const FVector3d> Points, double Inset)
 	{
 		TArray<FVector> Out;
 		FConvexHull3d Hull;
-		if (Points.Num() >= 4 && Hull.Solve(Points))
+		if (Points.Num() < 4 || !Hull.Solve(Points)) return Out;
+		TSet<int32> Used;
+		Hull.GetTriangles([&Used](FIndex3i T) { Used.Add(T.A); Used.Add(T.B); Used.Add(T.C); });
+		TSet<int32> Keep;
+		if (Used.Num() <= HullDirections().Num()) Keep = Used;
+		else
 		{
-			TSet<int32> Used;
-			Hull.GetTriangles([&Used](FIndex3i T) { Used.Add(T.A); Used.Add(T.B); Used.Add(T.C); });
-			for (const int32 I : Used) Out.Add(FVector(Points[I]));
+			for (const FVector3d& D : HullDirections())
+			{
+				int32 Best = INDEX_NONE;
+				double Far = -TNumericLimits<double>::Max();
+				for (const int32 I : Used)
+				{
+					const double T = Points[I].Dot(D);
+					if (T > Far) { Far = T; Best = I; }
+				}
+				Keep.Add(Best);
+			}
+		}
+		if (Keep.Num() < 4) return Out;
+		FVector3d Mid(0.0);
+		for (const int32 I : Keep) Mid += Points[I];
+		Mid /= Keep.Num();
+		for (const int32 I : Keep)
+		{
+			const FVector3d To = Mid - Points[I];
+			const double Length = To.Length();
+			Out.Add(FVector(Points[I] + (Length > 2.0 * Inset ? To * (Inset / Length) : To * 0.5)));
 		}
 		return Out;
 	}
@@ -233,6 +278,7 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	// compact parts: k-means over points inside it on a coarse grid, then each part's hull around its inside
 	// points and the surface vertices nearest to it.  The parts are cells of one Voronoi split, so they do not
 	// overlap each other.  A small piece gets the one hull.
+	const double Inset = 0.75 * Sim.Vox() * Scale;   // the parts sit this far inside the surface
 	if (CollisionParts > 1 && bBig)
 	{
 		const int32 Parts = CollisionParts, N = Inside.Num();
@@ -289,7 +335,7 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 			}
 			TArray<TArray<FVector>> Hulls;
 			Hulls.SetNum(Parts);
-			ParallelFor(Parts, [&](int32 C) { Hulls[C] = HullOf(Groups[C]); });
+			ParallelFor(Parts, [&](int32 C) { Hulls[C] = HullOf(Groups[C], Inset); });
 			for (TArray<FVector>& Hull : Hulls) if (Hull.Num() >= 4) Out.Hulls.Add(MoveTemp(Hull));
 		}
 	}
@@ -297,7 +343,7 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	{
 		TArray<FVector3d> Points;
 		for (const int32 V : Mesh.VertexIndicesItr()) Points.Add(Mesh.GetVertex(V));
-		TArray<FVector> Hull = HullOf(Points);
+		TArray<FVector> Hull = HullOf(Points, Inset);
 		if (Hull.Num() >= 4) Out.Hulls.Add(MoveTemp(Hull));
 	}
 	Out.CollisionMs = (FPlatformTime::Seconds() - Simplified) * 1000.0;
