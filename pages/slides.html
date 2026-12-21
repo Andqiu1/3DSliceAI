@@ -276,7 +276,7 @@
       </div>
       <div class="chips" style="justify-content:center"><span class="chip a">generated from one photo the network never trained on</span><span class="chip">normals computed from the height</span><span class="chip w">normals about half as steep as real</span></div>
     </div>
-    <aside class="notes"><p>The newer universal model takes one colour photo and makes colour and height; the normal map is computed from the height, so the two cannot disagree, and overlapping regions still agree on all three maps. This brick wall was held out of training. It was trained on 135 textures and checked on 16 held-out ones: height beats using brightness as height on 15, the relief is the right way up in 6 of 9 clear cases, and normals are about half as steep as the real ones. It does not run in the browser demo yet.</p></aside>
+    <aside class="notes"><p>The newer universal model takes one colour photo and makes colour and height; the normal map is computed from the height, so the two cannot disagree, and overlapping regions still agree on all three maps. This brick wall was held out of training. It was trained on 135 textures and checked on 16 held-out ones: height beats using brightness as height on 15, the relief is the right way up in 6 of 9 clear cases, and normals are about half as steep as the real ones. It runs live in the viewer on the project page; reading a new photo still needs Python.</p></aside>
   </section>
 
   <!-- 13 · 3D -->
@@ -340,10 +340,10 @@
         <div class="card"><div class="chip a" style="margin-bottom:14px;display:inline-block">in progress</div>
           <div class="cap" style="line-height:1.9;font-size:18px">New textures from one photo<br>Steeper, sharper relief<br>Longer cracks and ridges</div></div>
         <div class="card"><div class="chip" style="margin-bottom:14px;display:inline-block">next</div>
-          <div class="cap" style="line-height:1.9;font-size:18px">Generated ground in Unreal<br>New model in the browser<br>Final metrics table</div></div>
+          <div class="cap" style="line-height:1.9;font-size:18px">Generated ground in Unreal<br>Faster new model in the browser<br>Final metrics table</div></div>
       </div>
     </div>
-    <aside class="notes"><p>Honest status. The seam test is exact (independent overlapping regions differ by exactly 0, also at 10^6 and 2^40). The browser demo runs one colour model for seven textures. A newer model trained on 135 textures also makes height, and takes a new texture from one photo; its normals are about half as steep as real ones on textures it has not seen. The breaking demo runs in the browser and as a plugin in Unreal. Putting generated ground on an Unreal landscape, the Nanite displacement check and the final metrics table are still ahead.</p></aside>
+    <aside class="notes"><p>Honest status. The seam test is exact (independent overlapping regions differ by exactly 0, also at 10^6 and 2^40). The browser demo runs both the colour model for seven textures and the newer one with height. A newer model trained on 135 textures also makes height, and takes a new texture from one photo; its normals are about half as steep as real ones on textures it has not seen. The breaking demo runs in the browser and as a plugin in Unreal. Putting generated ground on an Unreal landscape, the Nanite displacement check and the final metrics table are still ahead.</p></aside>
   </section>
 
   <!-- 16 · Unreal -->

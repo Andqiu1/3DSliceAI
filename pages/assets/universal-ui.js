@@ -1,4 +1,6 @@
-/* Viewer for the universal model demo (see universal.js for the network). */
+/* Viewer for the universal model demo (see universal.js for the network).
+ * Two models: the seven-material colour model, and the newer one that also makes height, from which the
+ * normals are computed. The newer one is downloaded only when it is picked. */
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -6,6 +8,10 @@
   if (!gate) return;
 
   const LABEL = { soil: "Soil", pine: "Coated pine", dark_rock: "Dark rock", marble: "Marble cliff", osb: "OSB", desert_sand: "Desert sand", carved_layer_stack: "Carved layers" };
+  // the newer model's textures; "new" ones were never part of its training
+  const LABEL_MAPS = { brick_wall_006: "Brick wall", castle_brick_broken_06: "Broken brick (new)", whitewashed_brick: "Painted brick (new)",
+    cobblestone_floor_01: "Cobbles", rock_wall_10: "Rock wall", trail: "Dirt trail (new)" };
+  const MODELS = { color: { base: "assets/model/" }, maps: { base: "assets/model_height/" } };
   const T = 128;                       // tile size in pixels
   const W = 768, H = 432;              // canvas size
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -14,16 +20,38 @@
 
   let model = null, ctx = null;
   const view = { x: 0, y: 0 };
-  const st = { a: 0, seed: 0, grid: false, auto: false, drag: false };
+  const st = { a: 0, seed: 0, grid: false, auto: false, drag: false, model: "color", view: "color", light: [-0.55, 0.6, 0.58] };
   let cache = new Map(), stale = new Map(), key = "", queue = [], pending = new Set();
   let tiles = 0, msSum = 0;
 
-  function codeKey() { return [st.a, st.seed].join("|"); }
+  function codeKey() { return [st.model, st.a, st.seed].join("|"); }
   function applyCode() {
     model.setCode(st.a);
-    stale = cache; cache = new Map(); pending.clear(); queue = []; key = codeKey();
+    // the newer model is slower: show empty squares, not the previous texture, while it works
+    stale = st.model === "maps" ? new Map() : cache; cache = new Map(); pending.clear(); queue = []; key = codeKey();
     // keep only the tiles near the view as "stale" backdrop so memory stays bounded
     schedule();
+  }
+
+  // A tile holds its maps; its canvas shows the chosen view and is repainted only when the view or light changes.
+  function tileCanvas(t) {
+    const want = st.view === "lit" ? "lit|" + st.light.join(",") : st.view;
+    if (t.shown === want) return t.canvas;
+    let px = t.maps[st.view === "lit" ? "color" : st.view] || t.maps.color;
+    if (st.view === "lit" && t.maps.normal) px = light(t.maps.color, t.maps.normal);
+    t.canvas.getContext("2d").putImageData(new ImageData(px, T, T), 0, 0);
+    t.shown = want;
+    return t.canvas;
+  }
+  // Lambert shading of the colour through the normal map, as texsynth.maps.lit
+  function light(color, normal) {
+    const out = new Uint8ClampedArray(color.length), [lx, ly, lz] = st.light, len = Math.hypot(lx, ly, lz);
+    for (let i = 0; i < color.length; i += 4) {
+      const d = ((normal[i] / 127.5 - 1) * lx + (normal[i + 1] / 127.5 - 1) * ly + (normal[i + 2] / 127.5 - 1) * lz) / len;
+      const shade = (0.25 + 0.75 * Math.min(1, Math.max(0, d))) * 1.3;
+      out[i] = color[i] * shade; out[i + 1] = color[i + 1] * shade; out[i + 2] = color[i + 2] * shade; out[i + 3] = 255;
+    }
+    return out;
   }
 
   function tileRange() {
@@ -48,13 +76,15 @@
       const t = queue.shift();
       if (t && !cache.has(t.id)) {
         const k0 = key, t0 = performance.now();
-        let px;
-        try { px = model.region(t.tx * T, t.ty * T, T, T, st.seedValue); } catch (e) { fail(e); return; }
+        let maps;
+        try {
+          maps = st.model === "maps" ? model.maps(t.tx * T, t.ty * T, T, T, st.seedValue)
+            : { color: model.region(t.tx * T, t.ty * T, T, T, st.seedValue) };
+        } catch (e) { fail(e); return; }
         const ms = performance.now() - t0;
         if (k0 === key) {
           const c = document.createElement("canvas"); c.width = c.height = T;
-          c.getContext("2d").putImageData(new ImageData(px, T, T), 0, 0);
-          cache.set(t.id, c);
+          cache.set(t.id, { maps, canvas: c, shown: null });
           tiles++; msSum += ms;
           $("uTiles").textContent = fmt(tiles); $("uLast").textContent = ms.toFixed(0) + " ms";
           $("uMs").textContent = ms.toFixed(0) + " ms";
@@ -72,7 +102,7 @@
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
       const id = tx + "," + ty, c = cache.get(id) || stale.get(id);
       const px = tx * T - view.x, py = ty * T - view.y;
-      if (c) ctx.drawImage(c, px, py);
+      if (c) ctx.drawImage(tileCanvas(c), px, py);
       else { ctx.fillStyle = "#171b19"; ctx.fillRect(px, py, T, T); }
     }
     if (st.grid) {
@@ -100,14 +130,72 @@
     draw(); schedule();
   }
 
-  function buildUI() {
+  const labelOf = (n) => (st.model === "maps" && LABEL_MAPS[n]) || LABEL[n] || n;
+  function buildTextures() {
+    OFF.textContent = "";
+    OFF.classList.toggle("six", st.model === "maps");
     model.names.forEach((n, i) => {
       const b = document.createElement("button");
-      b.className = "tex"; b.dataset.i = i; b.setAttribute("aria-pressed", i === 0);
-      b.innerHTML = '<img src="assets/materials/' + n + '_diff.jpg" alt=""><span>' + (LABEL[n] || n) + "</span>";
+      b.type = "button"; b.className = "tex"; b.dataset.i = i; b.setAttribute("aria-pressed", i === st.a);
+      // textures without a photo are shown by a picture of what the model makes
+      const own = st.model !== "maps" || model.man.textures[i].photo;
+      const src = own ? "assets/materials/" + n + "_diff.jpg" : MODELS.maps.base + "thumb_" + n + ".jpg";
+      b.innerHTML = '<img src="' + src + '" alt=""><span>' + labelOf(n) + "</span>";
       b.addEventListener("click", () => { st.a = i; OFF.querySelectorAll(".tex").forEach((o) => o.setAttribute("aria-pressed", o === b)); applyCode(); });
       OFF.appendChild(b);
     });
+  }
+
+  function info() {
+    const maps = st.model === "maps";
+    $("uParams").textContent = (model.man.params / 1e6).toFixed(2) + " M";
+    $("uShared").textContent = maps ? "parameters, trained on 135 textures" : "parameters, shared by 7 textures";
+    $("uNoise").textContent = maps ? "plus brick and tile lattices read from each photo, and fine noise for detail"
+      : "noise at four scales, the coarsest with 256 px cells";
+    $("uRf").textContent = model.man.receptiveField;
+    $("uStep").textContent = maps ? "9,000 steps" : "step 8,500";
+    $("uStepNote").textContent = maps ? "Trained on an H100 with height maps; 16 textures held out to check it."
+      : "Trained on an H100 in three stages with growing crops; stopped early, before the planned schedule ended.";
+    $("uGpu").textContent = model.gpu.replace(/^ANGLE \((.*)\)$/, "$1");
+  }
+
+  function pressed(attr, value) {
+    document.querySelectorAll("[" + attr + "]").forEach((b) => b.setAttribute("aria-pressed", b.getAttribute(attr) === value));
+  }
+  function setView(v) {
+    st.view = v; pressed("data-uview", v);
+    $("uModelNote").textContent = v === "lit" ? "Move the pointer over the picture to move the light." : "";
+    draw();
+  }
+  let loading = false;
+  async function setModel(kind, view) {
+    if (loading) return;
+    if (kind === st.model) { setView(view); return; }
+    loading = true;
+    const note = $("uModelNote");
+    try {
+      if (!MODELS[kind].model) {
+        note.textContent = "Loading the newer model (6.6 MB)…";
+        MODELS[kind].model = await UniversalModel.load(MODELS[kind].base);
+      }
+      const name = model.names[st.a];
+      st.model = kind; model = MODELS[kind].model;
+      st.a = Math.max(0, model.names.indexOf(name));           // keep the texture if both models have it
+      st.seedValue = (model.seed + st.seed * 7919) >>> 0;
+      pressed("data-umodel", kind);
+      buildTextures(); info(); setView(view);
+      cache = new Map(); applyCode(); stale = new Map(); draw();
+    } catch (e) {
+      console.error(e);
+      note.textContent = "Could not load the newer model: " + (e && e.message ? e.message : e);
+    } finally { loading = false; }
+  }
+
+  function buildUI() {
+    buildTextures();
+    document.querySelectorAll("[data-umodel]").forEach((b) => b.addEventListener("click", () => setModel(b.dataset.umodel, b.dataset.umodel === "color" ? "color" : st.view)));
+    // only the newer model has height, so the other views switch to it
+    document.querySelectorAll("[data-uview]").forEach((b) => b.addEventListener("click", () => setModel(b.dataset.uview === "color" ? st.model : "maps", b.dataset.uview)));
     document.querySelectorAll("[data-ujump]").forEach((b) => b.addEventListener("click", () => { const [x, y] = b.dataset.ujump.split(",").map(Number); jump(x, y); }));
     $("uGrid").addEventListener("change", (e) => { st.grid = e.target.checked; draw(); });
     $("uAuto").addEventListener("change", (e) => { st.auto = e.target.checked; });
@@ -117,8 +205,16 @@
     const cv = $("uCanvas");
     let drag = null;
     cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY }; st.drag = true; cv.setPointerCapture(e.pointerId); cv.classList.add("drag"); });
+    let lightFrame = false;
     cv.addEventListener("pointermove", (e) => {
-      if (!drag) return;
+      if (!drag) {
+        if (st.view === "lit" && !lightFrame) {
+          const r = cv.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * 2 - 1, y = 1 - ((e.clientY - r.top) / r.height) * 2;
+          st.light = [Math.round(x * 20) / 20, Math.round(y * 20) / 20, 0.55];
+          lightFrame = true; requestAnimationFrame(() => { lightFrame = false; draw(); });
+        }
+        return;
+      }
       const k = W / cv.getBoundingClientRect().width;
       move(-Math.round((e.clientX - drag.x) * k), -Math.round((e.clientY - drag.y) * k));
       drag.x = e.clientX; drag.y = e.clientY;
@@ -143,24 +239,27 @@
 
   function verify() {
     const out = $("uVerifyOut"), x0 = 1000003, y0 = -2001, w = 160, h = 96;
-    const seed = st.seedValue;
+    const seed = st.seedValue, names = st.model === "maps" ? ["color", "height", "normal"] : ["color"];
+    const get = (x, y, pw, ph) => (st.model === "maps" ? model.maps(x, y, pw, ph, seed) : { color: model.region(x, y, pw, ph, seed) });
     const t0 = performance.now();
-    const whole = model.region(x0, y0, w, h, seed);
-    const again = model.region(x0, y0, w, h, seed);
+    const whole = get(x0, y0, w, h), again = get(x0, y0, w, h);
     const xs = [0, 53, 107, 160], ys = [0, 37, 96];
-    const stitched = new Uint8ClampedArray(w * h * 4);
+    const stitched = {};
+    for (const n of names) stitched[n] = new Uint8ClampedArray(w * h * 4);
     for (let j = 0; j < 2; j++) for (let i = 0; i < 3; i++) {
       const pw = xs[i + 1] - xs[i], ph = ys[j + 1] - ys[j];
-      const piece = model.region(x0 + xs[i], y0 + ys[j], pw, ph, seed);
-      for (let r = 0; r < ph; r++) stitched.set(piece.subarray(r * pw * 4, (r + 1) * pw * 4), ((ys[j] + r) * w + xs[i]) * 4);
+      const piece = get(x0 + xs[i], y0 + ys[j], pw, ph);
+      for (const n of names) for (let r = 0; r < ph; r++) stitched[n].set(piece[n].subarray(r * pw * 4, (r + 1) * pw * 4), ((ys[j] + r) * w + xs[i]) * 4);
     }
     let diff = 0, rep = 0;
     for (let i = 0; i < w * h * 4; i += 4) {
-      if (whole[i] !== stitched[i] || whole[i + 1] !== stitched[i + 1] || whole[i + 2] !== stitched[i + 2]) diff++;
-      if (whole[i] !== again[i] || whole[i + 1] !== again[i + 1] || whole[i + 2] !== again[i + 2]) rep++;
+      const differs = (other) => names.some((n) => whole[n][i] !== other[n][i] || whole[n][i + 1] !== other[n][i + 1] || whole[n][i + 2] !== other[n][i + 2]);
+      if (differs(stitched)) diff++;
+      if (differs(again)) rep++;
     }
-    out.textContent = "Region at x = 1,000,003, y = −2,001 (" + w + "×" + h + "), current texture: six independent pieces vs one shot: " + fmt(diff) +
-      " of " + fmt(w * h) + " px differ. Repeat run: " + fmt(rep) + " differ. (" + (performance.now() - t0).toFixed(0) + " ms)";
+    out.textContent = "Region at x = 1,000,003, y = −2,001 (" + w + "×" + h + "), current texture" + (names.length > 1 ? " (color, height and normals)" : "") +
+      ": six independent pieces vs one shot: " + fmt(diff) + " of " + fmt(w * h) + " px differ. Repeat run: " + fmt(rep) +
+      " differ. (" + (performance.now() - t0).toFixed(0) + " ms)";
     model.clearPool();
     out.style.color = diff === 0 && rep === 0 ? "var(--accent2)" : "var(--warn)";
   }
@@ -175,13 +274,11 @@
     const btn = $("uLoad");
     btn.disabled = true; btn.textContent = "Loading…"; $("uErr").textContent = "";
     try {
-      model = await UniversalModel.load("assets/model/");
+      model = MODELS.color.model = await UniversalModel.load(MODELS.color.base);
       const cv = $("uCanvas"); cv.width = W; cv.height = H; ctx = cv.getContext("2d");
       st.seedValue = model.seed; key = codeKey();
       buildUI();
-      $("uParams").textContent = (model.man.params / 1e6).toFixed(2) + " M";
-      $("uRf").textContent = model.man.receptiveField;
-      $("uGpu").textContent = model.gpu.replace(/^ANGLE \((.*)\)$/, "$1");
+      info();
       gate.hidden = true; $("uApp").hidden = false;
       st.auto = !reduce; $("uAuto").checked = st.auto;
       jump(1000000, 0);

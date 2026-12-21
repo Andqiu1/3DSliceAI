@@ -155,4 +155,5 @@ fit helps.
 - The colour-height relation is right on 29 of 47 clear cases for run K and 6 of 9 for run L, not all.
 - Fine relief on textures unlike any in training (denim).
 - Normals and the fine noise hash still run on the CPU (about 0.3 s of the H100's 1.3 s).
-- The web demo and the Unreal export do not use height from this model yet.
+- The Unreal export does not use height from this model yet. The web demo does (`scripts/export_web.py`,
+  `pages/assets/model_height/`), for twelve textures: the encoder does not run in the browser.
