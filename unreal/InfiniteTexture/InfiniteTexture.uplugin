@@ -1,0 +1,32 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Infinite Texture",
+	"Description": "Endless, seamless textures from 3DSliceAI's texture network: colour, height and normal maps of any region, generated in the engine through NNE. Streams ground tiles around the camera and bakes regions into texture assets.",
+	"Category": "Rendering",
+	"CreatedBy": "3DSliceAI",
+	"CanContainContent": false,
+	"Modules": [
+		{
+			"Name": "InfiniteTexture",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "InfiniteTextureEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "NNERuntimeORT",
+			"Enabled": true
+		},
+		{
+			"Name": "ProceduralMeshComponent",
+			"Enabled": true
+		}
+	]
+}
