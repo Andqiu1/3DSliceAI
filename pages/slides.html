@@ -265,19 +265,18 @@
 
   <!-- 12 · maps and lighting -->
   <section class="slide" data-title="Maps and light">
-    <div class="kicker">Next · material maps</div>
+    <div class="kicker">Material maps</div>
     <h2>Height and normals, so light can <em>move</em></h2>
     <div class="body">
       <div class="row center" style="gap:20px">
-        <div class="col" style="gap:8px"><div class="ph" style="width:150px;height:150px"><img src="assets/materials/trail_diff.jpg" alt="Diffuse"><span class="tag">diffuse</span></div><div class="ph" style="width:150px;height:150px"><img src="assets/materials/trail_disp.jpg" alt="Height"><span class="tag">height</span></div></div>
-        <div class="col" style="gap:8px"><div class="ph" style="width:150px;height:150px"><img src="assets/materials/trail_nor.jpg" alt="Normal map"><span class="tag">normal</span></div><div class="cap" style="width:150px;font-size:14px">height → normal, computed</div></div>
-        <div class="arrow">→</div>
-        <div class="ph" style="width:310px;height:310px"><img src="assets/slides/lit_trail_a.jpg" alt="Rocky trail lit from upper left"><span class="tag a">light from upper left</span></div>
-        <div class="ph" style="width:310px;height:310px"><img src="assets/slides/lit_trail_b.jpg" alt="Rocky trail lit from lower right"><span class="tag a">light from lower right</span></div>
+        <div class="ph" style="width:267px;height:267px"><img src="assets/img/maps_brick_diff.jpg" alt="Generated brick wall color"><span class="tag a">color</span></div>
+        <div class="ph" style="width:267px;height:267px"><img src="assets/img/maps_brick_disp.jpg" alt="Generated height map"><span class="tag a">height</span></div>
+        <div class="ph" style="width:267px;height:267px"><img src="assets/img/maps_brick_nor.jpg" alt="Normal map computed from the height"><span class="tag a">normals</span></div>
+        <div class="ph" style="width:267px;height:267px"><img src="assets/img/maps_brick_lit.jpg" alt="The wall lit from one side"><span class="tag a">lit</span></div>
       </div>
-      <div class="chips" style="justify-content:center"><span class="chip w">exemplar maps shown: the generator outputs diffuse only so far</span><span class="chip">normals will be derived from generated height</span></div>
+      <div class="chips" style="justify-content:center"><span class="chip a">generated from one photo the network never trained on</span><span class="chip">normals computed from the height</span><span class="chip w">normals about half as steep as real</span></div>
     </div>
-    <aside class="notes"><p>The plan is for the generator to output diffuse and displacement, and to compute the normal map from the displacement so the maps cannot disagree. This slide shows the exemplar maps of the rocky trail material relit with a simple Lambert shader at two light directions. This is the target, not a result: the current model outputs diffuse colour only. Height and normals are the next step on Day 2.</p></aside>
+    <aside class="notes"><p>The newer universal model takes one colour photo and makes colour and height; the normal map is computed from the height, so the two cannot disagree, and overlapping regions still agree on all three maps. This brick wall was held out of training. It was trained on 135 textures and checked on 16 held-out ones: height beats using brightness as height on 15, the relief is the right way up in 6 of 9 clear cases, and normals are about half as steep as the real ones. It does not run in the browser demo yet.</p></aside>
   </section>
 
   <!-- 13 · 3D -->
@@ -308,13 +307,13 @@
         <div class="tile"><div class="nm">Repetition</div><div><span class="chip">target: no peaks</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>weave ≤ 1.3 on all 7</div></div>
         <div class="tile"><div class="nm">Size</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>5.7 vs 11.5 MB</div></div>
         <div class="tile"><div class="nm">Speed</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>≈100 ms per 128 px tile in-browser</div></div>
-        <div class="tile"><div class="nm">Fidelity</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot part"></span>visual only so far</div></div>
-        <div class="tile"><div class="nm">Map consistency</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot todo"></span>needs height + normals</div></div>
-        <div class="tile"><div class="nm">Held-out textures</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot todo"></span>trail held out, not yet run</div></div>
+        <div class="tile"><div class="nm">Fidelity</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot part"></span>VGG distance on held-out</div></div>
+        <div class="tile"><div class="nm">Map consistency</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot part"></span>normals about half as steep</div></div>
+        <div class="tile"><div class="nm">Held-out textures</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot part"></span>16 held out, newest model</div></div>
       </div>
       <div class="chips"><span class="chip">compared against a tiled-exemplar baseline</span><span class="chip">targets only where a hard answer exists</span></div>
     </div>
-    <aside class="notes"><p>Each claim gets a measurement against a tiled-exemplar baseline, and targets are set only where a hard answer exists. Seam test and determinism have exact targets and pass. Repetition is measured by scripts/repetition.py on the autocorrelation of a large render; the lattice-weave spike (1.0 means none) is at most 1.3 on all seven textures, down from 7 to 15 on pine, dark rock and marble before the spectrum loss. Size is the checkpoint against the diffuse PNGs. Speed: roughly 100 ms for a 128 px tile in the in-browser port on an Apple GPU (the spec's target measurement, a 1024 × 1024 region on the target GPU, has not been run). Fidelity (sliced Wasserstein or Gram distance), map consistency and held-out generalization are still to do.</p></aside>
+    <aside class="notes"><p>Each claim gets a measurement against a tiled-exemplar baseline, and targets are set only where a hard answer exists. Seam test and determinism have exact targets and pass. Repetition is measured by scripts/repetition.py on the autocorrelation of a large render; the lattice-weave spike (1.0 means none) is at most 1.3 on all seven textures, down from 7 to 15 on pine, dark rock and marble before the spectrum loss. Size is the checkpoint against the diffuse PNGs. Speed: roughly 100 ms for a 128 px tile in the in-browser port on an Apple GPU (the spec's target measurement, a 1024 × 1024 region on the target GPU, has not been run). For the newer model with height, colour fidelity (VGG distance over the floor), map consistency and held-out textures are measured by scripts/maps_check.py and pitch_check.py: median colour VGG over floor 7.7 on structured and 6.6 on plain held-out textures; normals on unseen textures about half as steep as real ones.</p></aside>
   </section>
 
   <!-- 15 · status -->
@@ -337,19 +336,19 @@
       </svg>
       <div class="g3" style="align-items:stretch">
         <div class="card"><div class="chip t" style="margin-bottom:14px;display:inline-block">works</div>
-          <div class="cap" style="line-height:1.9;font-size:18px">Seam test: exactly 0<br>Seven textures, one model<br>Runs live in the browser<br>3D block you can cut</div></div>
+          <div class="cap" style="line-height:1.9;font-size:18px">Seam test: exactly 0<br>One model, many textures<br>Height and normal maps<br>Breaking, in browser and Unreal</div></div>
         <div class="card"><div class="chip a" style="margin-bottom:14px;display:inline-block">in progress</div>
-          <div class="cap" style="line-height:1.9;font-size:18px">Training: stopped at step 8,500<br>Crack sizes still too even<br>Height and normal maps</div></div>
+          <div class="cap" style="line-height:1.9;font-size:18px">New textures from one photo<br>Steeper, sharper relief<br>Longer cracks and ridges</div></div>
         <div class="card"><div class="chip" style="margin-bottom:14px;display:inline-block">next</div>
-          <div class="cap" style="line-height:1.9;font-size:18px">Unreal export and Nanite check<br>Fit an unseen texture<br>Final metrics table</div></div>
+          <div class="cap" style="line-height:1.9;font-size:18px">Generated ground in Unreal<br>New model in the browser<br>Final metrics table</div></div>
       </div>
     </div>
-    <aside class="notes"><p>Honest status. Day 1 exit checks: the seam test is exact (independent overlapping regions differ by exactly 0, also at 10^6 and 2^40) and single textures look plausible; the Nanite displacement check in Unreal is still open. Day 2: one shared model covers seven textures (8,500 steps on an H100, stopped early). The faint 4 px weave is gone and a patchiness loss varies crack and structure sizes, though they still vary a little less than in the exemplars. Displacement and normal outputs are not built yet. Day 3 work has started in places: a live browser viewer, a 3D cut demo, and code fitting for an unseen texture. Unreal integration and the final metrics are still ahead.</p></aside>
+    <aside class="notes"><p>Honest status. The seam test is exact (independent overlapping regions differ by exactly 0, also at 10^6 and 2^40). The browser demo runs one colour model for seven textures. A newer model trained on 135 textures also makes height, and takes a new texture from one photo; its normals are about half as steep as real ones on textures it has not seen. The breaking demo runs in the browser and as a plugin in Unreal. Putting generated ground on an Unreal landscape, the Nanite displacement check and the final metrics table are still ahead.</p></aside>
   </section>
 
   <!-- 16 · Unreal -->
   <section class="slide" data-title="Unreal Engine">
-    <div class="kicker">Planned showcase</div>
+    <div class="kicker">Showcase · in progress</div>
     <h2>Into Unreal Engine</h2>
     <div class="body">
       <svg viewBox="0 0 1128 330" style="width:100%;height:auto" role="img" aria-label="Offline route: PyTorch model to exported tiles to a landscape with Nanite tessellation. Stretch route: ONNX to the Neural Network Engine inside Unreal.">
@@ -371,7 +370,7 @@
         <text x="564" y="322" fill="#a9ada4" font-size="13" text-anchor="middle">Fallback if tessellation is unstable: normal map only</text>
       </svg>
     </div>
-    <aside class="notes"><p>Unreal is the showcase, added after the core works. Nanite handles geometry, not textures; it connects to this project through tessellation, which displaces a Nanite mesh with a displacement map, and the generator outputs one. Planned route: generate tiles in Python, export images, import them as textures for a landscape material. Stretch route: export the trained model to ONNX and run it through Unreal's Neural Network Engine, which runs inference only. Nanite tessellation has been marked experimental in some engine versions, so it is tested on the exact version on the first day of Unreal work, with a normal-map-only fallback ready.</p></aside>
+    <aside class="notes"><p>Unreal is the showcase. The breaking demo already runs there as a plugin (unreal/SliceSim); the ground routes on this slide are still to do. Nanite handles geometry, not textures; it connects to this project through tessellation, which displaces a Nanite mesh with a displacement map, and the generator outputs one. Planned route: generate tiles in Python, export images, import them as textures for a landscape material. Stretch route: export the trained model to ONNX and run it through Unreal's Neural Network Engine, which runs inference only. Nanite tessellation has been marked experimental in some engine versions, so it is tested on the exact version on the first day of Unreal work, with a normal-map-only fallback ready.</p></aside>
   </section>
 
   <!-- 17 · risks -->
