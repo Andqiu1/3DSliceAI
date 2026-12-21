@@ -49,6 +49,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	TWeakObjectPtr<ASliceBlockActor> Block;
@@ -58,6 +59,7 @@ private:
 	FVector Center = FVector::ZeroVector;
 	void Frame(float DeltaTime);
 	void Reframe();
+	void UseCrosshair(bool bOn);
 };
 
 /** The menu: the tool, how hard, gravity, the picked piece and what can be done with it, and the last news. */

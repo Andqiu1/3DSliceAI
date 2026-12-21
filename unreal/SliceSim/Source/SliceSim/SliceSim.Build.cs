@@ -14,7 +14,7 @@ public class SliceSim : ModuleRules
 
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
-			"NNE", "ImageWrapper", "ImageCore", "Json", "RenderCore",
+			"NNE", "ImageWrapper", "ImageCore", "Json", "RenderCore", "ApplicationCore", "Slate", "SlateCore",
 		});
 	}
 }

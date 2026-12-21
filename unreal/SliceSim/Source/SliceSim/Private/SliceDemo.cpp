@@ -6,6 +6,10 @@
 #include "EngineUtils.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputCoreTypes.h"
+#include "Framework/Application/SlateApplication.h"
+#include "GenericPlatform/ICursor.h"
+#include "HAL/PlatformApplicationMisc.h"
+#include "SliceHash.h"
 
 ASliceDemoPawn::ASliceDemoPawn()
 {
@@ -20,11 +24,65 @@ ASliceDemoPawn::ASliceDemoPawn()
 
 // ---- the controller --------------------------------------------------------------------------------------
 
+namespace
+{
+	// A crosshair in white with a black edge, which shows over light and dark alike.  Windows' own crosshair
+	// inverts what is under it, and over the grey floor that is grey again, so it all but vanishes.  Its size
+	// follows the screen's scaling, as Windows' own cursors do.
+	void* MakeCrosshair(ICursor& Cursor)
+	{
+		const double Scale = FMath::Max(1.0, (double)FPlatformApplicationMisc::GetDPIScaleFactorAtPoint(0.0f, 0.0f));
+		const int32 Mid = FMath::RoundToInt(16.0 * Scale), Size = 2 * Mid + 1;   // odd: the hot spot is one pixel
+		const int32 Half = FMath::FloorToInt(0.5 * Scale + 0.25);   // half the white line's width, past its middle
+		const int32 Edge = FMath::Max(1, FMath::RoundToInt(Scale));
+		const int32 Gap = Half + 2 * Edge + FMath::RoundToInt(2.0 * Scale) + 1;   // a clear ring around the middle dot
+		const int32 Arm = FMath::RoundToInt(12.0 * Scale);
+		auto White = [&](int32 X, int32 Y)
+		{
+			const int32 DX = FMath::Abs(X - Mid), DY = FMath::Abs(Y - Mid);
+			return (DX <= Half && DY <= Half) || (DY <= Half && DX >= Gap && DX <= Arm) || (DX <= Half && DY >= Gap && DY <= Arm);
+		};
+		TArray<FColor> Pixels;
+		Pixels.Init(FColor(0, 0, 0, 0), Size * Size);
+		for (int32 Y = 0; Y < Size; ++Y)
+		{
+			for (int32 X = 0; X < Size; ++X)
+			{
+				if (White(X, Y)) { Pixels[Y * Size + X] = FColor::White; continue; }
+				bool bNear = false;
+				for (int32 V = -Edge; V <= Edge && !bNear; ++V)
+					for (int32 U = -Edge; U <= Edge && !bNear; ++U) bNear = White(X + U, Y + V);
+				if (bNear) Pixels[Y * Size + X] = FColor::Black;
+			}
+		}
+		void* Made = Cursor.CreateCursorFromRGBABuffer(Pixels.GetData(), Size, Size, FVector2D((double)Mid / Size, (double)Mid / Size));
+		UE_LOG(LogSliceSim, Log, TEXT("Crosshair cursor: %d x %d pixels%s"), Size, Size, Made ? TEXT("") : TEXT(", which Windows would not make"));
+		return Made;
+	}
+}
+
+// Over the game, Crosshairs shows the crosshair above, for as long as the game runs.
+void ASliceDemoController::UseCrosshair(bool bOn)
+{
+	if (!IsLocalController() || !FSlateApplication::IsInitialized()) return;
+	const TSharedPtr<ICursor> Cursor = FSlateApplication::Get().GetPlatformCursor();
+	if (!Cursor.IsValid() || !Cursor->IsCreateCursorFromRGBABufferSupported()) return;
+	static void* Crosshair = nullptr;   // made once, and kept until the program closes
+	if (bOn && !Crosshair) Crosshair = MakeCrosshair(*Cursor);
+	Cursor->SetTypeShape(EMouseCursor::Crosshairs, bOn ? Crosshair : nullptr);
+}
+
 ASliceDemoController::ASliceDemoController()
 {
 	bShowMouseCursor = true;
 	bEnableClickEvents = false;
 	DefaultMouseCursor = EMouseCursor::Crosshairs;
+}
+
+void ASliceDemoController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	UseCrosshair(false);
+	Super::EndPlay(EndPlayReason);
 }
 
 ASliceBlockActor* ASliceDemoController::FindBlock()
@@ -42,6 +100,7 @@ void ASliceDemoController::BeginPlay()
 	FInputModeGameAndUI Mode;
 	Mode.SetHideCursorDuringCapture(false);
 	SetInputMode(Mode);
+	UseCrosshair(true);
 	if (ASliceBlockActor* B = FindBlock())
 	{
 		B->bPrintStatus = false;   // the menu shows it

@@ -126,7 +126,9 @@ level's game mode to `SliceDemoGameMode`. In Play:
   Z undo, R new block
 
 The menu in the top right corner shows the tool, how hard, gravity, the picked piece and its share of the block,
-and the piece under the mouse; its buttons do the same as the keys. The last news is along the bottom.
+and the piece under the mouse; its buttons do the same as the keys. The last news is along the bottom. Over the
+game the mouse is a white crosshair with a black edge, which the plugin draws itself: Windows' own crosshair
+inverts what is under it and all but vanishes over the grey floor.
 
 With gravity (the default) the block is set down on the floor when play starts, and the pieces are simulated
 bodies: they fall, knock into each other and come to rest. New pieces start where their parent was, and every
