@@ -96,9 +96,13 @@ fabric in training, or a fine-detail term that does not depend on the training s
 
 Size and speed (`scripts/spec_report.py`): the generator has 3.29 million parameters (13 MB, 6.6 MB in float16) and
 the encoder 2.2 million plus the public VGG-19; the 135 training photos it replaces take 454 MB. A 1024 x 1024
-region with all three maps takes 0.53 s on an Apple M6 GPU and 1.8 s on its CPU. On the shared H100 it took 3.8 s:
-profiling shows 70% of that is `build_input` interpolating the coarse noise lattices on the CPU, which another
-user's job was keeping busy (load 12 to 22 on 26 cores). Doing that interpolation on the GPU is the fix. Repetition
+region with all three maps takes 0.53 s on an Apple M6 GPU and 1.8 s on its CPU. On the shared H100 it first took 3.8 s:
+profiling showed 70% of that was `build_input` interpolating the coarse noise lattices on the CPU, which another
+user's job was keeping busy (load 12 to 24 on 26 cores). `build_input` now interpolates on the GPU when given a
+device. On CUDA the noise is bitwise identical to the CPU's, so the output does not change; on MPS it differs by at
+most 5e-7 (one value in about 116,000 of the 8-bit maps moves by one level) and is still seamless. With the box
+equally busy, the H100 time fell from 3.9 to 5.1 s to 1.2 to 1.5 s (diffuse only: 0.65 to 0.8 s); the Mac's time
+did not change. Repetition
 at long lags is +0.20 (structured) and +0.01 (plain) against +1.00 for the tiled photo.
 
 ## Open
@@ -107,5 +111,5 @@ at long lags is +0.20 (structured) and +0.01 (plain) against +1.00 for the tiled
 - The steepness estimate is off by a factor of about 2 for a single texture.
 - The colour-height relation is right on 29 of 47 clear cases for run K and 6 of 9 for run L, not all.
 - Fine relief on textures unlike any in training (denim).
-- `build_input` interpolates coarse noise on the CPU, which dominates region time on a busy machine.
+- Normals and the fine noise hash still run on the CPU (about 0.3 s of the H100's 1.3 s).
 - The web demo and the Unreal export do not use height from this model yet.

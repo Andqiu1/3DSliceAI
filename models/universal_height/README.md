@@ -33,7 +33,7 @@ See `docs/height-and-normals.md` for the table and the comparison with earlier r
 - Lattice pitch found on 9 of 10 strong axes, none invented on plain textures.
 - Height VGG distance / floor, median 9.9; better than using brightness as height on 15 of 16.
 - Repetition at long lags +0.20 structured, +0.01 plain (tiled photo +1.00).
-- A 1024 x 1024 region of all three maps: 0.53 s on an Apple M6 GPU.
+- A 1024 x 1024 region of all three maps: 0.53 s on an Apple M6 GPU, 1.2 s on an H100 shared with another job.
 
 ## Known problems
 

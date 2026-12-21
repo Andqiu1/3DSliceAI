@@ -271,6 +271,8 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
         cx0, cy0 = int(cx[0]), int(cy[0])
         c = noise_field(seed, cx0, cy0, int(cx[-1]) - cx0 + 2, int(cy[-1]) - cy0 + 2, ch, level=lv)
         ix = torch.from_numpy(cx - cx0); iy = torch.from_numpy(cy - cy0)
+        if device is not None:                                   # interpolate where the network runs: on a busy
+            c, ix, iy, sx, sy = (t.to(device) for t in (c, ix, iy, sx, sy))   # CPU this step dominated region time
         sx = sx[None, None, :]; sy = sy[None, :, None]
         c00 = c[:, iy][:, :, ix];     c01 = c[:, iy][:, :, ix + 1]
         c10 = c[:, iy + 1][:, :, ix]; c11 = c[:, iy + 1][:, :, ix + 1]
@@ -281,7 +283,7 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
         parts.append(v / norm)
     if plattice is not None:
         parts.append(param_lattice_field(seed, x0, y0, w, h, plattice))
-    z = torch.cat(parts, 0)
+    z = torch.cat(parts if device is None else [p.to(device) for p in parts], 0)
     if lattice:
         lat = lattice_field(seed, x0, y0, w, h, device=device)
         return torch.cat([z.to(lat.device), lat], 0)
