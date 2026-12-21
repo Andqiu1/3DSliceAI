@@ -20,8 +20,9 @@ These problems came from the contact sheets of all 144 textures (run L, `scripts
    - Rocks or pine needles lying on the ground become noise in their colours instead of rocks or needles.
 
 **Outcome.**
-- **The generator is not fixed.** It has two new kinds of input that should help, but a short fine-tune of run L
-  with them left its output almost unchanged ("Runs M and M2"). A run with them from the start is in "Run N".
+- **The generator is not fixed.** It has two new kinds of input that should help. A short fine-tune of run L with
+  them left its output almost unchanged ("Runs M and M2"). A run with them from the start leans on them heavily, but
+  it was stopped undertrained at step 1,000 ("Run N").
 - **Copying patches of the photo on a hashed grid fixes most of the list.** This is the "exemplar as memory" of
   `docs/next-steps.md`, section 11.9, without its clean-up network (next section).
 
@@ -87,7 +88,7 @@ A 2048 x 2048 region takes 1.5 s on the CPU.
 
 | Problem | Patches |
 |---|---|
-| One colour per wavy paver (`brick_pavement_03`) | Fixed: real pavers, lined up |
+| One colour per wavy paver (`brick_pavement_03`) | Fixed: real pavers, lined up; some look half-light at seams |
 | Multicoloured bricks (`brick_wall_005`, `brick_wall_006`) | Fixed: real bricks, courses lined up |
 | Rocky ground turning into bricks or noise | Fixed: real rocks |
 | Diagonal bricks and planks (`diagonal_parquet`) | Fixed: lattice found along the diagonals |
@@ -211,6 +212,23 @@ To find out whether stone cells and streaks help, the layout has to be learned w
 start, or much longer than 1,400 steps. A loss that rewards structure, not only feature statistics, may also be
 needed.
 
+## Run N
+
+Run N trained from scratch with stone cells and streaks, on the same data and held-out textures as L. It used
+batch 8, 320 px patches and a 2,400-step schedule.
+- **Stopped at step 1,000.** Another user's jobs slowed the shared H100 to 3 s per step (load average 82 on 26
+  cores), so the run could not finish in the session.
+- **To resume:** its state is in `~/checkpoints/proto_N/state.pt` on the H100 (wiped 2026-12-24), and
+  `run_proto.sh N` resumes it. The step-1,000 model is in `runs/proto_N/model_step1000.pt` (not committed).
+
+What it showed:
+- **It uses the new inputs.** Their weights are as large as the old inputs' (96 to 102%). Cutting them changes
+  the output by 11 to 25 levels of 255; for M2 it was 2 to 6.
+- **It is undertrained at step 1,000.** The output is grainy, with cell-shaped blotches, and worse than run L on
+  every one of the 24 named textures.
+- **Open question.** Whether a fully trained model with these inputs beats L needs the whole run, several hours on
+  this box.
+
 ## Tried and reverted: dropping pitches with no visible repeat
 
 A pitch that repeats fewer than 5 times across the photo had to repeat in brightness as well (autocorrelation at
@@ -227,8 +245,7 @@ seams and planks are things the list above says are already missing, so the rule
 ## Still open
 
 For the generator (the network), all of the original list is still open:
-- **Training with the new inputs from the start.** This is the next experiment for one colour per stone, fabric grain,
-  lines and less blending (run N is a first, short try).
+- **Training with the new inputs from the start, to the end.** Run N leans on them but stopped at step 1,000.
 - **Diagonal bricks and planks.** The generator's lattice is axis-aligned. The patches' `find_lattice` already finds
   diagonal vectors. The generator would need a lattice from two vectors, exact at any distance with integer cross
   products.
