@@ -393,6 +393,27 @@ def test_pieces_of_a_blow_fill_the_object_once():
     assert np.all(sum(piece.inside(points, reads).astype(int) for piece in pieces) == 1)
 
 
+def test_cracks_of_a_blow_leave_in_the_directions_asked():
+    """Each later crack opens on the side of the first it was meant for, whichever way a plane keeps its normal."""
+    whole = new_object("marble", 7, (2.0, 2.0, 2.0), PPU, break_depth=DEPTH)
+    top, inward, across = np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0]), np.array([0.0, 1.0, 0.0])
+    turned = np.cross(inward, across)
+    arm = lambda degrees: np.cos(np.radians(degrees)) * across + np.sin(np.radians(degrees)) * turned
+
+    def edges(pieces):                      # the angles round the blow at which one piece ends and the next begins
+        owner = []
+        for degrees in range(360):
+            p = top + 0.08 * arm(degrees + 0.5) + 0.02 * inward
+            owner.append([k for k, piece in enumerate(pieces) if all(n @ p <= limit for n, limit in piece._halfspaces())])
+        assert all(len(o) == 1 for o in owner)
+        return sorted((d + 1) % 360 for d in range(360) if owner[d] != owner[(d + 1) % 360])
+
+    # 10 and 190 share the first plane; in two of these the plane's normal is kept the other way round.
+    for arms in ([190.0, 10.0, 280.0], [10.0, 190.0, 280.0], [100.0, 280.0, 10.0], [200.0, 20.0, 110.0, 290.0, 65.0]):
+        pieces = whole._along(top, arms, arm, None, 1.0)
+        assert len(pieces) == len(arms) and edges(pieces) == sorted(arms)
+
+
 def test_the_same_blow_gives_the_same_pieces_and_they_can_be_hit_again():
     whole = block()
     top = (0.05, 0.02, whole.size[2] / 2)

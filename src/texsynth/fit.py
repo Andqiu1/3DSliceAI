@@ -22,7 +22,6 @@ ALIGN = 8        # as in scripts/train.py: a random 0-7 px offset, so VGG's pool
 def _noise_batch(model, seed, bs, patch, rng, device, lattice_params):
     """Input windows (and per-stage inputs) for `bs` output patches at random far-apart positions aligned to the
     stride.  Returns (z, crop, stages)."""
-    S = model.stride
     ax0, ax1 = model.in_range(0, patch)
     ox0, _ = model.out_range(ax0, ax1)
     zs, st = [], []
@@ -43,7 +42,9 @@ def fit_code(model, seed, code0, rgb, height=None, lattice_params=None, steps=20
              rng_seed=7, log_every=0):
     """The code (1, D) after `steps` of Adam on the code alone.  `rgb` (H, W, 3) uint8 is the texture's photo,
     `height` (H, W) float in [0, 1] its height stretched as in training (`maps.exemplar_height`), or None to fit
-    colour only.  Losses and weights are those of train_universal.py."""
+    colour only.  Losses and weights are those of train_universal.py.  The same arguments give the same code:
+    `rng_seed` seeds the crops and, through torch's own generator, the random directions of the losses."""
+    torch.manual_seed(rng_seed)
     if height is not None and model.cfg.out_ch < 4:
         raise ValueError("this model has no height channel")
     model = model.to(device).eval().requires_grad_(False)

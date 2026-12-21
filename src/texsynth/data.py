@@ -57,6 +57,12 @@ def load_exemplar(path: Path | str) -> torch.Tensor:
     return tensor.permute(2, 0, 1).contiguous()
 
 
+def load_color(material: str, root: Path | str = ASSETS_DIR) -> torch.Tensor:
+    """A material's color map alone, (3, H, W): what ``load_color_and_height`` gives in channels 0 to 2, without
+    decoding the height map."""
+    return load_exemplar(map_path(material, "diff", root))
+
+
 def stretch_to_unit(
     height: torch.Tensor, low: float = 0.01, high: float = 0.99
 ) -> tuple[torch.Tensor, tuple[float, float]]:

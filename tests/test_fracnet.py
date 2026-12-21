@@ -102,8 +102,8 @@ def test_lowering_the_cost_finds_the_weak_layer():
         cost = surface_cost(height, toughness)
         (slope,) = torch.autograd.grad(cost, height)
         height = (height - 20.0 * slope).detach().requires_grad_(True)
-    assert float(surface_cost(height, toughness)) < 0.5 * start
-    assert float(height[0, 4:-4, 4:-4].mean()) == pytest.approx(5.5, abs=0.3)
+    assert float(surface_cost(height, toughness).detach()) < 0.5 * start
+    assert float(height[0, 4:-4, 4:-4].mean().detach()) == pytest.approx(5.5, abs=0.3)
 
 
 def test_solver_breaks_an_open_slab_along_its_weak_layer():

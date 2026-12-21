@@ -90,7 +90,6 @@ def main():
     sys.path.insert(0, a.src)
     import inspect, torch
     from texsynth import checkpoint, noise
-    from texsynth.model import Generator
 
     model, codes, seed = checkpoint.load(a.ckpt)
     cfg = model.cfg
@@ -153,9 +152,10 @@ def main():
         from texsynth.region import generate_region
         S = 256
         sheet = Image.new("RGB", (S * len(names), S * 2))
+        lattices = checkpoint.load_lattice_params(a.ckpt)      # a model with a parametric lattice needs its texture's
         for i, n in enumerate(names):
-            g = generate_region(model, seed, 1_000_000, 0, S, S, code=codes[n])
-            sheet.paste(Image.fromarray(g), (S * i, 0))
+            g = generate_region(model, seed, 1_000_000, 0, S, S, code=codes[n], lattice_params=lattices.get(n))
+            sheet.paste(Image.fromarray(g[..., :3]), (S * i, 0))
             try:
                 ex = (load_exemplar(map_path(n, "diff"))[:, :S, :S].permute(1, 2, 0) * 255).round().byte().numpy()
                 sheet.paste(Image.fromarray(ex), (S * i, S))

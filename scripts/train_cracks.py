@@ -49,7 +49,7 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 from texsynth import checkpoint as shared
 from texsynth import cracks as C
 from texsynth.blow import simulate_blow
-from texsynth.data import load_color_and_height
+from texsynth.data import load_color
 from texsynth.device import pick_device
 from texsynth.region import generate_region
 from texsynth.solid import load_solid, solid_block
@@ -75,7 +75,7 @@ def load_materials(paths, texture_model, boxes, device):
     for path in paths:
         solid, meta = load_solid(path)
         name = meta["texture"]
-        light = luminance_range(load_color_and_height(name)[0][:3])
+        light = luminance_range(load_color(name))
         tough = lambda color: torch.from_numpy(C.softness(color.astype(np.float32) / 255.0, light, name)).half().to(device)
         inside = torch.stack([tough(solid_block(solid, 1000 + k, 1_000_000 * (k + 1), -5000 * k, 777 * k, BOX, BOX, BOX,
                                                 tile=96, device=device)[0]) for k in range(boxes)])
@@ -149,7 +149,7 @@ def random_slant(rng):
         middle = (flat.min(0) + flat.max(0)) / 2
         if np.abs(flat - middle).max() > GRID * C.CELL / 2 - 6:
             continue
-        enter, _, through = C.columns(rows, probe, down)
+        _, _, through = C.columns(rows, probe, down)
         hit = flat[np.array([n for n, _ in rows])[through] @ down < -math.cos(math.radians(C.STEEP)) + 1e-6]
         if not len(hit):
             continue
@@ -406,7 +406,7 @@ def compare(guess, truth):
 
 
 def measure(predict, data, near=15.0):
-    hits = guessed = real = right = held = breaks = 0
+    hits = guessed = real = right = held = 0
     gaps = []
     for k in range(len(data["x"])):
         truth = [p[np.isfinite(p)] for p in data["paths"][k] if np.isfinite(p[0])]
@@ -425,7 +425,7 @@ def measure(predict, data, near=15.0):
 def picture(shown, data, net, likely, path, count=8):
     """Per blow: the simulation with its cracks read off (blue) and the network's (red)."""
     tiles = []
-    for k in [k for k in range(len(shown)) if np.isfinite(data["paths"][k][:, 0]).sum() >= 2][:count]:
+    for k in [k for k in range(min(len(shown), len(data["paths"]))) if np.isfinite(data["paths"][k][:, 0]).sum() >= 2][:count]:
         b = shown[k]
         grey = (1 - 0.85 * b["damage"]) * np.where(b["solid"], 0.35 + 0.6 * b["tough"] / b["tough"].max(), 1.0)
         a = np.repeat((grey.clip(0, 1) * 255).astype(np.uint8)[..., None], 3, 2).repeat(3, 0).repeat(3, 1)
@@ -450,7 +450,7 @@ def picture(shown, data, net, likely, path, count=8):
 
 def main():
     ap = argparse.ArgumentParser(description="Train the network that decides where the cracks of a blow go.")
-    ap.add_argument("--solids", nargs="+", required=True, help="checkpoints of the 3D solids (scripts/train_solid.py)")
+    ap.add_argument("--solids", nargs="+", help="checkpoints of the 3D solids (scripts/train_solid.py); not needed with --examples")
     ap.add_argument("--texture-model", default=os.path.join(ROOT, "models", "shared_7tex", "model.pt"))
     ap.add_argument("--blows", type=int, default=4096)
     ap.add_argument("--held-out", type=int, default=384)
@@ -473,7 +473,10 @@ def main():
     ap.add_argument("--device", default="auto")
     ap.add_argument("--out", default=os.path.join(ROOT, "runs", "cracks"))
     a = ap.parse_args()
-    pool = multiprocessing.get_context("fork" if os.name == "posix" else "spawn").Pool(min(16, os.cpu_count() or 1))
+    if not a.examples and not a.solids:
+        ap.error("give --solids to simulate blows, or --examples to use blows already simulated")
+    # The workers start before anything touches the GPU, and only when there are blows to simulate.
+    pool = None if a.examples else multiprocessing.get_context("fork" if os.name == "posix" else "spawn").Pool(min(16, os.cpu_count() or 1))
     device = pick_device(a.device)
     os.makedirs(a.out, exist_ok=True)
     torch.manual_seed(a.seed)
@@ -484,13 +487,14 @@ def main():
         luminance = {name: m["luminance"] for name, m in materials.items()}
         data, shown = make_examples(materials, 2 * a.held_out + a.blows, a.sim_batch, a.slant, rng, device, pool, a.edge)
         np.savez(files[0], shown=np.array(shown, dtype=object), luminance=np.array(luminance, dtype=object), **data)
-    pool.close()
+        pool.close()
     files += [f for f in a.also if f not in files]
     # The first blows of a file are for the final measurement only.  The next few decide when to stop training.
-    tests, stops, trains, shown = [], [], [], []
+    tests, stops, trains, shown, luminance = [], [], [], [], {}
     for path in files:
         kept = np.load(path, allow_pickle=True)
-        data, luminance = {k: kept[k] for k in ("x", "paths", "energy", "material", "grain")}, kept["luminance"].item()
+        data = {k: kept[k] for k in ("x", "paths", "energy", "material", "grain")}
+        luminance.update(kept["luminance"].item())            # the materials of every file, not of the last one alone
         for part, s in ((tests, slice(0, a.held_out)), (stops, slice(a.held_out, 2 * a.held_out)), (trains, slice(2 * a.held_out, None))):
             part.append({k: v[s] for k, v in data.items()})
         shown.append(list(kept["shown"]))
@@ -558,13 +562,13 @@ def main():
         if earlier:
             summary[path]["compare"] = measure(lambda k: earlier.predict(part["x"][k]), part)
     print("held out:", json.dumps(summary, indent=1), flush=True)
-    for number, (few, part) in enumerate(zip(shown, tests)):
-        picture(few, {k: v[:64] for k, v in part.items()}, net, likely, os.path.join(a.out, f"samples{number or ''}.png"))
     torch.save({"kind": "cracks", "cfg": net.config(), "state": {k: v.cpu() for k, v in net.state_dict().items()},
                 "likely": likely, "luminance": luminance, "step": best[1], "params": net.n_params(), "blows": len(xs),
                 "held_out": summary}, os.path.join(a.out, "model.pt"))
     with open(os.path.join(a.out, "log.json"), "w", encoding="utf-8") as fh:
         json.dump({"summary": summary, "log": log}, fh, indent=1)
+    for number, (few, part) in enumerate(zip(shown, tests)):   # the pictures last: the network is already saved
+        picture(few, {k: v[:64] for k, v in part.items()}, net, likely, os.path.join(a.out, f"samples{number or ''}.png"))
 
 
 if __name__ == "__main__":

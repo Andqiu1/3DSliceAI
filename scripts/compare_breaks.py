@@ -103,7 +103,6 @@ def exponent(distances, slope, low, high) -> float:
 
 def our_faces(material, model, count, struck, relief=None) -> list[np.ndarray]:
     """Breaks of slices of the demo's block, in voxels.  ``relief`` is the share of their height that is kept."""
-    import torch
     from texsynth.fracnet import RELIEF, Fracture
     folder = os.path.join(ROOT, "pages", "assets", "cut")
     with open(os.path.join(folder, "index.json"), encoding="utf-8") as fh:

@@ -41,7 +41,7 @@ def main():
     ap.add_argument("--size", type=int, default=1024)
     a = ap.parse_args()
     dev = pick_device(a.device); use_exact_gpu_math()
-    model, codes, seed = checkpoint.load(a.ckpt, dev)
+    model, _, seed = checkpoint.load(a.ckpt, dev)
     enc = checkpoint.load_encoder(a.ckpt, dev)
     vgg = VGGSlicedLoss().to(dev); enc._vgg = [vgg]
     hj = json.load(open(os.path.join(os.path.dirname(a.ckpt), "holdout.json")))
@@ -53,11 +53,12 @@ def main():
     items += [(n, map_path(n, "diff")) for n in filter(None, a.extra.split(","))]
     pat = lambda p: np.array([v for (_, v) in p.values()])
     rows, tiles = [], []
+    fitted = checkpoint.load(a.code, dev)[1] if a.code else None       # read once, not once a texture
     torch.manual_seed(0)
     for n, path in items:
         ex = load_f(path)
-        n = n  # a trailing ' *' marks a texture the model was trained on
-        code = enc.encode(ex).to(dev) if a.code is None else checkpoint.load(a.code, dev)[1][n]
+        # A trailing ' *' marks a texture the model was trained on; a fitted code is stored under the plain name.
+        code = enc.encode(ex).to(dev) if fitted is None else fitted[n.removesuffix(" *")]
         lp = lattice_params(ex.permute(1, 2, 0).numpy().astype(np.float64)) if model.cfg.plattice else None
         if lp:
             print(f"  {n:28s} lattice params: pitch {lp[0]:.0f} x {lp[1]:.0f}, bond {lp[2]:.2f}, vert {lp[3]}, strength {lp[4]:.1f}/{lp[5]:.1f}")

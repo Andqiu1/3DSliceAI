@@ -169,20 +169,19 @@ def main():
     if a.hold_names:
         held = [byname[n] for n in a.hold_names.split(",")]
     else:
-        held = sorted(random.Random(99).sample(paths, a.holdout)) if a.holdout else []
+        held = sorted(random.Random(99).sample(paths, min(a.holdout, len(paths)))) if a.holdout else []
     keep = set(a.names.split(",")) if a.names else set(byname)
     tex = {n: p for n, p in byname.items() if p not in held and n in keep}
     for n in filter(None, a.originals.split(",")):
         tex[n] = map_path(n, "diff")
     hold = {os.path.basename(p)[:-9]: p for p in held}
-    json.dump({"holdout": sorted(hold), "train": sorted(tex)}, open(os.path.join(a.out, "holdout.json"), "w"), indent=1)
     if a.height:                              # only textures with a height map
         has = lambda p: os.path.exists(str(p)[:-9] + "_disp.png")
         drop = [n for n, p in {**tex, **hold}.items() if not has(p)]
         tex = {n: p for n, p in tex.items() if has(p)}; hold = {n: p for n, p in hold.items() if has(p)}
         if drop:
             print(f"no height map, left out: {drop}", flush=True)
-        json.dump({"holdout": sorted(hold), "train": sorted(tex)}, open(os.path.join(a.out, "holdout.json"), "w"), indent=1)
+    json.dump({"holdout": sorted(hold), "train": sorted(tex)}, open(os.path.join(a.out, "holdout.json"), "w"), indent=1)
     exemplars = {n: load_u8(p) for n, p in tex.items()}
     hold_ex = {n: load_u8(p) for n, p in hold.items()}
     heights, stacks = {}, {}

@@ -108,6 +108,33 @@ def luminance_range(color: torch.Tensor) -> tuple[float, float]:
     return float(low), float(high)
 
 
+FLAW_SCALES = (4, 16, 64)
+_FLAW_DEVIATION = math.sqrt(len(FLAW_SCALES) * (1.0 / 3.0) * (2.0 / 3.0) ** 3)   # of the flaws' sum, about
+
+
+def _seams(color, luminance, device):
+    """Toughness factor (H, W) of a face from its color: dark veins and cracks are weak."""
+    low, high = luminance
+    brightness = (color * torch.tensor([0.299, 0.587, 0.114], device=device).view(3, 1, 1)).sum(0)
+    dark = 1.0 - ((brightness - low) / (high - low)).clamp(0.0, 1.0)
+    dark = F.avg_pool2d(F.pad(dark[None, None], (1, 1, 1, 1), mode="replicate"), 3, stride=1)[0, 0]
+    return 1.0 - 0.8 * smoothstep(dark, 0.4, 0.8)
+
+
+def _hashed_stone(seed, u0, v0, shape, device):
+    """The stone that is hashed, not read from a color: the toughness factors of its slabs, blocks and crystals,
+    and the sum of its flaws.  ``stone_toughness`` and ``block_toughness`` both start here, so they are one stone."""
+    grains = [boundaries(grain_gap(seed, LEVEL + 1 + k, u0, v0, shape, (size, size, size), device), width, floor)
+              for k, (size, width, floor) in enumerate(((64, 0.06, 0.4), (32, 0.12, 0.3), (8, 0.3, 0.5)))]
+    flaws = sum(smooth_noise(seed, LEVEL + 4 + k, u0, v0, shape, (s, s, s), device) for k, s in enumerate(FLAW_SCALES))
+    return grains, flaws
+
+
+def _shards(seed, u0, v0, shape, device):
+    """Boundaries of the small cells a blow shatters the stone into."""
+    return boundaries(grain_gap(seed, LEVEL + 8, u0, v0, shape, (5, 5, 5), device), 0.35, 0.15)
+
+
 def stone_toughness(color, seed, u0, v0, depth, luminance, disorder=0.6, strikes=(), device="cpu"):
     """Toughness (D, H, W) of the stone around a cut face, positive everywhere.
 
@@ -120,23 +147,14 @@ def stone_toughness(color, seed, u0, v0, depth, luminance, disorder=0.6, strikes
     color = color.to(device)
     _, height, width = color.shape
     shape = (depth, height, width)
-    low, high = luminance
-    brightness = (color * torch.tensor([0.299, 0.587, 0.114], device=device).view(3, 1, 1)).sum(0)
-    dark = 1.0 - ((brightness - low) / (high - low)).clamp(0.0, 1.0)
-    dark = F.avg_pool2d(F.pad(dark[None, None], (1, 1, 1, 1), mode="replicate"), 3, stride=1)[0, 0]
-    seams = 1.0 - 0.8 * smoothstep(dark, 0.4, 0.8)                            # dark veins and cracks are weak
-
-    slabs = boundaries(grain_gap(seed, LEVEL + 1, u0, v0, shape, (64, 64, 64), device), 0.06, 0.4)
-    blocks = boundaries(grain_gap(seed, LEVEL + 2, u0, v0, shape, (32, 32, 32), device), 0.12, 0.3)
-    crystals = boundaries(grain_gap(seed, LEVEL + 3, u0, v0, shape, (8, 8, 8), device), 0.3, 0.5)
-    scales = (4, 16, 64)
-    flaws = sum(smooth_noise(seed, LEVEL + 4 + k, u0, v0, shape, (s, s, s), device) for k, s in enumerate(scales))
-    flaws = flaws / math.sqrt(len(scales) * (1.0 / 3.0) * (2.0 / 3.0) ** 3)   # about unit variance
+    seams = _seams(color, luminance, device)
+    (slabs, blocks, crystals), flaws = _hashed_stone(seed, u0, v0, shape, device)
+    flaws = flaws / _FLAW_DEVIATION                                           # about unit variance
     toughness = seams[None] * slabs * blocks * crystals * torch.exp(disorder * flaws)
 
     strikes = list(strikes)
     if strikes:
-        shards = boundaries(grain_gap(seed, LEVEL + 8, u0, v0, shape, (5, 5, 5), device), 0.35, 0.15)
+        shards = _shards(seed, u0, v0, shape, device)
         u = torch.arange(u0, u0 + width, dtype=torch.float64).view(1, 1, -1)
         v = torch.arange(v0, v0 + height, dtype=torch.float64).view(1, -1, 1)
         z = (torch.arange(depth, dtype=torch.float32, device=device) - (depth - 1) / 2.0).view(-1, 1, 1)
@@ -159,13 +177,12 @@ def block_toughness(seed, shape, disorder=0.6, device="cpu"):
     ``slab_from_block`` instead of hashing the noise again for each slab, so the
     stone is the same stone wherever it is cut.  Returns (base, shards).
     """
-    base = boundaries(grain_gap(seed, LEVEL + 1, 0, 0, shape, (64, 64, 64), device), 0.06, 0.4).log()
-    base += boundaries(grain_gap(seed, LEVEL + 2, 0, 0, shape, (32, 32, 32), device), 0.12, 0.3).log()
-    base += boundaries(grain_gap(seed, LEVEL + 3, 0, 0, shape, (8, 8, 8), device), 0.3, 0.5).log()
-    scales = (4, 16, 64)
-    flaws = sum(smooth_noise(seed, LEVEL + 4 + k, 0, 0, shape, (s, s, s), device) for k, s in enumerate(scales))
-    base += disorder * flaws / math.sqrt(len(scales) * (1.0 / 3.0) * (2.0 / 3.0) ** 3)
-    shards = boundaries(grain_gap(seed, LEVEL + 8, 0, 0, shape, (5, 5, 5), device), 0.35, 0.15)
+    (slabs, blocks, crystals), flaws = _hashed_stone(seed, 0, 0, shape, device)
+    base = slabs.log()
+    base += blocks.log()
+    base += crystals.log()
+    base += disorder * flaws / _FLAW_DEVIATION
+    shards = _shards(seed, 0, 0, shape, device)
     shards = 0.15 + torch.round((shards - 0.15) * (255.0 / 0.85)) * (0.85 / 255.0)
     return base, shards
 
@@ -182,11 +199,7 @@ def slab_from_block(base, shards, color, luminance, at, u, v, n, depth, lift=Non
     device = base.device
     color = color.to(device)
     _, height, width = color.shape
-    low, high = luminance
-    brightness = (color * torch.tensor([0.299, 0.587, 0.114], device=device).view(3, 1, 1)).sum(0)
-    dark = 1.0 - ((brightness - low) / (high - low)).clamp(0.0, 1.0)
-    dark = F.avg_pool2d(F.pad(dark[None, None], (1, 1, 1, 1), mode="replicate"), 3, stride=1)[0, 0]
-    seams = 1.0 - 0.8 * smoothstep(dark, 0.4, 0.8)
+    seams = _seams(color, luminance, device)
 
     x = torch.arange(width, dtype=torch.float32, device=device).view(1, 1, -1, 1)
     y = torch.arange(height, dtype=torch.float32, device=device).view(1, -1, 1, 1)

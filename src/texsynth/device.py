@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import torch
 
-MODES = ("auto", "cpu", "gpu")
-
 
 def gpu_name() -> str | None:
     """Torch device name of this machine's GPU: "cuda" (NVIDIA), "mps" (Apple), or None."""
@@ -41,6 +39,16 @@ def pick_device(mode: str = "auto") -> str:
             "on this machine. Install a GPU build of PyTorch, or run with --device cpu."
         )
     return str(torch.device(mode))
+
+
+def sync(device) -> None:
+    """Wait until the GPU has finished what it was given, so a clock around a call times the work itself.
+    Does nothing on the CPU."""
+    name = str(device)
+    if name.startswith("cuda"):
+        torch.cuda.synchronize()
+    elif name.startswith("mps"):
+        torch.mps.synchronize()
 
 
 def use_exact_gpu_math() -> None:

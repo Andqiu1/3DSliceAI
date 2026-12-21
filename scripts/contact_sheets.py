@@ -30,7 +30,10 @@ def font(size):
     for f in ("/System/Library/Fonts/Helvetica.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
         if os.path.exists(f):
             return ImageFont.truetype(f, size)
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=size)        # elsewhere (Windows): Pillow's own font at this size
+    except TypeError:                                   # old Pillow
+        return ImageFont.load_default()
 
 
 def patch_maps(ex, disp_path, x0, C, seed=1234, soft=False):

@@ -60,7 +60,7 @@ def _shapes(device):
 
 @torch.no_grad()
 def simulate_blow(toughness, solid, at, pressure, grain=None, time: float = 1800.0, hole: float = HOLE,
-                  pulse: float = PULSE, record: int = 0):
+                  pulse: float = PULSE):
     """Blows on a batch of sections.  Returns the damage (B, H, W), 0 in sound material and 1 in a crack.
 
     toughness   (B, H, W), what a crack costs per area in each cell, positive
@@ -70,7 +70,6 @@ def simulate_blow(toughness, solid, at, pressure, grain=None, time: float = 1800
     grain       (B, 2) or None, the direction of the fibres in the section.
                 Its length says how much dearer it is to cut them: crossing
                 costs sqrt(1 + length squared) times as much as splitting
-    record      keep this many pictures of the damage along the way as well
     """
     device = toughness.device
     batch, height, width = toughness.shape
@@ -117,8 +116,7 @@ def simulate_blow(toughness, solid, at, pressure, grain=None, time: float = 1800
     d = torch.zeros(batch, height, width, device=device)
     most = torch.zeros_like(d)                                                         # largest driving energy so far
     push = crushed[:, None] * pressure.view(-1, 1, 1, 1)
-    steps, frames = int(time / DT), []
-    for step in range(steps):
+    for step in range(int(time / DT)):
         e = F.conv2d(u, strain)                                                        # (B, 12, H, W)
         e = e.view(batch, 4, 3, height, width)
         left = ((1.0 - d) ** 2 + 1e-4) * sound                                         # the stiffness that is left
@@ -141,6 +139,4 @@ def simulate_blow(toughness, solid, at, pressure, grain=None, time: float = 1800
         spread = F.conv_transpose2d(flux.view(batch, 8, height - 1, width - 1), slope)[:, 0]
         short = 2.0 * most * (1.0 - d) - local * d - spread
         d = (d + RELAX * short / (2.0 * most + local + diag)).clamp(0.0, 1.0)
-        if record and (step + 1) % max(1, steps // record) == 0:
-            frames.append(d.clone())
-    return (d, frames) if record else d
+    return d

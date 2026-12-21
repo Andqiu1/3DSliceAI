@@ -22,7 +22,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .noise import _CX, _CY, _GOLDEN, _SQRT3, _U, _mix
+from .noise import _CX, _CY, _GOLDEN, _U, _base, _mix, _to_unit
 
 _CZ = _U(0xE7037ED1A0B428DB)
 HEIGHT_MAX = 65535               # height is stored as uint16
@@ -36,8 +36,8 @@ def noise_volume(seed, x0, y0, z0, w, h, d, channels, level=0):
     arithmetic, so any box is the exact crop of any larger box at any distance
     from the origin.  Values are uniform on [-sqrt(3), sqrt(3)).
     """
+    base = _base(seed, level)
     with np.errstate(over="ignore"):
-        base = _mix(_U(int(seed) & 0xFFFFFFFFFFFFFFFF) + _GOLDEN * _U(int(level) + 1))
         xs = np.arange(x0, x0 + w, dtype=np.int64).astype(_U)        # negatives wrap mod 2**64
         ys = np.arange(y0, y0 + h, dtype=np.int64).astype(_U)
         zs = np.arange(z0, z0 + d, dtype=np.int64).astype(_U)
@@ -48,8 +48,7 @@ def noise_volume(seed, x0, y0, z0, w, h, d, channels, level=0):
         cell = _mix(plane[None] + hz[:, None, None] * _CY)            # (d, h, w)
         ch = (np.arange(channels, dtype=np.int64) + 1).astype(_U)
         hc = _mix(cell[None] + ch[:, None, None, None] * _GOLDEN)     # (c, d, h, w)
-    u = (hc >> _U(40)).astype(np.int64).astype(np.float32) / np.float32(1 << 24)   # [0, 1), exact
-    return torch.from_numpy((u * np.float32(2.0) - np.float32(1.0)) * _SQRT3)
+    return torch.from_numpy(_to_unit(hc))
 
 
 @dataclass
@@ -138,8 +137,9 @@ class _Upsample(nn.Module):
 class SolidGenerator(nn.Module):
     """Valid 3D convolutions and trilinear upsampling: no padding, normalization, attention or pooling."""
 
-    def __init__(self, cfg: SolidConfig = SolidConfig()):
+    def __init__(self, cfg: SolidConfig | None = None):
         super().__init__()
+        cfg = cfg or SolidConfig()        # a new one each time, not one shared by every model
         assert len(cfg.widths) == len(cfg.dilations)
         self.cfg = cfg
         self.stride = cfg.stride

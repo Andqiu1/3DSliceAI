@@ -51,6 +51,7 @@ from texsynth.device import pick_device
 from texsynth.fracture import break_field, surface_height
 from texsynth.normals import normals_from_height
 from texsynth.solid import noise_volume
+from texsynth.toughness import boundaries, smoothstep
 
 KINDS = {"marble": "stone", "dark_rock": "stone", "soil": "stone", "trail": "stone", "desert_sand": "stone",
          "carved_layer_stack": "stone", "pine": "wood", "osb": "wood"}
@@ -113,20 +114,10 @@ def grains(seed, level, shape, spacing, device, chunk=8):
     return out
 
 
-def boundaries(distance, width, floor):
-    """Toughness factor from `grains`: `floor` on a grain boundary, rising to 1 over `width` cell sizes."""
-    return floor + (1.0 - floor) * smoothstep(distance, 0.0, width)
-
-
 def heterogeneity(seed, level, shape, spacings):
     """Sum of smooth noise at several scales, scaled to unit variance."""
     total = sum(smooth_noise(seed, level + k, shape, spacing) for k, spacing in enumerate(spacings))
     return total / total.std()
-
-
-def smoothstep(x, low, high):
-    t = ((x - low) / (high - low)).clamp(0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
 
 
 def blur(image, radius):
