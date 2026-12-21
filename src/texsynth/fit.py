@@ -30,7 +30,8 @@ def _noise_batch(model, seed, bs, patch, rng, device, lattice_params):
         x0 = rng.randint(-2**38, 2**38) + ax0
         y0 = rng.randint(-2**38, 2**38) + ax0
         zs.append(build_input(model.cfg.noise_ch, model.cfg.coarse, seed, x0, y0, ax1 - ax0, ax1 - ax0,
-                              lattice=model.cfg.lattice, device=device, plattice=lattice_params))
+                              lattice=model.cfg.lattice, device=device, plattice=lattice_params,
+                              cells=model.cfg.cells, stride=model.stride))
         if model.inject:
             st.append(stage_inputs(model, seed, x0, y0, x0 + ax1 - ax0, y0 + ax1 - ax0, lattice_params))
     stages = [torch.stack(level).to(device) for level in zip(*st)] if st else None

@@ -246,7 +246,90 @@ def param_lattice_field(seed, x0, y0, w, h, params, stride=4, device=None):
     return t if device is None else t.to(device)
 
 
-def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None, plattice=None):
+# ---- Stone cells and streaks ----------------------------------------------------------------------------------
+# Stone cells: a Voronoi diagram of hashed points, one jittered point per square of `g` px, at each size g.  A
+# pixel belongs to the nearest point's cell.  Channels per size: the cell's two random values (one colour per
+# stone, paver or pebble), the distance to the cell's point and the distance to the cell's border (sharp joints
+# between stones), the last two relative to g.  Later stages get the first value and the border distance only.
+# Exactness at any distance: points are integers in half-pixel units, cell indices come from int64 floor
+# division, and squared distances are exact int64; floats only hold the small final distances.
+CELL_LEVEL = 1300
+N_CELL_FULL, N_CELL_STAGE = 4, 2
+
+
+def cell_field(seed, x0, y0, w, h, sizes, stride=4, full=True, min_stride=2):
+    """Stone-cell channels for the cells [x0, x0+w) x [y0, y0+h) of a stage whose cells are `stride` px wide,
+    sampled at each cell's centre: (N_CELL_FULL or N_CELL_STAGE) * len(sizes) channels, (C, h, w) float32.
+    Stages finer than `min_stride` px take the `min_stride` px cells, each repeated (nearest), which is 4 times
+    cheaper at 1 px and still a pure function of absolute coordinates."""
+    if stride < min_stride:
+        f = min_stride // stride
+        X0, Y0 = x0 // f, y0 // f
+        X1, Y1 = -(-(x0 + w) // f), -(-(y0 + h) // f)
+        c = cell_field(seed, X0, Y0, X1 - X0, Y1 - Y0, sizes, stride=min_stride, full=full, min_stride=min_stride)
+        c = c.repeat_interleave(f, 1).repeat_interleave(f, 2)
+        return c[:, y0 - Y0 * f:y0 - Y0 * f + h, x0 - X0 * f:x0 - X0 * f + w].contiguous()
+    out = []
+    sx = 2 * stride * np.arange(x0, x0 + w, dtype=np.int64) + stride        # cell centres in half-pixel units
+    sy = 2 * stride * np.arange(y0, y0 + h, dtype=np.int64) + stride
+    for k, g in enumerate(sizes):
+        G = 2 * int(g)                                                       # a point square, in half pixels
+        base = _base(seed, CELL_LEVEL + k)
+        ci, rx = _floordiv_rem(sx, G)
+        cj, ry = _floordiv_rem(sy, G)
+        i0, j0 = int(ci.min()) - 1, int(cj.min()) - 1
+        cols = np.arange(i0, int(ci.max()) + 2, dtype=np.int64)[None, :]
+        rows = np.arange(j0, int(cj.max()) + 2, dtype=np.int64)[:, None]
+        jx = (_hash_vals(base, 1, rows, cols) % _U(G)).astype(np.int64)    # the point of each square
+        jy = (_hash_vals(base, 2, rows, cols) % _U(G)).astype(np.int64)
+        a, b = ci - i0, cj - j0
+        D = np.empty((9, h, w), np.int64)
+        for n, (dj, di) in enumerate((dj, di) for dj in (-1, 0, 1) for di in (-1, 0, 1)):
+            R, C = (b + dj)[:, None], (a + di)[None, :]
+            dx = rx[None, :] - (di * G + jx[R, C])
+            dy = ry[:, None] - (dj * G + jy[R, C])
+            D[n] = dx * dx + dy * dy                                         # exact int64
+        near = np.argmin(D, axis=0)                                          # first of equals: deterministic
+        two = np.partition(D, 1, axis=0)
+        f1, f2 = np.sqrt(two[0].astype(np.float64)), np.sqrt(two[1].astype(np.float64))
+        R, C = b[:, None] + (near // 3 - 1), a[None, :] + (near % 3 - 1)
+        edge = np.minimum((f2 - f1) / G, 1.0).astype(np.float32)
+        v1 = _to_unit(_hash_vals(base, 3, rows, cols))[R, C]
+        if full:
+            v2 = _to_unit(_hash_vals(base, 4, rows, cols))[R, C]
+            out += [v1, v2, np.minimum(f1 / G, 1.5).astype(np.float32), edge]
+        else:
+            out += [v1, edge]
+    return torch.from_numpy(np.stack(out).astype(np.float32)) if out else torch.zeros(0, h, w)
+
+
+# Streaks: hashed values that stay constant along a direction (grain, twill, brushed or combed surfaces, seams and
+# lines of one colour).  For each direction (a, b) the value at stage cell (i, j) depends on a*i + b*j (which line)
+# and, for the second channel, also on which 16-cell segment of that line.  Pure integer keys: exact anywhere.
+STREAK_LEVEL = 1400
+STREAK_DIRS = ((1, 0), (0, 1), (1, 1), (1, -1), (2, 1), (1, 2), (2, -1), (1, -2))
+STREAK_SEG = 16
+N_STREAK = 2 * len(STREAK_DIRS)
+
+
+def streak_field(seed, x0, y0, w, h, level=0):
+    """(N_STREAK, h, w) float32 streak channels for the stage cells [x0, x0+w) x [y0, y0+h)."""
+    i = np.arange(x0, x0 + w, dtype=np.int64)[None, :]
+    j = np.arange(y0, y0 + h, dtype=np.int64)[:, None]
+    out = []
+    for k, (a, b) in enumerate(STREAK_DIRS):
+        base = _base(seed, STREAK_LEVEL + 16 * level + k)
+        line = np.broadcast_to(a * i + b * j, (h, w))
+        along = np.broadcast_to(np.floor_divide(-b * i + a * j, STREAK_SEG * (a * a + b * b)), (h, w))
+        l0, a0 = int(line.min()), int(along.min())
+        lines = np.arange(l0, int(line.max()) + 1, dtype=np.int64)
+        alongs = np.arange(a0, int(along.max()) + 1, dtype=np.int64)
+        out.append(_to_unit(_hash_vals(base, 1, lines))[line - l0])                       # hash each line once
+        out.append(_to_unit(_hash_vals(base, 2, lines[:, None], alongs[None, :]))[line - l0, along - a0])
+    return torch.from_numpy(np.stack(out).astype(np.float32))
+
+
+def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None, plattice=None, cells=(), stride=4):
     """Generator input for the stage-0 lattice window [x0, x0+w) x [y0, y0+h): (in_ch, h, w).
 
     Level 0 is fine noise, one cell per stage-0 cell.  Each (factor, channels) in `coarse` adds an
@@ -257,6 +340,7 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
     large-scale structure without enlarging the receptive field.  With `lattice`, the cell and stripe
     channels of `lattice_field` are appended (computed on `device` if given).  With `plattice`, the
     parameters of one texture (see `param_lattice_field`), its N_PL parametric-lattice channels are appended.
+    With `cells` (sizes in px), the stone-cell channels of `cell_field` for stage-0 cells `stride` px wide.
     """
     parts = [noise_field(seed, x0, y0, w, h, noise_ch, level=0)]
     for lv, (f, ch) in enumerate(coarse, start=1):
@@ -283,6 +367,8 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
         parts.append(v / norm)
     if plattice is not None:
         parts.append(param_lattice_field(seed, x0, y0, w, h, plattice))
+    if cells:
+        parts.append(cell_field(seed, x0, y0, w, h, cells, stride=stride, full=True))
     z = torch.cat(parts if device is None else [p.to(device) for p in parts], 0)
     if lattice:
         lat = lattice_field(seed, x0, y0, w, h, device=device)

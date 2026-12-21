@@ -155,3 +155,22 @@ def test_brick_length_without_a_measurable_stagger_is_dropped():
     px, py, bond, vert, sx, sy = lattice_params(img)
     assert abs(py / h - 1) < 0.03 and sy > 0
     assert bond == 0.0 and (sx == 0.0 or estimate(img)["x"]["method"] == "image")
+
+
+def test_few_repeats_must_show_in_brightness():
+    """A pitch that repeats fewer than FEW_REPEATS times across the photo is dropped unless the brightness itself
+    repeats at that pitch: four repeats of edges alone drew large invented blocks on carpets and sand."""
+    from texsynth.pitch import FEW_REPEATS, MIN_LUM_CORR, lattice_params, lum_corr_at
+    r = np.random.default_rng(0)
+    y, x = np.mgrid[0:1024, 0:1024]
+    wave = 0.5 + 0.4 * np.sin(2 * np.pi * x / 256.0)                 # repeats every 256 px: 4 times
+    noise = r.random((1024, 1024))
+    assert lum_corr_at(wave, "x", 256) > 0.9 and abs(lum_corr_at(noise, "x", 256)) < 0.05
+    est = {"x": {"kind": "strong", "pitch": 256.0, "phase": 0.0}, "y": {"kind": "none", "pitch": 0.0, "phase": 0.0}}
+    keep = lattice_params(np.repeat(wave[..., None], 3, axis=2), est=est)
+    drop = lattice_params(np.repeat(noise[..., None], 3, axis=2), est=est)
+    assert keep[0] == 256.0 and keep[4] == 1.0
+    assert drop[0] == 0.0 and drop[4] == 0.0
+    many = {"x": {"kind": "strong", "pitch": 100.0, "phase": 0.0}, "y": {"kind": "none", "pitch": 0.0, "phase": 0.0}}
+    assert lattice_params(np.repeat(noise[..., None], 3, axis=2), est=many)[0] == 100.0   # 10 repeats: not tested
+    assert 1024 / 256 < FEW_REPEATS and MIN_LUM_CORR > 0

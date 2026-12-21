@@ -150,6 +150,12 @@ def main():
     ap.add_argument("--device", default="auto")
     ap.add_argument("--out", required=True)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--cells", default="", help="stone-cell sizes in px, e.g. 16,32,64,128 (texsynth.noise.cell_field)")
+    ap.add_argument("--streaks", action="store_true", help="streak channels at the later stages (noise.streak_field)")
+    ap.add_argument("--init-from", default="", help="start from this model.pt (generator and encoder); new input "
+                                                   "channels (--cells, --streaks) start with zero weights")
+    ap.add_argument("--init-new-scale", type=float, default=0.0,
+                    help="with --init-from: start the new inputs' weights random, this fraction of the old inputs' size")
     a = ap.parse_args()
     a.device = pick_device(a.device)
     if a.device.startswith("cuda"):
@@ -201,12 +207,19 @@ def main():
               f"{sum(1 for p in tr if p[2] > 0)} with a bond", flush=True)
     cfg = GenConfig(n_textures=1, out_ch=4 if a.height else 3, coarse=tuple(tuple(int(v) for v in c.split(":")) for c in a.coarse.split(",")),
                     widths=tuple(int(w) for w in a.widths.split(",")), lattice=a.lattice, plattice=a.plattice, plattice_stages=a.plattice_stages, noise_stages=a.noise_stages,
-                    layout_ch=a.layout_ch, layout_width=a.layout_width)
+                    layout_ch=a.layout_ch, layout_width=a.layout_width,
+                    cells=tuple(int(v) for v in a.cells.split(",")) if a.cells else (), streaks=a.streaks)
     torch.manual_seed(0); rng = random.Random(0)
     model = Generator(cfg).to(a.device)
     vgg = VGGSlicedLoss().to(a.device)
     enc = ExemplarEncoder(cfg.embed_dim, ac_lags=a.enc_ac, crop=a.enc_crop).attach(vgg).to(a.device)
     assert not a.enc_ac or a.enc_crop >= 2 * a.enc_ac + 2, "--enc-crop must be at least 2 * --enc-ac + 2"
+    if a.init_from and not (a.resume and os.path.exists(os.path.join(a.out, "state.pt"))):
+        ck0 = torch.load(a.init_from, map_location="cpu")
+        grown = checkpoint.expand_state(ck0["state"], model, new_scale=a.init_new_scale)
+        enc.load_state_dict(ck0["encoder"]["state"])
+        model.to(a.device); enc.to(a.device)
+        print(f"started from {a.init_from}; new input channels with zero weights in {', '.join(grown) or 'none'}", flush=True)
     params = list(model.parameters()) + enc.parameters_()
     print(f"generator {model.n_params():,} params, receptive field ~{model.receptive_field()} px; "
           f"encoder {sum(p.numel() for p in enc.parameters_()):,} params, {cfg.in_ch} input channels", flush=True)

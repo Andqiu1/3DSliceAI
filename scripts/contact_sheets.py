@@ -34,7 +34,9 @@ def font(size):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("ckpt")
+    ap.add_argument("ckpt", nargs="+", help="one model, or several to compare side by side")
+    ap.add_argument("--names", default="", help="these textures only (comma-separated), in this order")
+    ap.add_argument("--prefix", default="contact_sheet")
     ap.add_argument("--data", default="assets/polyhaven")
     ap.add_argument("--per-sheet", type=int, default=12)
     ap.add_argument("--crop", type=int, default=512)
@@ -44,12 +46,14 @@ def main():
     ap.add_argument("--out", default="runs/contact_sheets")
     a = ap.parse_args()
     dev = pick_device(a.device); use_exact_gpu_math()
-    model, _, seed = checkpoint.load(a.ckpt, dev)
-    enc = checkpoint.load_encoder(a.ckpt, dev)
-    hold_path = os.path.join(os.path.dirname(a.ckpt), "holdout.json")
+    models = [checkpoint.load(c, dev) + (checkpoint.load_encoder(c, dev), os.path.basename(os.path.dirname(os.path.abspath(c))))
+              for c in a.ckpt]
+    hold_path = os.path.join(os.path.dirname(a.ckpt[0]), "holdout.json")
     held = set(json.load(open(hold_path))["holdout"]) if os.path.exists(hold_path) else set()
     names = [os.path.basename(p)[:-9] for p in sorted(glob.glob(os.path.join(a.data, "*_disp.png")))
              if os.path.exists(p[:-9] + "_diff.png")]
+    if a.names:
+        names = [n for n in a.names.split(",") if n in names]
     os.makedirs(a.out, exist_ok=True)
     C, T, LBL, HEAD = a.crop, a.tile, 24, 34
     f_lbl, f_head = font(15), font(18)
@@ -58,9 +62,12 @@ def main():
     t0 = time.time()
     for s in range(n_sheets):
         chunk = names[s * a.per_sheet:(s + 1) * a.per_sheet]
-        sheet = Image.new("RGB", (4 * T, HEAD + len(chunk) * (T + LBL)), (18, 18, 18))
+        ncol = 2 + 2 * len(models)
+        sheet = Image.new("RGB", (ncol * T, HEAD + len(chunk) * (T + LBL)), (18, 18, 18))
         d = ImageDraw.Draw(sheet)
-        for i, h in enumerate(("original", "original normals", "generated", "generated normals")):
+        heads = ["original", "original normals"] + sum(([f"generated ({m[4]})", f"normals ({m[4]})"] if len(models) > 1
+                                                       else ["generated", "generated normals"] for m in models), [])
+        for i, h in enumerate(heads):
             d.text((i * T + 6, 8), h, fill=(230, 230, 230), font=f_head)
         for r, n in enumerate(chunk):
             ex = np.asarray(Image.open(os.path.join(a.data, f"{n}_diff.png")).convert("RGB"))
@@ -76,22 +83,28 @@ def main():
                 nm = encode_normals(normals_from_height(torch.from_numpy(eh.astype(np.float64)), st))
                 ex_nm = np.pad((nm.permute(1, 2, 0).numpy() * 255 + 0.5).astype(np.uint8), ((1, 1), (1, 1), (0, 0)), mode="edge")
                 src = f"normals from height map (strength {st:.1f})"
-            with torch.no_grad():
-                code = enc.encode(torch.from_numpy(ex.copy()).permute(2, 0, 1).float() / 255.0).to(dev)
-                lp = lattice_params(ex.astype(np.float64) / 255.0) if model.cfg.plattice else None
-                ct = color_transform(model, seed, ex, code=code, lattice_params=lp, device=dev)
-                gs = texture_strength(model, seed, ex, device=dev, code=code, lattice_params=lp, color=ct)
-                m = generate_maps(model, seed, a.x, 0, C, C, device=dev, code=code, lattice_params=lp, color=ct,
-                                  normal_strength=gs)
             y = HEAD + r * (T + LBL)
-            for i, im in enumerate((ex[:C, :C], ex_nm[:C, :C], m["diffuse"], m["normal"])):
+            tiles = [ex[:C, :C], ex_nm[:C, :C]]
+            lp = None
+            for model, _, seed, enc, label in models:
+                with torch.no_grad():
+                    code = enc.encode(torch.from_numpy(ex.copy()).permute(2, 0, 1).float() / 255.0).to(dev)
+                    if model.cfg.plattice and lp is None:
+                        lp = lattice_params(ex.astype(np.float64) / 255.0)
+                    ct = color_transform(model, seed, ex, code=code, lattice_params=lp, device=dev)
+                    gs = texture_strength(model, seed, ex, device=dev, code=code, lattice_params=lp, color=ct)
+                    m = generate_maps(model, seed, a.x, 0, C, C, device=dev, code=code, lattice_params=lp, color=ct,
+                                      normal_strength=gs)
+                tiles += [m["diffuse"], m["normal"]]
+            for i, im in enumerate(tiles):
                 sheet.paste(Image.fromarray(shrink(np.ascontiguousarray(im))), (i * T, y))
             tag = "  [held out]" if n in held else ""
             d.text((6, y + T + 4), f"{n}{tag}  |  {src}", fill=(255, 210, 120) if tag else (220, 220, 220), font=f_lbl)
-            d.text((2 * T + 6, y + T + 4), f"generated from the photo alone, strength {gs:.1f}", fill=(170, 200, 255), font=f_lbl)
+            d.text((2 * T + 6, y + T + 4), "generated from the photo alone" + (f", strength {gs:.1f}" if len(models) == 1 else ""),
+                   fill=(170, 200, 255), font=f_lbl)
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-        path = os.path.join(a.out, f"contact_sheet_{s + 1:02d}.jpg")
+        path = os.path.join(a.out, f"{a.prefix}_{s + 1:02d}.jpg")
         sheet.save(path, quality=90)
         print(f"wrote {path} ({len(chunk)} textures, {time.time() - t0:.0f}s so far)", flush=True)
 
