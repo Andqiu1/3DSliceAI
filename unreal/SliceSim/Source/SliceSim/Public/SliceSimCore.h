@@ -8,10 +8,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "SliceFractureNet.h"
 
 class FSliceCrackNet;
-class FSliceFractureNet;
-struct FSliceNetTimes;
 
 /** A 3 x 3 matrix by rows, for the motions of the pieces. */
 struct SLICESIM_API FSliceRot
@@ -156,6 +155,10 @@ public:
 
 	void SetBlock(FSliceBlock&& InBlock);
 	bool HasBlock() const { return Block.Voxels.Num() > 0; }
+	/** The block's toughness (FSliceFractureNet::MakeToughness), which breaks then read their slabs from.  Set it
+	 * when nothing else reads the sim; SetBlock drops it. */
+	void SetToughness(const TSharedPtr<const FSliceToughness, ESPMode::ThreadSafe>& InToughness) { Toughness = InToughness; }
+	bool HasToughness() const { return Toughness.IsValid(); }
 	const FSliceBlock& GetBlock() const { return Block; }
 	/** Voxels of depth a stored height of 1 stands for: on a break that keeps the stored relief, and on the outer faces. */
 	double StoredDeep() const;
@@ -235,6 +238,9 @@ public:
 
 private:
 	FSliceBlock Block;
+	TSharedPtr<const FSliceToughness, ESPMode::ThreadSafe> Toughness;
+	/** Points a fracture network's slab for a face of plane G, from (U0, V0), into the toughness grid, if there is one. */
+	void OnGrid(const FSliceSurface& G, int32 U0, int32 V0, FSliceFractureNet::FArgs& A) const;
 	FVector3d HalfSize = FVector3d(1, 1, 1);
 	double VoxSize = 1.0;
 	TArray<FVector3d> GridPoints;

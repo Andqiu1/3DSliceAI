@@ -123,9 +123,22 @@ double FSliceSim::StoredDeep() const
 	return (Block.bGrain ? 1.0 : StoneStored) * FMath::Min(Relief, ReliefCap * FMath::Max3(Block.Size.X, Block.Size.Y, Block.Size.Z));
 }
 
+void FSliceSim::OnGrid(const FSliceSurface& G, int32 U0, int32 V0, FSliceFractureNet::FArgs& A) const
+{
+	if (!Toughness.IsValid()) return;
+	const FSliceToughness& T = *Toughness;
+	const double Scale = VoxSize / T.Spacing;
+	A.Grid = &T;
+	A.GridAt = (G.N * G.D + G.T1 * ((U0 + 0.5) * VoxSize) + G.T2 * ((V0 + 0.5) * VoxSize) - T.Origin) / T.Spacing;
+	A.GridU = G.T1 * Scale;
+	A.GridV = G.T2 * Scale;
+	A.GridN = G.N * Scale;
+}
+
 void FSliceSim::SetBlock(FSliceBlock&& InBlock)
 {
 	Block = MoveTemp(InBlock);
+	Toughness.Reset();
 	const double Big = FMath::Max3(Block.Size.X, Block.Size.Y, Block.Size.Z);
 	HalfSize = FVector3d(Block.Size.X / Big, Block.Size.Y / Big, Block.Size.Z / Big);   // the longest side spans -1..1
 	VoxSize = 2.0 / Big;
@@ -672,6 +685,14 @@ void FSliceSim::BreakAlong(const FSliceOp& Op, FSliceSurface& G, const TArray<FV
 		A.V0 = V0;
 		A.Strike = FVector3d(Pu / VoxSize, Pv / VoxSize, Op.Power);
 		A.Polish = (int32)PolishSteps;
+		TArray<float> Lift;   // the slab follows the crack's path
+		if (Toughness.IsValid())
+		{
+			OnGrid(G, U0, V0, A);
+			Lift.SetNumUninitialized(W * H);
+			for (int32 K = 0; K < W * H; ++K) Lift[K] = (float)(Data[K] / VoxSize);
+			A.Lift = Lift.GetData();
+		}
 		while (PreviewPixels > 0 && A.Step < 4 && (int64)W * H / ((int64)A.Step * A.Step) > PreviewPixels) A.Step *= 2;
 		FString Error;
 		TArray<float> Slab;
@@ -722,6 +743,16 @@ bool FSliceSim::Refined(const FSliceSurface& G, const FSliceFractureNet& Net, TA
 	A.Strike = R.Strike;
 	A.Polish = R.Polish;
 	A.Slab = R.Slab.Num() ? &R.Slab : nullptr;
+	A.bBackground = true;
+	TArray<float> Lift;
+	if (!A.Slab && Toughness.IsValid())
+	{
+		OnGrid(G, G.U0, G.V0, A);
+		Lift.SetNumUninitialized(G.W * G.H);
+		for (int32 Y = 0; Y < G.H; ++Y)
+			for (int32 X = 0; X < G.W; ++X) Lift[Y * G.W + X] = (float)(R.Path[X] / VoxSize);
+		A.Lift = Lift.GetData();
+	}
 	TArray<float> Predicted;
 	if (!Net.Predict(A, Predicted, OutTimes, OutNote)) return false;
 	double Most = 0.0;
@@ -1086,6 +1117,14 @@ FSliceOpRef FSliceSim::MakeChip(int32 Target, const FVector3d& Point, const FVec
 		Args.V0 = V0;
 		Args.Strike = FVector3d(Pu, Pv, Power);
 		Args.Polish = (int32)PolishSteps;
+		TArray<float> Lift;   // the slab follows the chip's shape
+		if (Toughness.IsValid())
+		{
+			OnGrid(G, U0, V0, Args);
+			Lift.SetNumUninitialized(W * H);
+			for (int32 K = 0; K < W * H; ++K) Lift[K] = (float)(Data[K] / VoxSize);
+			Args.Lift = Lift.GetData();
+		}
 		if (!Net->Predict(Args, Predicted, OutTimes, OutNote)) Predicted.Reset();
 	}
 	const double Deep = StoredDeep();

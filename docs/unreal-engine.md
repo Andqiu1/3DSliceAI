@@ -86,9 +86,9 @@ and a DirectML one for the graphics card.
 
 `unreal/SliceSim` is a C++ plugin that runs the demo of `pages/assets/cut.js` in a level: saw cuts, hammer blows,
 the chisel, deleting pieces and undo. It is a port, not a new design. The block, the record of operations and the
-pieces follow `cut.js` line by line. The crack network runs on the CPU from the same `model.bin` as the browser. The
-fracture network runs as `fracture.onnx` through NNE's ONNX Runtime on the CPU. The browser ray casts the pieces;
-a game needs triangles, so each piece is meshed with marching cubes from the same inside test. Texture
+pieces follow `cut.js` line by line. The crack network runs as `cracks.onnx` and the fracture network as
+`fracture.onnx`, both through NNE's ONNX Runtime on the CPU. The browser ray casts the pieces; a game needs
+triangles, so each piece is meshed with surface nets from the same inside test. Texture
 coordinates hold each point's place in the block, so one material colors every piece from the block's volume
 texture. The volume texture's alpha holds the stored height, and on the block's outer faces the material tilts the
 normal by its slope, so the outside shows the height map as the browser does (the "Relief" parameter, set from the
@@ -100,6 +100,19 @@ Install into a project, build, then set up the level:
 python scripts/export_unreal_sim.py --project C:/Users/me/UnrealProjects/MyProject --add-code
 "C:/Users/me/Epic Games/UE_5.9/Engine/Build/BatchFiles/Build.bat" MyProjectEditor Win64 Development -Project="C:/Users/me/UnrealProjects/MyProject/MyProject.uproject" -WaitMutex
 ```
+
+For the fast networks (below), export them over that, from the folder `scripts/train_fracture_fast.py` wrote
+(`<run>`):
+
+```
+python scripts/export_unreal_fast.py --project C:/Users/me/UnrealProjects/MyProject --fracture <run>/full_32_64_96/model.pt --preview <run>/preview/model.pt [--preview4 <run2>/preview/model.pt]
+```
+
+`--preview4` adds a second preview network that breaks at a quarter of the resolution go to (big faces); the
+first one then does those at half. The quarter-resolution one in use now was trained on 384-pixel slabs
+(`--size 384`), the half-resolution one at half only (`--preview-steps 2`) and with the 8-bit rounding of the
+export (`--qat`, below). A preview trained at half only is refused without `--preview4`, since Unreal would use it
+at a quarter too.
 
 Then open the project and run `unreal/setup_slice_sim.py` from File > Execute Python Script (or type
 `py "<path>/setup_slice_sim.py"` in the editor's Cmd box). It makes the material `M_SliceVolume` and a level
@@ -126,38 +139,88 @@ still, and "apart" slides them straight away from their cracks without turning t
 through each other.
 
 A big break is shown coarse first and made full afterwards. When a crack's face has more than `PreviewPixels`
-pixels (16,384 by default), the fracture network first runs on the toughness slab averaged over 2 x 2 or 4 x 4
-pixels (half or quarter resolution, whichever brings it under that), the polish runs at that size too, and the
-heights are spread back over the face. Those pieces are meshed in cells twice as big and shown at once. The
-surface keeps the face's colour, the crack's path and the full slab; a worker then runs the network and the
-polish on the full slab, and when nothing else reads the sim the heights are swapped in and the pieces on that
-break are meshed again. The full break is the same as one worked out in full at once. The fracture network
-scales the break by a third (`StonePredicted`), so coarse and full differ by a few voxels and the pieces stay as
-they are; their motion is kept when their collision is made again. Tools stay usable meanwhile: a blow during a
-refinement waits only for the network it is using. Chips are small and are always worked out in full.
+pixels (16,384 by default), a preview network works it out first from the slab sampled at the middle pixel of
+every 4 x 4 (or 2 x 2) block, so only a sixteenth of the slab is built, and its heights are spread back over the
+face. Those pieces are meshed in cells twice as big and shown at once. The surface keeps the face's colour and
+the crack's path; a worker then builds the full slab, runs the full network and its polish, and when nothing else
+reads the sim the heights are swapped in and the pieces on that break are meshed again. The fracture network
+scales the break by a third (`StonePredicted`), so coarse and full differ by a voxel or so and the pieces stay as
+they are; their motion is kept when their collision is made again. Chips are small and are always worked out in
+full. A click that comes while the last tool is still being worked out is kept and runs as soon as it is in.
 
-Each tool logs where its time went (lines starting `Networks:`, `Meshes:` and `Refined:` in the output log).
-Measured on this laptop (i7-1360P, Iris Xe, CPU only). The first three rows were on battery with Zoom running,
-which made the same blow take anywhere from 3.4 to 7.5 s:
+`PreviewPixels` trades the first look's speed against how close it is to the full break. A hammer split's face is
+about 320 x 320 pixels, so at 16,384 it is previewed at a quarter of the resolution; at 32,768 at half. On 32 such
+slabs read from blocks the preview trained on 256-pixel slabs is 2.2 voxels from the labels at a quarter of the
+resolution and 0.95 at half (the full network plus polish: 0.59); one trained on 384-pixel slabs is 1.22 at a
+quarter (1.26 in 8 bits) but worse at half on smaller faces (1.47 against 1.02 on 208-pixel slabs). So the plugin
+loads both when `fracture_preview4` is there: quarter-resolution breaks go to the second, half-resolution ones to
+the first, and a split costs no more time. Training the first at half only and with the 8-bit rounding brought it
+from 1.04 to 0.89 voxels in 8 bits on 208-pixel slabs (in 32 bits 0.88 against 1.02, better on 31 of 32). In the editor the half-resolution preview for split faces
+(`PreviewPixels` 32,768) took about 40 ms more for a split (networks 117 to 133 ms against 74 to 97 ms; the status
+still said 0.2 seconds) and 50 to 60 ms more for a blow of four or five cracks. A preview that reads each block's mean toughness instead of its middle pixel was
+worse (1.78 against 1.33 voxels on 128-pixel slabs): the mean blurs away the weak spots a crack runs through.
 
-| Action | Before | Now |
-| --- | --- | --- |
-| hammer blow that splits in two | 18.9 s | 3.4 to 7.5 s (networks 2.1 to 6.2 s, meshes about 1 s) |
-| chisel chip | 8.7 s | 1.7 to 2.4 s (networks 0.3 s) |
-| hammer blow, 4 cracks | 15.2 s | 6.6 to 6.8 s (networks 4.9 s, meshes 1.2 to 1.7 s) |
-| split in two, coarse first, plugged in | | pieces shown after 1.6 s (networks 1.0 s, of which the slab 0.65 s and the quarter-resolution network 0.13 s; meshes 0.5 s); full break 2.3 s later (network 0.9 s, polish 0.4 s, meshes 0.7 s) |
+What made it fast:
 
-"Before" is the first version with physics, whose collision came from `FConvexDecomposition3` (7.6 s a piece).
-Most of what is left is the fracture network itself at full resolution: 0.9 to 4 s for one face of about 340 by
-340 pixels. Python's ONNX Runtime takes as long for the same input on this laptop, so NNE adds nothing to it. A
-tool is refused while the last one is still being worked out or meshed.
+- **Smaller networks, trained on the GPU.** `scripts/train_fracture_fast.py` labels thousands of random slabs with
+  the fracture network plus 50 to 100 polish steps and trains smaller networks to copy those breaks: a full one
+  (widths 32, 64, 96: 0.99M parameters against 1.88M, half the time) and the preview network. On slabs they never
+  saw, the full one plus 20 polish steps lands 0.70 voxels from the labels (the old network alone: 0.83), and the
+  preview at a quarter of the resolution 2.9 voxels (the old network on the same coarse input plus polish: 6.3).
+  Later runs started from the one before, with labels from 100 polish steps, and from the third on 60% of the
+  slabs read from a block's toughness grid as the plugin reads them. On 128 slabs read from blocks the third
+  (`ffgrid`) is 0.65 voxels from the labels after 20 polish steps and its preview 1.33, against 0.68 and 1.39 for
+  the second. Its networks are the ones exported now.
+- **8-bit networks.** `scripts/export_unreal_fast.py` quantizes `fracture.onnx` to 8 bits (static, per channel,
+  calibrated on 16 stone slabs, half of them read from a block, with ranges from the 99.999th percentile; the last
+  layer, the height, stays in 32 bits). On 128 slabs read from blocks the 8-bit breaks after the polish are 0.015
+  voxel further from the labels than the 32-bit ones, and the 8-bit preview 0.024 further. A network can lose
+  much more: a half-resolution preview trained further at a high learning rate was 0.92 voxels off in 32 bits but
+  1.29 in 8 bits, whatever the calibration or the layers kept in 32 bits. Its last layers had grown weights up to
+  nine times larger, which magnify the rounding of every layer before them. `train_fracture_fast.py --qat` trains
+  with the export's rounding (`simulate_8bit`: each layer's input to 256 levels over its running range, weights to
+  255 levels per output channel, gradients passed straight through); the simulated 8-bit error is within 0.01
+  voxel of the exported network's. Trained so from the earlier preview (an hour, then 14 minutes more at a third
+  of the learning rate), the half-resolution preview loses only 0.016 voxel in 8 bits (0.875 against 0.891). `--keep-best` writes a network only when its held-out error is the
+  lowest so far, so a run that diverges keeps its best.
+- **Six threads.** ONNX Runtime is fastest here with 6 to 8 threads: with all 16 the i7-1360P's efficiency cores
+  slow it down. The export script sets `NNERuntimeORTSettings` in `Config/DefaultEngine.ini` (6 threads in the
+  editor and in a game).
+- **The block's toughness, worked out once.** When play starts a worker works out the stone's toughness at every
+  voxel of the block and a margin of 16 (`FSliceToughness`, 256 x 192 x 192 points in about 0.9 s, 47 MB). A break
+  then reads its slab from it, between grid points, along the plane and the crack's path
+  (`toughness.slab_from_block` in Python is the same), instead of working out six hashed noises at each of its 3.7
+  million points. The full slab went from 0.7 to 1 s to about 0.05 s. The stone is now the same stone wherever it
+  is cut: a weak grain boundary is still there for the next cut. On such slabs the networks are as accurate as on
+  the hashed ones they were trained on (student 0.67 voxels from the labels, preview 1.98). `bToughnessGrid` turns
+  it off; breaks made before it is ready hash their own slab as before.
+- **Surface nets instead of marching cubes.** The inside test is evaluated on a grid in parallel; each cell the
+  surface passes through gets one vertex, and each crossing edge a quad, with fewer and better shaped triangles
+  than marching cubes. The two pieces of a split are meshed in about 0.04 s (0.5 s before). Unreal draws the side
+  a triangle winds clockwise to, so the mesher turns each piece's triangles to make its signed volume negative.
+- **The crack network through ONNX Runtime**: 4 ms a blow instead of about 100 ms in the plugin's own loops.
+- **Collision made once** per piece, after its mesh and convex parts are in, instead of twice.
+
+Each tool logs where its time went (lines starting `Networks:`, `Meshes:` and `Refined:` in the output log; `log
+LogSliceSim Verbose` adds what each frame costs). Measured on this laptop (i7-1360P, Iris Xe, CPU only, plugged in,
+nothing else running), from the click to the pieces on screen:
+
+| Action | First version with physics | With coarse first (before this) | Now |
+| --- | --- | --- | --- |
+| hammer blow that splits in two | 18.9 s | 1.1 to 1.6 s | 0.1 to 0.2 s (networks 0.06 s, of which the slab 0.02 s and the preview network 0.01 to 0.02 s; meshes 0.04 s); full break 0.3 s later |
+| hammer blow, 4 or 5 cracks | 15.2 s | | 0.2 s; full breaks 0.6 s later |
+| chisel chip | 8.7 s | 1.1 s | 0.1 s (networks 0.04 s) |
+
+Timings swing 2 to 4 times with what else runs: with Zoom and Discord open, the same split took 1.1 to 1.5 s
+before these changes. The editor runs a game at 10 to 17 frames a second on this laptop and checks for finished
+work once a frame, which adds up to a frame or two to each number; the plugin's own tick takes under 2 ms of it.
 
 | Class | What it does |
 | --- | --- |
 | `FSliceSim` (`SliceSimCore`) | the block, the record, the layout of the pieces, the exact ray pick, blows and chips |
-| `FSliceCrackNet` | the crack network: the map around the blow, the network, tracing the cracks |
-| `FSliceFractureNet` | the toughness of the struck face, `fracture.onnx` through NNE, the polish |
-| `SliceMesher` | marching cubes per piece (following the surface from seeds), simplification, the volume texture coordinates, the convex parts |
+| `FSliceCrackNet` | the crack network: the map around the blow, `cracks.onnx` through NNE, tracing the cracks |
+| `FSliceFractureNet` | the block's toughness grid, the slab of the struck face, `fracture.onnx` (and the preview network) through NNE, the polish |
+| `SliceMesher` | surface nets per piece, simplification above a triangle limit, the volume texture coordinates, the convex parts |
 | `ASliceBlockActor` | loads `SliceData`, keeps one dynamic mesh per piece, physics, picking and deleting, runs the networks and meshing on worker threads |
 | `ASliceDemoController`, `ASliceDemoHUD` | the camera, the keys above and the menu |
 
@@ -197,7 +260,7 @@ Checked in the 5.9 engine source:
   a static mesh built while a game runs is built without Nanite (`UStaticMesh::BuildFromMeshDescriptions` does a fast
   build there). Dynamic meshes (`UDynamicMeshComponent`) have no Nanite path at all.
 - So pieces made by a blow while the game runs cannot be Nanite. The plugin uses dynamic meshes for them, with a
-  triangle limit per piece (`MaxTrianglesPerPiece`) and the marching cubes cell size (`MeshCellVoxels`) to keep them
+  triangle limit per piece (`MaxTrianglesPerPiece`) and the meshing cell size (`MeshCellVoxels`) to keep them
   cheap. At 2 voxels a cell a piece of the 224 x 160 x 160 block has tens of thousands of triangles.
 - Geometry Collections (Fracture Mode) can be Nanite: their pieces are built into Nanite in the editor and move as
   Nanite at run time. That fits blocks broken ahead of time: break them with our sim, then bake.

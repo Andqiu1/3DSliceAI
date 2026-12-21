@@ -5,7 +5,21 @@
 #include "HAL/PlatformTime.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeLock.h"
+#include "NNE.h"
+#include "NNEModelData.h"
+#include "NNERuntimeCPU.h"
+#include "NNEStatus.h"
 #include "Serialization/JsonReader.h"
+#include "UObject/StrongObjectPtr.h"
+
+struct FSliceCrackOnnx
+{
+	TStrongObjectPtr<UNNEModelData> Data;
+	TSharedPtr<UE::NNE::IModelCPU> Model;
+	TSharedPtr<UE::NNE::IModelInstanceCPU> Instance;
+	FCriticalSection Lock;
+};
 #include "Serialization/JsonSerializer.h"
 
 namespace
@@ -90,6 +104,22 @@ bool FSliceCrackNet::Load(const FString& Directory, FString& OutError)
 		OutError = TEXT("the crack network's files do not match each other");
 		Weights.Reset();
 		return false;
+	}
+
+	// The same network for ONNX Runtime, when it is there: much quicker than the loops in Conv.
+	Onnx.Reset();
+	TArray<uint8> OnnxBytes;
+	TWeakInterfacePtr<INNERuntimeCPU> Runtime = UE::NNE::GetRuntime<INNERuntimeCPU>(TEXT("NNERuntimeORTCpu"));
+	if (FFileHelper::LoadFileToArray(OnnxBytes, *(Directory / TEXT("cracks.onnx")), FILEREAD_Silent) && Runtime.IsValid())
+	{
+		const TSharedPtr<FSliceCrackOnnx, ESPMode::ThreadSafe> Run = MakeShared<FSliceCrackOnnx, ESPMode::ThreadSafe>();
+		Run->Data.Reset(NewObject<UNNEModelData>());
+		Run->Data->Init(TEXT("onnx"), TConstArrayView64<uint8>(OnnxBytes.GetData(), OnnxBytes.Num()));
+		Run->Model = Runtime->CreateModelCPU(Run->Data.Get());
+		if (Run->Model.IsValid()) Run->Instance = Run->Model->CreateModelInstanceCPU();
+		const uint32 Dims[4] = { 1u, (uint32)NumChannels, (uint32)Rings, (uint32)Angles };
+		const UE::NNE::FTensorShape Shape = UE::NNE::FTensorShape::Make(MakeArrayView(Dims, 4));
+		if (Run->Instance.IsValid() && Run->Instance->SetInputTensorShapes(MakeArrayView(&Shape, 1)) == UE::NNE::EResultStatus::Ok) Onnx = Run;
 	}
 	return true;
 }
@@ -278,6 +308,23 @@ TArray<float> FSliceCrackNet::Conv(const TCHAR* Name, const TArray<float>& X, in
 
 TArray<float> FSliceCrackNet::Chance(const TArray<float>& X) const
 {
+	if (Onnx.IsValid())
+	{
+		TArray<float> Out;
+		Out.SetNumZeroed(Rings * Angles);
+		bool bRan = false;
+		{
+			FScopeLock Guard(&Onnx->Lock);
+			const UE::NNE::FTensorBindingCPU In{ const_cast<float*>(X.GetData()), (uint64)X.Num() * sizeof(float) };
+			const UE::NNE::FTensorBindingCPU Logits{ Out.GetData(), (uint64)Out.Num() * sizeof(float) };
+			bRan = Onnx->Instance->RunSync(MakeArrayView(&In, 1), MakeArrayView(&Logits, 1)) == UE::NNE::EResultStatus::Ok;
+		}
+		if (bRan)
+		{
+			for (float& V : Out) V = (float)(1.0 / (1.0 + FMath::Exp(-(double)V)));
+			return Out;
+		}
+	}
 	auto Join = [](const TArray<float>& A, const TArray<float>& B) { TArray<float> O = A; O.Append(B); return O; };
 	auto Sum = [](const TArray<float>& A, const TArray<float>& B) { TArray<float> O = A; for (int32 I = 0; I < O.Num(); ++I) O[I] += B[I]; return O; };
 	auto Up = [](const TArray<float>& A, int32 C, int32 H, int32 W)
