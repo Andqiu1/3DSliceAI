@@ -18,7 +18,12 @@
  * bounds it.  The pieces on the two sides of a crack read the same heights, so they fit together.
  *
  * A click can pick a piece instead.  The picked piece can be shown alone, which is how you work on it up
- * close, or deleted, which is how you chisel.
+ * close, or deleted.
+ *
+ * Not every blow splits a piece.  When the crack network finds fewer than two cracks, a hard enough blow takes
+ * a chip off instead, and the chisel always does: a flake under the point, about a fifth as deep as it is wide,
+ * stretched along the one crack the network found (or the way the chisel slides), with the break of the
+ * fracture network on its face.  It is one more surface, so the piece keeps its number and the chip falls away.
  */
 (function () {
   "use strict";
@@ -39,6 +44,10 @@
   const WINDOW = 512, MARGIN = 24;                // texels a side that hold one crack; voxels computed past its edge
   const STONE = { predicted: 1 / 3, stored: 0.6 };   // share of a break's height that stone keeps, to be as steep as real stone (fracnet.RELIEF)
   const RELIEF_CAP = 0.24;                        // deepest stored relief, as a share of the longest side
+  const CHIP = { radius: 18, chisel: 12, depth: 0.4, relief: 0.5, sliver: 0.004, edge: 6, back: 5, wide: 0.4 };
+  // chips: voxels across per unit of energy, depth for that and roughness; for the crack network's chisel section,
+  // the smallest chip it keeps, half the chisel's edge in voxels, how near the face a crack ends that came back to
+  // it, and half the chip's width across the chisel as a share of its length
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
   const fmt = (n) => Math.round(n).toLocaleString("en-US");
 
@@ -519,6 +528,13 @@ void main() {
         part(at, o, 0); part(other, o, 1);
         return;
       }
+      if (op.tool === "chip") {                       // a chip: the piece keeps its number and the chip gets the next one
+        geo.push(op.cracks[0]);
+        const other = split(at, geo.length - 1);
+        part(at, o, 0); part(other, o, 1);
+        if (op.off) pieces[other].gone = true;      // it has fallen away
+        return;
+      }
       // A blow: its first crack runs through the point from one arm to another, and each further crack is one
       // more arm that splits the part it runs into.
       const k = geo.length, ids = [at];
@@ -571,6 +587,10 @@ void main() {
     if (op.tool === "saw") {                          // the two sides of the first cut open like a book
       const s = b ? 1 : -1, g = op.cut, far = Math.min.apply(null, grid.map((p) => dot(p, g.t1)));
       return { rot: rotation(g.t2, first ? s * open * 52 * Math.PI / 180 : 0), about: add(add([0, 0, 0], g.n, g.d), g.t1, far), shift: add([0, 0, 0], g.n, s * 0.05 * open) };
+    }
+    if (op.tool === "chip") {                         // the chip lifts off the face and turns; the rest stays
+      const none = { rot: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], about: op.point, shift: [0, 0, 0] };
+      return b ? { rot: rotation(op.cracks[0].t1, 25 * open * Math.PI / 180), about: op.point, shift: add([0, 0, 0], op.inward, -0.12 * open) } : none;
     }
     // Pieces of a blow fall away from its axis, turning about the far end of it.
     const r = op.away[b], out = add([0, 0, 0], op.inward, -1);
@@ -810,7 +830,20 @@ void main() {
     const found = findCracks(op, sides, geo, e1, e2);
     if (found.paths.length < 2) {                                        // one crack alone does not take a piece apart
       busy = false; labels();
-      status(share < 0.8 ? "The hammer slipped and it held. Turn the block to look at that spot more directly." : st.power < 1.6 ? "It held. Try hitting it harder, or closer to an edge." : "It held. Try hitting it closer to an edge.");
+      if (op.power < 0.6) {
+        status(share < 0.8 ? "The hammer slipped and it held. Turn the block to look at that spot more directly." : "It held. Try hitting it harder, or closer to an edge.");
+        return;
+      }
+      // It still takes a chip off, along the crack the network did find, else the way the hammer slid.
+      const face = norm(into), path = found.paths[0];
+      let lean = add(ray, face, -dot(ray, face));
+      if (path && path.length) {
+        let su = 0, sv = 0;
+        for (let i = path.length >> 1; i < path.length; i++) { su += path[i][0]; sv += path[i][1]; }
+        const l = Math.hypot(su, sv) || 1;
+        lean = add(add([0, 0, 0], e1, 0.8 * su / l), e2, 0.8 * sv / l);
+      }
+      takeChip(target, point, face, op.power, CHIP.radius * Math.sqrt(op.power), lean, "It did not split, but a chip came off.");
       return;
     }
     buildCracks(op, found.paths.slice(0, Math.min(left + 1, ARMS)), e1, e2);
@@ -828,9 +861,114 @@ void main() {
     status((parts === 2 ? "It split in two." : parts + " cracks, " + parts + " pieces.") + " The networks took " + (spent / 1000).toFixed(1) + " seconds.");
     show(op);
   }
+  // The direction along a face that a push or a lean gives, or any direction along it.
+  function along(into, lean) {
+    let l = add(lean, into, -dot(lean, into));
+    if (Math.hypot(l[0], l[1], l[2]) < 1e-6) { const lead = Math.abs(into[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]; l = add(lead, into, -dot(lead, into)); }
+    return norm(l);
+  }
+  // A bowl under the point, stretched along the lean.  Used where the crack network finds no chip.
+  function bowl(into, radius, lean) {
+    const stretch = Math.min(1, Math.hypot(lean[0], lean[1], lean[2])), ra = radius * (1 + 0.6 * stretch);
+    const deep = CHIP.depth * radius;
+    return { l: along(into, lean), left: ra, right: ra, wide: radius * (1 - 0.2 * stretch), depth: (a, ext) => deep * (1 - (a / ext) ** 2), most: deep };
+  }
+  // A chip as the crack network sees it: the section along the chisel, u the way it slides and v into the piece,
+  // as in the chisel blows it learned from (scripts/train_cracks.py --edge).  The cracks that come back to the
+  // face, or stop well short of the far side, bound the chip; their depth along u is its depth, both kept within a
+  // few times the tool's size.  Null when none does.
+  function chipShape(target, point, into, lean, power, radius) {
+    if (!cracks) return null;
+    const { geo, pieces } = layout(), sides = pieces[target].sides, l = along(into, lean), edge = cross(into, l);
+    const start = add(point, into, 2 * vox), at = [dot(start, l) / vox, dot(start, into) / vox], grain = GRAIN[block.name];
+    const place = (u, v) => add(add(start, l, (u - at[0]) * vox), into, (v - at[1]) * vox);
+    const x = cracks.features({
+      material: block.name, energy: power, at, grain: grain ? [dot(grain, l), dot(grain, into)] : [0, 0],
+      seed: Math.floor(hash(Math.round(point[0] * 70), Math.round(point[1] * 70), Math.round(point[2] * 70)) * 2147483647),
+      inside: (u, v) => inPiece(sides, geo, place(u, v)),
+      color: (u, v, k) => {
+        const i = voxelAt(add(place(u, v), edge, k < 0 ? 0 : (-CHIP.edge + (k + 0.5) / CrackModel.DEPTHS * 2 * CHIP.edge) * vox));
+        return [voxels[i], voxels[i + 1], voxels[i + 2]];
+      },
+    });
+    // A crack that ends near the face, or well short of the far side, bounds a chip; one that runs on would split the piece.
+    const chord = through(add(point, into, -vox), into, sides, geo), far = Math.max(CHIP.back, Math.min(2.5 * radius, chord ? 0.4 * (chord[1] - chord[0]) / vox : 0));
+    const back = cracks.predict(x, CHIP.sliver).paths.filter((p) => p.length > 2 && p[p.length - 1][1] < far);
+    const side = (s) => back.filter((p) => p[p.length - 1][0] * s > 0).sort((a, b) => Math.abs(a[a.length - 1][0]) - Math.abs(b[b.length - 1][0]))[0];
+    const r = side(1), q = side(-1);
+    if (!r && !q) return null;
+    const reach = (p) => Math.min(3 * radius, Math.max(4, Math.abs(p[p.length - 1][0])));   // a chisel's chip stays near its size
+    const curve = (p) => profile(p.map(([du, dv]) => [Math.abs(du), Math.max(0, dv + 2)]), Math.ceil(reach(p)) + 1);
+    const one = r || q, right = r ? reach(r) : 0.35 * reach(q), left = q ? reach(q) : 0.35 * reach(r);
+    const cr = curve(r || one), cq = curve(q || one), sr = r ? 1 : reach(one) / right, sq = q ? 1 : reach(one) / left;
+    const look = (h, a) => { const i = Math.min(h.length - 1, Math.floor(a)), f = Math.min(1, a - i); return h[i] * (1 - f) + h[Math.min(h.length - 1, i + 1)] * f; };
+    let most = 0;
+    for (const v of cr) most = Math.max(most, v);
+    for (const v of cq) most = Math.max(most, v);
+    return { l, left, right, wide: CHIP.wide * (left + right), most: Math.max(most, 1),
+             depth: (a, ext, s) => Math.min(1, 4 * (1 - a / ext)) * (s > 0 ? look(cr, a * sr) : look(cq, a * sq)) };
+  }
+  // A flake under the point: the part of the piece above a surface whose plane is the struck face, with the
+  // normal out of the piece, so the chip is on the far side of it and the rest keeps the piece's number.
+  function makeChip(target, point, into, power, shape) {
+    const g = frame(into.map((v) => -v), shape.l, point);
+    const pu = dot(point, g.t1) / vox, pv = dot(point, g.t2) / vox, wc = Math.max(2, shape.wide);
+    const u0 = Math.floor(pu - 1.5 * shape.left) - 4, v0 = Math.floor(pv - 1.5 * wc) - 4;
+    const w = Math.min(WINDOW, Math.ceil((1.5 * (shape.left + shape.right) + 8) / 4) * 4), h = Math.min(WINDOW, Math.ceil((3 * wc + 8) / 4) * 4);
+    const data = new Float32Array(w * h), color = new Uint8Array(w * h * 4), stored = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const a = u0 + x + 0.5 - pu, c = v0 + y + 0.5 - pv, k = y * w + x, s = a >= 0 ? 1 : -1, ext = Math.max(1, s > 0 ? shape.right : shape.left);
+      const r2 = (a / ext) ** 2 + (c / wc) ** 2, across = wc * Math.sqrt(Math.max(1e-6, 1 - (a / ext) ** 2));
+      // Inside the outline the depth of the crack, rounded off across; past it the surface climbs clear of the piece.
+      data[k] = (r2 < 1 ? -shape.depth(Math.abs(a), ext, s) * (1 - (c / across) ** 2) : 6 * shape.most * (r2 - 1)) * vox;
+      const i = voxelAt(add(add(add([0, 0, 0], g.n, g.d + data[k]), g.t1, (u0 + x + 0.5) * vox), g.t2, (v0 + y + 0.5) * vox));
+      color[4 * k] = voxels[i]; color[4 * k + 1] = voxels[i + 1]; color[4 * k + 2] = voxels[i + 2]; color[4 * k + 3] = 255;
+      stored[k] = voxels[i + 3] / 255 - 0.5;
+    }
+    let spent = 0, predicted = null;
+    if (predicts()) {
+      try {
+        const seed = Math.floor(hash(Math.round(point[0] * 500), Math.round(point[1] * 500), Math.round(point[2] * 500)) * 2147483647);
+        const out = net.predict({ color, w, h, material: block.name, seed, u0, v0, strike: [pu, pv, power] });
+        predicted = out.height; spent = out.networkMs + out.polishMs;
+      } catch (e) { net = null; netFailed = true; console.warn(e); }
+    }
+    const deep = (GRAIN[block.name] ? 1 : STONE.stored) * Math.min(Number.isFinite(block.relief) ? Math.abs(block.relief) : 16, RELIEF_CAP * Math.max.apply(null, block.size));
+    let most = 0;
+    for (let k = 0; k < data.length; k++) { data[k] += CHIP.relief * (predicted ? predicted[k] * STONE.predicted : stored[k] * deep) * vox; most = Math.max(most, Math.abs(data[k])); }
+    g.win = [u0, v0, w, h]; g.data = data; g.range = 2.02 * most + 1e-6;
+    // Only a chip that holds some of the piece is a chip.
+    const sides = layout().pieces[target].sides, geo = layout().geo, ext = Math.max(shape.left, shape.right);
+    let inside = 0;
+    for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) for (let k = 1; k <= 3; k++) {
+      const p = add(add(add(point, g.t1, i * ext / 6 * vox), g.t2, j * wc / 6 * vox), into, k * shape.most / 4 * vox);
+      if (inPiece(sides, geo, p) && offsetAt(g, p) >= 0) inside++;
+    }
+    if (inside < 3) return null;
+    return { op: { tool: "chip", target, point, inward: into, far: point, power, cracks: [g], away: [[0, 0, 0], into.map((v) => -v)], grow: 0 }, spent };
+  }
+  function takeChip(target, point, into, power, radius, lean, said) {
+    if (busy || !block) return;
+    if (MAXP - alive().length < 1 || room() < 1) { status("That is as many pieces as this demo can draw. Delete some, undo, or start over."); return; }
+    busy = true; labels();
+    const learned = chipShape(target, point, into, lean, power, radius);
+    const drawn = learned && makeChip(target, point, into, power, learned), made = drawn || makeChip(target, point, into, power, bowl(into, radius, lean));
+    busy = false;
+    if (!made) { labels(); status("Nothing came off there."); return; }
+    ops.push(made.op); picked = -1;
+    changed(); labels();
+    status(said + (drawn ? " The crack network drew its outline." : "") + (made.spent ? " The fracture network took " + (made.spent / 1000).toFixed(1) + " seconds." : ""));
+    busy = true; show(made.op);
+  }
+  // A chisel: a small chip under the point, pushed the way the chisel slides along the face.
+  function chisel(target, point, into, ray) {
+    const face = norm(into), push = add(ray, face, -dot(ray, face)).map((v) => 2 * v);
+    takeChip(target, point, face, st.power * 0.6, CHIP.chisel * Math.sqrt(Math.max(0.25, st.power * 0.6)), push, "A chip came off.");
+  }
+
   // The cracks run out from the point, then the pieces fall apart.
   function show(op) {
-    const done = () => { op.grow = 1; front = -1; busy = false; labels(); draw(false); };
+    const done = () => { op.grow = 1; front = -1; busy = false; if (op.tool === "chip") { op.off = true; changed(); } labels(); draw(false); };
     if (calm.matches) { done(); return; }
     const start = performance.now(), ease = (t) => t * t * (3 - 2 * t);
     const step = () => {
@@ -923,7 +1061,7 @@ void main() {
     gl.uniform2f(uni.uRes, bw, bh); gl.uniform2f(uni.uTan, FOV_TAN * aspect, FOV_TAN);
     gl.uniform3fv(uni.uCam, cam); gl.uniform3fv(uni.uRight, right); gl.uniform3fv(uni.uUp, up); gl.uniform3fv(uni.uFwd, fwd);
     const list = (n) => new Float32Array(n), CN = list(MAXC * 4), CT1 = list(MAXC * 4), CT2 = list(MAXC * 4), BR = list(MAXC * 4);
-    const op = ops.filter((k) => k.tool !== "delete").pop(), blow = op && op.tool === "hammer" ? op : null, shut = st.open === 0 && front < 0;
+    const op = ops.filter((k) => k.tool !== "delete").pop(), blow = op && (op.tool === "hammer" || op.tool === "chip") ? op : null, shut = st.open === 0 && front < 0;
     let count = 0;
     slots.forEach((g, k) => {
       if (!g) return;
@@ -956,10 +1094,10 @@ void main() {
     }
     $("cPower").value = st.power; $("cPowerV").textContent = st.power < 0.8 ? "a tap" : st.power < 1.4 ? "medium" : "hard";
     $("cOpen").value = st.open; $("cOpenV").textContent = st.open + "%";
-    const made = (tool) => ops.filter((k) => k.tool === tool).length, blows = made("hammer"), cuts = made("saw"), gone = made("delete");
+    const made = (tool) => ops.filter((k) => k.tool === tool).length, blows = made("hammer"), cuts = made("saw"), gone = made("delete"), chips = made("chip");
     const left = alive().length;
     const many = (n, word) => n + " " + word + (n === 1 ? "" : "s");
-    $("cCutInfo").textContent = ops.length ? [blows && many(blows, "blow"), cuts && many(cuts, "saw cut"), gone && many(gone, "piece") + " deleted"].filter(Boolean).join(", ") + ", " + many(left, "piece") + " left" : "The block is whole";
+    $("cCutInfo").textContent = ops.length ? [blows && many(blows, "blow"), chips && many(chips, "chip"), cuts && many(cuts, "saw cut"), gone && many(gone, "piece") + " deleted"].filter(Boolean).join(", ") + ", " + many(left, "piece") + " left" : "The block is whole";
     document.querySelectorAll("[data-ctool]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.ctool === st.tool); b.disabled = b.dataset.ctool === "pick" && left < 2; });
     canvas.style.cursor = st.tool === "pick" ? "pointer" : "";
     const alone = picked >= 0 && focus && focus.size === 1;
@@ -973,7 +1111,7 @@ void main() {
   // ---- working on one piece ----------------------------------------------------------------------
   function useTool(tool) {
     st.tool = tool; if (tool === "hit") picked = -1;
-    status(tool === "pick" ? "Click a piece to pick it." : START); refresh();
+    status(tool === "pick" ? "Click a piece to pick it." : tool === "chisel" ? "Click the block to take a chip off. The chisel slides the way you are looking." : START); refresh();
   }
   function choose(id) {
     picked = id === picked ? -1 : id;
@@ -1027,6 +1165,7 @@ void main() {
       if (busy || loading) return;
       const at = pick(x, y);
       if (st.tool === "pick") choose(at ? at.piece : -1);
+      else if (at && st.tool === "chisel") chisel(at.piece, at.point, at.inward, at.ray);
       else if (at) strike(at.piece, at.point, at.inward, at.ray);
     };
     canvas.addEventListener("pointerdown", (e) => {

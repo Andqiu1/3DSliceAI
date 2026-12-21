@@ -172,7 +172,7 @@
     }
 
     // Drops cracks until every two neighbours have a piece between them.  Two always stay.
-    thin(found, area) {
+    thin(found, area, sliver = SLIVER) {
       const turn = (v) => ((v % ANGLES) + ANGLES) % ANGLES, size = (k) => Math.pow(FIRST * Math.exp(k * TURN) * TURN, 2);
       let all = 0;
       for (let k = 0; k < RINGS; k++) for (let j = 0; j < ANGLES; j++) all += area[k * ANGLES + j] * size(k);
@@ -189,15 +189,15 @@
         });
         let i = 0;
         for (let j = 1; j < n; j++) if (between[j] < between[i]) i = j;
-        if (between[i] >= SLIVER * all) break;
+        if (between[i] >= sliver * all) break;
         const a = order[i], b = order[(i + 1) % n], before = between[(i + n - 1) % n], after = between[(i + 1) % n];
-        found.splice(Math.min(before, after) >= SLIVER * all ? Math.max(a, b) : before < after ? a : b, 1);
+        found.splice(Math.min(before, after) >= sliver * all ? Math.max(a, b) : before < after ? a : b, 1);
       }
       return found;
     }
 
-    predict(x) {
-      const start = performance.now(), n = RINGS * ANGLES, chance = this.chance(x), area = x.subarray(n, 2 * n), columns = this.thin(this.trace(chance, area), area);
+    predict(x, sliver = SLIVER) {
+      const start = performance.now(), n = RINGS * ANGLES, chance = this.chance(x), area = x.subarray(n, 2 * n), columns = this.thin(this.trace(chance, area), area, sliver);
       const paths = columns.map((path) => path.map((c, k) => { const r = FIRST * Math.exp(k * TURN); return [r * Math.cos(c * TURN), r * Math.sin(c * TURN)]; }));
       return { paths, columns, chance, ms: performance.now() - start };
     }

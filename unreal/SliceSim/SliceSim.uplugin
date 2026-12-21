@@ -1,0 +1,27 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Slice Sim",
+	"Description": "Cuts and breaks blocks of 3D solid texture: the cutting and breaking demo of 3DSliceAI, ported from pages/assets/cut.js, cracks.js and fracture.js.",
+	"Category": "Simulation",
+	"CreatedBy": "3DSliceAI",
+	"CanContainContent": false,
+	"Modules": [
+		{
+			"Name": "SliceSim",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "NNERuntimeORT",
+			"Enabled": true
+		},
+		{
+			"Name": "GeometryProcessing",
+			"Enabled": true
+		}
+	]
+}

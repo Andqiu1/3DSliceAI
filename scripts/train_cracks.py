@@ -20,6 +20,13 @@ simulation, and next to the rule it replaces: a fixed number of cracks for
 each strength of blow, in the directions where the stone is darkest.  It
 writes model.pt, examples.npz, log.json and a picture.
 
+A share of the blows (--edge) is a chisel instead: the section runs along the
+blow, the point sits on the struck face, and the section is the same along the
+chisel's edge.  Cracks that come back to the face there take a chip off and
+leave the piece whole; cracks that reach the far side split it.  --init starts
+from an earlier network, and --also adds the examples of earlier runs to the
+blows simulated here.
+
 Simulating takes most of the time, so --examples takes examples.npz files of
 earlier runs instead, several if you like.  The blows held out of each stay
 held out.  --compare measures an earlier network on the same blows.
@@ -55,6 +62,8 @@ SKIN = 1536                      # pixels a side of the stored outsides
 RUBBLE = 0.5                     # a piece with more of it broken than this is crushed, not cracked
 SLIVER = 0.025                  # cracks with less sound material than this between them, as a share of the piece, are one crack
 MOST = 8                         # cracks kept per blow
+CHIP_SLIVER = 0.004              # for a chisel: a chip is a small share of its piece and still a piece
+CHISEL = 6.0                     # half the width of a chisel's edge, in voxels: the layers of the section that are read
 
 
 # ---- examples ---------------------------------------------------------------------------------------
@@ -189,6 +198,62 @@ def slanted_blow(materials, rng, device):
             "x": C.features(*ring, energy, grain / C.FIBRE), "material": name}
 
 
+def random_edge(rng):
+    """A section along a chisel: the outline of the piece under the struck face, as half-planes, and the point."""
+    while True:
+        turn = rng.uniform(0, 2 * math.pi)
+        w, h = rng.uniform(80, 226), rng.uniform(30, 200)                       # along the face, and the depth under it
+        if math.hypot(w, h) > GRID * C.CELL - 10:
+            continue
+        ax, ay = np.array([math.cos(turn), math.sin(turn)]), np.array([-math.sin(turn), math.cos(turn)])
+        planes = [(ax, w / 2), (-ax, w / 2), (ay, h / 2)]
+        face = (-ay, h / 2)                                                      # the struck face
+        for _ in range(int(rng.integers(0, 3))):                                 # sides left by earlier cracks
+            a = rng.uniform(0, 2 * math.pi)
+            planes.append((np.array([math.cos(a), math.sin(a)]), float(rng.uniform(0.2, 0.8)) * max(w, h) / 2))
+        at = -ay * (h / 2) + ax * rng.uniform(-w / 2 + 8, w / 2 - 8) + ay * 2.0  # a little in from the face
+        if min(limit - at @ n for n, limit in planes) < 8:
+            continue
+        return planes + [face], at
+
+
+def edge_blow(materials, rng, device):
+    """A chisel on the face of a piece: like ``random_blow``, with the section along the blow."""
+    name = list(materials)[int(rng.integers(0, len(materials)))]
+    stuff = materials[name]
+    planes, at = random_edge(rng)
+    if rng.random() < 0.6:
+        frame = np.eye(3)[rng.permutation(3)] * rng.choice([-1.0, 1.0], 3)[:, None]
+    else:
+        frame = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+    a = rng.uniform(0, 2 * math.pi)
+    e1, e2 = math.cos(a) * frame[0] + math.sin(a) * frame[1], -math.sin(a) * frame[0] + math.cos(a) * frame[1]
+    grain = np.array([e1[0], e2[0]]) * (C.FIBRE if name == "pine" else 0.0)
+    inside = stuff["inside"][int(rng.integers(0, len(stuff["inside"])))]
+    origin = rng.uniform(0, BOX, 3)
+    seed, energy = int(rng.integers(0, 1 << 31)), math.exp(rng.uniform(math.log(0.3), math.log(2.0)))
+
+    def toughness(points):
+        p = torch.from_numpy(points.reshape(-1, 2)).to(device).float()
+        along = torch.from_numpy(np.stack([e1, e2])).to(device).float()
+        edge = torch.from_numpy(frame[2]).to(device).float()
+        base = torch.from_numpy(origin).to(device).float() + p @ along
+
+        def read(z):
+            i = fold((base + z * edge).floor().long(), BOX)
+            return inside[i[:, 2], i[:, 1], i[:, 0]].float()
+        body = sum(float(w) * read(-CHISEL + (k + 0.5) / C.DEPTHS * 2 * CHISEL) for k, w in enumerate(C.depth_weights()))
+        mixed = (0.5 * read(0.0) + 0.5 * body).double().cpu().numpy().reshape(points.shape[:-1])
+        return mixed * np.exp(C.DISORDER * C.flaws(seed, points[..., 0], points[..., 1]))
+
+    c = (np.arange(GRID) + 0.5 - GRID / 2) * C.CELL
+    cells = np.stack(np.meshgrid(c, c), -1)
+    ring = C.polar_points() + at
+    x = C.features(toughness(ring), within(planes, ring), energy, grain / C.FIBRE)
+    return {"tough": toughness(cells).astype(np.float32), "solid": within(planes, cells), "at": at, "energy": energy,
+            "grain": grain, "x": x, "material": name, "sliver": CHIP_SLIVER}
+
+
 def random_blow(materials, rng, device):
     """One blow: the toughness and outline on the simulation's grid, and the network's input."""
     name = list(materials)[int(rng.integers(0, len(materials)))]
@@ -236,7 +301,7 @@ def random_blow(materials, rng, device):
 
 def read_cracks(job):
     """The cracks of one simulated blow that reach the edge, as columns at every ring, padded with nan."""
-    damage, at, area = job
+    damage, at, area, sliver = job
     grid = len(damage)
     points = (C.polar_points(4) + at) / C.CELL + grid / 2 - 0.5
     x, y = points[..., 0].clip(0, grid - 1.001), points[..., 1].clip(0, grid - 1.001)
@@ -253,25 +318,28 @@ def read_cracks(job):
         if len(path) > 3 and on[2:].min() > 0.4:
             found.append(path)
     # Where the stone is crushed many paths reach the edge side by side.  Between two cracks there has to be a piece.
-    found = C.thin(found, sound, SLIVER * (area * C.weight()).sum())
+    found = C.thin(found, sound, sliver * (area * C.weight()).sum())
     paths = np.full((MOST, C.RINGS), np.nan, np.float32)
     for n, path in enumerate(found):
         paths[n, :len(path)] = path
     return paths
 
 
-def make_examples(materials, count, batch, slant, rng, device, pool):
+def make_examples(materials, count, batch, slant, rng, device, pool, edge=0.0):
     out = {"x": [], "paths": [], "energy": [], "material": [], "grain": []}
     shown, start = [], time.time()
     for done in range(0, count, batch):
-        blows = [(slanted_blow if rng.random() < slant else random_blow)(materials, rng, device) for _ in range(min(batch, count - done))]
+        kinds = [edge_blow if rng.random() < edge else slanted_blow if rng.random() < slant else random_blow
+                 for _ in range(min(batch, count - done))]
+        blows = [kind(materials, rng, device) for kind in kinds]
         stack = lambda key: torch.from_numpy(np.stack([b[key] for b in blows])).to(device)
         damage = simulate_blow(stack("tough"), stack("solid"), (stack("at") / C.CELL + GRID / 2).float(),
                                C.PRESSURE * stack("energy").sqrt().float(), stack("grain").float()).cpu().numpy()
         # A blow far too strong for its piece crushes it.  There are no cracks to read off then, so it is left out.
         crushed = [float(d[b["solid"]].mean()) > RUBBLE for d, b in zip(damage, blows)]
         blows, damage = [b for b, c in zip(blows, crushed) if not c], [d for d, c in zip(damage, crushed) if not c]
-        out["paths"] += pool.map(read_cracks, [(d, b["at"], b["x"][1]) for d, b in zip(damage, blows)], chunksize=4)
+        out["paths"] += pool.map(read_cracks, [(d, b["at"], b["x"][1], b.get("sliver", SLIVER)) for d, b in zip(damage, blows)],
+                                 chunksize=4)
         for key in ("x", "energy", "material", "grain"):
             out[key] += [b[key] for b in blows]
         if len(shown) < 64:
@@ -389,7 +457,10 @@ def main():
     ap.add_argument("--boxes", type=int, default=6, help="boxes of the solid per material")
     ap.add_argument("--sim-batch", type=int, default=128)
     ap.add_argument("--slant", type=float, default=0.4, help="share of the blows that come in at a slant")
+    ap.add_argument("--edge", type=float, default=0.0, help="share of the blows that are a chisel on the edge of a section")
     ap.add_argument("--examples", nargs="+", help="examples.npz files to use instead of simulating")
+    ap.add_argument("--also", nargs="+", default=[], help="examples.npz files of earlier runs to use as well as the new blows")
+    ap.add_argument("--init", help="a trained crack network to start from")
     ap.add_argument("--compare", help="a trained crack network to measure on the same blows")
     ap.add_argument("--widths", type=int, nargs=3, default=(32, 64, 96))
     ap.add_argument("--steps", type=int, default=12000)
@@ -411,9 +482,10 @@ def main():
     if not a.examples:
         materials = load_materials(a.solids, a.texture_model, a.boxes, device)
         luminance = {name: m["luminance"] for name, m in materials.items()}
-        data, shown = make_examples(materials, 2 * a.held_out + a.blows, a.sim_batch, a.slant, rng, device, pool)
+        data, shown = make_examples(materials, 2 * a.held_out + a.blows, a.sim_batch, a.slant, rng, device, pool, a.edge)
         np.savez(files[0], shown=np.array(shown, dtype=object), luminance=np.array(luminance, dtype=object), **data)
     pool.close()
+    files += [f for f in a.also if f not in files]
     # The first blows of a file are for the final measurement only.  The next few decide when to stop training.
     tests, stops, trains, shown = [], [], [], []
     for path in files:
@@ -426,6 +498,10 @@ def main():
     xs, ps = torch.from_numpy(train["x"]).to(device), torch.from_numpy(train["paths"]).to(device)
 
     net = C.CrackNet(a.widths, a.dropout).to(device)
+    if a.init:
+        start_from = torch.load(a.init, map_location="cpu", weights_only=False)
+        net.load_state_dict(start_from["state"])
+        print(f"starting from {a.init} (step {start_from.get('step')})", flush=True)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=a.decay)
     tx = torch.from_numpy(test["x"]).to(device)
     vx, vp = torch.from_numpy(stop["x"]).to(device), torch.from_numpy(stop["paths"]).to(device)
