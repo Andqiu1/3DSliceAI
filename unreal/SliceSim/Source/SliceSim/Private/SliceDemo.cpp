@@ -31,7 +31,7 @@ ASliceBlockActor* ASliceDemoController::FindBlock()
 {
 	if (!Block.IsValid() && GetWorld())
 	{
-		for (TActorIterator<ASliceBlockActor> It(GetWorld()); It; ++It) { Block = *It; break; }
+		if (TActorIterator<ASliceBlockActor> It(GetWorld()); It) { Block = *It; }
 	}
 	return Block.Get();
 }

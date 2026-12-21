@@ -20,6 +20,7 @@
 #include "PhysicsEngine/AggregateGeom.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "TextureResource.h"
 
 ASliceBlockActor::ASliceBlockActor()
 {

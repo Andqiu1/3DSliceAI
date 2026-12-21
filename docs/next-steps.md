@@ -16,6 +16,7 @@ The goal is one model that extends any texture. The open problems, and where eac
 | Outside and cut faces of marble do not match | [8](#8-marble-and-cube-corners) |
 | Uncommitted work, no `.gitignore`, shared files | [9](#9-repo) |
 | No displacement or normals in the universal model | [10](#10-displacement-and-normals) |
+| Larger ideas for "any texture" and for planks, bricks, tiles and tessellations | [11](#11-larger-ideas-any-texture-and-regular-patterns) |
 
 ## Order of work
 
@@ -43,6 +44,8 @@ each one.
   not shift at all.
 
 **The change:** one lattice whose shape is a few numbers per texture, in place of the bank and the gate.
+(Section [11](#11-larger-ideas-any-texture-and-regular-patterns) generalises this from rows and columns to
+any repeating pattern; if that is built first, it replaces the table below.)
 
 | Parameter | Meaning | Examples |
 |---|---|---|
@@ -293,3 +296,138 @@ lattice, loss, encoder and layout changes are uncommitted; there is no `.gitigno
    scale differs per texture: normalise each height map to unit range for training and store the scale.
 5. **Check:** the map-consistency test in `CLAUDE.md`: normals from the generated height against the
    exemplar's normals, and a lit render as the light moves.
+
+## 11. Larger ideas: any texture and regular patterns
+
+Added 2026-12-20. Ideas, not tested. Papers are named from memory: check them before relying on details.
+
+The two goals need different things. "Any texture" needs the model to carry more information about the
+exemplar than 64 numbers. Regular patterns need a coordinate frame that the model is given.
+
+**Why the grid has to be given.** Each output pixel depends only on nearby random noise. A function like
+that can make patterns that are regular over a short distance, but not mortar lines that stay straight over
+thousands of pixels. Long-range order has to come in through the inputs. So a grid input is a requirement
+for bricks and tiles, and the model's job is to learn what goes inside the grid.
+
+### 11.1 A lattice frame from two vectors
+
+Any repeating tessellation is one unit cell repeated along two vectors `a` and `b`. Give the generator its
+position `(u, v)` inside that cell and it learns the motif. This is the idea of the periodic spatial GAN
+(Bergmann et al., 2017).
+
+| Pattern | `a` (px) | `b` (px) |
+|---|---|---|
+| Running-bond brick, 120 x 40 | (120, 0) | (60, 40) |
+| Square tile, 96 | (96, 0) | (0, 96) |
+| Hexagons, pitch p | (p, 0) | (p / 2, 0.866 p) |
+| Diamonds, pitch p | (p, p) | (p, -p) |
+| Herringbone, basketweave | the cell that holds one full repeat (two or more bricks) | |
+
+- **Inputs to the generator:** sin and cos of `2 pi u` and `2 pi v`, the same at twice the frequency, and
+  about 8 hashed random values per cell (so each brick can differ, and a cell with several bricks has
+  enough values to share out).
+- **Exact at any distance:** hold `a` and `b` as integers in 1/64 px. With `X = 64 x`, `Y = 64 y` and
+  `det = ax * by - ay * bx`, the numerator `by * X - bx * Y` is an int64; its floor division by `det` is the
+  cell index and the remainder over `det` is `u`. The same for `v`. Vectors up to 512 px and coordinates up
+  to 2^40 px stay inside int64.
+- **Small irregularity:** move the position by a smooth hashed noise (one of the coarse noise levels, with
+  a per-texture amplitude) before computing the cell. Lines then wander slightly, as real courses do.
+- **Tests:** as for the lattice in section 1, a window equals the crop of a larger window for random
+  vectors, also at 10^6.
+
+### 11.2 Three layout types
+
+| Type | Covers | Parameters | How |
+|---|---|---|---|
+| Periodic | brick, tile, hexagon, weave, herringbone | `a`, `b`, warp | section 11.1 |
+| Rows with random joints | planks, ashlar stone | row height, mean length, length spread | rows of fixed height; joint k of a row sits at `(k + j) * length` with `j` hashed per row and joint |
+| Random cells | cobbles, flagstones, cracked mud | density, jitter, stretch | hashed centre per grid cell, nearest and second-nearest centre among the 3 x 3 cells around |
+
+Each type has a strength, so a texture can use one, none, or a mix. The per-row random shift in today's
+brick lattice is right for planks and wrong for bricks.
+
+### 11.3 Finding the lattice: estimate, then confirm by trying
+
+1. Take the 2D autocorrelation of the edge energy of the full exemplar (`scripts/repetition.py` has
+   `autocorr` and `peaks`).
+2. Build candidates from pairs of strong peaks that do not lie on one line, each reduced to its two
+   shortest vectors. Keep the best five, and add "no lattice".
+3. For each candidate, fit the code for about 200 steps with the generator frozen, using the average-cell
+   loss below plus VGG. Keep the candidate with the lowest loss.
+
+One estimate can lock onto a half-brick or the mortar width; a wrong candidate cannot reach a low loss.
+
+### 11.4 Average-cell loss
+
+Today's losses compare statistics, so nothing says where the mortar goes. With a known lattice:
+
+1. For every pixel compute `(u, v)` and its bin in a 32 x 32 grid over the cell.
+2. Average the colours per bin (`index_add_`, which passes gradients to the pixel values). The result is
+   the mean cell, a 3 x 32 x 32 image. Also keep the variance per bin.
+3. Do the same for the exemplar crop with its lattice.
+4. The lattice gives the vectors but not where a cell starts, so the two mean cells differ by a cyclic
+   shift. Find the shift once per texture by cross-correlation and store it.
+5. Loss: mean absolute difference of the two mean cells, plus the same for the variances.
+
+A rotation in `Aug` rotates the vectors too.
+
+### 11.5 Synthetic training data
+
+Write `scripts/make_synthetic_lattices.py`: random layout type and parameters, random mortar width and
+colour, each cell filled with a crop of one of the real stochastic textures and a random tint. The lattice
+of every image is known exactly. Uses:
+
+- Train a head of the encoder to predict the lattice, to replace step 2 of section 11.3.
+- Teach the generator to use the frame at every size and angle before the real structured textures.
+- Measure pitch error exactly.
+
+### 11.6 Losses built for structure
+
+- **Autocorrelation of VGG features** (Sendik and Cohen-Or, 2017): for the relu2_1 and relu3_1 feature
+  maps, the autocorrelation per channel (by FFT) up to half the map, matched between generated and real.
+  `loss.autocorr_loss` does this for luminance and edges only.
+- **Adversarial loss:** a small patch discriminator that also sees the code. It is what the papers on
+  structured textures use, but it is more work and less stable. Last resort.
+
+### 11.7 A feature tile instead of a vector
+
+A vector cannot hold a motif and its layout. A small grid of features can.
+
+- **Encoder:** a small convolutional head on the VGG relu3_1 features, pooled to T x T (T of 16 to 32) with
+  16 channels. Keep the 64-number code for colour and overall style.
+- **Regular textures:** resample one unit cell of the exemplar onto the T x T grid by `(u, v)` and encode
+  it. The generator reads the tile at its own `(u, v)` (bilinear, wrapping) as extra input channels. The
+  tile and the lattice then form one design.
+- **Stochastic textures:** each 64 px cell picks a hashed offset into the tile, and neighbouring cells are
+  blended with smooth weights, divided by the root of the sum of squared weights so the variance is kept
+  (as `build_input` does for coarse noise).
+- **Guarantees:** every lookup is a function of absolute coordinates and the hash, and the tile is constant
+  per texture. Add the seam test for a model with a tile.
+- **Size:** 32 x 32 x 16 is about 16,000 numbers per texture, against 3 million in a 1024 px exemplar.
+
+### 11.8 Encode, then fit
+
+1. Fit the code, starting from the encoder's (section 3).
+2. Then fit a low-rank change to each convolution's weights (rank 4), with the generator frozen, for a
+   minute or two. Store it per texture.
+
+The weights stay constant over space, so the guarantees hold. The ceiling to measure against is a model
+trained from scratch on that one texture, which already works.
+
+### 11.9 The exemplar as memory
+
+Place exemplar patches at hashed offsets and blend them (Heitz and Neyret, 2018, do this for stochastic
+textures with no network). For regular textures, restrict the offsets to whole lattice vectors so bricks
+line up. Train one small network, shared by all textures, to clean up the blends.
+
+It replicates almost anything. The cost is that the "model" then includes the exemplar, so the size
+comparison in the spec no longer favours it.
+
+### Order to try
+
+1. Sections 11.1 and 11.4 on the 42 structured textures with hand-labelled vectors, as a 3,000-step run
+   paired against the current lattice. This is the smallest change that tests whether a given frame makes
+   bricks crisp.
+2. Sections 11.5 and 11.3, to stop hand-labelling.
+3. Section 11.7, the feature tile.
+4. Section 11.8, if unseen textures still lag.

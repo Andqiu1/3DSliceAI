@@ -13,26 +13,55 @@ from texsynth.data import load_exemplar, map_path
 from texsynth.device import pick_device
 from texsynth.loss import VGGSlicedLoss, multiscale_swd, fit_whiteners, spectrum_loss, patchiness_loss
 from texsynth.model import Generator, GenConfig
-from texsynth.noise import build_input
-from texsynth.region import generate_region
+from texsynth.noise import build_input, layout_noise
+from texsynth.region import generate_region, stage_inputs
 
 
-def noise_batch(model, seed, bs, patch, rng, device):
+def noise_batch(model, seed, bs, patch, rng, device, plattices=None, with_stages=False):
     """Input windows for `bs` output patches of size `patch` at random far-apart positions.
 
     Patch origins are multiples of the stride so every window has the same shape; the network is a
     fixed function of absolute coordinates, so this loses nothing.
-    Returns (input, crop) where crop = offset of the patch inside the network output."""
+    `plattices`: one parametric-lattice parameter tuple per sample (models with `cfg.plattice`).
+    Returns (input, crop) where crop = offset of the patch inside the network output; with `with_stages`,
+    (input, crop, stages) where stages is the per-stage input list (None for a model without per-stage inputs)."""
     S = model.stride
     ax0, ax1 = model.in_range(0, patch)
     ay0, ay1 = model.in_range(0, patch)
     ox0, _ = model.out_range(ax0, ax1)
-    zs = []
-    for _ in range(bs):
+    zs, st = [], []
+    for i in range(bs):
         px, py = S * rng.randint(-2**38, 2**38), S * rng.randint(-2**38, 2**38)
-        zs.append(build_input(model.cfg.noise_ch, model.cfg.coarse, seed, px // S + ax0, py // S + ay0,
-                              ax1 - ax0, ay1 - ay0))
-    return torch.stack(zs).to(device), -ox0
+        x0, y0 = px // S + ax0, py // S + ay0
+        zs.append(build_input(model.cfg.noise_ch, model.cfg.coarse, seed, x0, y0,
+                              ax1 - ax0, ay1 - ay0, lattice=model.cfg.lattice, device=device,
+                              plattice=None if plattices is None else plattices[i]))
+        if model.inject:
+            st.append(stage_inputs(model, seed, x0, y0, x0 + ax1 - ax0, y0 + ay1 - ay0, None if plattices is None else plattices[i]))
+    z = torch.stack(zs).to(device)
+    if not with_stages:
+        assert not model.inject, "this model needs per-stage inputs: call with with_stages=True"
+        return z, -ox0
+    stages = [torch.stack(level).to(device) for level in zip(*st)] if st else None
+    return z, -ox0, stages
+
+
+def noise_batch_layout(model, seed, bs, patch, rng, device):
+    """`noise_batch` for a model with a layout network: also the layout noise windows.
+
+    Patch origins are multiples of 4 strides (one layout cell, 16 px), so every sample sits at the same place
+    relative to the layout lattice and shares one offset `lay`.  Returns (z, crop, zl, lay)."""
+    S, cfg = model.stride, model.cfg
+    ax0, ax1 = model.in_range(0, patch)
+    ox0, _ = model.out_range(ax0, ax1)
+    lo, hi, sx = model.layout_range(ax0, ax1)
+    zs, zls = [], []
+    for _ in range(bs):
+        rx, ry = rng.randint(-2**36, 2**36), rng.randint(-2**36, 2**36)       # in layout cells
+        zs.append(build_input(cfg.noise_ch, cfg.coarse, seed, 4 * rx + ax0, 4 * ry + ax0, ax1 - ax0, ax1 - ax0,
+                              lattice=cfg.lattice, device=device))
+        zls.append(layout_noise(seed, rx + lo, ry + lo, hi - lo, hi - lo, cfg.layout_noise))
+    return torch.stack(zs).to(device), -ox0, torch.stack(zls).to(device), (sx, sx)
 
 
 ALIGN = 8      # >= VGG's deepest pooling stride, so the pooling grid never lines up with the lattice
