@@ -78,13 +78,13 @@ cell). Otherwise every patch sits at its own level and the normals draw a ridge 
 normal map and leans the normals as much as the given map does on average (15.5 degrees given, 14.1 generated, on
 `brick_wall_006`).
 
-**Guarantees.** Each pixel depends only on its position and on the hashed choices of at most four cells. 22 tests in
+**Guarantees.** Each pixel depends only on its position and on the hashed choices of at most four cells. 23 tests in
 `tests/test_patches.py` check that:
 - overlapping regions agree exactly, at 0 and at 2^40
 - the output is deterministic
 - the weights sum to one
 - a periodic exemplar continues exactly
-- the running-bond lattice is found
+- the running-bond lattice is found, with a stagger near half a brick taken as exactly half
 - noise gets no lattice
 - planks get only their row spacing
 - the height blend keeps all of the above and lets the higher patch win

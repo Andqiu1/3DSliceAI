@@ -98,6 +98,20 @@ def test_lattice_for_falls_back_to_axis_pitches():
         assert np.allclose(c, np.round(c), atol=0.05)
 
 
+def test_a_stagger_near_half_is_taken_as_half(monkeypatch):
+    """The course-to-course measurement reads half bonds a little low, and the error grows with every course
+    between a cell and its source: a stagger near half a brick becomes exactly half, others are kept."""
+    from texsynth import patches, pitch
+    rgb = np.zeros((256, 256, 3))
+    for bond, want in ((0.46, 20.0), (0.5, 20.0), (0.54, 20.0), (0.33, 13.2)):
+        monkeypatch.setattr(pitch, "lattice_params", lambda rgb, b=bond: (40.0, 16.0, b, 0, 1.0, 1.0))
+        lat = patches.lattice_for(rgb)
+        assert lat[0] == (40.0, 0.0) and lat[1] == pytest.approx((want, 16.0))
+    # courses that run vertically
+    monkeypatch.setattr(pitch, "lattice_params", lambda rgb: (40.0, 16.0, 0.46, 1, 1.0, 1.0))
+    assert patches.lattice_for(rgb) == ((40.0, 8.0), (0.0, 16.0))
+
+
 def test_flatten_height_removes_slow_swells():
     from texsynth.patches import flatten_height
     y, x = np.mgrid[0:256, 0:256]
