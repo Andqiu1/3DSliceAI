@@ -24,7 +24,7 @@ from texsynth import checkpoint
 from texsynth.data import map_path
 from texsynth.device import pick_device
 from texsynth.encoder import ExemplarEncoder
-from texsynth.loss import (VGGSlicedLoss, spectrum_loss, patchiness_loss, color_stats_loss, autocorr_loss,
+from texsynth.loss import (VGGSlicedLoss, fit_whiteners, multiscale_swd, spectrum_loss, patchiness_loss, color_stats_loss, autocorr_loss,
                            color_height_loss, slope_loss)
 from texsynth.model import Generator, GenConfig
 from texsynth.noise import transform_params
@@ -67,8 +67,10 @@ def crop_scaled(ex_u8, size, s, rng):
 
 class Aug:
     """One random orientation + colour change, applied identically to the target crop and the encoder crop."""
-    def __init__(self, rng, color=0.3):
+    def __init__(self, rng, color=0.3, turn=True):
         self.k = rng.randrange(4); self.flip = rng.random() < 0.5
+        if not turn:
+            self.k, self.flip = 0, False
         self.M = hue_matrix(rng.uniform(0, 2 * np.pi)) if rng.random() < color else None
         self.gain = rng.uniform(0.8, 1.2) if self.M is not None else 1.0
 
@@ -120,6 +122,8 @@ def main():
     ap.add_argument("--coarse", default="4:8,16:8,64:8")
     ap.add_argument("--w-vgg", type=float, default=1.0)
     ap.add_argument("--w-color", type=float, default=1.0)
+    ap.add_argument("--w-patch", type=float, default=0.0,
+                    help="weight of the whitened pixel-patch loss of train.py (fine detail: thin cracks, sharp edges)")
     ap.add_argument("--w-spec", type=float, default=0.02)
     ap.add_argument("--w-patchy", type=float, default=0.3)
     ap.add_argument("--w-ac", type=float, default=0.0, help="weight of the autocorrelation loss (structure size)")
@@ -144,6 +148,8 @@ def main():
                     help="F > 1: show textures at a random scale between 1/F and F (log-uniform), lattice pitches scaled to match")
     ap.add_argument("--rescale-p", type=float, default=0.8, help="probability that a sample is rescaled")
     ap.add_argument("--color-aug", type=float, default=0.3, help="probability of a random hue rotation / gain")
+    ap.add_argument("--rotate", default="all", help="textures given random 90 degree turns and flips: all, none, "
+                    "or comma-separated names (train.py turns only the isotropic ones)")
     ap.add_argument("--focus", default="", help="training textures to draw more often (comma-separated names)")
     ap.add_argument("--focus-frac", type=float, default=0.5, help="share of each batch drawn from --focus")
     ap.add_argument("--no-lattice", default="", help="textures whose measured lattice is false: train them with none "
@@ -195,6 +201,8 @@ def main():
             heights[n] = stretch_to_unit(torch.from_numpy(load_height(str(p)[:-9] + "_disp.png")))[0][None]
         # colour + height in one float16 tensor per texture, so one crop gives an aligned pair
         stacks = {n: torch.cat([exemplars[n].float() / 255.0, heights[n]]).half() for n in exemplars}
+    # per-texture patch whitening, fitted on the colour photo as in train.py (weights fine detail over colour)
+    whiten = {n: fit_whiteners(x.float() / 255.0, eps=1e-2) for n, x in exemplars.items()} if a.w_patch else {}
     names = sorted(exemplars)
     print(f"{len(names)} training textures, {len(hold_ex)} held out, device {a.device}", flush=True)
 
@@ -271,7 +279,7 @@ def main():
         # with --focus, a share of the batch comes from those textures (the random stream is unchanged without it)
         idx = [focus[r.randrange(len(focus))] if focus and r.random() < a.focus_frac else names[r.randrange(len(names))]
                for _ in range(a.batch)]
-        augs = [Aug(r, a.color_aug) for _ in idx]
+        augs = [Aug(r, a.color_aug, a.rotate == "all" or n in a.rotate.split(",")) for n in idx]
         scales = [float(np.exp(r.uniform(-np.log(a.rescale), np.log(a.rescale)))) if a.rescale > 1 and r.random() < a.rescale_p
                   else 1.0 for _ in idx]
         pls = [transform_params(labels[n], g.k, s_) for n, g, s_ in zip(idx, augs, scales)] if cfg.plattice else None
@@ -285,13 +293,13 @@ def main():
             ex = exemplars[n]
             refs.append(aug(crop_scaled(stacks[n] if a.height else ex, n_out, s_, r)))
             encs.append(aug(crop_scaled(ex, a.enc_crop, s_, r)))
-        return z, c, torch.stack(refs), torch.stack(encs), r, zl, lay, stages
+        return z, c, torch.stack(refs), torch.stack(encs), r, zl, lay, stages, idx
 
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(max_workers=a.prefetch)
     pending = {s_: pool.submit(make_batch, s_) for s_ in range(start + 1, min(start + 1 + a.prefetch, a.steps + 1))}
     for step in range(start + 1, a.steps + 1):
-        z, c, ref, xb, rng, zl, lay, stages = pending.pop(step).result()
+        z, c, ref, xb, rng, zl, lay, stages, idx = pending.pop(step).result()
         if step + a.prefetch <= a.steps:
             pending[step + a.prefetch] = pool.submit(make_batch, step + a.prefetch)
         z, ref, xb = z.to(a.device, non_blocking=True), ref.to(a.device), xb.to(a.device)
@@ -318,13 +326,15 @@ def main():
         l_spec = spectrum_loss(gen, ref)
         l_pat = patchiness_loss(gen, ref)
         l_ac = autocorr_loss(gen, ref, a.ac_lag) if a.w_ac else zero
-        loss = (a.w_vgg * l_vgg + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
+        l_patch = (sum(multiscale_swd(gen[k:k + 1], ref[k:k + 1, :3], whiten[n]) for k, n in enumerate(idx)) / len(idx)
+                   if a.w_patch else zero)
+        loss = (a.w_vgg * l_vgg + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
                 + a.w_height * l_h + a.w_ac * l_hac + a.w_hcorr * l_hcor + l_hfine)
         opt.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step(); sched.step()
         if step % 100 == 0 or step == 1:
             print(f"step {step:6d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} col {l_col.item():.4f} "
-                  f"spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
+                  f"patch {l_patch.item():.3f} spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
                   + (f" height {l_h.item():.4f} hac {l_hac.item():.3f} hcorr {l_hcor.item():.3f} hfine {l_hfine.item():.3f}" if a.height else "") + f")  {time.time()-t0:6.0f}s", flush=True)
         if step % 500 == 0 or step == a.steps:
             torch.save({"model": model.state_dict(), "enc": enc.state_dict(), "opt": opt.state_dict(),

@@ -293,10 +293,47 @@ better:
 | carved_layer_stack | 0.71 | 1.95 | 1.39 | 1.18 |
 | median | 0.89 | 3.01 | 1.83 | 1.64 |
 
-O2 matches or beats the specialized model on osb, dark rock and soil, and is within 1.7 times on pine and carved
-layers. Marble (white blotches instead of fine cracks) and desert sand (wide flat vertical bands instead of ripples)
-are still well behind. Clearing the sand's lattice did not fix the bands. `shared_7tex` has a 256 px noise level, and
-L's coarsest is 64 px, which may be what the sand's large ripples need.
+**This score misleads.** By it O2 matches the specialized model on osb, dark rock and soil, but it does not look
+like it: osb has round flakes, not long strands, and marble and dark rock have light patches, not cracks. The score
+uses the VGG statistics the models are trained to match, so a model can match them and still look wrong. (The
+vertical lines in O2's sand in the first sheets were a bug in the comparison script, which drew every model with
+run L's false sand lattice.)
+
+`scripts/realism_check.py` shares nothing with the training losses. Per texture and model, it trains a small CNN
+from scratch to tell crops of the photo from crops of the output: trained on the top halves, tested on the bottom
+halves, at full size and at 1/4 size, with no flips or colour changes. Detectability = 2 x (accuracy - 0.5): 0 means
+the CNN can't tell them apart. The control is the photo's left half against its right half. Mean of 2 seeds:
+
+| Texture | Control | Specialized | L | O2 | O2 + 1,500 steps (no patch loss / patch loss 0.1 / 1.0) |
+|---|---|---|---|---|---|
+| osb | 0.30 | 0.89 | 0.97 | 0.98 | 0.98 / 0.97 / 0.98 |
+| pine | 0.07 | 0.48 | 0.22 | 0.42 | 0.39 / 0.35 / 0.32 |
+| dark_rock | 0.06 | 0.52 | 0.72 | 0.68 | 0.64 / 0.66 / 0.60 |
+| marble | 0.00 | 0.89 | 0.91 | 0.99 | 1.00 / 0.99 / 0.99 |
+| desert_sand | 0.15 | 0.80 | 1.00 | 0.99 | — |
+| soil | 0.47 | 0.75 | 0.97 | 0.94 | 0.93 / 0.96 / 0.96 |
+| carved_layer_stack | 0.10 | 0.66 | 0.92 | 0.83 | 0.86 / 0.87 / 0.73 |
+| mean | 0.17 | 0.71 | 0.82 | 0.83 | 0.83 / 0.83 / 0.80 |
+
+This agrees with the eye: fine-tuning did not make the universal model more realistic. What was tried, all from O2:
+- **The whitened patch loss of `train.py`** (`--w-patch`, now in `train_universal.py`). At the specialized model's
+  weight, 0.02, it is about 0.0007 of a loss near 0.8, so it can't be what makes that model sharp. At weights 0.1
+  and 1.0 it changed little.
+- **Training on the seven only (1,500 steps) or on marble only (600 steps).** Marble stayed at 0.92 and 0.99.
+- **Marble only, without rescaling, the height losses, the autocorrelation loss or colour changes (600 steps
+  each).** All five marbles look the same: polygon cells with dark outlines and white blotches in columns. A short
+  fine-tune at learning rate 1e-4 moves colour and statistics but not the shapes, which run L's training set.
+- **The encoder is not the cause.** Its code for a texture turned 90 degrees, or shown at half or twice the size, is
+  as far from the original's as another texture's code is, so training targets are not mixed up.
+
+From scratch, on the seven only, 3,000 steps each at batch 8 and 256 px: F1 is the universal recipe; F2 drops height,
+rescaling, colour changes, the autocorrelation loss and turns of oriented textures (new `--rotate`); F3 also uses the
+specialized noise levels (4, 16, 64, 256 px); F4 adds the patch loss for the colour-statistics loss. Fref is
+`train.py`, the specialized model's own script, for the same 3,000 steps. None of them, Fref included, has cracks yet.
+Marble's white blotches are strongest in F1 and nearly gone in F3 and F4. So at equal steps the universal recipe is
+not worse than the specialized one. The specialized model's look comes from its long schedule: 8,500 steps at batch
+12 to 32 on seven textures, ending at 512 px crops. That is about 30 times more training per texture than run L,
+which spread 11,000 steps at batch 16 over 135 textures.
 
 On the 16 held-out textures (`pitch_check.py`), nothing got worse:
 
