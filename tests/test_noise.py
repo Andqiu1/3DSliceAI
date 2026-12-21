@@ -154,3 +154,88 @@ def test_encoder_with_autocorr_features_and_old_encoder_format(tmp_path):
     x = torch.rand(2, 3, 64, 64)
     with torch.no_grad():
         assert torch.allclose(e3(x), old_net(e3.stats(x)), atol=1e-5)
+
+
+# --- parametric lattice ----------------------------------------------------------------------------------
+
+def _pl(params, x0=0, y0=0, w=64, h=64, seed=5, stride=1):
+    from texsynth.noise import param_lattice_field
+    return param_lattice_field(seed, x0, y0, w, h, params, stride=stride)
+
+
+def test_param_lattice_window_is_the_crop_of_a_larger_window_at_far_offsets():
+    from texsynth.noise import N_PL
+    for params in ((96, 48, 0.5, 0, 1, 1), (120, 0, 0, 0, 1, 0), (0, 72, 0, 0, 0, 0.5), (100, 33, 1 / 3, 1, 1, 0.5)):
+        for o in (0, 10**6 + 7, 2**48 + 3, -2**47 + 5):
+            big = _pl(params, o - 40, o - 30, 150, 130, stride=4)
+            small = _pl(params, o - 1, o + 6, 40, 25, stride=4)
+            assert big.shape[0] == N_PL
+            assert torch.equal(big[:, 36:61, 39:79], small), (params, o)
+
+
+def test_param_lattice_depends_on_seed_and_parameters():
+    a, b = _pl((96, 48, 0.5, 0, 1, 1), seed=1), _pl((96, 48, 0.5, 0, 1, 1), seed=2)
+    c = _pl((96, 48, 0.0, 0, 1, 1), seed=1)
+    assert not torch.equal(a, b) and not torch.equal(a, c)
+
+
+def _joint(dist_row, pitch):
+    """Where the borders are along a line, in px modulo the pitch (the border distance is smallest there)."""
+    return int(torch.argmin(dist_row[:pitch])) % pitch
+
+
+def _joints_by_row(params, pitch, **kw):
+    f = _pl(params, w=400, h=240, **kw)                       # stride 1: per pixel
+    return [_joint(f[2, y], pitch) for y in range(f.shape[1])]
+
+
+def _circ(a, b, pitch):
+    d = (a - b) % pitch
+    return min(d, pitch - d)
+
+
+def test_param_lattice_joints_stack_and_running_bond():
+    """Border distance along x is smallest on a joint: joints repeat every 96 px, and the bond shifts each row."""
+    stack = _joints_by_row((96, 48, 0.0, 0, 1, 1), 96)
+    assert all(_circ(j, stack[0], 96) <= 1 for j in stack)                    # every row has its joints at the same x
+    run = _joints_by_row((96, 48, 0.5, 0, 1, 1), 96)
+    pos = sorted({run[y] for y in (0, 60, 100, 150, 200)})
+    d = {_circ(run[y], run[0], 96) for y in range(0, 240, 3)}
+    assert d <= {0, 1, 47, 48, 47} or all(x <= 1 or 47 <= x <= 49 for x in d), d    # two positions, 48 px apart
+    assert any(47 <= x <= 49 for x in d) and any(x <= 1 for x in d)
+    third = _joints_by_row((96, 48, 1 / 3, 0, 1, 1), 96)
+    d3 = {round(_circ(third[y], third[0], 96) / 32) for y in range(0, 240, 3)}
+    assert d3 == {0, 1}, d3                                                   # joints at 0, 32, 64 px: three positions
+
+
+def test_param_lattice_axes_can_be_off_and_vertical_mode_swaps_roles():
+    f = _pl((96, 0, 0, 0, 1, 0))                              # vertical lines only
+    ych, xch = (3, 5, 8, 9), (2, 4, 6, 7)
+    assert f[list(ych)].abs().max() == 0 and f[list(xch)].abs().max() > 0
+    assert (f[:, 0] == f[:, 7]).all()                         # constant down the columns: no horizontal structure
+    assert _pl((0, 0, 0, 0, 0, 0)).abs().max() == 0           # no structure at all
+    # a wall turned 90 degrees: rows run along y, cells are 96 px long along y, columns 48 px wide
+    g = _pl((48, 96, 0.5, 1, 1, 1), w=100, h=400)
+    pos = [_joint(g[3, :, x], 96) for x in range(0, 100, 7)]  # border distance along y, down a few pixel columns
+    cols = [x // 48 for x in range(0, 100, 7)]
+    assert len(set(pos)) == 2 or len(set(pos)) == 3           # columns are shifted against each other
+    assert max(_circ(a, b, 96) for a in pos for b in pos) in (47, 48, 49)
+
+
+def test_transform_params_rotation_and_scale():
+    from texsynth.noise import transform_params
+    p = (96, 48, 0.5, 0, 1.0, 0.5)
+    assert transform_params(p, 0, 1.0) == p
+    assert transform_params(p, 1, 1.0) == (48, 96, 0.5, 1, 0.5, 1.0)
+    assert transform_params(transform_params(p, 1), 1) == p
+    assert transform_params(p, 2, 2.0) == (192, 96, 0.5, 0, 1.0, 0.5)
+
+
+def test_param_lattice_pitch_is_exact_after_a_billion_rows():
+    """The row shift is computed from the row index mod the pitch, so a bond of exactly 1/2 never drifts."""
+    far = 2**48 + 12345 * 48
+    for y0 in (0, far, -far):
+        f = _pl((96, 48, 0.5, 0, 1, 1), y0=y0, w=300, h=96)
+        pos = {_joint(f[2, y], 96) for y in range(96)}
+        d = {_circ(x, min(pos), 96) for x in pos}
+        assert len(pos) <= 4 and max(d) in (47, 48, 49), (y0, pos)

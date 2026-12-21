@@ -4,13 +4,15 @@ import torch
 from .model import GenConfig, Generator
 
 
-def save(path, model, names, seed, extra_codes=None, encoder=None):
+def save(path, model, names, seed, extra_codes=None, encoder=None, lattice_params=None):
     """names[i] is the texture of embedding row i; extra_codes: {name: (embed_dim,)} for textures
     whose code was fitted afterwards with the generator frozen, or computed by the encoder.
     encoder: an `ExemplarEncoder`; only its small trainable network is stored (the VGG backbone is
     public and reloaded from torchvision)."""
     ck = {"cfg": model.cfg.to_dict(), "state": model.state_dict(), "names": list(names),
           "seed": seed, "extra_codes": {k: v.detach().cpu() for k, v in (extra_codes or {}).items()}}
+    if lattice_params:
+        ck["lattice_params"] = {k: tuple(float(x) for x in v) for k, v in lattice_params.items()}
     if encoder is not None:
         ck["encoder"] = {"embed_dim": encoder.embed_dim, "hidden": encoder.hidden, "ac_lags": encoder.ac_lags,
                          "crop": encoder.crop, "full": True, "state": encoder.state()}
@@ -44,3 +46,8 @@ def load_encoder(path, device="cpu"):
         enc.net.load_state_dict({str(int(k.split(".")[0]) - 1) + "." + k.split(".")[1]: v
                                  for k, v in e["state"].items() if not k.startswith("0.")})
     return enc.to(device).eval()
+
+
+def load_lattice_params(path):
+    """{texture name: parametric-lattice parameters} stored with a checkpoint (empty if none)."""
+    return torch.load(path, map_location="cpu").get("lattice_params", {})

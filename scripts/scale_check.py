@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from texsynth import checkpoint
 from texsynth.device import pick_device, use_exact_gpu_math
 from texsynth.loss import VGGSlicedLoss
+from texsynth.pitch import lattice_params
 from texsynth.region import generate_region
 
 
@@ -80,7 +81,8 @@ def main():
         ex = np.asarray(Image.open(p).convert("RGB"))
         exf = torch.from_numpy(ex.copy()).permute(2, 0, 1).float() / 255.0
         code = enc.encode(exf).to(dev)
-        g = generate_region(model, seed, 0, 0, a.size, a.size, device=dev, code=code)
+        lp = lattice_params(ex.astype(np.float64) / 255.0) if model.cfg.plattice else None
+        g = generate_region(model, seed, 0, 0, a.size, a.size, device=dev, code=code, lattice_params=lp)
         lr, lg = luminance(ex[:a.size, :a.size]), luminance(g)
         pr, pg = radial_autocorr(lr), radial_autocorr(lg)
         rows.append((n, n in hold, first_below(pr, 0.5), first_below(pg, 0.5), first_below(pr, 0.1), first_below(pg, 0.1),

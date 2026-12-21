@@ -212,3 +212,103 @@ def test_layout_noise_outside_the_computed_window_does_not_matter():
         o1 = m(z, None, zl=exact, lay=(sx, sy))
         o2 = m(z, None, zl=big, lay=(sx + 12, sy + 12))
     assert (o1 - o2).abs().max().item() < 1e-5
+
+
+def test_parametric_lattice_keeps_the_seam_guarantee_at_huge_offsets():
+    """Overlapping regions generated independently agree exactly with the parametric lattice in the input, for
+    running bond, tiles, a vertical wall and one-axis structure, at 2**50 px as at 0."""
+    m = Generator(GenConfig(n_textures=1, embed_dim=16, widths=(24, 16, 12), coarse=((4, 4), (16, 4)), plattice=True)).eval()
+    assert m.cfg.in_ch == 16 + 8 + 10
+    code = torch.randn(16)
+    for params in ((96, 48, 0.5, 0, 1, 1), (192, 192, 0.0, 0, 1, 0.5), (40, 120, 1 / 3, 1, 1, 1), (0, 60, 0.0, 0, 0, 1)):
+        for o in (0, 10**6 + 7, 2**50 + 3, -2**48 + 5):
+            a = generate_region_float(m, 5, o + 3, o - 5, 211, 157, code=code, lattice_params=params)
+            b = generate_region_float(m, 5, o + 90, o + 41, 233, 190, code=code, lattice_params=params)
+            ov_x0, ov_y0, ov_x1, ov_y1 = o + 90, o + 41, o + 3 + 211, o - 5 + 157
+            pa = a[:, ov_y0 - (o - 5):ov_y1 - (o - 5), ov_x0 - (o + 3):ov_x1 - (o + 3)]
+            pb = b[:, :ov_y1 - ov_y0, :ov_x1 - ov_x0]
+            assert pa.shape == pb.shape and pa.numel() > 0
+            assert (pa - pb).abs().max().item() < TOL, (params, o)
+
+
+def test_parametric_lattice_changes_the_output_and_is_required():
+    m = Generator(GenConfig(n_textures=1, embed_dim=16, widths=(24, 16, 12), coarse=((4, 4),), plattice=True)).eval()
+    a = generate_region_float(m, 5, 0, 0, 64, 64, lattice_params=(96, 48, 0.5, 0, 1, 1))
+    b = generate_region_float(m, 5, 0, 0, 64, 64, lattice_params=(0, 0, 0, 0, 0, 0))
+    assert (a - b).abs().max() > 1e-4
+    with pytest.raises(ValueError):
+        generate_region_float(m, 5, 0, 0, 64, 64)
+
+
+def _stage_model():
+    return Generator(GenConfig(n_textures=1, embed_dim=16, widths=(24, 16, 12), coarse=((4, 4),), plattice=True,
+                               plattice_stages=True)).eval()
+
+
+def test_stage_windows_match_the_activations_for_any_alignment():
+    """The per-stage lattice windows have exactly the size of the activation they are appended to."""
+    m = _stage_model()
+    code = torch.randn(16)
+    for x0, y0, w, h in ((0, 0, 64, 64), (3, -5, 77, 41), (2**49 + 1, -2**47 + 3, 50, 90)):
+        generate_region_float(m, 5, x0, y0, w, h, code=code, lattice_params=(96, 48, 0.5, 0, 1, 1))   # asserts shapes
+
+
+def test_stage_lattice_keeps_the_seam_guarantee_at_huge_offsets():
+    """With the lattice also fed at 2 px and 1 px resolution, overlapping regions generated independently still
+    agree exactly, for running bond, tiles, a vertical wall and one-axis structure, at 2**50 px as at 0."""
+    m = _stage_model()
+    assert len(m.inject) == 2
+    code = torch.randn(16)
+    for params in ((96, 48, 0.5, 0, 1, 1), (192, 192, 0.0, 0, 1, 0.5), (40, 120, 1 / 3, 1, 1, 1), (0, 60, 0.0, 0, 0, 1)):
+        for o in (0, 10**6 + 7, 2**50 + 3, -2**48 + 5):
+            a = generate_region_float(m, 5, o + 3, o - 5, 211, 157, code=code, lattice_params=params)
+            b = generate_region_float(m, 5, o + 90, o + 41, 233, 190, code=code, lattice_params=params)
+            ov_x0, ov_y0, ov_x1, ov_y1 = o + 90, o + 41, o + 3 + 211, o - 5 + 157
+            pa = a[:, ov_y0 - (o - 5):ov_y1 - (o - 5), ov_x0 - (o + 3):ov_x1 - (o + 3)]
+            pb = b[:, :ov_y1 - ov_y0, :ov_x1 - ov_x0]
+            assert pa.shape == pb.shape and pa.numel() > 0
+            assert (pa - pb).abs().max().item() < TOL, (params, o)
+
+
+def test_stage_lattice_is_used_and_required():
+    """The per-stage channels change the output (with the stage-0 lattice fixed), and the model refuses to run
+    without them."""
+    m = _stage_model()
+    from texsynth.region import stage_lattice_inputs
+    params = (96, 48, 0.5, 0, 1, 1)
+    ax0, ax1 = m.in_range(0, 64)
+    z = build_input(m.cfg.noise_ch, m.cfg.coarse, 5, ax0, ax0, ax1 - ax0, ax1 - ax0, plattice=params)[None]
+    st = [p[None] for p in stage_lattice_inputs(m, 5, ax0, ax0, ax1, ax1, params)]
+    other = [p[None] for p in stage_lattice_inputs(m, 5, ax0, ax0, ax1, ax1, (60, 30, 0.0, 0, 1, 1))]
+    with torch.no_grad():
+        a, b = m(z, None, stages=st), m(z, None, stages=other)
+    assert (a - b).abs().max() > 1e-4
+    with pytest.raises(ValueError):
+        m(z, None)
+
+
+def test_stage_noise_keeps_the_seam_guarantee_and_changes_the_output():
+    """Fine white noise at 2 px and 1 px resolution (with or without the per-stage lattice): overlapping regions
+    still agree exactly at huge offsets, the noise reaches the output, and the model refuses to run without it."""
+    for cfg in (GenConfig(n_textures=1, embed_dim=16, widths=(24, 16, 12), coarse=((4, 4),), noise_stages=4),
+                GenConfig(n_textures=1, embed_dim=16, widths=(24, 16, 12), coarse=((4, 4),), plattice=True,
+                          plattice_stages=True, noise_stages=4)):
+        m = Generator(cfg).eval()
+        assert len(m.inject) == 2
+        params = (96, 48, 0.5, 0, 1, 1) if cfg.plattice else None
+        code = torch.randn(16)
+        for o in (0, 2**50 + 3, -2**48 + 5):
+            a = generate_region_float(m, 5, o + 3, o - 5, 150, 120, code=code, lattice_params=params)
+            b = generate_region_float(m, 5, o + 60, o + 31, 160, 130, code=code, lattice_params=params)
+            pa, pb = a[:, 36:115, 57:150], b[:, :79, :93]
+            assert pa.shape == pb.shape and (pa - pb).abs().max().item() < TOL, o
+        from texsynth.region import stage_inputs
+        ax0, ax1 = m.in_range(0, 64)
+        z = build_input(m.cfg.noise_ch, m.cfg.coarse, 5, ax0, ax0, ax1 - ax0, ax1 - ax0, plattice=params)[None]
+        st = [p[None] for p in stage_inputs(m, 5, ax0, ax0, ax1, ax1, params)]
+        other = [p.clone() for p in st]
+        other[-1][:, -cfg.noise_stages:] = torch.randn_like(other[-1][:, -cfg.noise_stages:])   # only the 1 px noise
+        with torch.no_grad():
+            assert (m(z, None, stages=st) - m(z, None, stages=other)).abs().max() > 1e-4
+        with pytest.raises(ValueError):
+            m(z, None)

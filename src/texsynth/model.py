@@ -16,7 +16,7 @@ seam guarantees are unchanged.  A new texture needs only a new code (generator f
 from dataclasses import dataclass, field, asdict
 from typing import Tuple
 
-from .noise import N_LATTICE
+from .noise import N_LATTICE, N_PL
 
 import torch
 import torch.nn as nn
@@ -37,6 +37,17 @@ class GenConfig:
     # Add the hard-edged cell/stripe channels of `noise.lattice_field` (bricks, planks, tiles); a learned
     # gate on the input channels, driven by the code, then selects the pitches a texture uses.
     lattice: bool = False
+    # Parametric lattice: the N_PL channels of `noise.param_lattice_field`, built from a few numbers that say where
+    # THIS texture's joints are (pitch along x and y, bond, strength).  Replaces the bank above for new models.
+    plattice: bool = False
+    # Also feed the N_PL parametric-lattice channels to every later stage at that stage's own resolution (2 px,
+    # then 1 px cells), so joints and row boundaries are exact to the pixel where the fine detail is drawn.
+    # At 4 px cells alone a 21-26 px brick course is only 5-6 cells tall and neighbouring courses' joints bleed in.
+    plattice_stages: bool = False
+    # Channels of hashed white noise fed to every later stage at that stage's own resolution (2 px, then 1 px
+    # cells).  The stage-0 noise has 4 px cells, so on its own the network has nothing to draw 1-2 px detail from
+    # (the dots of a weave, sand grains).  0 = off.
+    noise_stages: int = 0
     # Layout network: a second, coarse network on hashed noise with one cell per LAYOUT_CELL stage-0 cells (16 px).
     # Its dilated 3x3 convolutions reach about 700 px, far beyond the renderer's 96 px, so it can coordinate
     # large structure (courses of bricks, stone blocks, plank runs).  Its `layout_ch` output channels are
@@ -48,7 +59,7 @@ class GenConfig:
 
     @property
     def in_ch(self):
-        return self.noise_ch + sum(ch for _, ch in self.coarse) + (N_LATTICE if self.lattice else 0) + self.layout_ch
+        return self.noise_ch + sum(ch for _, ch in self.coarse) + (N_LATTICE if self.lattice else 0) + (N_PL if self.plattice else 0) + self.layout_ch
 
     @property
     def layout_margin(self):
@@ -137,6 +148,9 @@ class Generator(nn.Module):
         self.ops = []                    # ("conv", dilation) | ("up", 2), in forward order
         self.body = nn.ModuleList()      # Conv2d and Upsample, in forward order
         self.film = nn.ModuleList()      # one code -> (scale, shift) map per conv
+        assert not cfg.plattice_stages or cfg.plattice, "plattice_stages needs plattice"
+        self.inject = set()              # body indices after which the stage's extra channels are appended
+        extra = (N_PL if cfg.plattice_stages else 0) + cfg.noise_stages
         cin = cfg.in_ch
         for s, (width, dils) in enumerate(zip(cfg.widths, cfg.dilations)):
             if s > 0:
@@ -144,6 +158,9 @@ class Generator(nn.Module):
                 self.ops.append(("up", 2))
                 self.body.append(Binomial())          # nearest + blur = bilinear upsampling
                 self.ops.append(("conv", 1))
+                if extra:
+                    self.inject.add(len(self.body) - 1)
+                    cin += extra
             for d in dils:
                 self.body.append(nn.Conv2d(cin, width, 3, dilation=d, padding=0))
                 self.film.append(nn.Linear(cfg.embed_dim, 2 * width))
@@ -166,13 +183,18 @@ class Generator(nn.Module):
             nn.init.zeros_(f.bias)
         nn.init.normal_(self.embed.weight, std=1.0)
 
-    def forward(self, z, code=None, zl=None, lay=None):
+    def forward(self, z, code=None, zl=None, lay=None, stages=None):
         """z: (N, in_ch - layout_ch, h, w) input from `build_input`; code: (N, embed_dim) texture codes
         (None = all zeros).  With a layout network, `zl` is its noise window (N, layout_noise, hl, wl) and
         `lay` = (sx, sy) is where z starts inside the upsampled layout, both from `layout_range`.
+        With `cfg.plattice_stages` or `cfg.noise_stages`, `stages` is the list of per-stage inputs, one
+        (N, extra, h_s, w_s) tensor per later stage over the windows `stage_windows` gives (`region.stage_inputs`).
         Returns (N, out_ch, H, W) in [0, 1]."""
         if code is None:
             code = z.new_zeros(z.shape[0], self.cfg.embed_dim)
+        if self.inject and (stages is None or len(stages) != len(self.inject)):
+            raise ValueError("this model takes extra inputs at every stage: pass stages (region.stage_inputs)")
+        stages = list(stages) if self.inject else []
         if self.cfg.layout_ch:
             if zl is None or lay is None:
                 raise ValueError("this model has a layout network: pass its noise window zl and the offset lay")
@@ -182,8 +204,12 @@ class Generator(nn.Module):
         x, k = z, 0
         if self.cfg.lattice:                       # spatially constant, so locality is unchanged
             x = x * (2.0 * torch.sigmoid(self.gate(code)))[:, :, None, None]
-        for m in self.body:
+        for i, m in enumerate(self.body):
             x = m(x)
+            if i in self.inject:
+                p = stages.pop(0).to(x)
+                assert p.shape[2:] == x.shape[2:], (p.shape, x.shape)
+                x = torch.cat([x, p], dim=1)
             if isinstance(m, nn.Conv2d):
                 g, b = self.film[k](code).chunk(2, dim=1)
                 x = F.silu(x * (1 + g[:, :, None, None]) + b[:, :, None, None])
@@ -212,6 +238,19 @@ class Generator(nn.Module):
             else:
                 a, b = a * 2, b * 2
         return a, b
+
+    def stage_windows(self, a, b):
+        """For a stage-0 input window [a, b) along one axis: the window [lo, hi) of each later stage's activation
+        where its lattice channels are appended, in that stage's cells (stride / 2**s pixels each)."""
+        out = []
+        for i, (kind, p) in enumerate(self.ops):
+            if kind == "conv":
+                a, b = a + p, b - p
+            else:
+                a, b = a * 2, b * 2
+            if i > 0 and self.ops[i - 1][0] == "up":
+                out.append((a, b))
+        return out
 
     def layout_range(self, a, b):
         """For a stage-0 input window [a, b) along one axis: (lo, hi, s) where [lo, hi) is the range of

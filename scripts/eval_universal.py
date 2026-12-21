@@ -19,6 +19,7 @@ from texsynth import checkpoint
 from texsynth.data import map_path
 from texsynth.device import pick_device, use_exact_gpu_math
 from texsynth.loss import VGGSlicedLoss
+from texsynth.pitch import lattice_params
 from texsynth.region import generate_region
 from repetition import scale_profile, lattice_spike
 from scale_check import luminance, radial_autocorr, first_below
@@ -57,7 +58,10 @@ def main():
         ex = load_f(path)
         n = n  # a trailing ' *' marks a texture the model was trained on
         code = enc.encode(ex).to(dev) if a.code is None else checkpoint.load(a.code, dev)[1][n]
-        g = generate_region(model, seed, 0, 0, a.size, a.size, device=dev, code=code)
+        lp = lattice_params(ex.permute(1, 2, 0).numpy().astype(np.float64)) if model.cfg.plattice else None
+        if lp:
+            print(f"  {n:28s} lattice params: pitch {lp[0]:.0f} x {lp[1]:.0f}, bond {lp[2]:.2f}, vert {lp[3]}, strength {lp[4]:.1f}/{lp[5]:.1f}")
+        g = generate_region(model, seed, 0, 0, a.size, a.size, device=dev, code=code, lattice_params=lp)
         gt = torch.from_numpy(g.copy()).permute(2, 0, 1).float()[None].to(dev) / 255.0
         ref_a, ref_b = ex[None, :, :512, :512].to(dev), torch.roll(ex, (300, 300), (1, 2))[None, :, :512, :512].to(dev)
         d_gen = vgg(gt[..., :512, :512], ref_a).item()

@@ -138,7 +138,115 @@ def lattice_field(seed, x0, y0, w, h, stride=4, device=None):
     return torch.cat([o if o.dim() == 3 else o[None] for o in out], 0).contiguous()
 
 
-def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None):
+# --- parametric lattice: the regular structure of ONE texture as a few numbers -----------------------------
+# The bank above offers every pitch and leaves the generator to choose; nothing forced it to, and it chose
+# about the same ones for every texture.  Here a texture states its own structure: params =
+#   (px, py, bond, vert, sx, sy)
+#   px, py   spacing (px) of the vertical lines (along x) and of the horizontal lines (along y); 0 = none
+#   bond     shift of each row against the previous one, as a fraction of the cell width (0 = tiles and
+#            planks stacked, 1/2 = running-bond brick, 1/3 = third bond)
+#   vert     0: rows run along x (the usual brick wall); 1: rows run along y (the same wall turned 90 degrees)
+#   sx, sy   strength of the x and y structure (0 = off, 0.5 = weak, 1 = clear); scales those channels
+# One lattice, N_PL channels per stage-0 cell: random value of the cell, random value of the row, distance to
+# the nearest border along x and along y (relative to the cell, and in px capped at 12), and the position
+# inside the cell as sin/cos on each axis.  Every feature is the mean over the 4 x 4 pixels of the stage-0
+# cell, not a sample at its centre, so a border that falls between pixels does not snap to the 4 px grid.
+# Exactness at any distance: pitches are integers in units of 1/64 px (multiples of 12, so that bonds 1/4, 1/3
+# and 1/2 are exact integers too), and cell, row and shift come from int64 floor division of absolute
+# coordinates; floats only ever hold the small remainder inside a cell.
+N_PL = 10
+PL_UNIT = 64                                         # pitch resolution: 1/64 px
+PL_STEP = 12                                         # pitches are multiples of 12 units
+PL_BONDS = ((0.0, 0, 1), (0.25, 1, 4), (1 / 3, 1, 3), (0.5, 1, 2))
+PL_MIN_PITCH = 8.0
+NO_STRUCTURE = (0.0, 0.0, 0.0, 0, 0.0, 0.0)
+
+
+def canon_params(params):
+    """(Px, Py, bond_num, bond_den, vert, sx, sy): pitches as integer units, bond snapped to 0, 1/4, 1/3, 1/2."""
+    px, py, bond, vert, sx, sy = params
+
+    def q(p, s):
+        if not p or p < PL_MIN_PITCH or s <= 0:
+            return 0, 0.0
+        return PL_STEP * max(1, int(round(PL_UNIT * float(p) / PL_STEP))), float(s)
+    Px, sx = q(px, sx)
+    Py, sy = q(py, sy)
+    _, num, den = min(PL_BONDS, key=lambda c: abs(c[0] - min(abs(bond), 1.0 - abs(bond))))
+    return Px, Py, num, den, int(bool(vert)), sx, sy
+
+
+def transform_params(params, k=0, scale=1.0):
+    """Parameters of the same texture turned by k * 90 degrees (flips change nothing) and resized by `scale`."""
+    px, py, bond, vert, sx, sy = params
+    px, py = px * scale, py * scale
+    if k % 2:
+        px, py, sx, sy, vert = py, px, sy, sx, 1 - int(bool(vert))
+    return (px, py, bond, vert, sx, sy)
+
+
+def param_lattice_field(seed, x0, y0, w, h, params, stride=4, device=None):
+    """The N_PL parametric-lattice channels for the stage-0 cells [x0, x0+w) x [y0, y0+h): (N_PL, h, w)."""
+    Px, Py, num, den, vert, sx, sy = canon_params(params)
+    out = np.zeros((N_PL, h * stride, w * stride), np.float32)
+    if Px or Py:
+        X = np.arange(x0 * stride, (x0 + w) * stride, dtype=np.int64)
+        Y = np.arange(y0 * stride, (y0 + h) * stride, dtype=np.int64)
+        if vert == 0:
+            Pu, Pv, U, V = Px, Py, X[None, :], Y[:, None]       # u along the rows, v across them
+        else:
+            Pu, Pv, U, V = Py, Px, Y[:, None], X[None, :]
+        base = _base(seed, 900)
+        off_u = int(_hash_vals(base, 1) % _U(Pu)) if Pu else 0
+        off_v = int(_hash_vals(base, 2) % _U(Pv)) if Pv else 0
+        shape = (h * stride, w * stride)
+        if Pv:
+            vq = PL_UNIT * V + off_v
+            r = np.floor_divide(vq, Pv)
+            remv = vq - r * Pv
+        else:
+            r, remv = np.zeros_like(V), None
+        shift = ((r % Pu) * (Pu * num // den)) % Pu if (Pu and Pv and num) else 0
+        if Pu:
+            uq = PL_UNIT * U + off_u + shift
+            c = np.floor_divide(uq, Pu)
+            remu = uq - c * Pu
+        else:
+            c, remu = np.zeros(shape, np.int64), None
+        r = np.broadcast_to(r, shape); c = np.broadcast_to(c, shape)
+        rows = np.arange(int(r.min()), int(r.max()) + 1, dtype=np.int64)[:, None]
+        cols = np.arange(int(c.min()), int(c.max()) + 1, dtype=np.int64)[None, :]
+        table = _to_unit(_hash_vals(base, 3, rows, cols))                   # one value per cell (row, column)
+        val = table[r - int(r.min()), c - int(c.min())]
+        rowval = _to_unit(_hash_vals(base, 4, np.arange(int(r.min()), int(r.max()) + 1, dtype=np.int64)))[r - int(r.min())] if Pv else None
+
+        def axis_feats(rem, P):
+            if rem is None:
+                return None
+            frac = (rem.astype(np.float64) / P)
+            ang = frac * (2 * np.pi)
+            dpx = np.minimum(rem, P - rem).astype(np.float64) / PL_UNIT
+            return [(2 * np.minimum(frac, 1 - frac)).astype(np.float32), (np.minimum(dpx, 12.0) / 12.0).astype(np.float32),
+                    np.sin(ang).astype(np.float32), np.cos(ang).astype(np.float32)]
+        fu, fv = axis_feats(remu, Pu), axis_feats(remv, Pv)
+        fx, fy = (fu, fv) if vert == 0 else (fv, fu)
+        sa = max(sx, sy)
+        out[0] = val * np.float32(sa)
+        if rowval is not None:
+            out[1] = rowval * np.float32(sa)
+        for feats, s_, idx in ((fx, sx, (2, 4, 6, 7)), (fy, sy, (3, 5, 8, 9))):
+            if feats is not None:
+                for ch, f in zip(idx, feats):
+                    out[ch] = f * np.float32(s_)
+    acc = 0
+    for i in range(stride):                                  # fixed summation order: exact for any window
+        for j in range(stride):
+            acc = acc + out[:, i::stride, j::stride]
+    t = torch.from_numpy(np.ascontiguousarray(acc / np.float32(stride * stride)))
+    return t if device is None else t.to(device)
+
+
+def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None, plattice=None):
     """Generator input for the stage-0 lattice window [x0, x0+w) x [y0, y0+h): (in_ch, h, w).
 
     Level 0 is fine noise, one cell per stage-0 cell.  Each (factor, channels) in `coarse` adds an
@@ -147,7 +255,8 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
     print a visible grid of that period into the texture.  Every value is a pure function of absolute
     cell indices, so any window is exactly the crop of any larger window.  Coarse levels give
     large-scale structure without enlarging the receptive field.  With `lattice`, the cell and stripe
-    channels of `lattice_field` are appended (computed on `device` if given).
+    channels of `lattice_field` are appended (computed on `device` if given).  With `plattice`, the
+    parameters of one texture (see `param_lattice_field`), its N_PL parametric-lattice channels are appended.
     """
     parts = [noise_field(seed, x0, y0, w, h, noise_ch, level=0)]
     for lv, (f, ch) in enumerate(coarse, start=1):
@@ -170,6 +279,8 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
         v = (1 - sy) * top + sy * bot
         norm = torch.sqrt(((1 - sx) ** 2 + sx ** 2) * ((1 - sy) ** 2 + sy ** 2))   # keep unit variance
         parts.append(v / norm)
+    if plattice is not None:
+        parts.append(param_lattice_field(seed, x0, y0, w, h, plattice))
     z = torch.cat(parts, 0)
     if lattice:
         lat = lattice_field(seed, x0, y0, w, h, device=device)
