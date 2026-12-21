@@ -392,3 +392,42 @@ Checked in the 5.9 engine source:
 
 In short: live breaking uses ordinary dynamic meshes; Nanite is for pieces broken ahead of time, with the break's
 heights as a displacement map.
+
+## Endless textures in Unreal (plugin `unreal/InfiniteTexture`)
+
+`unreal/InfiniteTexture` runs the texture network inside the engine through NNE (ONNX Runtime, CPU by default) and
+makes colour, height and normal maps of any region, as `region.py` and `maps.py` do. The hashed inputs are a C++
+port of `noise.py` (fine and coarse noise, the parametric lattice, per-stage noise); change the two together.
+
+Install into a project, build, then set up the level:
+
+```
+python scripts/export_unreal_texture.py --project C:/Users/me/UnrealProjects/MyProject --add-code
+```
+
+That copies the plugin to `Plugins/InfiniteTexture`, writes `models/universal_height` (with the texture code as an
+input, so one `model.onnx` serves every texture in `model.json`) to `Content/InfiniteTexture/Models/universal_height`,
+and adds that folder to the packaged files. `--textures` and `--photo name=path` choose what ships. Build the
+project, open it and run `unreal/setup_infinite_texture.py` (File > Execute Python Script): it makes the tile
+material `/Game/InfiniteTexture/M_InfiniteTextureTile` and a level `L_InfiniteTextureDemo` with an
+`InfiniteTextureGround`. Press Play and fly around; tiles are made around the camera on worker threads.
+
+What the plugin offers:
+
+- `AInfiniteTextureGround`: streams square tiles around the camera (and the editor's viewport camera). Each tile
+  texture has one pixel of its neighbours on each edge, so filtering crosses tile borders without a seam.
+- Blueprint nodes `Generate Textures` and `Generate Textures (Async)`, `Get Texture Names`.
+- Tools > Infinite Texture Baker: bakes a region into saved texture assets and a material instance
+  (also `unreal.InfiniteTextureEditorLibrary.bake_textures` from Python).
+- Project Settings > Plugins > Infinite Texture: the default model and the NNE runtime (`NNERuntimeORTDml` for the
+  graphics card on Windows).
+- Self-test against the Python reference the export stores (`selftest.json`): the console command
+  `InfiniteTexture.SelfTest`, the baker's Self-test button, or headless
+  `UnrealEditor-Cmd <project> -run=InfiniteTextureSelfTest`.
+
+Checked on a Mac with UE 5.9 (plugin built with `RunUAT BuildPlugin`, self-test run headless): the hashed inputs
+are bit-identical to Python's, also at coordinates around 2^40; the network through NNE is within 6.6e-7 of
+PyTorch; colour and normals match exactly and height within 1 of 65535. Overlapping regions of the same size agree
+exactly (the ground's tiles are all one size). A region made in pieces of another size can differ by 1 of 65535 in
+height on a few pixels, because ONNX Runtime adds up in another order. The setup script ran headless. Not yet
+looked at: the ground in the viewport (tile orientation and the normal maps' lighting), on Windows, and speed.
