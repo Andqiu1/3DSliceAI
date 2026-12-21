@@ -401,6 +401,7 @@ void main() {
     loading = b.name;
     press(b.name);
     status("Downloading " + b.label + "\u2026");
+    let replaced = false;                             // set once the block on screen has been overwritten
     try {
       checkBlock(b);
       const [W, H, D] = b.size, limit = gl.getParameter(gl.MAX_3D_TEXTURE_SIZE);
@@ -418,7 +419,7 @@ void main() {
       if (!packed || token !== loadToken) return;
       await loadNet();
       if (token !== loadToken) return;
-      voxels = packed;
+      voxels = packed; replaced = true;
       if (c.image.close) { c.image.close(); h.image.close(); }
 
       if (!tex) tex = gl.createTexture();
@@ -459,8 +460,8 @@ void main() {
       if (token !== loadToken) return;
       loading = null;
       const why = "Could not load " + b.label + ": " + (e && e.message ? e.message : e) + ".";
-      if (block) { status(why + " Still showing " + block.label + "."); press(block.name); }
-      else { status(""); fail(why); }
+      if (block && !replaced) { status(why + " Still showing " + block.label + "."); press(block.name); }
+      else { block = null; status(""); fail(why); }
     }
   }
 
@@ -592,7 +593,9 @@ void main() {
   function motion(op, o, b) {
     const open = st.open / 60 * (op.grow == null ? 1 : op.grow), first = o === 0;
     if (op.tool === "saw") {                          // the two sides of the first cut open like a book
-      const s = b ? 1 : -1, g = op.cut, far = Math.min.apply(null, grid.map((p) => dot(p, g.t1)));
+      const s = b ? 1 : -1, g = op.cut;
+      if (g.far == null) g.far = Math.min.apply(null, grid.map((p) => dot(p, g.t1)));   // once a cut, not once a frame
+      const far = g.far;
       return { rot: rotation(g.t2, first ? s * open * 52 * Math.PI / 180 : 0), about: add(add([0, 0, 0], g.n, g.d), g.t1, far), shift: add([0, 0, 0], g.n, s * 0.05 * open) };
     }
     if (op.tool === "chip") {                         // the chip lifts off the face and turns; the rest stays

@@ -122,10 +122,13 @@
     if (Pu) { hashVals(base, [1]); offU = hashMod(Pu); }
     if (Pv) { hashVals(base, [2]); offV = hashMod(Pv); }
     const sa = fr(Math.max(sx, sy)), vals = new Map(), rowVals = new Map();
+    let lastR = NaN, lastC = NaN, lastV = 0;                 // neighbouring samples are mostly in one cell: skip the lookup
     const cellVal = (r, c) => {
+      if (r === lastR && c === lastC) return lastV;
       const key = r + "," + c;
       let v = vals.get(key);
       if (v === undefined) { hashVals(base, [3, r, c]); v = toUnit(); vals.set(key, v); }
+      lastR = r; lastC = c; lastV = v;
       return v;
     };
     const rowVal = (r) => {

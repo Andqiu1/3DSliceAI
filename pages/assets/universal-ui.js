@@ -22,7 +22,7 @@
   const view = { x: 0, y: 0 };
   const st = { a: 0, seed: 0, grid: false, auto: false, drag: false, model: "color", view: "color", light: [-0.55, 0.6, 0.58] };
   let cache = new Map(), stale = new Map(), key = "", queue = [], pending = new Set();
-  let tiles = 0, msSum = 0;
+  let tiles = 0;
 
   function codeKey() { return [st.model, st.a, st.seed].join("|"); }
   function applyCode() {
@@ -85,7 +85,7 @@
         if (k0 === key) {
           const c = document.createElement("canvas"); c.width = c.height = T;
           cache.set(t.id, { maps, canvas: c, shown: null });
-          tiles++; msSum += ms;
+          tiles++;
           $("uTiles").textContent = fmt(tiles); $("uLast").textContent = ms.toFixed(0) + " ms";
           $("uMs").textContent = ms.toFixed(0) + " ms";
           $("uMsNote").textContent = "per " + T + " px tile (" + T + "×" + T + "), on this GPU. Same cost at any coordinate.";
@@ -270,14 +270,19 @@
     $("uErr").textContent = "Could not run the model here: " + (e && e.message ? e.message : e) + ". The gallery above shows what it produces.";
   }
 
+  let built = false;                   // the controls are wired once, also when "Try again" loads the model again
   $("uLoad").addEventListener("click", async () => {
     const btn = $("uLoad");
     btn.disabled = true; btn.textContent = "Loading…"; $("uErr").textContent = "";
     try {
+      // After a failure this starts again from the colour model; the newer one is loaded afresh when picked.
+      MODELS.maps.model = null;
+      st.model = "color"; st.view = "color"; st.a = 0; st.seed = 0;
+      pressed("data-umodel", "color"); pressed("data-uview", "color"); $("uModelNote").textContent = "";
       model = MODELS.color.model = await UniversalModel.load(MODELS.color.base);
       const cv = $("uCanvas"); cv.width = W; cv.height = H; ctx = cv.getContext("2d");
       st.seedValue = model.seed; key = codeKey();
-      buildUI();
+      if (built) buildTextures(); else { buildUI(); built = true; }
       info();
       gate.hidden = true; $("uApp").hidden = false;
       st.auto = !reduce; $("uAuto").checked = st.auto;

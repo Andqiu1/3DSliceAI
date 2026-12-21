@@ -37,7 +37,6 @@
     return (a + (b - a) * tx) * (1 - ty) + (c + (e - c) * tx) * ty;
   }
 
-  const HALO = 128; // largest lattice spacing; each output pixel reads noise within this distance
   const PAL = [[26, 20, 16], [78, 54, 36], [150, 104, 62], [214, 178, 128], [240, 226, 196]];
   function palette(v, out, o) {
     v = v < 0 ? 0 : v > 1 ? 1 : v;
@@ -78,18 +77,21 @@
     const W = 360, H = 200, ctx = hero.getContext("2d");
     hero.width = W; hero.height = H;
     const ticker = document.getElementById("ticker");
-    let x = 1000000, t0 = performance.now();
+    let x = 1000000, shown = null;
     const draw = () => {
-      const img = new ImageData(genRegion(Math.floor(x), 4096, W, H, 7), W, H);
+      if (Math.floor(x) === shown) return;                 // the picture only changes with a whole pixel
+      shown = Math.floor(x);
+      const img = new ImageData(genRegion(shown, 4096, W, H, 7), W, H);
       ctx.putImageData(img, 0, 0);
       if (ticker) ticker.textContent = "x = " + fmt(x) + "  ·  y = 4,096  ·  seed 7";
     };
     draw();
     if (!reduce) {
-      let last = 0;
+      let last = 0, onScreen = true;                       // nothing is generated while the strip is scrolled away
+      new IntersectionObserver((en) => { onScreen = en[0].isIntersecting; }).observe(hero);
       const loop = (now) => {
-        if (document.hidden || now - last < 50) return requestAnimationFrame(loop);
-        x += (now - (last || now)) * 0.012; last = now; draw(); requestAnimationFrame(loop);
+        if (document.hidden || !onScreen || now - last < 50) return requestAnimationFrame(loop);
+        x += Math.min(100, now - (last || now)) * 0.012; last = now; draw(); requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
     }
@@ -124,7 +126,7 @@
           }
         }
       };
-      return { out, cells, paint, gx0, gy0 };
+      return { out, cells, paint };
     }
     function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } }
 
@@ -265,25 +267,30 @@
       acc = 0; for (let i = 255; i >= 0; i--) { acc += hist[i]; if (acc > tot * 0.01) { hi = i; break; } }
       const hv = new Uint8ClampedArray(N * N * 4);
       for (let i = 0; i < N * N; i++) { const v = (disp[i * 4] - lo) / Math.max(1, hi - lo) * 255; hv[i * 4] = hv[i * 4 + 1] = hv[i * 4 + 2] = v; hv[i * 4 + 3] = 255; }
-      return (cache[m] = { diff, disp: hv, nor });
+      // unit normals, once a material: the lit view reads them on every frame
+      const unit = new Float32Array(N * N * 3);
+      for (let i = 0; i < N * N; i++) {
+        const nx = nor[i * 4] / 127.5 - 1, ny = nor[i * 4 + 1] / 127.5 - 1, nz = nor[i * 4 + 2] / 127.5 - 1;
+        const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+        unit[i * 3] = nx / nl; unit[i * 3 + 1] = ny / nl; unit[i * 3 + 2] = nz / nl;
+      }
+      return (cache[m] = { diff, disp: hv, nor, unit });
     }
 
     let cur = null, queued = false;
+    const out = ctx.createImageData(N, N), o = out.data;   // one buffer: every view fills all of it
     function draw() {
       queued = false; if (!cur) return;
-      const out = ctx.createImageData(N, N), o = out.data;
       if (st.view === "diff") o.set(cur.diff);
       else if (st.view === "disp") o.set(cur.disp);
       else if (st.view === "nor") o.set(cur.nor);
       else {
         let lx = st.lx, ly = st.ly; const lz = 0.55, inv = 1 / Math.hypot(lx, ly, lz); lx *= inv; ly *= inv; const lzn = lz * inv;
-        const D = cur.diff, R = cur.nor;
+        const D = cur.diff, U = cur.unit;
         for (let i = 0; i < N * N; i++) {
-          const k = i * 4;
-          const nx = R[k] / 127.5 - 1, ny = R[k + 1] / 127.5 - 1, nz = R[k + 2] / 127.5 - 1;
-          const nl = Math.hypot(nx, ny, nz) || 1;
+          const k = i * 4, u = i * 3;
           // OpenGL convention: +Y points up, image y grows downward, so flip light y
-          let s = (nx * lx + ny * -ly + nz * lzn) / nl; s = s < 0 ? 0 : s;
+          let s = U[u] * lx - U[u + 1] * ly + U[u + 2] * lzn; s = s < 0 ? 0 : s;
           const f = 0.18 + 1.05 * s;
           o[k] = D[k] * f; o[k + 1] = D[k + 1] * f; o[k + 2] = D[k + 2] * f; o[k + 3] = 255;
         }
@@ -294,7 +301,9 @@
     async function setMat(m) {
       st.mat = m;
       document.querySelectorAll(".thumb").forEach((t) => t.setAttribute("aria-pressed", t.dataset.m === m));
-      cur = await getMat(m); sched();
+      const mat = await getMat(m);
+      if (st.mat !== m) return;                            // another material was picked while this one loaded
+      cur = mat; sched();
       const name = MATS.find((x) => x[0] === m)[1]; document.getElementById("galName").textContent = name;
     }
     const tw = document.getElementById("thumbs");
@@ -313,7 +322,9 @@
     };
     gcv.addEventListener("pointermove", move); gcv.addEventListener("pointerdown", move);
     if (!reduce) {
-      let a = 0; const spin = () => { if (st.auto && st.view === "lit" && !document.hidden) { a += 0.02; st.lx = Math.cos(a) * 0.8; st.ly = Math.sin(a) * 0.8; sched(); } requestAnimationFrame(spin); };
+      let a = 0, onScreen = true;
+      new IntersectionObserver((en) => { onScreen = en[0].isIntersecting; }).observe(gcv);
+      const spin = () => { if (st.auto && st.view === "lit" && onScreen && !document.hidden) { a += 0.02; st.lx = Math.cos(a) * 0.8; st.ly = Math.sin(a) * 0.8; sched(); } requestAnimationFrame(spin); };
       spin();
     }
     setMat("soil");
