@@ -321,22 +321,6 @@ BOND_MIN_PEAK_LUM = 0.07      # the same for course-averaged luminance edges (`c
                               # planks, tatami and irregular stone 0.05 or less
 
 
-FEW_REPEATS = 5.0       # a pitch repeating fewer times than this across the photo ...
-MIN_LUM_CORR = 0.15     # ... must also repeat in brightness: on 151 exemplars the pitches near a quarter of the photo
-                        # with no brightness repeat (a carpet, a concrete wall, a denim, desert sand) were false and
-                        # drew a large grid of invented blocks
-
-
-def lum_corr_at(lum, axis, p):
-    """Correlation of the luminance with itself shifted by p px along axis ("x" or "y")."""
-    a = lum - lum.mean()
-    k = int(round(p))
-    if k <= 0 or k >= a.shape[1 if axis == "x" else 0]:
-        return 0.0
-    b, c = (a[:, k:], a[:, :-k]) if axis == "x" else (a[k:], a[:-k])
-    return float((b * c).mean() / max(np.sqrt((b * b).mean() * (c * c).mean()), 1e-12))
-
-
 def lattice_params(rgb, est=None):
     """Parameters for `noise.param_lattice_field` from an exemplar: (px, py, bond, vert, sx, sy).
 
@@ -347,11 +331,6 @@ def lattice_params(rgb, est=None):
     est = est or estimate(rgb)
     on = {a: est[a]["kind"] != "none" for a in "xy"}
     strength = {a: {"strong": 1.0, "weak": 0.5, "none": 0.0}[est[a]["kind"]] for a in "xy"}
-    lum_ = luminance(rgb)
-    for a in "xy":                                   # few repeats and no visible repeat: a false pitch
-        size = rgb.shape[1] if a == "x" else rgb.shape[0]
-        if on[a] and size / est[a]["pitch"] < FEW_REPEATS and lum_corr_at(lum_, a, est[a]["pitch"]) < MIN_LUM_CORR:
-            on[a], strength[a] = False, 0.0
     px = est["x"]["pitch"] if on["x"] else 0.0
     py = est["y"]["pitch"] if on["y"] else 0.0
     bond, vert = 0.0, 0
