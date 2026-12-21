@@ -1,5 +1,6 @@
 #include "SliceDemo.h"
 #include "Camera/CameraComponent.h"
+#include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputCoreTypes.h"
@@ -26,7 +27,7 @@ ASliceBlockActor* ASliceDemoController::FindBlock()
 {
 	if (!Block.IsValid() && GetWorld())
 	{
-		for (TActorIterator<ASliceBlockActor> It(GetWorld()); It; ++It) { Block = *It; break; }
+		if (TActorIterator<ASliceBlockActor> It(GetWorld()); It) { Block = *It; }
 	}
 	return Block.Get();
 }
