@@ -23,6 +23,7 @@
     <a class="l" href="#maps">Materials</a>
     <a class="l" href="#status">Status</a>
     <a class="l" href="#plan">Plan</a>
+    <a class="l" href="architecture.html">Architecture</a>
     <a class="l" href="presentation.html">Presentation</a>
     <a class="cta" href="https://github.com/Andqiu1/3DSliceAI">Source</a>
   </div>
@@ -39,6 +40,7 @@
       <a class="btn primary" href="#demo">Try the concept demo</a>
       <a class="btn" href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Read the spec</a>
       <a class="btn" href="https://github.com/Andqiu1/3DSliceAI">Source code</a>
+      <a class="btn" href="architecture.html">Architecture</a>
       <a class="btn" href="presentation.html">Presentation</a>
     </div>
     <div class="chips"><span class="chip">deterministic</span><span class="chip">random access</span><span class="chip">seamless</span><span class="chip">not tiled</span></div>
@@ -76,7 +78,7 @@
   <div class="wrap">
     <div class="eyebrow">Approach</div>
     <h2>The texture is a learned function of a random field</h2>
-    <p class="lede">The randomness is not sampled at run time. It is hashed from the coordinates, so the same place always gets the same noise, and the network only ever looks at a bounded neighborhood of it.</p>
+    <p class="lede">The randomness is not sampled at run time. It is hashed from the coordinates, so the same place always gets the same noise, and the network only ever looks at a bounded neighborhood of it. <a href="architecture.html">The architecture page</a> has every layer, the exact hash and the halo bookkeeping.</p>
 
     <div class="diagram">
       <svg viewBox="0 0 960 250" role="img" aria-label="Pipeline: hashed multi-scale noise feeds a fully convolutional generator conditioned on a texture embedding, which outputs diffuse, displacement and normal maps.">
@@ -482,7 +484,7 @@
 
 <footer>
   <div class="wrap">
-    <div>Infinite Texture Synthesis, a project in progress · <a href="quiz.html">Photo or generated? quiz</a> · <a href="presentation.html">Presentation</a> · <a href="slides.html">Technical slides</a> · <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Project spec</a> · <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></div>
+    <div>Infinite Texture Synthesis, a project in progress · <a href="quiz.html">Photo or generated? quiz</a> · <a href="architecture.html">Architecture</a> · <a href="presentation.html">Presentation</a> · <a href="slides.html">Technical slides</a> · <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">Project spec</a> · <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></div>
     <div>Not a product. Exemplar materials are CC0.</div>
   </div>
 </footer>
