@@ -11,6 +11,7 @@
 
 class FSliceCrackNet;
 class FSliceFractureNet;
+struct FSliceNetTimes;
 
 /** A 3 x 3 matrix by rows, for the motions of the pieces. */
 struct SLICESIM_API FSliceRot
@@ -32,6 +33,20 @@ struct SLICESIM_API FSliceSurface
 	TArray<float> Data;   // the heights over the plane, in block units, row by row
 	int32 Part = 0;       // for the further cracks of a blow: the part of the blow it splits
 	TArray<float> Shape;  // while a blow is worked out: the crack's path over the plane (cut.js shapeOf)
+	int32 Version = 0;    // one more each time its heights are refined, so the meshes of its pieces are made again
+
+	/** A break first worked out at a coarser step: what it takes to work it out in full (FSliceSim::Refined). */
+	struct FRefine
+	{
+		TArray<uint8> Color;   // the face's colour, W x H RGBA
+		TArray<float> Path;    // the crack's path over the plane, per column, in block units
+		TArray<float> Slab;    // the fracture network's slab of log toughness, D x H x W
+		FString Material;
+		int64 Seed = 0;
+		FVector3d Strike = FVector3d::ZeroVector;
+		int32 Polish = -1, Step = 1;
+	};
+	TSharedPtr<FRefine, ESPMode::ThreadSafe> Refine;   // set while only the coarse break is in Data
 
 	bool HasData() const { return Data.Num() > 0; }
 	/** cut.js offsetAt: negative on the first side, positive on the second, with the nearest height. */
@@ -107,6 +122,7 @@ struct SLICESIM_API FSliceStrikeResult
 	FString Message;
 	FSliceOpRef Op;
 	double Seconds = 0.0;
+	FString Times;   // where the time went, for the log
 };
 
 /** The outline and depth of a chip over the struck face: along L it reaches Left and Right voxels from the point,
@@ -141,6 +157,8 @@ public:
 	void SetBlock(FSliceBlock&& InBlock);
 	bool HasBlock() const { return Block.Voxels.Num() > 0; }
 	const FSliceBlock& GetBlock() const { return Block; }
+	/** Voxels of depth a stored height of 1 stands for: on a break that keeps the stored relief, and on the outer faces. */
+	double StoredDeep() const;
 	FVector3d Half() const { return HalfSize; }
 	double Vox() const { return VoxSize; }
 
@@ -168,10 +186,18 @@ public:
 	 * One blow at a point of a piece, seen along Ray; Into points straight into the face that is hit.  Works the
 	 * blow out without changing the record: Commit the op it returns.  Runs the crack network, and the fracture
 	 * network where it has learned the material.  Call Layout() and PointsIn(target) first; then this is safe
-	 * on a worker thread while the record does not change.
+	 * on a worker thread while the record does not change.  A crack whose face has more than PreviewPixels pixels
+	 * (0 for no limit) gets a coarse break first, with its Refine set: see Refined.
 	 */
 	FSliceStrikeResult Strike(int32 Target, const FVector3d& Point, const FVector3d& Into, const FVector3d& Ray, double Power,
-		const FSliceCrackNet& Cracks, const FSliceFractureNet* Net, double PolishSteps = -1) const;
+		const FSliceCrackNet& Cracks, const FSliceFractureNet* Net, double PolishSteps = -1, int32 PreviewPixels = 0) const;
+	/**
+	 * The heights and range of a surface whose break was first worked out at a coarser step (its Refine is set),
+	 * worked out in full: what Strike would have made with PreviewPixels 0.  Does not change the surface, so it
+	 * is safe on a worker thread; put the result in on the game thread when nothing else reads the sim.
+	 */
+	bool Refined(const FSliceSurface& G, const FSliceFractureNet& Net, TArray<float>& OutData, double& OutRange,
+		FSliceNetTimes& OutTimes, FString& OutNote) const;
 	/**
 	 * A chisel: a small flake comes off under the point and never splits the piece.  It runs the way the chisel
 	 * is pushed along the face.  Same rules as Strike for threads.
@@ -198,8 +224,13 @@ public:
 	bool Trace(const FSlicePiece& Piece, const FVector3d& Ro, const FVector3d& Rd, FSliceHit& Out) const;
 	/** Points of the piece: those of the coarse grid, or of a fine one where the piece is too small for that. */
 	const TArray<FVector3d>& PointsIn(int32 PieceId);
-	/** Where a piece sits when the block is opened by Open (0..100, the browser's slider): x -> Rot x + Move. */
-	void PieceMotion(const FSlicePiece& Piece, double Open, FSliceRot& OutRot, FVector3d& OutMove) const;
+	/** Where a piece sits when the block is opened by Open (0..100, the browser's slider): x -> Rot x + Move.
+	 * Without bTurn the pieces slide apart and do not turn. */
+	void PieceMotion(const FSlicePiece& Piece, double Open, FSliceRot& OutRot, FVector3d& OutMove, bool bTurn = true) const;
+	/** The share of the coarse grid's points inside a piece: about how much of the block it is. */
+	double ShareOf(const FSlicePiece& Piece) const { return GridPoints.Num() ? (double)Piece.Count / GridPoints.Num() : 0.0; }
+	/** The operation that made a piece what it is and which of its parts the piece is, or false for the whole block. */
+	bool MadeBy(const FSlicePiece& Piece, int32& OutOp, int32& OutPart) const;
 	int32 VoxelIndex(const FVector3d& P) const;
 
 private:
@@ -215,15 +246,15 @@ private:
 	void Changed() { bLaidOut = false; }
 	bool InPieceGeo(const TArray<TPair<int32, int32>>& Sides, const TArray<FSliceSurfaceRef>& Geo, const FVector3d& P) const;
 	bool Through(const FVector3d& P, const FVector3d& D, const TArray<TPair<int32, int32>>& Sides, FVector3d& Out) const;
-	void Motion(const FSliceOp& Op, int32 O, int32 B, double Open, FSliceRot& Rot, FVector3d& About, FVector3d& Shift) const;
+	void Motion(const FSliceOp& Op, int32 O, int32 B, double Open, bool bTurn, FSliceRot& Rot, FVector3d& About, FVector3d& Shift) const;
 	void BuildCracks(FSliceOp& Op, const TArray<TArray<FVector2d>>& Paths, const FVector3d& E1, const FVector3d& E2) const;
 	FSliceChipShape Bowl(const FVector3d& Into, double Radius, const FVector3d& Lean) const;
 	bool LearnedChip(int32 Target, const FVector3d& Point, const FVector3d& Into, const FVector3d& Lean, double Power, double Radius,
 		const FSliceCrackNet& Cracks, FSliceChipShape& Out) const;
 	FSliceOpRef MakeChip(int32 Target, const FVector3d& Point, const FVector3d& Into, double Power, const FSliceChipShape& Shape,
-		const FSliceFractureNet* Net, double PolishSteps, FString& OutNote) const;
+		const FSliceFractureNet* Net, double PolishSteps, FSliceNetTimes& OutTimes, FString& OutNote) const;
 	FSliceOpRef AnyChip(int32 Target, const FVector3d& Point, const FVector3d& Into, double Power, double Radius, const FVector3d& Lean,
-		const FSliceCrackNet* Cracks, const FSliceFractureNet* Net, double PolishSteps, FString& OutNote) const;
-	double BreakAlong(const FSliceOp& Op, FSliceSurface& G, const TArray<FVector3d>& Points, int64 Seed, const FSliceFractureNet* Net,
-		double PolishSteps, FString& OutNote) const;
+		const FSliceCrackNet* Cracks, const FSliceFractureNet* Net, double PolishSteps, FSliceNetTimes& OutTimes, FString& OutNote) const;
+	void BreakAlong(const FSliceOp& Op, FSliceSurface& G, const TArray<FVector3d>& Points, int64 Seed, const FSliceFractureNet* Net,
+		double PolishSteps, int32 PreviewPixels, FSliceNetTimes& OutTimes, FString& OutNote) const;
 };

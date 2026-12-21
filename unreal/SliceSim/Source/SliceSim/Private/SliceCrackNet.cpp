@@ -175,14 +175,21 @@ TArray<float> FSliceCrackNet::Features(const FFeatureArgs& A) const
 	In.SetNumZeroed(Us.Num());
 	Value.SetNumZeroed(Us.Num());
 	const TArray<double>& Weight = DepthWeights();
+	// Softness() for this material, looked up once instead of at every sample.
+	const FVector2d* Range = Luminance.Find(A.Material);
+	const double* VeinOf = Vein.Find(A.Material);
+	const double VeinHere = (VeinOf && *VeinOf != 0.0) ? *VeinOf : 0.8;
 	ParallelFor(Us.Num(), [&](int32 I)
 	{
 		FVector2d Stretch;
 		if (!A.Inside(Us[I], Vs[I], Stretch)) return;
 		auto Soft = [&](int32 K)
 		{
+			if (!Range) return 1.0;
 			const FIntVector C = A.Color(Us[I], Vs[I], K, Stretch);
-			return Softness(C.X, C.Y, C.Z, A.Material);
+			const double Dark = 1.0 - FMath::Clamp(((C.X * 0.299 + C.Y * 0.587 + C.Z * 0.114) / 255.0 - Range->X) / (Range->Y - Range->X), 0.0, 1.0);
+			const double T = FMath::Clamp((Dark - 0.4) / 0.4, 0.0, 1.0);
+			return 1.0 - VeinHere * T * T * (3.0 - 2.0 * T);
 		};
 		double Tough = 0.5 * Soft(-1);
 		for (int32 K = 0; K < Depths; ++K) Tough += 0.5 * Weight[K] * Soft(K);

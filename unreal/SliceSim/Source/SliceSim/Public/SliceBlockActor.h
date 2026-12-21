@@ -1,24 +1,41 @@
 // A block of the sim in a level: loads the block and the networks from SliceData, keeps one dynamic mesh per
 // piece, and cuts, strikes, chisels and deletes on request.  The networks run on a worker thread; the record
-// changes on the game thread only.
+// changes on the game thread only.  With physics on, the pieces fall and knock into each other, each with a few
+// convex parts for collision; with it off they hold still, and the open amount slides them apart.  A big break is
+// first worked out at half or quarter resolution and shown at once; the full break follows in the background.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Async/Future.h"
 #include "GameFramework/Actor.h"
 #include "SliceCrackNet.h"
+#include "SliceFractureNet.h"
 #include "SliceMesher.h"
 #include "SliceSimCore.h"
 #include "SliceBlockActor.generated.h"
 
 class FSliceFractureNet;
+class UBoxComponent;
 class UDynamicMeshComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UVolumeTexture;
 
 UENUM(BlueprintType)
-enum class ESliceDemoTool : uint8 { Hammer, Chisel, Saw, Delete };
+enum class ESliceDemoTool : uint8 { Hammer, Chisel, Saw, Delete, Pick };
+
+/** The full breaks of one blow, worked out on a worker thread after its coarse ones were shown. */
+struct FSliceRefined
+{
+	FSliceOpRef Op;
+	TArray<FSliceSurfaceRef> Surfaces;
+	TArray<TArray<float>> Data;
+	TArray<double> Range;
+	TArray<bool> bDone;
+	FSliceNetTimes Times;
+	double Seconds = 0.0;
+	FString Note;
+};
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSliceStatusEvent, const FString&, Message);
 
@@ -40,15 +57,31 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0.05")) double UnitsPerVoxel = 1.0;
 	/** Size of a marching-cubes cell in voxels: 1 follows every height of a break, 2 is four times quicker. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0.5")) double MeshCellVoxels = 2.0;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") int32 MaxTrianglesPerPiece = 60000;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") int32 MaxTrianglesPerPiece = 150000;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0.2", ClampMax = "3")) double Power = 1.5;
-	/** How far the pieces stand apart, as the browser's slider (0..100). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0", ClampMax = "100")) double Open = 60.0;
+	/** How far the pieces stand apart without physics, as the browser's slider (0..100). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0", ClampMax = "100")) double Open = 100.0;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bUseFractureNetwork = true;
-	/** Leave chips lying where they came off; by default they fall away and are gone. */
+	/** Without physics, leave chips lying where they came off; by default they fall away and are gone.  With physics
+	 * chips always fall and stay. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bKeepChips = false;
 	/** Steps of the fracture network's polish; -1 for its own number, 0 for none (quicker on a slow CPU). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") int32 PolishSteps = -1;
+	/** Gravity and collisions: the pieces fall and knock into each other.  Off, they hold still. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bPhysics = true;
+	/** Convex parts per piece for its collision: more follow a broken face more closely, 1 is quickest. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "1", ClampMax = "16")) int32 CollisionParts = 6;
+	/** With physics: the speed every split adds to its new pieces, away from the crack, in units a second.  Floor
+	 * friction (0.7 by default) stops a piece pushed at 100 after about 7 units. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0")) float PushApart = 100.0f;
+	/** A break with a face of more pixels than this is first worked out at half or quarter resolution (fewer than
+	 * this many pixels) and meshed in cells twice as big, so its pieces show at once; the full break and fine meshes
+	 * follow in the background.  0 works every break out in full before showing it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0")) int32 PreviewPixels = 16384;
+	/** With physics, set the block down on whatever is under it when play starts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bRestOnFloor = true;
+	/** Print the status on screen.  The demo's menu shows it instead. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bPrintStatus = true;
 
 	UPROPERTY(BlueprintAssignable, Category = "Slice") FSliceStatusEvent OnStatus;
 
@@ -60,9 +93,26 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Slice") void UndoLast();
 	UFUNCTION(BlueprintCallable, Category = "Slice") void ResetBlock();
 	UFUNCTION(BlueprintCallable, Category = "Slice") void SetOpen(double Amount);
+	UFUNCTION(BlueprintCallable, Category = "Slice") void SetPhysics(bool bOn);
+	/** The piece under the mouse, drawn lighter. */
 	UFUNCTION(BlueprintCallable, Category = "Slice") void SetHighlight(int32 Piece);
+	UFUNCTION(BlueprintPure, Category = "Slice") int32 GetHighlight() const { return Highlight; }
+	/** The picked piece, drawn blue, which DeletePicked and SetFocus act on; -1 for none. */
+	UFUNCTION(BlueprintCallable, Category = "Slice") void SetPicked(int32 Piece);
+	UFUNCTION(BlueprintPure, Category = "Slice") int32 GetPicked() const { return Picked; }
+	UFUNCTION(BlueprintCallable, Category = "Slice") bool DeletePiece(int32 Piece);
+	UFUNCTION(BlueprintCallable, Category = "Slice") bool DeletePicked() { return DeletePiece(Picked); }
+	/** Show only this piece (and the pieces it breaks into), or every piece for -1. */
+	UFUNCTION(BlueprintCallable, Category = "Slice") void SetFocus(int32 Piece);
+	UFUNCTION(BlueprintPure, Category = "Slice") bool IsFocused() const { return Focus.Num() > 0; }
+	/** Where to look: the middle of the shown pieces when focused, else the block's place, and how big that is. */
+	UFUNCTION(BlueprintCallable, Category = "Slice") FVector GetViewCenter(float& OutRadius) const;
+	UFUNCTION(BlueprintCallable, Category = "Slice") int32 NumPieces();
+	/** About how much of the block a piece is, 0..1. */
+	UFUNCTION(BlueprintCallable, Category = "Slice") float PieceShare(int32 Piece);
 	UFUNCTION(BlueprintPure, Category = "Slice") bool IsBusy() const;
 	UFUNCTION(BlueprintPure, Category = "Slice") FString GetStatus() const { return Status; }
+	UFUNCTION(BlueprintPure, Category = "Slice") FString GetBlockLabel() const { return Sim.GetBlock().Label; }
 	UFUNCTION(BlueprintPure, Category = "Slice") FVector GetBlockExtent() const;
 
 protected:
@@ -76,25 +126,48 @@ private:
 	TSharedPtr<FSliceFractureNet, ESPMode::ThreadSafe> Fracture;
 	UPROPERTY() TObjectPtr<UVolumeTexture> Volume;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Material;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> HoverMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PickedMaterial;
 	UPROPERTY() TArray<TObjectPtr<UDynamicMeshComponent>> Meshes;   // by piece number
+	UPROPERTY() TObjectPtr<UBoxComponent> Ground;
 	TArray<FString> MeshKeys;
 	FString Status;
 	bool bReady = false;
-	int32 Highlight = -1;
+	int32 Highlight = -1, Picked = -1;
+	TSet<int32> Focus;
 
 	TFuture<FSliceStrikeResult> PendingStrike;
 	TFuture<TArray<FSlicePieceMesh>> PendingMeshes;
 	TArray<FString> PendingKeys;
 	bool bRemesh = false;
 	FSliceOpRef Growing;
+	// With physics: where a piece that is new, or made again, starts, and how fast it starts moving.
+	TMap<int32, FTransform> StartAt;
+	TMap<int32, FVector> Push;
+	// What the last tool did, said once its pieces are made, with how long that took.
+	FString PendingMessage;
+	double ToolStart = 0.0, NetworkSeconds = 0.0, MeshStart = 0.0;
+	// Blows whose breaks are still coarse, oldest first, and the one being worked out in full.
+	TArray<FSliceOpRef> ToRefine;
+	TFuture<FSliceRefined> PendingRefine;
+	bool bRefining = false;   // the meshes being made are those of a refined break
+	double RefineSeconds = 0.0;
+	FString LastResult;       // what the last tool did, said again when its full break is in
+	FSliceOpRef RefinedOp;    // the blow whose full break is being meshed
 
 	bool LoadAll(FString& OutError);
 	bool LoadBlock(const FString& Dir, FString& OutError);
 	void MakeVolume();
 	void Say(const FString& Message);
 	void Remesh();
+	void ApplyMeshes(TArray<FSlicePieceMesh>&& Built);
 	void PlacePieces();
+	void NoteNewPieces();
+	void StartRefine();
+	void ApplyRefine(FSliceRefined&& Done);
+	void SetBody(UDynamicMeshComponent* M, bool bSimulate);
+	void RestOnFloor();
+	UDynamicMeshComponent* MeshOf(int32 Piece) const;
 	FString KeyOf(const FSlicePiece& Piece) const;
 	double Scale() const;   // Unreal units per block unit
 	bool PieceRay(const FSlicePiece& Piece, const FVector& Origin, const FVector& Direction, FSliceHit& Out) const;

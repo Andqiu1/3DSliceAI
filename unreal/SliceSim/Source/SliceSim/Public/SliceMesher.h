@@ -16,7 +16,9 @@ struct SLICESIM_API FSlicePieceMesh
 {
 	int32 PieceId = -1;
 	UE::Geometry::FDynamicMesh3 Mesh;
-	TArray<FVector> Hull;   // points of the convex hull, for simple collision
+	TArray<TArray<FVector>> Hulls;   // the points of each convex part, for simple collision (and physics)
+	int32 Triangles = 0;
+	double MarchMs = 0.0, SimplifyMs = 0.0, CollisionMs = 0.0;
 };
 
 namespace SliceMesher
@@ -24,7 +26,8 @@ namespace SliceMesher
 	inline FVector3d ToUnreal(const FVector3d& P, double Scale) { return FVector3d(P.X, P.Z, P.Y) * Scale; }
 	inline FVector3d ToBlock(const FVector3d& P, double Scale) { return FVector3d(P.X, P.Z, P.Y) / Scale; }
 
-	/** Polygonize one piece: cells of CellVoxels voxels, then at most MaxTriangles (0 for no limit). */
+	/** Polygonize one piece: cells of CellVoxels voxels, then at most MaxTriangles (0 for no limit).  Its collision
+	 * is up to CollisionParts convex parts that follow a broken face; 1 is one hull around the whole piece. */
 	SLICESIM_API void BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, double UnitsPerBlock, double CellVoxels,
-		int32 MaxTriangles, FSlicePieceMesh& Out);
+		int32 MaxTriangles, int32 CollisionParts, FSlicePieceMesh& Out);
 }

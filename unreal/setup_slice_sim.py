@@ -2,8 +2,10 @@
 File > Execute Python Script, after scripts/export_unreal_sim.py and a build with the SliceSim plugin).
 
 It makes /Game/SliceSim/M_SliceVolume, a material that colors a piece from the block's volume texture at
-(UV0.x, UV0.y, UV1.x) and tints it blue where the "Picked" parameter is 1, places one SliceBlockActor, and
-makes SliceDemoGameMode the level's game mode, so Play shows the block with the demo's tools.  All of it goes in
+(UV0.x, UV0.y, UV1.x), lights the outer faces of the block from the height the volume stores in alpha (as the
+browser demo does), and tints a piece blue by the "Picked" parameter (1 for the picked piece, less for the one under
+the mouse).  It places one SliceBlockActor, and makes SliceDemoGameMode the level's game mode, so Play shows the
+block with the demo's tools and menu; the block sets itself down on the floor and its pieces fall.  All of it goes in
 its own level, /Game/SliceSim/L_SliceDemo (made from the engine's basic template the first time), so no other level
 is changed.
 """
@@ -17,6 +19,25 @@ tools = unreal.AssetToolsHelpers.get_asset_tools()
 
 def log(msg):
     unreal.log("[SliceSim] " + msg)
+
+
+# N is the mesh normal in the block's axes; UVW the place in the volume; Dim its voxels along the block's x, y, z;
+# Deep the voxels of depth a stored height of 1 stands for.  On an outer face (normal along an axis, on the box's
+# side) the slope over two voxels gives the normal, as cut.js does; anywhere else N comes back as it was.
+OUTER_CODE = """
+float3 a = abs(N);
+float3 n0, ta, tb;
+float edge;
+if (a.z >= a.x && a.z >= a.y) { n0 = float3(0, 0, sign(N.z)); ta = float3(1, 0, 0); tb = float3(0, 1, 0); edge = min(UVW.y, 1.0 - UVW.y) * Dim.y; }
+else if (a.x >= a.y) { n0 = float3(sign(N.x), 0, 0); ta = float3(0, 1, 0); tb = float3(0, 0, 1); edge = min(UVW.x, 1.0 - UVW.x) * Dim.x; }
+else { n0 = float3(0, sign(N.y), 0); ta = float3(1, 0, 0); tb = float3(0, 0, 1); edge = min(UVW.z, 1.0 - UVW.z) * Dim.z; }
+if (Deep <= 0.0 || max(a.x, max(a.y, a.z)) < 0.97 || edge > 1.5) return N;
+float3 sa = float3(ta.x / Dim.x, -ta.z / Dim.y, ta.y / Dim.z);
+float3 sb = float3(tb.x / Dim.x, -tb.z / Dim.y, tb.y / Dim.z);
+float ga = 0.5 * Deep * (Tex.Sample(TexSampler, UVW + sa).a - Tex.Sample(TexSampler, UVW - sa).a);
+float gb = 0.5 * Deep * (Tex.Sample(TexSampler, UVW + sb).a - Tex.Sample(TexSampler, UVW - sb).a);
+return normalize(n0 - ga * ta - gb * tb);
+"""
 
 
 def connect(a, out, b, ins):
@@ -66,6 +87,48 @@ connect(sample, "RGB", lerp, ["A"])
 connect(blue, "", lerp, ["B"])
 connect(share, "", lerp, ["Alpha"])
 mel.connect_material_property(lerp, "", unreal.MaterialProperty.MP_BASE_COLOR)
+
+# The outer faces: a slice of the solid like any cut, so they take the height stored there, standing out of the face.
+# The normal is worked out in the block's own axes (Unreal X, Y, Z = the block's x, z, y) and handed over in world
+# space.  Broken faces keep their mesh normal: their relief is in the mesh.
+heights = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, -1000, 600)
+heights.set_editor_property("parameter_name", "Heights")
+heights.set_editor_property("texture", default)
+relief = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -1000, 750)
+relief.set_editor_property("parameter_name", "Relief")
+relief.set_editor_property("default_value", 0.0)
+dim = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -1000, 850)
+dim.set_editor_property("parameter_name", "Dim")
+dim.set_editor_property("default_value", unreal.LinearColor(224.0, 160.0, 160.0, 0.0))
+vnormal = mel.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS, -1000, 1000)
+to_local = mel.create_material_expression(mat, unreal.MaterialExpressionTransform, -800, 1000)
+to_local.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD)
+to_local.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
+outer = mel.create_material_expression(mat, unreal.MaterialExpressionCustom, -500, 700)
+outer.set_editor_property("description", "OuterFaceNormal")
+outer.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+def custom_input(name):
+    i = unreal.CustomInput()   # Unreal's Python structs take no keyword arguments
+    i.set_editor_property("input_name", name)
+    return i
+
+
+outer.set_editor_property("inputs", [custom_input(n) for n in ("UVW", "N", "Dim", "Deep", "Tex")])
+outer.set_editor_property("code", OUTER_CODE)
+to_world = mel.create_material_expression(mat, unreal.MaterialExpressionTransform, -250, 700)
+to_world.set_editor_property("transform_source_type", unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL)
+to_world.set_editor_property("transform_type", unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD)
+unit = mel.create_material_expression(mat, unreal.MaterialExpressionNormalize, -100, 700)
+connect(vnormal, "", to_local, ["Input", ""])
+connect(uvw, "", outer, ["UVW"])
+connect(to_local, "", outer, ["N"])
+connect(dim, "", outer, ["Dim"])
+connect(relief, "", outer, ["Deep"])
+connect(heights, "", outer, ["Tex"])
+connect(outer, "", to_world, ["Input", ""])
+connect(to_world, "", unit, ["VectorInput", "Input", ""])
+mel.connect_material_property(unit, "", unreal.MaterialProperty.MP_NORMAL)
+mat.set_editor_property("tangent_space_normal", False)
 rough = mel.create_material_expression(mat, unreal.MaterialExpressionConstant, -100, 300)
 rough.set_editor_property("r", 0.65)
 mel.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)

@@ -2,14 +2,19 @@
 #include "SliceFractureNet.h"
 #include "SliceHash.h"
 #include "Async/Async.h"
+#include "Async/ParallelFor.h"
+#include "Components/BoxComponent.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Dom/JsonObject.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/Engine.h"
+#include "Engine/World.h"
 #include "Engine/VolumeTexture.h"
 #include "IImageWrapperModule.h"
 #include "ImageCore.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PhysicsEngine/AggregateGeom.h"
@@ -35,7 +40,7 @@ void ASliceBlockActor::Say(const FString& Message)
 {
 	Status = Message;
 	UE_LOG(LogSliceSim, Log, TEXT("%s"), *Message);
-	if (GEngine) GEngine->AddOnScreenDebugMessage(7301, 6.0f, FColor::White, Message);
+	if (bPrintStatus && GEngine) GEngine->AddOnScreenDebugMessage(7301, 6.0f, FColor::White, Message);
 	OnStatus.Broadcast(Message);
 }
 
@@ -131,18 +136,24 @@ void ASliceBlockActor::MakeVolume()
 		Out[4 * I] = B.Voxels[4 * I + 2];
 		Out[4 * I + 1] = B.Voxels[4 * I + 1];
 		Out[4 * I + 2] = B.Voxels[4 * I];
-		Out[4 * I + 3] = 255;
+		Out[4 * I + 3] = B.Voxels[4 * I + 3];   // the stored height, which lights the outer faces
 	}
 	Mip.BulkData.Unlock();
 	Volume->UpdateResource();
-	if (VolumeMaterial)
+	if (!VolumeMaterial) return;
+	auto Make = [this, &B](float Tint)
 	{
-		Material = UMaterialInstanceDynamic::Create(VolumeMaterial, this);
-		Material->SetTextureParameterValue(TEXT("Volume"), Volume);
-		PickedMaterial = UMaterialInstanceDynamic::Create(VolumeMaterial, this);
-		PickedMaterial->SetTextureParameterValue(TEXT("Volume"), Volume);
-		PickedMaterial->SetScalarParameterValue(TEXT("Picked"), 1.0f);
-	}
+		UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(VolumeMaterial, this);
+		M->SetTextureParameterValue(TEXT("Volume"), Volume);
+		M->SetScalarParameterValue(TEXT("Picked"), Tint);
+		M->SetTextureParameterValue(TEXT("Heights"), Volume);   // what the outer faces need for their relief
+		M->SetScalarParameterValue(TEXT("Relief"), (float)Sim.StoredDeep());
+		M->SetVectorParameterValue(TEXT("Dim"), FLinearColor((float)B.Size.X, (float)B.Size.Y, (float)B.Size.Z, 0.0f));
+		return M;
+	};
+	Material = Make(0.0f);
+	HoverMaterial = Make(0.4f);
+	PickedMaterial = Make(1.0f);
 }
 
 void ASliceBlockActor::BeginPlay()
@@ -156,16 +167,38 @@ void ASliceBlockActor::BeginPlay()
 	}
 	MakeVolume();
 	bReady = true;
+	if (bPhysics && bRestOnFloor) RestOnFloor();
+	ToolStart = FPlatformTime::Seconds();
 	Remesh();
 	Say(FString::Printf(TEXT("%s, %d x %d x %d voxels. Crack network %d parameters%s."), *Sim.GetBlock().Label, Sim.GetBlock().Size.X,
 		Sim.GetBlock().Size.Y, Sim.GetBlock().Size.Z, Cracks.NumParams(),
 		Fracture.IsValid() ? *FString::Printf(TEXT(", fracture network %d"), Fracture->NumParams()) : TEXT(", no fracture network")));
 }
 
+// The block starts on whatever is under it.  With nothing there it gets a floor of its own, so pieces land.
+void ASliceBlockActor::RestOnFloor()
+{
+	const FVector Extent = GetBlockExtent(), From = GetActorLocation();
+	FHitResult Hit;
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(SliceFloor), false, this);
+	if (GetWorld() && GetWorld()->LineTraceSingleByChannel(Hit, From, From - FVector(0.0, 0.0, 100000.0), ECC_WorldStatic, Params))
+	{
+		SetActorLocation(FVector(From.X, From.Y, Hit.ImpactPoint.Z + Extent.Z + 0.5));
+		return;
+	}
+	Ground = NewObject<UBoxComponent>(this, TEXT("Ground"));
+	Ground->SetupAttachment(RootComponent);
+	Ground->SetBoxExtent(FVector(5000.0, 5000.0, 10.0));
+	Ground->SetRelativeLocation(FVector(0.0, 0.0, -Extent.Z - 10.0));
+	Ground->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	Ground->RegisterComponent();
+}
+
 void ASliceBlockActor::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (PendingStrike.IsValid()) PendingStrike.Wait();   // the workers read the sim
 	if (PendingMeshes.IsValid()) PendingMeshes.Wait();
+	if (PendingRefine.IsValid()) PendingRefine.Wait();
 	Super::EndPlay(Reason);
 }
 
@@ -174,8 +207,17 @@ void ASliceBlockActor::EndPlay(const EEndPlayReason::Type Reason)
 FString ASliceBlockActor::KeyOf(const FSlicePiece& Piece) const
 {
 	FString Key;
-	for (const TPair<int32, int32>& S : Piece.Sides) Key += FString::Printf(TEXT("%p%c"), Sim.CachedLayout().Geo[S.Key].Get(), S.Value > 0 ? '+' : '-');
+	for (const TPair<int32, int32>& S : Piece.Sides)
+	{
+		const FSliceSurface* G = Sim.CachedLayout().Geo[S.Key].Get();
+		Key += FString::Printf(TEXT("%p.%d%c"), G, G->Version, S.Value > 0 ? '+' : '-');
+	}
 	return Key;
+}
+
+UDynamicMeshComponent* ASliceBlockActor::MeshOf(int32 Piece) const
+{
+	return Meshes.IsValidIndex(Piece) ? Meshes[Piece].Get() : nullptr;
 }
 
 void ASliceBlockActor::Remesh()
@@ -184,6 +226,7 @@ void ASliceBlockActor::Remesh()
 	bRemesh = false;
 	const FSliceLayout& L = Sim.Layout();
 	TArray<int32> Build;
+	TArray<double> Cells;
 	PendingKeys.Reset();
 	for (const FSlicePiece& P : L.Pieces)
 	{
@@ -193,19 +236,130 @@ void ASliceBlockActor::Remesh()
 		Sim.PointsIn(P.Id);
 		Build.Add(P.Id);
 		PendingKeys.Add(Key);
+		// A piece on a break that is still coarse gets cells twice as big: quicker, and it shows no less of it.
+		const bool bCoarse = P.Sides.ContainsByPredicate([&L](const TPair<int32, int32>& S) { return L.Geo[S.Key]->Refine.IsValid(); });
+		Cells.Add(bCoarse ? 2.0 * MeshCellVoxels : MeshCellVoxels);
 	}
 	PlacePieces();
-	if (!Build.Num()) return;
+	if (!Build.Num())
+	{
+		if (!PendingMessage.IsEmpty()) { Say(PendingMessage); PendingMessage.Empty(); }
+		return;
+	}
 	const FSliceSim* S = &Sim;
-	const double Units = Scale(), Cell = MeshCellVoxels;
-	const int32 Most = MaxTrianglesPerPiece;
-	PendingMeshes = Async(EAsyncExecution::ThreadPool, [S, Build, Units, Cell, Most]()
+	const double Units = Scale();
+	const int32 Most = MaxTrianglesPerPiece, Parts = CollisionParts;   // also without gravity, so turning it on needs no new meshes
+	MeshStart = FPlatformTime::Seconds();
+	PendingMeshes = Async(EAsyncExecution::ThreadPool, [S, Build, Cells, Units, Most, Parts]()
 	{
 		TArray<FSlicePieceMesh> Out;
 		Out.SetNum(Build.Num());
-		for (int32 I = 0; I < Build.Num(); ++I) SliceMesher::BuildPiece(*S, S->CachedLayout().Pieces[Build[I]], Units, Cell, Most, Out[I]);
+		ParallelFor(Build.Num(), [&](int32 I) { SliceMesher::BuildPiece(*S, S->CachedLayout().Pieces[Build[I]], Units, Cells[I], Most, Parts, Out[I]); });
 		return Out;
 	});
+}
+
+void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
+{
+	const double Arrived = FPlatformTime::Seconds();
+	double March = 0.0, Simplify = 0.0, Collide = 0.0;
+	int32 Triangles = 0, Hulls = 0, HullPoints = 0;
+	for (int32 I = 0; I < Built.Num(); ++I)
+	{
+		FSlicePieceMesh& Piece = Built[I];
+		const int32 Id = Piece.PieceId;
+		if (Id < 0) continue;
+		March = FMath::Max(March, Piece.MarchMs);
+		Simplify = FMath::Max(Simplify, Piece.SimplifyMs);
+		Collide = FMath::Max(Collide, Piece.CollisionMs);
+		Triangles += Piece.Triangles;
+		Hulls += Piece.Hulls.Num();
+		for (const TArray<FVector>& H : Piece.Hulls) HullPoints = FMath::Max(HullPoints, H.Num());
+		if (Meshes.Num() <= Id) { Meshes.SetNum(Id + 1); MeshKeys.SetNum(Id + 1); }
+		UDynamicMeshComponent* M = Meshes[Id];
+		if (!M)
+		{
+			M = NewObject<UDynamicMeshComponent>(this, *FString::Printf(TEXT("Piece%d"), Id));
+			M->SetupAttachment(RootComponent);
+			M->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
+			M->SetCollisionProfileName(UCollisionProfile::PhysicsActor_ProfileName);
+			// Convex parts of pieces that lay together can overlap a little: they ease apart instead of jumping.
+			M->BodyInstance.SetMaxDepenetrationVelocity(40.0f);
+			M->SetLinearDamping(0.05f);
+			M->SetAngularDamping(0.2f);
+			M->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+			M->RegisterComponent();
+			Meshes[Id] = M;
+		}
+		if (const FTransform* From = StartAt.Find(Id))   // a piece that comes out of another starts where that one is
+		{
+			if (bPhysics)
+			{
+				SetBody(M, false);
+				M->SetWorldTransform(*From, false, nullptr, ETeleportType::ResetPhysics);
+			}
+			StartAt.Remove(Id);
+		}
+		// New collision makes the body again, which would stop a piece where it is: it keeps its motion.
+		const bool bMoving = M->IsSimulatingPhysics();
+		const FVector Linear = bMoving ? M->GetPhysicsLinearVelocity() : FVector::ZeroVector;
+		const FVector Angular = bMoving ? M->GetPhysicsAngularVelocityInDegrees() : FVector::ZeroVector;
+		M->SetMesh(MoveTemp(Piece.Mesh));
+		FKAggregateGeom Shapes;
+		for (const TArray<FVector>& Points : Piece.Hulls)
+		{
+			FKConvexElem Hull;
+			Hull.VertexData = Points;
+			Hull.UpdateElemBox();
+			Shapes.ConvexElems.Add(MoveTemp(Hull));
+		}
+		M->SetSimpleCollisionShapes(Shapes, true);
+		if (bMoving && M->IsSimulatingPhysics())
+		{
+			M->SetPhysicsLinearVelocity(Linear);
+			M->SetPhysicsAngularVelocityInDegrees(Angular);
+		}
+		MeshKeys[Id] = PendingKeys.IsValidIndex(I) ? PendingKeys[I] : FString();
+	}
+	PlacePieces();   // bodies, what shows, and materials
+	for (const FSlicePieceMesh& Piece : Built)
+	{
+		const FVector* Speed = Push.Find(Piece.PieceId);
+		UDynamicMeshComponent* M = MeshOf(Piece.PieceId);
+		if (Speed && M && M->IsSimulatingPhysics()) M->AddImpulse(*Speed, NAME_None, true);   // a change of speed, whatever its mass
+		Push.Remove(Piece.PieceId);
+	}
+	const double Now = FPlatformTime::Seconds();
+	UE_LOG(LogSliceSim, Log, TEXT("Meshes: %d pieces in %.0f ms (slowest piece: marching cubes %.0f ms, simplify and normals %.0f ms, collision %.0f ms), %d triangles, %d convex parts of up to %d points; placing them %.0f ms"),
+		Built.Num(), (Arrived - MeshStart) * 1000.0, March, Simplify, Collide, Triangles, Hulls, HullPoints, (Now - Arrived) * 1000.0);
+	if (bRefining)
+	{
+		bRefining = false;
+		const bool bLatest = Sim.Ops().Num() && Sim.Ops().Last() == RefinedOp;
+		Say(bLatest ? LastResult + FString::Printf(TEXT(" The full break followed %.1f seconds later."), Now - ToolStart - RefineSeconds)
+			: Status + TEXT(" The full break of the blow before is in too."));
+		RefinedOp.Reset();
+	}
+	if (!PendingMessage.IsEmpty())
+	{
+		RefineSeconds = Now - ToolStart;
+		LastResult = PendingMessage + FString::Printf(TEXT(" %.1f seconds (networks %.1f, meshes %.1f)."), Now - ToolStart, NetworkSeconds, Now - MeshStart);
+		Say(LastResult + (ToRefine.Num() ? TEXT(" Working out the full break...") : TEXT("")));
+		PendingMessage.Empty();
+	}
+}
+
+void ASliceBlockActor::SetBody(UDynamicMeshComponent* M, bool bSimulate)
+{
+	if (bSimulate && M->GetSimpleCollisionShapes().ConvexElems.Num() > 0)
+	{
+		if (M->GetCollisionEnabled() != ECollisionEnabled::QueryAndPhysics) M->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		if (!M->IsSimulatingPhysics()) M->SetSimulatePhysics(true);
+	}
+	else if (M->IsSimulatingPhysics())
+	{
+		M->SetSimulatePhysics(false);
+	}
 }
 
 void ASliceBlockActor::PlacePieces()
@@ -217,13 +371,24 @@ void ASliceBlockActor::PlacePieces()
 	{
 		UDynamicMeshComponent* M = Meshes[I];
 		if (!M) continue;
-		const bool bShow = L.Pieces.IsValidIndex(I) && !L.Pieces[I].bGone;
+		const bool bAlive = L.Pieces.IsValidIndex(I) && !L.Pieces[I].bGone;
+		const bool bShow = bAlive && (!Focus.Num() || Focus.Contains(I));
 		M->SetVisibility(bShow);
-		M->SetCollisionEnabled(bShow ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+		M->SetMaterial(0, I == Picked && PickedMaterial ? PickedMaterial.Get() : (I == Highlight && HoverMaterial ? HoverMaterial.Get() : Material.Get()));
+		if (bPhysics)   // the physics moves them; a piece kept out of view by a zoom still holds up the others
+		{
+			SetBody(M, bAlive);
+			if (!bAlive && M->GetCollisionEnabled() != ECollisionEnabled::NoCollision) M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			continue;
+		}
+		SetBody(M, false);
+		if (M->GetAttachParent() != RootComponent) M->AttachToComponent(RootComponent, FAttachmentTransformRules::KeepWorldTransform);
+		const ECollisionEnabled::Type Want = bShow ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision;
+		if (M->GetCollisionEnabled() != Want) M->SetCollisionEnabled(Want);
 		if (!bShow) continue;
 		FSliceRot R;
 		FVector3d Move;
-		Sim.PieceMotion(L.Pieces[I], Open, R, Move);
+		Sim.PieceMotion(L.Pieces[I], Open, R, Move, false);   // they slide apart without turning, so rough faces stay clear
 		// In Unreal's axes the rotation is P R P, P swapping y and z; FMatrix takes row vectors, so M[i][j] = Rue[j][i].
 		const int32 Axis[3] = { 0, 2, 1 };
 		FMatrix Mx = FMatrix::Identity;
@@ -231,8 +396,92 @@ void ASliceBlockActor::PlacePieces()
 			for (int32 B = 0; B < 3; ++B) Mx.M[B][A] = R.R[Axis[A]][Axis[B]];
 		Mx.SetOrigin(FVector(SliceMesher::ToUnreal(Move, S)));
 		M->SetRelativeTransform(FTransform(Mx));
-		M->SetMaterial(0, I == Highlight && PickedMaterial ? PickedMaterial.Get() : Material.Get());
 	}
+}
+
+// After an operation: where each of its new pieces starts and which way it goes (with physics), and a zoom that
+// showed the piece it broke shows its pieces too.
+void ASliceBlockActor::NoteNewPieces()
+{
+	const FSliceLayout& L = Sim.Layout();
+	const int32 O = Sim.Ops().Num() - 1;
+	if (O < 0) return;
+	const FSliceOp& Op = *Sim.Ops()[O];
+	const bool bFocused = Focus.Contains(Op.Target);
+	const UDynamicMeshComponent* Parent = MeshOf(Op.Target);
+	const FTransform From = Parent ? Parent->GetComponentTransform() : GetActorTransform();
+	for (const FSlicePiece& P : L.Pieces)
+	{
+		int32 Of = -1, Part = 0;
+		if (P.bGone || !Sim.MadeBy(P, Of, Part) || Of != O) continue;
+		if (bFocused) Focus.Add(P.Id);
+		if (!bPhysics) continue;
+		if (P.Id != Op.Target) StartAt.Add(P.Id, From);
+		FVector3d Way = FVector3d::ZeroVector;
+		if (Op.Tool == ESliceTool::Saw && Op.Cut.IsValid()) Way = Op.Cut->N * (Part ? 1.0 : -1.0);
+		else if (Op.Tool == ESliceTool::Chip) Way = Part ? -Op.Inward : FVector3d::ZeroVector;
+		else if (Op.Away.IsValidIndex(Part)) Way = Op.Away[Part];
+		if (!Way.IsNearlyZero()) Push.Add(P.Id, From.TransformVectorNoScale(FVector(SliceMesher::ToUnreal(Way.GetSafeNormal(), 1.0))) * PushApart);
+	}
+}
+
+// ---- coarse breaks made full ------------------------------------------------------------------------------
+
+void ASliceBlockActor::StartRefine()
+{
+	while (ToRefine.Num() && !Sim.Ops().Contains(ToRefine[0])) ToRefine.RemoveAt(0);   // undone since
+	if (!ToRefine.Num()) return;
+	FSliceRefined Job;
+	Job.Op = ToRefine[0];
+	ToRefine.RemoveAt(0);
+	for (const FSliceSurfaceRef& G : Job.Op->Cracks) if (G->Refine.IsValid()) Job.Surfaces.Add(G);
+	if (!Job.Surfaces.Num() || !Fracture.IsValid()) return;
+	const FSliceSim* S = &Sim;
+	const TSharedPtr<FSliceFractureNet, ESPMode::ThreadSafe> Net = Fracture;
+	PendingRefine = Async(EAsyncExecution::ThreadPool, [S, Net, Job = MoveTemp(Job)]() mutable
+	{
+		// Reads only the surfaces' own coarse records, which stay as they are until this is put in.
+		const double Start = FPlatformTime::Seconds();
+		const int32 N = Job.Surfaces.Num();
+		Job.Data.SetNum(N);
+		Job.Range.Init(0.0, N);
+		Job.bDone.Init(false, N);
+		TArray<FSliceNetTimes> Spent;
+		TArray<FString> Notes;
+		Spent.SetNum(N);
+		Notes.SetNum(N);
+		ParallelFor(N, [&](int32 K) { Job.bDone[K] = S->Refined(*Job.Surfaces[K], *Net, Job.Data[K], Job.Range[K], Spent[K], Notes[K]); });
+		for (int32 K = 0; K < N; ++K)
+		{
+			Job.Times.Add(Spent[K]);
+			if (!Notes[K].IsEmpty()) Job.Note = Notes[K];
+		}
+		Job.Seconds = FPlatformTime::Seconds() - Start;
+		return MoveTemp(Job);
+	});
+}
+
+void ASliceBlockActor::ApplyRefine(FSliceRefined&& Done)
+{
+	if (!Sim.Ops().Contains(Done.Op)) return;   // undone, or a new block
+	int32 Put = 0;
+	for (int32 K = 0; K < Done.Surfaces.Num(); ++K)
+	{
+		FSliceSurface& G = *Done.Surfaces[K];
+		G.Refine.Reset();   // when it failed the coarse break stays, meshed finely like the rest
+		++G.Version;
+		if (!Done.bDone[K]) continue;
+		G.Data = MoveTemp(Done.Data[K]);
+		G.Range = Done.Range[K];
+		++Put;
+	}
+	UE_LOG(LogSliceSim, Log, TEXT("Refined: %d of %d breaks in full in %.0f ms: %s%s%s"), Put, Done.Surfaces.Num(), Done.Seconds * 1000.0,
+		*Done.Times.ToString(), Done.Note.IsEmpty() ? TEXT("") : TEXT("; "), *Done.Note);
+	Sim.Refresh();
+	bRefining = true;
+	RefinedOp = Done.Op;
+	Remesh();
+	if (!PendingMeshes.IsValid()) { bRefining = false; RefinedOp.Reset(); }
 }
 
 void ASliceBlockActor::Tick(float DeltaSeconds)
@@ -243,53 +492,45 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 	{
 		FSliceStrikeResult Result = PendingStrike.Consume();
 		PendingStrike.Reset();
+		NetworkSeconds = Result.Seconds;
+		UE_LOG(LogSliceSim, Log, TEXT("Networks: %.0f ms in all: %s"), Result.Seconds * 1000.0, *Result.Times);
 		if (Result.bBroke && Result.Op.IsValid())
 		{
-			Result.Op->Grow = 0.0;
+			Result.Op->Grow = bPhysics ? 1.0 : 0.0;   // with physics the pieces come apart by themselves
 			Sim.Commit(Result.Op);
-			Growing = Result.Op;
+			if (Result.Op->Cracks.ContainsByPredicate([](const FSliceSurfaceRef& G) { return G->Refine.IsValid(); })) ToRefine.Add(Result.Op);
+			if (!bPhysics) Growing = Result.Op;
+			NoteNewPieces();
+			PendingMessage = Result.Message;
+			Say(Result.Message + TEXT(" Making the pieces..."));
 			Remesh();
 		}
-		Say(Result.Message);
+		else
+		{
+			Say(Result.Message);
+		}
 	}
 	if (PendingMeshes.IsValid() && PendingMeshes.IsReady())
 	{
 		TArray<FSlicePieceMesh> Built = PendingMeshes.Consume();
 		PendingMeshes.Reset();
-		for (int32 I = 0; I < Built.Num(); ++I)
-		{
-			FSlicePieceMesh& Piece = Built[I];
-			if (Piece.PieceId < 0) continue;
-			if (Meshes.Num() <= Piece.PieceId) { Meshes.SetNum(Piece.PieceId + 1); MeshKeys.SetNum(Piece.PieceId + 1); }
-			UDynamicMeshComponent* M = Meshes[Piece.PieceId];
-			if (!M)
-			{
-				M = NewObject<UDynamicMeshComponent>(this, *FString::Printf(TEXT("Piece%d"), Piece.PieceId));
-				M->SetupAttachment(RootComponent);
-				M->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
-				M->RegisterComponent();
-				Meshes[Piece.PieceId] = M;
-			}
-			M->SetMesh(MoveTemp(Piece.Mesh));
-			if (Piece.Hull.Num() >= 4)
-			{
-				FKAggregateGeom Shapes;
-				FKConvexElem Hull;
-				Hull.VertexData = Piece.Hull;
-				Hull.UpdateElemBox();
-				Shapes.ConvexElems.Add(Hull);
-				M->SetSimpleCollisionShapes(Shapes, true);
-			}
-			MeshKeys[Piece.PieceId] = PendingKeys.IsValidIndex(I) ? PendingKeys[I] : FString();
-		}
+		ApplyMeshes(MoveTemp(Built));
 		if (bRemesh) Remesh();
 	}
+	// The full breaks: worked out while the coarse pieces are already there, put in when nothing else reads the sim.
+	if (PendingRefine.IsValid() && PendingRefine.IsReady() && !PendingStrike.IsValid() && !PendingMeshes.IsValid() && !Growing.IsValid())
+	{
+		FSliceRefined Done = PendingRefine.Consume();
+		PendingRefine.Reset();
+		ApplyRefine(MoveTemp(Done));
+	}
+	if (!PendingRefine.IsValid() && ToRefine.Num() && !PendingStrike.IsValid() && !PendingMeshes.IsValid()) StartRefine();
 	if (Growing.IsValid())
 	{
 		Growing->Grow = FMath::Min(1.0, Growing->Grow + DeltaSeconds / 0.6);
 		if (Growing->Grow >= 1.0 && !PendingMeshes.IsValid())   // the layout is remade below: not while a build reads it
 		{
-			if (Growing->Tool == ESliceTool::Chip && !bKeepChips)   // the chip falls away
+			if (Growing->Tool == ESliceTool::Chip && !bKeepChips && !bPhysics)   // the chip falls away
 			{
 				Growing->bOff = true;
 				Sim.Refresh();
@@ -307,17 +548,16 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 // strike or a mesh build reads it on another thread.
 bool ASliceBlockActor::IsBusy() const { return PendingStrike.IsValid() || PendingMeshes.IsValid() || Growing.IsValid(); }
 
+// The ray in the frame of the piece's mesh, wherever the piece has moved or fallen to, is the ray in the sim's frame.
 bool ASliceBlockActor::PieceRay(const FSlicePiece& Piece, const FVector& Origin, const FVector& Direction, FSliceHit& Out) const
 {
+	const UDynamicMeshComponent* M = MeshOf(Piece.Id);
+	if (!M || !M->IsVisible()) return false;
 	const double S = Scale();
-	const FTransform& T = GetActorTransform();
+	const FTransform& T = M->GetComponentTransform();
 	const FVector3d Ro = SliceMesher::ToBlock(FVector3d(T.InverseTransformPosition(Origin)), S);
 	const FVector3d Rd = SliceMesher::ToBlock(FVector3d(T.InverseTransformVector(Direction)), S);
-	FSliceRot R;
-	FVector3d Move;
-	Sim.PieceMotion(Piece, Open, R, Move);
-	const FSliceRot Back = R.Transposed();   // into the piece's own frame, where the sim works
-	return Sim.Trace(Piece, Back.Apply(Ro - Move), Back.Apply(Rd.GetSafeNormal()), Out);
+	return Sim.Trace(Piece, Ro, Rd.GetSafeNormal(), Out);
 }
 
 bool ASliceBlockActor::BestHit(const FVector& Origin, const FVector& Direction, FSliceHit& Out)
@@ -342,25 +582,88 @@ int32 ASliceBlockActor::PickPiece(FVector Origin, FVector Direction)
 
 void ASliceBlockActor::SetHighlight(int32 Piece) { Highlight = Piece; }
 
+void ASliceBlockActor::SetPicked(int32 Piece) { Picked = Piece; }
+
+int32 ASliceBlockActor::NumPieces()
+{
+	if (!bReady) return 0;
+	int32 N = 0;
+	for (const FSlicePiece& P : Sim.Layout().Pieces) N += P.bGone ? 0 : 1;
+	return N;
+}
+
+float ASliceBlockActor::PieceShare(int32 Piece)
+{
+	if (!bReady) return 0.0f;
+	const FSliceLayout& L = Sim.Layout();
+	return L.Pieces.IsValidIndex(Piece) ? (float)Sim.ShareOf(L.Pieces[Piece]) : 0.0f;
+}
+
+bool ASliceBlockActor::DeletePiece(int32 Piece)
+{
+	if (!bReady) return false;
+	if (IsBusy()) { Say(TEXT("Still working on the last one.")); return false; }
+	const FSliceLayout& L = Sim.Layout();
+	if (!L.Pieces.IsValidIndex(Piece) || L.Pieces[Piece].bGone) { Say(TEXT("Pick a piece first.")); return false; }
+	if (NumPieces() < 2) { Say(TEXT("That is the last piece. A new block starts again.")); return false; }
+	Sim.Delete(Piece);
+	if (Picked == Piece) Picked = -1;
+	if (Highlight == Piece) Highlight = -1;
+	Focus.Remove(Piece);
+	Remesh();
+	Say(FString::Printf(TEXT("Piece %d is gone. Undo brings it back."), Piece));
+	return true;
+}
+
+void ASliceBlockActor::SetFocus(int32 Piece)
+{
+	Focus.Reset();
+	if (Piece >= 0) Focus.Add(Piece);
+}
+
+FVector ASliceBlockActor::GetViewCenter(float& OutRadius) const
+{
+	FBox Box(ForceInit);
+	for (const int32 Id : Focus)
+	{
+		const UDynamicMeshComponent* M = MeshOf(Id);
+		if (M && M->IsVisible()) Box += M->Bounds.GetBox();
+	}
+	if (!Box.IsValid)
+	{
+		OutRadius = (float)GetBlockExtent().Size();
+		return GetActorLocation();
+	}
+	OutRadius = (float)Box.GetExtent().Size();
+	return Box.GetCenter();
+}
+
 bool ASliceBlockActor::UseTool(ESliceDemoTool Tool, FVector Origin, FVector Direction)
 {
 	if (!bReady) return false;
 	if (IsBusy()) { Say(TEXT("Still working on the last one.")); return false; }
 	FSliceHit Hit;
-	if (!BestHit(Origin, Direction, Hit)) { Say(TEXT("That missed the block.")); return false; }
+	if (!BestHit(Origin, Direction, Hit))
+	{
+		if (Tool == ESliceDemoTool::Pick) SetPicked(-1);
+		else Say(TEXT("That missed the block."));
+		return false;
+	}
+	ToolStart = FPlatformTime::Seconds();
+	NetworkSeconds = 0.0;
 	switch (Tool)
 	{
-	case ESliceDemoTool::Delete:
-		Sim.Delete(Hit.Piece);
-		if (Highlight == Hit.Piece) Highlight = -1;
-		Remesh();
-		Say(FString::Printf(TEXT("Piece %d is gone. Z brings it back."), Hit.Piece));
+	case ESliceDemoTool::Pick:
+		SetPicked(Hit.Piece == Picked ? -1 : Hit.Piece);
 		return true;
+	case ESliceDemoTool::Delete:
+		return DeletePiece(Hit.Piece);
 	case ESliceDemoTool::Saw:
 		if (Sim.Room() < 1) { Say(TEXT("That is as many pieces as the sim keeps.")); return false; }
 		Sim.SawNext(Hit.Piece);
+		NoteNewPieces();
+		PendingMessage = TEXT("Sawn.");
 		Remesh();
-		Say(TEXT("Sawn."));
 		return true;
 	default:
 		break;
@@ -371,11 +674,12 @@ bool ASliceBlockActor::UseTool(ESliceDemoTool Tool, FVector Origin, FVector Dire
 	const FSliceCrackNet* Net = &Cracks;
 	const TSharedPtr<FSliceFractureNet, ESPMode::ThreadSafe> Break = Fracture;
 	const double Strength = Power, Polish = PolishSteps;
+	const int32 Preview = PreviewPixels;
 	const bool bChisel = Tool == ESliceDemoTool::Chisel;
-	PendingStrike = Async(EAsyncExecution::Thread, [S, Net, Break, Hit, Strength, Polish, bChisel]()
+	PendingStrike = Async(EAsyncExecution::Thread, [S, Net, Break, Hit, Strength, Polish, Preview, bChisel]()
 	{
 		return bChisel ? S->Chisel(Hit.Piece, Hit.Point, Hit.Inward, Hit.Ray, Strength * 0.6, Net, Break.Get(), Polish)
-			: S->Strike(Hit.Piece, Hit.Point, Hit.Inward, Hit.Ray, Strength, *Net, Break.Get(), Polish);
+			: S->Strike(Hit.Piece, Hit.Point, Hit.Inward, Hit.Ray, Strength, *Net, Break.Get(), Polish, Preview);
 	});
 	Say(bChisel ? TEXT("Chiselling...") : TEXT("Working out the cracks..."));
 	return true;
@@ -384,14 +688,26 @@ bool ASliceBlockActor::UseTool(ESliceDemoTool Tool, FVector Origin, FVector Dire
 void ASliceBlockActor::SawBiggest()
 {
 	if (!bReady || IsBusy()) return;
+	ToolStart = FPlatformTime::Seconds();
+	NetworkSeconds = 0.0;
 	Sim.SawNext(-1);
+	NoteNewPieces();
+	PendingMessage = TEXT("Sawn.");
 	Remesh();
 }
 
 void ASliceBlockActor::UndoLast()
 {
 	if (!bReady || IsBusy()) return;
-	if (Sim.Undo()) { Growing.Reset(); Remesh(); Say(TEXT("Undone.")); }
+	if (!Sim.Undo()) return;
+	Growing.Reset();
+	Remesh();
+	const FSliceLayout& L = Sim.Layout();
+	auto Gone = [&L](int32 Id) { return !L.Pieces.IsValidIndex(Id) || L.Pieces[Id].bGone; };
+	if (Gone(Picked)) Picked = -1;
+	if (Gone(Highlight)) Highlight = -1;
+	for (auto It = Focus.CreateIterator(); It; ++It) if (Gone(*It)) It.RemoveCurrent();
+	Say(TEXT("Undone."));
 }
 
 void ASliceBlockActor::ResetBlock()
@@ -399,9 +715,26 @@ void ASliceBlockActor::ResetBlock()
 	if (!bReady || IsBusy()) return;
 	Sim.Reset();
 	Growing.Reset();
-	Highlight = -1;
+	Highlight = Picked = -1;
+	Focus.Reset();
+	StartAt.Reset();
+	Push.Reset();
+	ToRefine.Reset();   // a refinement still running finds its blow gone and is dropped
+	for (UDynamicMeshComponent* M : Meshes) if (M) M->DestroyComponent();   // the whole block starts again where it began
+	Meshes.Reset();
+	MeshKeys.Reset();
+	ToolStart = FPlatformTime::Seconds();
 	Remesh();
 	Say(TEXT("A new block."));
 }
 
 void ASliceBlockActor::SetOpen(double Amount) { Open = FMath::Clamp(Amount, 0.0, 100.0); }
+
+void ASliceBlockActor::SetPhysics(bool bOn)
+{
+	if (bPhysics == bOn) return;
+	if (IsBusy()) { Say(TEXT("Still working on the last one.")); return; }
+	bPhysics = bOn;
+	PlacePieces();
+	Say(bOn ? TEXT("Gravity on: the pieces fall and knock into each other.") : TEXT("Gravity off: the pieces stand apart and hold still."));
+}

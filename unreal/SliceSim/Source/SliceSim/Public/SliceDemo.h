@@ -1,10 +1,14 @@
-// A small way to try the sim in Play: a camera that orbits the block and the browser demo's tools.
-//   left click  use the tool          left drag  turn around the block     wheel  closer or further
-//   H hammer   C chisel   S saw   X delete   Z undo   R new block   O open or close   1 2 3 how hard
+// A small way to try the sim in Play: a camera that orbits the block, the browser demo's tools, and a menu in the
+// corner that shows what is chosen and can be clicked.
+//   left click  use the tool, or a button of the menu     left drag  turn around the block     wheel  closer or further
+//   H hammer   C chisel   S saw   V pick a piece   X or Delete  delete the picked piece (or the one under the mouse)
+//   F zoom in on the picked piece, or show them all again   Z undo   R new block   G gravity on or off
+//   O open or close (without gravity)   1 2 3 how hard
 #pragma once
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameFramework/HUD.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "SliceBlockActor.h"
@@ -12,6 +16,13 @@
 
 class UCameraComponent;
 class USpringArmComponent;
+
+/** What a button of the menu does. */
+UENUM()
+enum class ESliceDemoCommand : uint8
+{
+	None, Hammer, Chisel, Saw, Pick, Light, Medium, Hard, Gravity, Open, Delete, Zoom, Undo, NewBlock
+};
 
 UCLASS()
 class SLICESIM_API ASliceDemoPawn : public APawn
@@ -33,16 +44,42 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") ESliceDemoTool Tool = ESliceDemoTool::Hammer;
 
+	ASliceBlockActor* FindBlock();
+	void Run(ESliceDemoCommand Command);
+
 protected:
 	virtual void BeginPlay() override;
 
 private:
 	TWeakObjectPtr<ASliceBlockActor> Block;
 	FVector2D Down = FVector2D::ZeroVector, Last = FVector2D::ZeroVector;
-	bool bDragging = false, bOpen = true;
+	bool bDragging = false, bOnMenu = false, bFramed = false;
 	double Yaw = -35.0, Pitch = -25.0, Distance = 600.0;
-	void Frame();
-	ASliceBlockActor* FindBlock();
+	FVector Center = FVector::ZeroVector;
+	void Frame(float DeltaTime);
+	void Reframe();
+};
+
+/** The menu: the tool, how hard, gravity, the picked piece and what can be done with it, and the last news. */
+UCLASS()
+class SLICESIM_API ASliceDemoHUD : public AHUD
+{
+	GENERATED_BODY()
+public:
+	virtual void DrawHUD() override;
+	/** The button at a point of the screen, or None. */
+	ESliceDemoCommand CommandAt(const FVector2D& Point) const;
+	/** Whether a point of the screen is on the menu, so a click there is not a tool. */
+	bool IsOnMenu(const FVector2D& Point) const { return Panel.bIsValid && Panel.IsInside(Point); }
+
+private:
+	struct FButton
+	{
+		FBox2D Box;
+		ESliceDemoCommand Command;
+	};
+	TArray<FButton> Buttons;
+	FBox2D Panel = FBox2D(ForceInit);
 };
 
 UCLASS()

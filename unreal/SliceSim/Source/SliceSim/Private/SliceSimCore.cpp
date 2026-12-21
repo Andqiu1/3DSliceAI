@@ -2,6 +2,7 @@
 #include "SliceCrackNet.h"
 #include "SliceFractureNet.h"
 #include "SliceHash.h"
+#include "Async/ParallelFor.h"
 #include "HAL/PlatformTime.h"
 
 namespace
@@ -115,6 +116,12 @@ double FSliceSurface::ShapeAt(double U) const
 }
 
 // ---- the record ------------------------------------------------------------------------------------------
+
+double FSliceSim::StoredDeep() const
+{
+	const double Relief = FMath::IsFinite(Block.Relief) ? FMath::Abs(Block.Relief) : 16.0;
+	return (Block.bGrain ? 1.0 : StoneStored) * FMath::Min(Relief, ReliefCap * FMath::Max3(Block.Size.X, Block.Size.Y, Block.Size.Z));
+}
 
 void FSliceSim::SetBlock(FSliceBlock&& InBlock)
 {
@@ -478,11 +485,21 @@ bool FSliceSim::Trace(const FSlicePiece& Piece, const FVector3d& Ro, const FVect
 	return false;
 }
 
-// How one part of an operation moves when the block is opened: a rotation about a point, then a shift.
-void FSliceSim::Motion(const FSliceOp& Op, int32 O, int32 B, double Open, FSliceRot& Rot, FVector3d& About, FVector3d& Shift) const
+// How one part of an operation moves when the block is opened: a rotation about a point, then a shift.  Without
+// bTurn the parts only slide apart, further, so rough faces that would swing through each other stay clear.
+void FSliceSim::Motion(const FSliceOp& Op, int32 O, int32 B, double Open, bool bTurn, FSliceRot& Rot, FVector3d& About, FVector3d& Shift) const
 {
 	const double Amount = Open / 60.0 * (Op.Tool == ESliceTool::Saw ? 1.0 : Op.Grow);
 	const bool bFirst = O == 0;
+	if (!bTurn)
+	{
+		Rot = FSliceRot();
+		About = FVector3d::ZeroVector;
+		if (Op.Tool == ESliceTool::Saw) Shift = Op.Cut->N * ((B ? 1.0 : -1.0) * 0.12 * Amount);
+		else if (Op.Tool == ESliceTool::Chip) Shift = B ? -Op.Inward * (0.12 * Amount) : FVector3d::ZeroVector;
+		else Shift = (Op.Away.IsValidIndex(B) ? Op.Away[B] : FVector3d::ZeroVector) * (0.2 * Amount);
+		return;
+	}
 	if (Op.Tool == ESliceTool::Saw)   // the two sides of the first cut open like a book
 	{
 		const double S = B ? 1.0 : -1.0;
@@ -514,7 +531,7 @@ void FSliceSim::Motion(const FSliceOp& Op, int32 O, int32 B, double Open, FSlice
 	Shift = R * (0.07 * Amount);
 }
 
-void FSliceSim::PieceMotion(const FSlicePiece& Piece, double Open, FSliceRot& OutRot, FVector3d& OutMove) const
+void FSliceSim::PieceMotion(const FSlicePiece& Piece, double Open, FSliceRot& OutRot, FVector3d& OutMove, bool bTurn) const
 {
 	OutRot = FSliceRot();
 	OutMove = FVector3d::ZeroVector;
@@ -524,10 +541,18 @@ void FSliceSim::PieceMotion(const FSlicePiece& Piece, double Open, FSliceRot& Ou
 		if (!Record.IsValidIndex(Step.Key)) continue;
 		FSliceRot Rot;
 		FVector3d About, Shift;
-		Motion(*Record[Step.Key], Step.Key, Step.Value, Open, Rot, About, Shift);
+		Motion(*Record[Step.Key], Step.Key, Step.Value, Open, bTurn, Rot, About, Shift);
 		OutMove = Rot.Apply(OutMove - About) + About + Shift;
 		OutRot = Rot * OutRot;
 	}
+}
+
+bool FSliceSim::MadeBy(const FSlicePiece& Piece, int32& OutOp, int32& OutPart) const
+{
+	if (!Piece.Path.Num() || !Record.IsValidIndex(Piece.Path.Last().Key)) return false;
+	OutOp = Piece.Path.Last().Key;
+	OutPart = Piece.Path.Last().Value;
+	return true;
 }
 
 // ---- the hammer ------------------------------------------------------------------------------------------
@@ -596,9 +621,11 @@ void FSliceSim::BuildCracks(FSliceOp& Op, const TArray<TArray<FVector2d>>& Paths
 }
 
 // The heights of one crack over its plane, in block units: the path the crack network drew and the break.
-// Returns the milliseconds the fracture network took.
-double FSliceSim::BreakAlong(const FSliceOp& Op, FSliceSurface& G, const TArray<FVector3d>& Points, int64 Seed,
-	const FSliceFractureNet* Net, double PolishSteps, FString& OutNote) const
+// Adds the fracture network's time to OutTimes.  Changes only G, so the cracks of a blow can run at once.  A face
+// of more than PreviewPixels pixels (0 for no limit) is first worked out at half or quarter resolution, and G
+// keeps what Refined needs to work it out in full.
+void FSliceSim::BreakAlong(const FSliceOp& Op, FSliceSurface& G, const TArray<FVector3d>& Points, int64 Seed,
+	const FSliceFractureNet* Net, double PolishSteps, int32 PreviewPixels, FSliceNetTimes& OutTimes, FString& OutNote) const
 {
 	double UMin = 1e18, UMax = -1e18, VMin = 1e18, VMax = -1e18;
 	for (const FVector3d& P : Points)
@@ -631,8 +658,8 @@ double FSliceSim::BreakAlong(const FSliceOp& Op, FSliceSurface& G, const TArray<
 			Stored[K] = (float)(Vox[I + 3] / 255.0 - 0.5);
 		}
 	}
-	double Spent = 0.0;
 	TArray<float> Predicted;
+	TSharedPtr<FSliceSurface::FRefine, ESPMode::ThreadSafe> Later;
 	if (Net && Net->Handles(Block.Name))
 	{
 		FSliceFractureNet::FArgs A;
@@ -645,13 +672,24 @@ double FSliceSim::BreakAlong(const FSliceOp& Op, FSliceSurface& G, const TArray<
 		A.V0 = V0;
 		A.Strike = FVector3d(Pu / VoxSize, Pv / VoxSize, Op.Power);
 		A.Polish = (int32)PolishSteps;
-		double NetworkMs = 0.0, PolishMs = 0.0;
+		while (PreviewPixels > 0 && A.Step < 4 && (int64)W * H / ((int64)A.Step * A.Step) > PreviewPixels) A.Step *= 2;
 		FString Error;
-		if (Net->Predict(A, Predicted, NetworkMs, PolishMs, Error)) Spent = NetworkMs + PolishMs;
-		else { Predicted.Reset(); OutNote = Error; }
+		TArray<float> Slab;
+		if (!Net->Predict(A, Predicted, OutTimes, Error, A.Step > 1 ? &Slab : nullptr)) { Predicted.Reset(); OutNote = Error; }
+		else if (A.Step > 1)
+		{
+			Later = MakeShared<FSliceSurface::FRefine, ESPMode::ThreadSafe>();
+			Later->Color = MoveTemp(Color);
+			Later->Path = Path;
+			Later->Slab = MoveTemp(Slab);
+			Later->Material = A.Material;
+			Later->Seed = Seed;
+			Later->Strike = A.Strike;
+			Later->Polish = A.Polish;
+			Later->Step = A.Step;
+		}
 	}
-	const double Relief = FMath::IsFinite(Block.Relief) ? FMath::Abs(Block.Relief) : 16.0;
-	const double Deep = (Block.bGrain ? 1.0 : StoneStored) * FMath::Min(Relief, ReliefCap * FMath::Max3(Block.Size.X, Block.Size.Y, Block.Size.Z));
+	const double Deep = StoredDeep();
 	double Most = 0.0;
 	for (int32 K = 0; K < Data.Num(); ++K)
 	{
@@ -665,11 +703,44 @@ double FSliceSim::BreakAlong(const FSliceOp& Op, FSliceSurface& G, const TArray<
 	G.Data = MoveTemp(Data);
 	G.Range = 2.02 * Most + 1e-6;
 	G.Shape.Empty();
-	return Spent;
+	G.Refine = Later;
+}
+
+bool FSliceSim::Refined(const FSliceSurface& G, const FSliceFractureNet& Net, TArray<float>& OutData, double& OutRange,
+	FSliceNetTimes& OutTimes, FString& OutNote) const
+{
+	if (!G.Refine.IsValid()) { OutNote = TEXT("nothing to refine"); return false; }
+	const FSliceSurface::FRefine& R = *G.Refine;
+	FSliceFractureNet::FArgs A;
+	A.Color = R.Color.GetData();
+	A.W = G.W;
+	A.H = G.H;
+	A.Material = R.Material;
+	A.Seed = R.Seed;
+	A.U0 = G.U0;
+	A.V0 = G.V0;
+	A.Strike = R.Strike;
+	A.Polish = R.Polish;
+	A.Slab = R.Slab.Num() ? &R.Slab : nullptr;
+	TArray<float> Predicted;
+	if (!Net.Predict(A, Predicted, OutTimes, OutNote)) return false;
+	double Most = 0.0;
+	OutData.SetNumUninitialized(G.W * G.H);
+	for (int32 Y = 0; Y < G.H; ++Y)
+	{
+		for (int32 X = 0; X < G.W; ++X)   // as BreakAlong: the path, and the break on it
+		{
+			const int32 K = Y * G.W + X;
+			OutData[K] = (float)(R.Path[X] + Predicted[K] * StonePredicted * VoxSize);
+			Most = FMath::Max(Most, (double)FMath::Abs(OutData[K]));
+		}
+	}
+	OutRange = 2.02 * Most + 1e-6;
+	return true;
 }
 
 FSliceStrikeResult FSliceSim::Strike(int32 Target, const FVector3d& PointIn, const FVector3d& Into, const FVector3d& Ray, double Power,
-	const FSliceCrackNet& Cracks, const FSliceFractureNet* Net, double PolishSteps) const
+	const FSliceCrackNet& Cracks, const FSliceFractureNet* Net, double PolishSteps, int32 PreviewPixels) const
 {
 	const double Start = FPlatformTime::Seconds();
 	FSliceStrikeResult Result;
@@ -752,6 +823,7 @@ FSliceStrikeResult FSliceSim::Strike(int32 Target, const FVector3d& PointIn, con
 		}
 		if (bPlaced) break;
 	}
+	const double Aimed = FPlatformTime::Seconds();
 	const FVector2d At(Op.Point.Dot(E1) / VoxSize, Op.Point.Dot(E2) / VoxSize);
 	FVector3d Middle;
 	const bool bMiddle = Line(0, 0, Middle);
@@ -776,7 +848,12 @@ FSliceStrikeResult FSliceSim::Strike(int32 Target, const FVector3d& PointIn, con
 		const int32 I = VoxelIndex(P);
 		return FIntVector(Block.Voxels[I], Block.Voxels[I + 1], Block.Voxels[I + 2]);
 	};
-	const FSliceCrackNet::FPrediction Found = Cracks.Predict(Cracks.Features(Args));
+	const TArray<float> Features = Cracks.Features(Args);
+	const double Featured = FPlatformTime::Seconds();
+	const FSliceCrackNet::FPrediction Found = Cracks.Predict(Features);
+	const double Drawn = FPlatformTime::Seconds();
+	Result.Times = FString::Printf(TEXT("aim %.0f ms, crack features %.0f ms, crack network %.0f ms"),
+		(Aimed - Start) * 1000.0, (Featured - Aimed) * 1000.0, (Drawn - Featured) * 1000.0);
 	if (Found.Paths.Num() < 2)   // one crack alone does not take a piece apart, but the blow can still chip it
 	{
 		Result.Seconds = FPlatformTime::Seconds() - Start;
@@ -797,10 +874,12 @@ FSliceStrikeResult FSliceSim::Strike(int32 Target, const FVector3d& PointIn, con
 			Lean = (E1 * Sum.X + E2 * Sum.Y) * 0.8;
 		}
 		FString Note;
-		Result.Op = AnyChip(Target, PointIn, Face, Op.Power, ChipRadius * FMath::Sqrt(Op.Power), Lean, &Cracks, Net, PolishSteps, Note);
+		FSliceNetTimes Spent;
+		Result.Op = AnyChip(Target, PointIn, Face, Op.Power, ChipRadius * FMath::Sqrt(Op.Power), Lean, &Cracks, Net, PolishSteps, Spent, Note);
 		Result.bBroke = Result.Op.IsValid();
 		Result.Seconds = FPlatformTime::Seconds() - Start;
-		Result.Message = Result.bBroke ? FString::Printf(TEXT("It did not split, but a chip came off. %.1f seconds."), Result.Seconds) : TEXT("It held.");
+		Result.Times += FString::Printf(TEXT("; the chip: %s"), *Spent.ToString());
+		Result.Message = Result.bBroke ? TEXT("It did not split, but a chip came off.") : TEXT("It held.");
 		if (!Note.IsEmpty()) Result.Message += TEXT(" The fracture network did not run (") + Note + TEXT(").");
 		return Result;
 	}
@@ -808,30 +887,53 @@ FSliceStrikeResult FSliceSim::Strike(int32 Target, const FVector3d& PointIn, con
 	Use.SetNum(FMath::Min(Use.Num(), FMath::Min(Left + 1, (int32)Arms)));
 	BuildCracks(Op, Use, E1, E2);
 
-	FString Note;
-	for (int32 K = 0; K < Op.Cracks.Num(); ++K)
+	// The points each crack's window has to cover.  A further crack splits one side of the first, which is taken
+	// along the path the network drew: its heights are being made at the same time.
+	const int32 NumCracks = Op.Cracks.Num();
+	TArray<TArray<FVector3d>> Ons;
+	Ons.SetNum(NumCracks);
 	{
-		FSliceSurface& G = *Op.Cracks[K];
-		TArray<FVector3d> On;
-		if (K == 0) On = Points;
-		else
+		const FSliceSurface& G0 = *Op.Cracks[0];
+		const double Pu0 = Op.Point.Dot(G0.T1) / VoxSize;
+		for (int32 K = 0; K < NumCracks; ++K)
 		{
-			for (const FVector3d& P : Points)
+			const FSliceSurface& G = *Op.Cracks[K];
+			TArray<FVector3d>& On = Ons[K];
+			if (K == 0) On = Points;
+			else
 			{
-				const double Off = Op.Cracks[0]->OffsetNearest(P, VoxSize);
-				if ((G.Part == 0 ? Off < 0.0 : Off >= 0.0) || G.Part > 1) On.Add(P);
+				for (const FVector3d& P : Points)
+				{
+					const double Off = G0.N.Dot(P) - G0.D - G0.ShapeAt(P.Dot(G0.T1) / VoxSize - Pu0) * VoxSize;
+					if ((G.Part == 0 ? Off < 0.0 : Off >= 0.0) || G.Part > 1) On.Add(P);
+				}
 			}
+			On.Add(Op.Point);
+			On.Add(Op.Far);
 		}
-		On.Add(Op.Point);
-		On.Add(Op.Far);
-		BreakAlong(Op, G, On, (int64)(uint32)(Op.Seed + 977 * K), Net, PolishSteps, Note);
 	}
-	const int32 Parts = Op.Cracks.Num() + 1;
+	TArray<FString> Notes;
+	TArray<FSliceNetTimes> Spent;
+	Notes.SetNum(NumCracks);
+	Spent.SetNum(NumCracks);
+	const double Broke = FPlatformTime::Seconds();
+	ParallelFor(NumCracks, [&](int32 K)
+	{
+		BreakAlong(Op, *Op.Cracks[K], Ons[K], (int64)(uint32)(Op.Seed + 977 * K), Net, PolishSteps, PreviewPixels, Spent[K], Notes[K]);
+	});
+	FString Note;
+	FSliceNetTimes Total;
+	for (int32 K = 0; K < NumCracks; ++K)
+	{
+		if (!Notes[K].IsEmpty()) Note = Notes[K];
+		Total.Add(Spent[K]);
+	}
+	const int32 Parts = NumCracks + 1;
 	Result.bBroke = true;
 	Result.Op = OpRef;
 	Result.Seconds = FPlatformTime::Seconds() - Start;
-	Result.Message = (Parts == 2 ? FString(TEXT("It split in two.")) : FString::Printf(TEXT("%d cracks, %d pieces."), Parts, Parts))
-		+ FString::Printf(TEXT(" The networks took %.1f seconds."), Result.Seconds);
+	Result.Times += FString::Printf(TEXT("; %d breaks at once in %.0f ms, together %s"), NumCracks, (FPlatformTime::Seconds() - Broke) * 1000.0, *Total.ToString());
+	Result.Message = Parts == 2 ? FString(TEXT("It split in two.")) : FString::Printf(TEXT("%d cracks, %d pieces."), Parts, Parts);
 	if (!Note.IsEmpty()) Result.Message += TEXT(" The fracture network did not run (") + Note + TEXT("), so the break keeps the stored relief.");
 	return Result;
 }
@@ -943,7 +1045,7 @@ bool FSliceSim::LearnedChip(int32 Target, const FVector3d& Point, const FVector3
 // out of the piece, so the chip is on its second side and the rest keeps the piece's number.  Its heights are the
 // shape, roughened like any break.
 FSliceOpRef FSliceSim::MakeChip(int32 Target, const FVector3d& Point, const FVector3d& Into, double Power, const FSliceChipShape& Shape,
-	const FSliceFractureNet* Net, double PolishSteps, FString& OutNote) const
+	const FSliceFractureNet* Net, double PolishSteps, FSliceNetTimes& OutTimes, FString& OutNote) const
 {
 	FSliceSurface G = FSliceSurface::Frame(-Into, Shape.L, Point);
 	const double Pu = Point.Dot(G.T1) / VoxSize, Pv = Point.Dot(G.T2) / VoxSize, Wc = FMath::Max(2.0, Shape.Wide);
@@ -984,11 +1086,9 @@ FSliceOpRef FSliceSim::MakeChip(int32 Target, const FVector3d& Point, const FVec
 		Args.V0 = V0;
 		Args.Strike = FVector3d(Pu, Pv, Power);
 		Args.Polish = (int32)PolishSteps;
-		double NetworkMs = 0.0, PolishMs = 0.0;
-		if (!Net->Predict(Args, Predicted, NetworkMs, PolishMs, OutNote)) Predicted.Reset();
+		if (!Net->Predict(Args, Predicted, OutTimes, OutNote)) Predicted.Reset();
 	}
-	const double Relief = FMath::IsFinite(Block.Relief) ? FMath::Abs(Block.Relief) : 16.0;
-	const double Deep = (Block.bGrain ? 1.0 : StoneStored) * FMath::Min(Relief, ReliefCap * FMath::Max3(Block.Size.X, Block.Size.Y, Block.Size.Z));
+	const double Deep = StoredDeep();
 	double Most = 0.0;
 	for (int32 K = 0; K < Data.Num(); ++K)
 	{
@@ -1030,14 +1130,14 @@ FSliceOpRef FSliceSim::MakeChip(int32 Target, const FVector3d& Point, const FVec
 }
 
 FSliceOpRef FSliceSim::AnyChip(int32 Target, const FVector3d& Point, const FVector3d& Into, double Power, double Radius, const FVector3d& Lean,
-	const FSliceCrackNet* Cracks, const FSliceFractureNet* Net, double PolishSteps, FString& OutNote) const
+	const FSliceCrackNet* Cracks, const FSliceFractureNet* Net, double PolishSteps, FSliceNetTimes& OutTimes, FString& OutNote) const
 {
 	FSliceChipShape Learned;
 	if (Cracks && LearnedChip(Target, Point, Into, Lean, Power, Radius, *Cracks, Learned))
 	{
-		if (FSliceOpRef Op = MakeChip(Target, Point, Into, Power, Learned, Net, PolishSteps, OutNote)) return Op;
+		if (FSliceOpRef Op = MakeChip(Target, Point, Into, Power, Learned, Net, PolishSteps, OutTimes, OutNote)) return Op;
 	}
-	return MakeChip(Target, Point, Into, Power, Bowl(Into, Radius, Lean), Net, PolishSteps, OutNote);
+	return MakeChip(Target, Point, Into, Power, Bowl(Into, Radius, Lean), Net, PolishSteps, OutTimes, OutNote);
 }
 
 FSliceStrikeResult FSliceSim::Chisel(int32 Target, const FVector3d& Point, const FVector3d& Into, const FVector3d& Ray, double Power,
@@ -1062,10 +1162,12 @@ FSliceStrikeResult FSliceSim::Chisel(int32 Target, const FVector3d& Point, const
 	// The chisel pushes the flake the way it slides along the face.
 	const FVector3d Push = (Ray - Inward * Ray.Dot(Inward)) * 2.0;
 	FString Note;
-	Result.Op = AnyChip(Target, Point, Inward, Power, ChiselRadius * FMath::Sqrt(FMath::Max(0.25, Power)), Push, Cracks, Net, PolishSteps, Note);
+	FSliceNetTimes Spent;
+	Result.Op = AnyChip(Target, Point, Inward, Power, ChiselRadius * FMath::Sqrt(FMath::Max(0.25, Power)), Push, Cracks, Net, PolishSteps, Spent, Note);
 	Result.bBroke = Result.Op.IsValid();
 	Result.Seconds = FPlatformTime::Seconds() - Start;
-	Result.Message = Result.bBroke ? FString::Printf(TEXT("A chip came off. %.1f seconds."), Result.Seconds) : TEXT("Nothing came off there.");
+	Result.Times = FString::Printf(TEXT("the chip in %.0f ms: %s"), Result.Seconds * 1000.0, *Spent.ToString());
+	Result.Message = Result.bBroke ? TEXT("A chip came off.") : TEXT("Nothing came off there.");
 	if (!Note.IsEmpty()) Result.Message += TEXT(" The fracture network did not run (") + Note + TEXT(").");
 	return Result;
 }

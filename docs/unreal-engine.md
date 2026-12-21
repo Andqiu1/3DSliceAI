@@ -90,7 +90,9 @@ pieces follow `cut.js` line by line. The crack network runs on the CPU from the 
 fracture network runs as `fracture.onnx` through NNE's ONNX Runtime on the CPU. The browser ray casts the pieces;
 a game needs triangles, so each piece is meshed with marching cubes from the same inside test. Texture
 coordinates hold each point's place in the block, so one material colors every piece from the block's volume
-texture. Each piece gets convex collision, and the pieces move apart like the browser's "how far it opens" slider.
+texture. The volume texture's alpha holds the stored height, and on the block's outer faces the material tilts the
+normal by its slope, so the outside shows the height map as the browser does (the "Relief" parameter, set from the
+block's stored depth). Each piece gets convex collision and falls under gravity (below).
 
 Install into a project, build, then set up the level:
 
@@ -104,21 +106,60 @@ Then open the project and run `unreal/setup_slice_sim.py` from File > Execute Py
 `/Game/SliceSim/L_SliceDemo` from the engine's basic template, places a `SliceBlockActor` in it and sets that
 level's game mode to `SliceDemoGameMode`. In Play:
 
-- left click uses the tool; left drag turns the camera around the block; the wheel zooms
-- H hammer, C chisel, S saw, X delete, Z undo, R new block, O open or close, 1 2 3 how hard
+- left click uses the tool or a button of the menu; left drag turns the camera around the block; the wheel zooms
+- H hammer, C chisel, S saw, V pick a piece, 1 2 3 how hard
+- X (or Delete) deletes the picked piece, or the one under the mouse; F zooms in on the picked piece or shows them all
+- G gravity on or off, O pieces apart or together (without gravity), Z undo, R new block
 
-Tested on this laptop (Iris Xe, CPU only): a chisel chip takes about 1 second, a hammer blow that splits takes about
-8 seconds (the crack network, then the fracture network on each new face), and the remeshing a few more. A tool is
-refused while the last one is still being worked out or its pieces are still moving.
+The menu in the top right corner shows the tool, how hard, gravity, the picked piece and its share of the block,
+and the piece under the mouse; its buttons do the same as the keys. The last news is along the bottom.
+
+With gravity (the default) the block is set down on the floor when play starts, and the pieces are simulated
+bodies: they fall, knock into each other and come to rest. New pieces start where their parent was, and every
+split adds 100 units a second (`PushApart`) to each of its new pieces, away from the crack; a chip gets it out of
+the face. Friction comes from Unreal's default physical material (friction 0.7, bounce 0.3), with a little
+damping, so a piece pushed along the floor slides about 7 units; measured, the two halves of a split ended about
+19 units apart. Each bigger piece collides as six convex parts: k-means groups points inside the piece on a
+coarse grid, and each group gets the hull of its points and of the surface vertices nearest to it. The parts
+follow a broken face, so pieces that fit together do not push each other away. Without gravity the pieces hold
+still, and "apart" slides them straight away from their cracks without turning them, so rough faces do not pass
+through each other.
+
+A big break is shown coarse first and made full afterwards. When a crack's face has more than `PreviewPixels`
+pixels (16,384 by default), the fracture network first runs on the toughness slab averaged over 2 x 2 or 4 x 4
+pixels (half or quarter resolution, whichever brings it under that), the polish runs at that size too, and the
+heights are spread back over the face. Those pieces are meshed in cells twice as big and shown at once. The
+surface keeps the face's colour, the crack's path and the full slab; a worker then runs the network and the
+polish on the full slab, and when nothing else reads the sim the heights are swapped in and the pieces on that
+break are meshed again. The full break is the same as one worked out in full at once. The fracture network
+scales the break by a third (`StonePredicted`), so coarse and full differ by a few voxels and the pieces stay as
+they are; their motion is kept when their collision is made again. Tools stay usable meanwhile: a blow during a
+refinement waits only for the network it is using. Chips are small and are always worked out in full.
+
+Each tool logs where its time went (lines starting `Networks:`, `Meshes:` and `Refined:` in the output log).
+Measured on this laptop (i7-1360P, Iris Xe, CPU only). The first three rows were on battery with Zoom running,
+which made the same blow take anywhere from 3.4 to 7.5 s:
+
+| Action | Before | Now |
+| --- | --- | --- |
+| hammer blow that splits in two | 18.9 s | 3.4 to 7.5 s (networks 2.1 to 6.2 s, meshes about 1 s) |
+| chisel chip | 8.7 s | 1.7 to 2.4 s (networks 0.3 s) |
+| hammer blow, 4 cracks | 15.2 s | 6.6 to 6.8 s (networks 4.9 s, meshes 1.2 to 1.7 s) |
+| split in two, coarse first, plugged in | | pieces shown after 1.6 s (networks 1.0 s, of which the slab 0.65 s and the quarter-resolution network 0.13 s; meshes 0.5 s); full break 2.3 s later (network 0.9 s, polish 0.4 s, meshes 0.7 s) |
+
+"Before" is the first version with physics, whose collision came from `FConvexDecomposition3` (7.6 s a piece).
+Most of what is left is the fracture network itself at full resolution: 0.9 to 4 s for one face of about 340 by
+340 pixels. Python's ONNX Runtime takes as long for the same input on this laptop, so NNE adds nothing to it. A
+tool is refused while the last one is still being worked out or meshed.
 
 | Class | What it does |
 | --- | --- |
 | `FSliceSim` (`SliceSimCore`) | the block, the record, the layout of the pieces, the exact ray pick, blows and chips |
 | `FSliceCrackNet` | the crack network: the map around the blow, the network, tracing the cracks |
 | `FSliceFractureNet` | the toughness of the struck face, `fracture.onnx` through NNE, the polish |
-| `SliceMesher` | marching cubes per piece, simplification, the volume texture coordinates, the convex hull |
-| `ASliceBlockActor` | loads `SliceData`, keeps one dynamic mesh per piece, runs the networks on a worker thread |
-| `ASliceDemoController` | the camera and the keys above |
+| `SliceMesher` | marching cubes per piece (following the surface from seeds), simplification, the volume texture coordinates, the convex parts |
+| `ASliceBlockActor` | loads `SliceData`, keeps one dynamic mesh per piece, physics, picking and deleting, runs the networks and meshing on worker threads |
+| `ASliceDemoController`, `ASliceDemoHUD` | the camera, the keys above and the menu |
 
 ## Chips: blows that do not split the piece
 

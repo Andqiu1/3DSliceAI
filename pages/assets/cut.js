@@ -87,6 +87,7 @@ uniform int uPicked;                                 // the piece to tint, or -1
 uniform vec3 uBack;                                  // the page behind the block, or negative for the dark default
 uniform vec2 uPick;                                  // modes 10 to 13 read back the point drawn at this place
 uniform float uLod, uVox;
+uniform float uRelief;                               // depth that a stored height of 1 stands for on an outer face, 0 for flat
 uniform int uMode;
 out vec4 o;
 
@@ -210,7 +211,8 @@ void main() {
   }
 
   // Tangent frame of the face as seen from outside (A to the right, B up, N0 outward), and the slope of the
-  // surface in it.  The outer faces are flat: nothing has broken them.
+  // surface in it.  An outer face is a slice of the solid like a cut, so it takes the height the solid stores
+  // there, standing out of the face; a skin from the 2D model has no height and stays flat.
   vec3 A, B, N0; vec2 g = vec2(0.0);
   if (CUT >= 0) {
     vec3 n = CN(CUT), q = P - (dot(n, P) - CD(CUT)) * n;
@@ -223,6 +225,11 @@ void main() {
     else if (an.x > an.z) { N0 = vec3(sign(FN.x), 0.0, 0.0); B = vec3(0.0, 1.0, 0.0); }
     else { N0 = vec3(0.0, 0.0, sign(FN.z)); B = vec3(0.0, 1.0, 0.0); }
     A = cross(B, N0);
+    if (uRelief > 0.0 && uSkinFit.z == 0.0) {
+      float e = uVox * max(1.0, exp2(uLod));
+      g = uRelief / (2.0 * e) * vec2(textureLod(uVol, tc(P + A * e), uLod).a - textureLod(uVol, tc(P - A * e), uLod).a,
+                                     textureLod(uVol, tc(P + B * e), uLod).a - textureLod(uVol, tc(P - B * e), uLod).a);
+    }
   }
   vec3 ts = normalize(vec3(-g, 1.0));               // tangent-space normal, OpenGL convention
   vec3 N = R * normalize(ts.x * A + ts.y * B + ts.z * N0);
@@ -244,7 +251,7 @@ void main() {
   vec3 col;
   if (uMode == 0) col = tex.rgb * (0.28 + 0.66 * max(dot(N, key), 0.0) + 0.28 * max(dot(N, fill), 0.0));
   else if (uMode == 1) col = tex.rgb;
-  else if (uMode == 2) col = vec3(CUT >= 0 ? cutH(CUT, P - (dot(CN(CUT), P) - CD(CUT)) * CN(CUT)) : 0.5);
+  else if (uMode == 2) col = vec3(CUT >= 0 ? cutH(CUT, P - (dot(CN(CUT), P) - CD(CUT)) * CN(CUT)) : uSkinFit.z == 0.0 ? tex.a : 0.5);
   else col = ts * 0.5 + 0.5;
   float away = distance(P, uHit);
   if (CUT < 0 && uFront > 0.0 && away < uFront) {     // cracks that are spreading, or closed up
@@ -779,11 +786,16 @@ void main() {
         predicted = out.height; spent = out.networkMs + out.polishMs;
       } catch (e) { net = null; netFailed = true; console.warn(e); }
     }
-    const deep = (GRAIN[block.name] ? 1 : STONE.stored) * Math.min(Number.isFinite(block.relief) ? Math.abs(block.relief) : 16, RELIEF_CAP * Math.max.apply(null, block.size));
+    const deep = storedDeep();
     let most = 0;
     for (let k = 0; k < data.length; k++) { data[k] += (predicted ? predicted[k] * STONE.predicted : stored[k] * deep) * vox; most = Math.max(most, Math.abs(data[k])); }
     g.win = [u0, v0, w, h]; g.data = data; g.range = 2.02 * most + 1e-6;
     return spent;
+  }
+  // Voxels of depth that a stored height of 1 stands for, for a break that takes the block's own relief and for
+  // the outer faces.  Stone keeps a share of it, to be as steep as real stone.
+  function storedDeep() {
+    return (GRAIN[block.name] ? 1 : STONE.stored) * Math.min(Number.isFinite(block.relief) ? Math.abs(block.relief) : 16, RELIEF_CAP * Math.max.apply(null, block.size));
   }
   // Give every surface that is drawn a place in the shader's lists.  Those that keep bounding something stay put.
   function place(cuts) {
@@ -933,7 +945,7 @@ void main() {
         predicted = out.height; spent = out.networkMs + out.polishMs;
       } catch (e) { net = null; netFailed = true; console.warn(e); }
     }
-    const deep = (GRAIN[block.name] ? 1 : STONE.stored) * Math.min(Number.isFinite(block.relief) ? Math.abs(block.relief) : 16, RELIEF_CAP * Math.max.apply(null, block.size));
+    const deep = storedDeep();
     let most = 0;
     for (let k = 0; k < data.length; k++) { data[k] += CHIP.relief * (predicted ? predicted[k] * STONE.predicted : stored[k] * deep) * vox; most = Math.max(most, Math.abs(data[k])); }
     g.win = [u0, v0, w, h]; g.data = data; g.range = 2.02 * most + 1e-6;
@@ -1081,6 +1093,7 @@ void main() {
     gl.uniformMatrix3fv(uni.uPRot, false, PRot); gl.uniform3fv(uni.uPOff, POff); gl.uniform2uiv(uni.uPSide, PSide);
     gl.uniform3fv(uni.uBack, canvas.dataset.paper ? [1, 1, 1] : [-1, -1, -1]);
     gl.uniform1f(uni.uLod, lod); gl.uniform1f(uni.uVox, vox); gl.uniform1i(uni.uMode, st.mode);
+    gl.uniform1f(uni.uRelief, storedDeep() * vox);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
