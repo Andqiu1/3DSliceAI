@@ -126,8 +126,9 @@ A blow can crack a piece in two, star it, or leave it whole. A third network dec
 
 - **Simulation** (`texsynth.blow`): a section of the piece in the plane of the struck face. A small hole under the hammer is pushed open for a moment, waves run out from it, and cracks open where the stress is too high for the material (a phase-field model of fracture). The number of cracks, their directions and their bends all come out of it. Wood is about 5.6 times dearer to cut across its fibres than to split along them.
 - **Input:** a map of the piece around the point as the hammer sees it, 64 distances by 128 directions (`texsynth.cracks`). Each place of the map is a line through the piece along the blow. The map holds the toughness from the generated colors where that line enters and inside the stone, the outline of the piece, the fibres, and the energy of the blow.
-- **Output:** the chance of a crack at every place of the map, from a small convolutional network with 0.49 M parameters. `trace` then follows the cracks from the point to the edge. With fewer than two of them the piece holds.
-- **Training:** 8,302 simulated blows on random pieces of marble, dark rock and pine: 6,842 straight on and 1,460 at a slant, up to 45 degrees off. Another 768 decide when to stop, and the network is kept from step 12,000, before it starts to memorize.
+- **Output:** the chance of a crack at every place of the map, from a small convolutional network with 0.49 M parameters. `trace` then follows the cracks from the point to the edge. With fewer than two of them the piece holds, or, after a hard blow, a chip comes off.
+- **Chips:** the demo's chisel, and a hard hammer blow that finds fewer than two cracks, take a chip off instead of splitting the piece. The same network looks at a section along the chisel; the cracks that come back out of the face bound the chip, and the fracture network roughens its face. Where none comes back, a small bowl stands in.
+- **Training:** 8,302 simulated blows on random pieces of marble, dark rock and pine: 6,842 straight on and 1,460 at a slant, up to 45 degrees off. Another 768 decide when to stop, and the network is kept from step 12,000, before it starts to memorize. It was then trained for 12,000 more steps from those weights with 1,920 simulated chisel blows added (`--edge`): blows just inside a face, where a crack that comes back out of the face takes a chip off.
 
 ```
 python scripts/train_cracks.py --solids runs/marble_split/model.pt runs/dark_rock_split/model.pt runs/pine_split/model.pt --device gpu
@@ -137,13 +138,15 @@ python scripts/export_cracks_web.py models/crack_net/model.pt           # for th
 
 On 768 simulated blows kept out of training, half of them slanted (a crack counts as found when one of the network's lies within 15 degrees of it on average):
 
-| | Network | The old rule (darkest direction) |
-|---|---|---|
-| Cracks found | 75% | 42% |
-| Cracks drawn that are real | 76% | 33% |
-| Right number of cracks | 60% | 35% |
-| Right about breaking or holding | 94% | 77% |
-| Median angle to the true crack | 4 degrees | 17 degrees |
+| | Network | Before the chisel blows | The old rule (darkest direction) |
+|---|---|---|---|
+| Cracks found | 78% | 75% | 42% |
+| Cracks drawn that are real | 72% | 76% | 33% |
+| Right number of cracks | 60% | 60% | 35% |
+| Right about breaking or holding | 96% | 94% | 77% |
+| Median angle to the true crack | 4 degrees | 4 degrees | 17 degrees |
+
+On 384 chisel blows kept out of training it finds 78% of the cracks (58% before), 89% of the cracks it draws are real (81% before), and the median angle is 2 degrees (4.3 before).
 
 The network before this one learned from straight blows only. On the straight blows here the two are within half a point of each other on every line, and on the slanted ones the new one is a little better (right number of cracks 60% against 58%, breaking or holding 93% against 92%).
 

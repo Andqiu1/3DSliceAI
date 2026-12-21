@@ -1,0 +1,52 @@
+// The fracture network, which predicts the broken face of stone.  Mirrors pages/assets/fracture.js and
+// src/texsynth/toughness.py + fracnet.py: the toughness of the 32-voxel slab around the face is built here on
+// the CPU, the network runs through Unreal's NNE (ONNX Runtime on the CPU), and the polish is fracnet.lower_cost.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UObject/StrongObjectPtr.h"
+
+class UNNEModelData;
+namespace UE::NNE { class IModelCPU; class IModelInstanceCPU; }
+
+class SLICESIM_API FSliceFractureNet
+{
+public:
+	FSliceFractureNet();   // defined where UNNEModelData is complete
+	~FSliceFractureNet();
+	FSliceFractureNet(const FSliceFractureNet&) = delete;
+	FSliceFractureNet& operator=(const FSliceFractureNet&) = delete;
+
+	/** Reads model.json from WebDirectory and the network from OnnxPath.  Call on the game thread. */
+	bool Load(const FString& WebDirectory, const FString& OnnxPath, FString& OutError);
+	bool IsLoaded() const { return Instance.IsValid(); }
+	bool Handles(const FString& Material) const { return IsLoaded() && Luminance.Contains(Material); }
+	int32 GetDepth() const { return Depth; }
+	int32 NumParams() const { return Params; }
+
+	struct FArgs
+	{
+		const uint8* Color = nullptr;   // RGBA bytes of the face, row by row
+		int32 W = 0, H = 0;             // multiples of 4
+		FString Material;
+		int64 Seed = 0;
+		int32 U0 = 0, V0 = 0;           // where the face starts on its plane, in voxels
+		FVector3d Strike = FVector3d::ZeroVector;   // the blow on the plane (u, v, energy), or energy 0 for none
+		int32 Polish = -1;              // steps of the polish, -1 for the checkpoint's number
+	};
+	/** The break: how far it stands off the plane at every pixel, in voxels.  Safe on any thread, one call at a time. */
+	bool Predict(const FArgs& A, TArray<float>& OutHeight, double& OutNetworkMs, double& OutPolishMs, FString& OutError) const;
+
+	/** The logarithm of the slab's toughness, D x H x W (toughness.py stone_toughness). */
+	void LogToughness(const FArgs& A, TArray<float>& OutSlab) const;
+
+private:
+	TMap<FString, FVector2d> Luminance;
+	double Disorder = 0.6;
+	int32 Depth = 32, PolishSteps = 50, Params = 0;
+	uint64 HashZ = 0;
+	TStrongObjectPtr<UNNEModelData> ModelData;
+	TSharedPtr<UE::NNE::IModelCPU> Model;
+	TSharedPtr<UE::NNE::IModelInstanceCPU> Instance;
+	mutable FCriticalSection Lock;
+};
