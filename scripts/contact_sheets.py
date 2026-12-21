@@ -125,8 +125,11 @@ def main():
                 sheet.paste(Image.fromarray(shrink(np.ascontiguousarray(im))), (i * T, y))
             tag = "  [held out]" if n in held else ""
             d.text((6, y + T + 4), f"{n}{tag}  |  {src}", fill=(255, 210, 120) if tag else (220, 220, 220), font=f_lbl)
-            d.text((2 * T + 6, y + T + 4), "generated from the photo alone" + (f", strength {gs:.1f}" if len(models) == 1 else ""),
-                   fill=(170, 200, 255), font=f_lbl)
+            if all(m[0] is None for m in models):
+                note = "copied from the photo and its height map (patches)"
+            else:
+                note = "generated from the photo alone" + (f", strength {gs:.1f}" if len(models) == 1 else "")
+            d.text((2 * T + 6, y + T + 4), note, fill=(170, 200, 255), font=f_lbl)
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
         path = os.path.join(a.out, f"{a.prefix}_{s + 1:02d}.jpg")
