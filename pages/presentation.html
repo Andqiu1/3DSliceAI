@@ -96,7 +96,7 @@
     <p><b>1 minute.</b> Top row is ours, bottom row is the photo each one learned from. From left: soil, pine, dark rock, marble, wood board, sand and carved stone. They aren't copies. It learned the grain, the cracks and the color, and makes new patches.</p>
     <p>All seven use the same weights. A material is just a list of 64 numbers that steers every layer.</p>
     <p>So a new material only needs a new list of 64 numbers, not a new network. A newer model gets those numbers from a photo, which is coming up after the demo.</p>
-    <p>What's missing: this network, the one in the browser, only makes color. And crack sizes vary a bit less than in the photos.</p>
+    <p>What's missing: this network only makes color. And crack sizes vary a bit less than in the photos.</p>
   </aside>
 </section>
 
@@ -137,7 +137,7 @@
     <p><b>1 minute.</b> From left: color, height, normals, and the color lit from one side. This brick wall was held out of training. The network only got one color photo of it.</p>
     <p>Height is what a game needs to make bumps real. We never predict normals: we compute them from the height, so the two can't disagree, and squares still join exactly.</p>
     <p>It was trained on 135 textures, and it reads brick and tile spacing from the photo.</p>
-    <p>What's wrong: on new photos the normals are about half as steep as the real ones, the relief is sometimes upside down, and sharp fabric like denim comes out blotchy. This model isn't in the browser demo yet, so these pictures were made ahead of time.</p>
+    <p>What's wrong: on new photos the normals are about half as steep as the real ones, the relief is sometimes upside down, and sharp fabric like denim comes out blotchy. These pictures were made ahead of time. To show it live, open the project page, load the viewer and pick Normals or Lit.</p>
   </aside>
 </section>
 
@@ -264,7 +264,7 @@
     <p><b>Blocks:</b> the color of the block, outside and inside, comes from one 3D network per material. A vein on the outside carries on around the edges and into the cracks. Before, the outside came from the 2D network, one picture per face, and veins stopped at every edge.</p>
     <p>Where the cracks go comes from the crack network, and the shape of a break from the fracture network. They have their own weights.</p>
     <p>What they share is the idea: every value is worked out from hashed noise around that point, so any piece can be made on its own and the pieces line up.</p>
-    <p>Height: the newer 2D model makes height and normals for surfaces. The browser demo still runs the older color-only one.</p>
+    <p>Height: the newer 2D model makes height and normals for surfaces. The live viewer on the project page runs both.</p>
   </aside>
 </section>
 
@@ -279,7 +279,7 @@
     <p><b>1 minute.</b></p>
     <p>Working: squares line up exactly, checked out to 2 to the 40. Seven materials in one color network, and a newer one with height and normals. Cutting and breaking marble and dark rock, in the browser and as a plugin in Unreal. Wood still uses an older break method.</p>
     <p>Partly: a material from a new photo. Brick and tile carry over well. Fine detail often doesn't.</p>
-    <p>Not yet: long cracks and ridges, the new model in the browser demo, and our generated ground on an Unreal landscape.</p>
+    <p>Not yet: long cracks and ridges, and our generated ground on an Unreal landscape.</p>
     <p><b>If asked about Unreal:</b> we have a plugin that runs the breaking demo inside it. Putting generated ground on a landscape is the next step, and we haven't done it.</p>
   </aside>
 </section>
@@ -319,8 +319,8 @@
     <p><b>2. 3D network (the inside, and now the outside too).</b> One per material: marble, dark rock and pine. 0.96 million weights each. Same design in 3D: hashed noise from x, y, z and the seed, 3D convolutions, each point depends on the noise within 56 voxels. Never sees 3D data: trained for 5,000 steps by cutting flat slices out of what it makes and comparing them with the photo (color, VGG features and normals). For stone, the height of a slice is trained to match a simulated break. Pine end grain was trained on an end-grain face we built from the board's colors. The demo loads a block of 224 by 160 by 160 made ahead of time. The outside faces and every cut are slices of that one block, so veins carry on around edges and into cracks.</p>
     <p><b>3. Fracture network (shape of a break, marble and dark rock).</b> 1.88 million weights. Input: a slab 32 deep around the break showing how weak the stone is: dark veins from the colors are weak, plus hashed grains at three sizes with weak edges, smooth flaws, and the point that was hit. Output: the height of the break at every pixel. Trained for 12,000 steps on 48 breaks from our solver, plus a term for the energy the break costs. After it predicts, 50 small steps lower that energy a little more. On 4 slabs it never saw: 1.8 pixels from the solver on average. Speed: 0.2 s for a 256 by 256 face on the H100, against 3 s for the solver. Runs in the browser. The solver finds the least-energy surface through the slab. Its breaks were about 3 times steeper than 3D scans of six real broken rocks, so we draw every break at a third of its height. Wood still uses an older break method.</p>
     <p><b>4. Crack network (how many cracks and where).</b> 0.49 million weights. Input: a map around the hit, 64 distances by 128 directions, with how weak the stone is (from the colors), the outline of the piece, the direction of the grain in wood, and how hard the hit was. A slanted hit is read along the hammer's path, so the cracks go in the way the hammer went. Output: the chance of a crack at each place. We then trace the cracks from the hit to the edge. Trained for 12,000 steps on 8,302 simulated hits, some at a slant, then 12,000 more with 1,920 chisel hits added (a hit just inside a face, where a crack that comes back out takes a chip off). The simulation is phase-field fracture: waves go out from the hammer and the stone cracks where it is pulled too hard. It is flat, it squashes the block along the hit, and takes seconds per hit on the H100. On 768 new hits, half slanted: 78% of real cracks found within 15 degrees, 72% of its cracks are real, crack count right 60% of the time, break or hold right 96% of the time, median angle error 4 degrees. On 384 new chisel hits: 78% found, 89% real, median angle error 2 degrees. The old darkest-direction rule: 42%, 33%, 35% and 77%, 17 degrees.</p>
-    <p><b>5. Newer 2D texture model with height (not in the demos).</b> A generator of 3.29 million weights and an encoder of 2.2 million on top of the public VGG-19. The encoder turns any color photo into the texture code. The generator outputs color and height, and normals are computed from the height. Extra inputs: brick and plank lattices whose spacing is read from the photo, and fine noise for detail. Trained on 135 textures for 9,000 steps in 2.6 hours on the H100, with 16 held out. On those 16: height beats using brightness as height on 15, the relief is the right way up in 6 of 9 clear cases, spacing is found on 9 of 10 strong directions, and normals are about half as steep as real. 0.53 s for all three maps at 1024 by 1024 on an Apple M6.</p>
-    <p><b>Where each runs in the demos.</b> Texture network, fracture network and crack network: live in the browser. 3D network: ahead of time, and the page slices the stored block. Newer texture model: in Python only. Training was on a rented H100.</p>
+    <p><b>5. Newer 2D texture model with height (in the project page viewer).</b> A generator of 3.29 million weights and an encoder of 2.2 million on top of the public VGG-19. The encoder turns any color photo into the texture code. The generator outputs color and height, and normals are computed from the height. Extra inputs: brick and plank lattices whose spacing is read from the photo, and fine noise for detail. Trained on 135 textures for 9,000 steps in 2.6 hours on the H100, with 16 held out. On those 16: height beats using brightness as height on 15, the relief is the right way up in 6 of 9 clear cases, spacing is found on 9 of 10 strong directions, and normals are about half as steep as real. 0.53 s for all three maps at 1024 by 1024 on an Apple M6.</p>
+    <p><b>Where each runs in the demos.</b> Texture network, fracture network and crack network: live in the browser. 3D network: ahead of time, and the page slices the stored block. Newer texture model: live in the project page viewer; its encoder runs in Python only. Training was on a rented H100.</p>
     <p><b>Likely questions.</b> <b>Why not a bigger photo, or a procedural tool?</b> A bigger photo takes gigabytes and still repeats. Procedural noise is cheap but doesn&rsquo;t look like a specific real material. <b>Is the break physically correct?</b> No. It&rsquo;s a believable surface that follows weak veins, flattened to match real scans, and the crack simulation is flat and not checked against real hits. <b>Is it the same every time?</b> Yes for the noise, since it&rsquo;s integers. The output is rounded to 8 bits, but it isn&rsquo;t guaranteed to match bit for bit on a different GPU. <b>Can I try it?</b> Yes, both demos run in the browser: andqiu1.github.io/3DSliceAI/pages/presentation.html. The code is at github.com/Andqiu1/3DSliceAI.</p>
   </aside>
 </section>
@@ -328,7 +328,7 @@
 </main>
 <div id="notes" aria-live="polite"><h3 id="notesHead">Notes</h3><div id="notesBody"></div></div>
 <div id="nav"><button type="button" id="prev">Back</button><button type="button" id="next">Next</button><button type="button" id="full">Full screen</button><button type="button" id="notesBtn" aria-pressed="false" title="Show speaker notes (N)">Notes</button></div>
-<script src="assets/universal.js?v=20261220"></script>
+<script src="assets/universal.js?v=20261221n"></script>
 <script src="assets/fracture.js?v=20261220"></script>
 <script src="assets/cracks.js?v=20261220"></script>
 <script src="assets/cut.js?v=20261220"></script>

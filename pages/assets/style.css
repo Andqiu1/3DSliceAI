@@ -158,3 +158,8 @@ select{background:var(--card);color:var(--ink);border:1px solid var(--line);bord
 .grid.maps{grid-template-columns:repeat(4,1fr);gap:12px}
 .grid.maps img{width:100%;display:block}
 @media (max-width:720px){.grid.maps{grid-template-columns:repeat(2,1fr)}}
+
+/* model and view switches of the live model */
+#universal .seg{flex-wrap:wrap}
+.texrow.six{grid-template-columns:repeat(6,1fr)}
+@media (max-width:760px){.texrow.six{grid-template-columns:repeat(4,1fr)}}
