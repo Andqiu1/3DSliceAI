@@ -143,7 +143,26 @@ Idea A, step 1 of the order above:
   corners agree and no gutter is needed. Dark rock and pine keep the 2D skin (pine has a grain).
   `padded_outer_faces` is for atlas consumers.
 
-Not done: Ideas B and C; checking the learned marble solid for 3D coherence.
+Not done: Ideas B and C.
+
+### Check of a learned marble split model (2026-12-21)
+
+`train_solid.py --texture marble --relief fracture`, 10,000 steps on the H100 (68 minutes). Correlation of luminance
+between two slices of a 160-voxel block k voxels apart, against the same shift within one slice and within the
+marble photo:
+
+| k (voxels or px) | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| between slices (z) | 0.80 | 0.54 | 0.39 | 0.23 | 0.05 | 0.01 |
+| within a slice (x) | 0.78 | 0.50 | 0.27 | 0.12 | 0.00 | 0.01 |
+| within the photo (x) | 0.74 | 0.49 | 0.29 | 0.19 | 0.12 | 0.07 |
+
+The y and x directions behave like z. So the solid is a true 3D field: its structure carries through depth at least
+as far as across a slice, and cuts at any angle look alike. Its fine structure matches the photo. What it lacks is
+large structure: past 16 px the photo still correlates and the solid does not, so big veins and colour patches are
+missing (the same coarse-structure limit the 2D models had before their coarse noise and autocorrelation loss).
+With this model, `cut_object.py` with the crack and fracture networks breaks a block into pieces whose veins run
+straight across every crack.
 
 ## Next: one solid model for any texture
 
