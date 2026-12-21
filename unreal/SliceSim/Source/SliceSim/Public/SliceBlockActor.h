@@ -3,6 +3,7 @@
 // changes on the game thread only.  With physics on, the pieces fall and knock into each other, each with a few
 // convex parts for collision; with it off they hold still, and the open amount slides them apart.  A big break is
 // first worked out at half or quarter resolution and shown at once; the full break follows in the background.
+// A line traced over the block is scored into its voxels as a dark groove, and a blow on it tends to split along it.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -22,7 +23,7 @@ class UMaterialInterface;
 class UVolumeTexture;
 
 UENUM(BlueprintType)
-enum class ESliceDemoTool : uint8 { Hammer, Chisel, Saw, Delete, Pick };
+enum class ESliceDemoTool : uint8 { Hammer, Chisel, Saw, Delete, Pick, Trace };
 
 /** The full breaks of one blow, worked out on a worker thread after its coarse ones were shown. */
 struct FSliceRefined
@@ -55,8 +56,14 @@ public:
 	/** A material with a volume texture parameter "Volume", sampled at (UV0.x, UV0.y, UV1.x). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") TObjectPtr<UMaterialInterface> VolumeMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0.05")) double UnitsPerVoxel = 1.0;
+	/** How tall the block stands, in Unreal units (centimetres): when play starts UnitsPerVoxel is set to give it.
+	 * A person on foot is 175 tall.  0 keeps UnitsPerVoxel as it is. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0")) double BlockHeight = 180.0;
 	/** Size of a marching-cubes cell in voxels: 1 follows every height of a break, 2 is four times quicker. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0.5")) double MeshCellVoxels = 2.0;
+	/** The same for a statue.  It fills about a tenth of the block and its shape is what is looked at, so its
+	 * cells are finer; the whole statue then takes about as long to mesh as the whole block. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0.5")) double StatueMeshCellVoxels = 1.0;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") int32 MaxTrianglesPerPiece = 150000;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0.2", ClampMax = "3")) double Power = 1.5;
 	/** How far the pieces stand apart without physics, as the browser's slider (0..100). */
@@ -85,6 +92,13 @@ public:
 	 * so a break reads its slab from it instead of hashing noise for it: much quicker, and the stone is the same
 	 * stone wherever it is cut.  Breaks made before it is ready hash their own. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bToughnessGrid = true;
+	/** Half the width of a scored line, in voxels. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "1", ClampMax = "8")) double ScoreHalfWidth = 3.0;
+	/** How deep a scored line goes, in voxels, with a round bottom.  Tracing over a line again takes it this much deeper. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "1", ClampMax = "64")) double ScoreDepth = 12.0;
+	/** A hammer blow that lands within this many voxels of a scored line is set on the line, as a point seats in a
+	 * groove.  0 leaves every blow where it lands. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0")) double ScoreSeatVoxels = 7.0;
 	/** With physics, set the block down on whatever is under it when play starts. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bRestOnFloor = true;
 	/** Print the status on screen.  The demo's menu shows it instead. */
@@ -94,6 +108,34 @@ public:
 
 	/** Use a tool where a ray in the world meets the block.  False when the ray misses or the sim is busy. */
 	UFUNCTION(BlueprintCallable, Category = "Slice") bool UseTool(ESliceDemoTool Tool, FVector Origin, FVector Direction);
+	/**
+	 * Start from a statue in place of the whole block: the same stone, cut to the shape in the data folder's
+	 * statue/statue.shape (scripts/make_statue_shape.py makes it from a mesh).  It is cut, struck and scored as
+	 * the block is.  Starts again from the whole stone.  False when there is no such shape, or while a tool is
+	 * still being worked out.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Slice") bool SetStatue(bool bOn);
+	UFUNCTION(BlueprintPure, Category = "Slice") bool IsStatue() const { return Sim.HasForm(); }
+	/** Whether the data folder holds a statue to start from. */
+	UFUNCTION(BlueprintPure, Category = "Slice") bool HasStatue() const { return bStatueFound; }
+	/**
+	 * Trace a line over the block by hand: BeginTrace, then TraceTo for each place the hand passes (a ray in the
+	 * world, as for UseTool), then EndTrace, which scores the line into the stone.  The score is a groove in the
+	 * block's voxels, dark and a little lower.  The networks are not told of it: they read dark stone as weak, so
+	 * a hammer blow on the line tends to split along it.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Slice") void BeginTrace();
+	/** False where the ray misses the block: the line breaks off there. */
+	UFUNCTION(BlueprintCallable, Category = "Slice") bool TraceTo(FVector Origin, FVector Direction);
+	/** False when the line was too short to score. */
+	UFUNCTION(BlueprintCallable, Category = "Slice") bool EndTrace();
+	UFUNCTION(BlueprintCallable, Category = "Slice") void CancelTrace();
+	UFUNCTION(BlueprintPure, Category = "Slice") bool IsTracing() const { return bTracing; }
+	/** How many scored lines the block has. */
+	UFUNCTION(BlueprintCallable, Category = "Slice") int32 NumScores() const;
+	/** After a hammer blow near scored lines: the share of them (0..1) its cracks ran along, or -1 when there were
+	 * none near the blow. */
+	UFUNCTION(BlueprintPure, Category = "Slice") float GetLastFollowed() const { return LastFollowed; }
 	/** The piece a ray meets first, or -1. */
 	UFUNCTION(BlueprintCallable, Category = "Slice") int32 PickPiece(FVector Origin, FVector Direction);
 	UFUNCTION(BlueprintCallable, Category = "Slice") void SawBiggest();
@@ -123,6 +165,8 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Slice") FString GetStatus() const { return Status; }
 	UFUNCTION(BlueprintPure, Category = "Slice") FString GetBlockLabel() const { return Sim.GetBlock().Label; }
 	UFUNCTION(BlueprintPure, Category = "Slice") FVector GetBlockExtent() const;
+	/** Half the size of the stone as it starts: the block's, or the box around the statue (as tall as the block). */
+	UFUNCTION(BlueprintPure, Category = "Slice") FVector GetStoneExtent() const;
 
 protected:
 	virtual void BeginPlay() override;
@@ -172,6 +216,17 @@ private:
 	struct FQueuedTool { ESliceDemoTool Tool = ESliceDemoTool::Hammer; FVector Origin, Direction; double Power = 1.5; };
 	TOptional<FQueuedTool> Queued;   // a click that came while the last one was still being worked out
 	FSliceOpRef RefinedOp;    // the blow whose full break is being meshed
+	// A line being traced, and one that is finished and waits for the last tool to be worked out.
+	TArray<FSliceScorePoint> Tracing;
+	TOptional<TArray<FSliceScorePoint>> ScoreWaiting;
+	bool bTracing = false, bTraceBroken = false;
+	int32 TracePiece = -1;
+	float LastFollowed = -1.0f;
+	bool ScoreNow(const TArray<FSliceScorePoint>& Line);
+	bool bStatueFound = false;
+	FString StatuePath() const;
+	void StartAgain(int32 Statue, const FString& News);   // Statue: 1 to start as the statue, 0 as the block, -1 as it is
+	void UpdateVolume(const FIntVector& Min, const FIntVector& Max);   // the voxels of a box, sent to the volume texture again
 
 	bool LoadAll(FString& OutError);
 	bool LoadBlock(const FString& Dir, FString& OutError);

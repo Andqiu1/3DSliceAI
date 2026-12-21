@@ -25,6 +25,14 @@ public:
 	bool IsLoaded() const { return Weights.Num() > 0; }
 	bool RunsOnnx() const { return Onnx.IsValid(); }
 	int32 NumParams() const { return Params; }
+	/** The brightness (0..1) at and below which this material's stone is its weakest, as dark as its darkest
+	 * veins.  False when the network has not learned the material. */
+	bool DarkEnd(const FString& Material, double& Out) const
+	{
+		const FVector2d* Range = Luminance.Find(Material);
+		if (Range) Out = Range->X;
+		return Range != nullptr;
+	}
 
 	/** What the network reads. `At` is the point in the section's own coordinates (u, v), in voxels. */
 	struct FFeatureArgs

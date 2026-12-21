@@ -1,5 +1,8 @@
 #include "SliceDemo.h"
 #include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -20,6 +23,21 @@ ASliceDemoPawn::ASliceDemoPawn()
 	Arm->bEnableCameraLag = false;
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(Arm);
+}
+
+ASliceDemoWalker::ASliceDemoWalker()
+{
+	GetCapsuleComponent()->InitCapsuleSize(28.0f, 0.5f * Tall);
+	Eyes = CreateDefaultSubobject<UCameraComponent>(TEXT("Eyes"));
+	Eyes->SetupAttachment(GetCapsuleComponent());
+	Eyes->SetRelativeLocation(FVector(0.0, 0.0, 0.5 * Tall - 11.0));   // the eyes are about 11 cm under the top of the head
+	Eyes->bUsePawnControlRotation = true;
+	bUseControllerRotationYaw = true;
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	Move->MaxWalkSpeed = 280.0f;
+	Move->JumpZVelocity = 400.0f;   // about 0.8 m off the ground
+	Move->AirControl = 0.4f;
+	Move->BrakingDecelerationWalking = 1600.0f;
 }
 
 // ---- the controller --------------------------------------------------------------------------------------
@@ -134,6 +152,77 @@ void ASliceDemoController::Reframe()
 	}
 }
 
+// On foot: the person is put down beside the block, on the side the view was on, standing on whatever is under
+// there, and looks at the block.  Going back to the view from outside leaves them where they stand.
+void ASliceDemoController::SetWalking(bool bOn)
+{
+	ASliceBlockActor* B = FindBlock();
+	UWorld* World = GetWorld();
+	if (!B || !World || bOn == bWalking) return;
+	if (!bOn)
+	{
+		bWalking = false;
+		if (Orbit.IsValid()) Possess(Orbit.Get());
+		return;
+	}
+	if (ASliceDemoPawn* Me = Cast<ASliceDemoPawn>(GetPawn())) Orbit = Me;
+	if (!Walker.IsValid())
+	{
+		const FVector Middle = B->GetActorLocation(), Extent = B->GetStoneExtent();
+		const FVector Away = -FRotator(0.0, Yaw, 0.0).Vector();   // from the block towards where the view is
+		FVector At = Middle + Away * (FVector2D(Extent.X, Extent.Y).Size() + 200.0);
+		double Floor = Middle.Z - Extent.Z;
+		FHitResult Hit;
+		const FCollisionQueryParams Params(SCENE_QUERY_STAT(SliceWalker), false, B);
+		if (World->LineTraceSingleByChannel(Hit, At + FVector(0.0, 0.0, 1000.0), At - FVector(0.0, 0.0, 100000.0), ECC_WorldStatic, Params))
+		{
+			Floor = Hit.ImpactPoint.Z;
+		}
+		At.Z = Floor + 0.5 * ASliceDemoWalker::Tall + 2.0;
+		FActorSpawnParameters Spawn;
+		Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+		Walker = World->SpawnActor<ASliceDemoWalker>(At, FRotator(0.0, Yaw, 0.0), Spawn);
+		if (!Walker.IsValid()) return;
+		SetControlRotation(FRotator(0.0, (Middle - At).Rotation().Yaw, 0.0));
+	}
+	bWalking = true;
+	Possess(Walker.Get());
+}
+
+// A drag of the mouse turns the view: around the block from outside, and the head on foot.
+void ASliceDemoController::Turn(double Dx, double Dy)
+{
+	if (!bWalking)
+	{
+		Yaw += 0.3 * Dx;
+		Pitch = FMath::Clamp(Pitch - 0.3 * Dy, -85.0, 85.0);
+		return;
+	}
+	FRotator Look = GetControlRotation();
+	Look.Yaw += 0.25 * Dx;
+	Look.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Look.Pitch) - 0.25 * Dy, -85.0, 85.0);
+	SetControlRotation(Look);
+}
+
+void ASliceDemoController::Walk()
+{
+	ASliceDemoWalker* Me = Walker.Get();
+	if (!Me)   // fell out of the world: start again beside the block
+	{
+		bWalking = false;
+		SetWalking(true);
+		return;
+	}
+	const FRotator Facing(0.0, GetControlRotation().Yaw, 0.0);
+	const float Ahead = (IsInputKeyDown(EKeys::W) ? 1.0f : 0.0f) - (IsInputKeyDown(EKeys::S) ? 1.0f : 0.0f);
+	const float Aside = (IsInputKeyDown(EKeys::D) ? 1.0f : 0.0f) - (IsInputKeyDown(EKeys::A) ? 1.0f : 0.0f);
+	if (Ahead != 0.0f) Me->AddMovementInput(Facing.Vector(), Ahead);
+	if (Aside != 0.0f) Me->AddMovementInput(FRotationMatrix(Facing).GetUnitAxis(EAxis::Y), Aside);
+	Me->GetCharacterMovement()->MaxWalkSpeed = IsInputKeyDown(EKeys::LeftShift) ? 520.0f : 280.0f;
+	if (WasInputKeyJustPressed(EKeys::SpaceBar)) Me->Jump();
+	if (WasInputKeyJustReleased(EKeys::SpaceBar)) Me->StopJumping();
+}
+
 void ASliceDemoController::Run(ESliceDemoCommand Command)
 {
 	ASliceBlockActor* B = FindBlock();
@@ -144,6 +233,24 @@ void ASliceDemoController::Run(ESliceDemoCommand Command)
 	case ESliceDemoCommand::Chisel: Tool = ESliceDemoTool::Chisel; break;
 	case ESliceDemoCommand::Saw: Tool = ESliceDemoTool::Saw; break;
 	case ESliceDemoCommand::Pick: Tool = ESliceDemoTool::Pick; break;
+	case ESliceDemoCommand::Trace: Tool = ESliceDemoTool::Trace; break;
+	case ESliceDemoCommand::Block:
+	case ESliceDemoCommand::Statue:
+		if (B->IsStatue() != (Command == ESliceDemoCommand::Statue) && B->SetStatue(Command == ESliceDemoCommand::Statue))
+		{
+			Reframe();
+			if (bWalking && Walker.IsValid())   // the stone has changed shape: the person starts beside it again
+			{
+				Walker->Destroy();
+				Walker.Reset();
+				bWalking = false;
+				SetWalking(true);
+			}
+		}
+		break;
+	case ESliceDemoCommand::Orbit: SetWalking(false); break;
+	case ESliceDemoCommand::Walk: SetWalking(true); break;
+	case ESliceDemoCommand::Tap: B->Power = 0.5; break;   // plain stone holds under it; a scored line splits
 	case ESliceDemoCommand::Light: B->Power = 0.8; break;
 	case ESliceDemoCommand::Medium: B->Power = 1.5; break;
 	case ESliceDemoCommand::Hard: B->Power = 2.4; break;
@@ -169,6 +276,27 @@ void ASliceDemoController::Run(ESliceDemoCommand Command)
 	}
 }
 
+// The line being traced, from one place of the screen to the next.  The mouse is read once a frame, so the stretch
+// between is walked in short steps: each is a ray onto the block.
+void ASliceDemoController::TraceOver(ASliceBlockActor& B, const FVector2D& From, const FVector2D& To)
+{
+	const int32 Steps = FMath::Clamp(FMath::CeilToInt32(FVector2D::Distance(From, To) / 4.0), 1, 32);
+	for (int32 S = 1; S <= Steps; ++S)
+	{
+		const FVector2D At = FMath::Lerp(From, To, (double)S / Steps);
+		FVector Origin, Direction;
+		if (DeprojectScreenPositionToWorld(At.X, At.Y, Origin, Direction) && B.TraceTo(Origin, Direction))
+		{
+			Trace.Add({ At, Trace.Num() > 0 && !bTraceGap });
+			bTraceGap = false;
+		}
+		else
+		{
+			bTraceGap = true;   // off the block: the line breaks off here
+		}
+	}
+}
+
 void ASliceDemoController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
@@ -181,27 +309,65 @@ void ASliceDemoController::PlayerTick(float DeltaTime)
 
 	const struct { FKey Key; ESliceDemoCommand Command; } Keys[] = {
 		{ EKeys::H, ESliceDemoCommand::Hammer }, { EKeys::C, ESliceDemoCommand::Chisel }, { EKeys::S, ESliceDemoCommand::Saw },
-		{ EKeys::V, ESliceDemoCommand::Pick }, { EKeys::One, ESliceDemoCommand::Light }, { EKeys::Two, ESliceDemoCommand::Medium },
-		{ EKeys::Three, ESliceDemoCommand::Hard }, { EKeys::G, ESliceDemoCommand::Gravity }, { EKeys::O, ESliceDemoCommand::Open },
+		{ EKeys::V, ESliceDemoCommand::Pick }, { EKeys::T, ESliceDemoCommand::Trace }, { EKeys::One, ESliceDemoCommand::Tap },
+		{ EKeys::Two, ESliceDemoCommand::Light }, { EKeys::Three, ESliceDemoCommand::Medium }, { EKeys::Four, ESliceDemoCommand::Hard },
+		{ EKeys::G, ESliceDemoCommand::Gravity }, { EKeys::O, ESliceDemoCommand::Open },
 		{ EKeys::K, ESliceDemoCommand::Chips }, { EKeys::X, ESliceDemoCommand::Delete }, { EKeys::Delete, ESliceDemoCommand::Delete }, { EKeys::BackSpace, ESliceDemoCommand::Delete },
 		{ EKeys::F, ESliceDemoCommand::Zoom }, { EKeys::Z, ESliceDemoCommand::Undo }, { EKeys::R, ESliceDemoCommand::NewBlock } };
 	for (const auto& K : Keys)
 	{
+		if (bWalking && K.Key == EKeys::S) continue;   // on foot S walks backwards, and the saw is on Q
 		if (WasInputKeyJustPressed(K.Key)) Run(K.Command);
 	}
+	if (bWalking && WasInputKeyJustPressed(EKeys::Q)) Run(ESliceDemoCommand::Saw);
+	if (WasInputKeyJustPressed(EKeys::Tab)) SetWalking(!bWalking);
+	if (WasInputKeyJustPressed(EKeys::B)) Run(B->IsStatue() ? ESliceDemoCommand::Block : ESliceDemoCommand::Statue);
+	if (bWalking) Walk();
 
-	if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) { Down = Last = Mouse; bDragging = false; bOnMenu = bOverMenu; }
+	if (WasInputKeyJustPressed(EKeys::LeftMouseButton))
+	{
+		Down = Last = Mouse;
+		bDragging = false;
+		bOnMenu = bOverMenu;
+		// With the trace tool a drag that starts on the block draws a line over it.  One that starts beside the
+		// block turns the view, as with every other tool.
+		FVector Origin, Direction;
+		bTracing = Tool == ESliceDemoTool::Trace && !bOnMenu && DeprojectScreenPositionToWorld(Mouse.X, Mouse.Y, Origin, Direction)
+			&& B->PickPiece(Origin, Direction) >= 0;
+		Trace.Reset();
+		bTraceGap = false;
+		if (bTracing)
+		{
+			B->BeginTrace();
+			TraceOver(*B, Mouse, Mouse);
+		}
+	}
 	if (IsInputKeyDown(EKeys::LeftMouseButton) && !bOnMenu)
 	{
 		if (FVector2D::Distance(Mouse, Down) > 6.0) bDragging = true;
-		if (bDragging)
+		if (bTracing)
 		{
-			Yaw += 0.3 * (Mouse.X - Last.X);
-			Pitch = FMath::Clamp(Pitch - 0.3 * (Mouse.Y - Last.Y), -85.0, 85.0);
+			if (Mouse != Last) TraceOver(*B, Last, Mouse);
+		}
+		else if (bDragging)
+		{
+			Turn(Mouse.X - Last.X, Mouse.Y - Last.Y);
 		}
 		Last = Mouse;
 	}
-	if (WasInputKeyJustReleased(EKeys::LeftMouseButton) && !bDragging)
+	if (WasInputKeyJustPressed(EKeys::RightMouseButton)) Turned = Mouse;
+	if (IsInputKeyDown(EKeys::RightMouseButton) && !bTracing)   // the right button turns the view with any tool
+	{
+		Turn(Mouse.X - Turned.X, Mouse.Y - Turned.Y);
+		Turned = Mouse;
+	}
+	if (WasInputKeyJustReleased(EKeys::LeftMouseButton) && bTracing)
+	{
+		B->EndTrace();
+		bTracing = false;
+		Trace.Reset();
+	}
+	else if (WasInputKeyJustReleased(EKeys::LeftMouseButton) && !bDragging)
 	{
 		if (bOnMenu)
 		{
@@ -213,8 +379,8 @@ void ASliceDemoController::PlayerTick(float DeltaTime)
 			if (DeprojectScreenPositionToWorld(Mouse.X, Mouse.Y, Origin, Direction)) B->UseTool(Tool, Origin, Direction);
 		}
 	}
-	if (!bOverMenu && WasInputKeyJustPressed(EKeys::MouseScrollUp)) Distance = FMath::Max(50.0, Distance * 0.9);
-	if (!bOverMenu && WasInputKeyJustPressed(EKeys::MouseScrollDown)) Distance = FMath::Min(20000.0, Distance / 0.9);
+	if (!bOverMenu && !bWalking && WasInputKeyJustPressed(EKeys::MouseScrollUp)) Distance = FMath::Max(50.0, Distance * 0.9);
+	if (!bOverMenu && !bWalking && WasInputKeyJustPressed(EKeys::MouseScrollDown)) Distance = FMath::Min(20000.0, Distance / 0.9);
 
 	FVector Origin, Direction;   // light up the piece under the mouse
 	if (bOverMenu) B->SetHighlight(-1);
@@ -277,6 +443,18 @@ void ASliceDemoHUD::DrawHUD()
 		Y += Row + Gap;
 	};
 
+	// The line being traced, in white with a dark edge so it shows on any stone.
+	const TArray<ASliceDemoController::FTraceMark>& Drawn = PC->GetTrace();
+	for (int32 Pass = 0; Pass < 2; ++Pass)
+	{
+		for (int32 I = 1; I < Drawn.Num(); ++I)
+		{
+			if (!Drawn[I].bJoined) continue;
+			DrawLine((float)Drawn[I - 1].At.X, (float)Drawn[I - 1].At.Y, (float)Drawn[I].At.X, (float)Drawn[I].At.Y,
+				Pass ? FLinearColor::White : FLinearColor::Black, (Pass ? 2.0f : 5.0f) * S);
+		}
+	}
+
 	const ESliceDemoTool Tool = PC->Tool;
 	const int32 Pieces = B->NumPieces(), Picked = B->GetPicked(), Under = B->GetHighlight();
 	const double Power = B->Power;
@@ -290,10 +468,18 @@ void ASliceDemoHUD::DrawHUD()
 	Label(TEXT("Tool"), Faint);
 	Choices({ { TEXT("Hammer (H)"), ESliceDemoCommand::Hammer, Tool == ESliceDemoTool::Hammer, true },
 		{ TEXT("Chisel (C)"), ESliceDemoCommand::Chisel, Tool == ESliceDemoTool::Chisel, true } });
-	Choices({ { TEXT("Saw (S)"), ESliceDemoCommand::Saw, Tool == ESliceDemoTool::Saw, true },
-		{ TEXT("Pick a piece (V)"), ESliceDemoCommand::Pick, Tool == ESliceDemoTool::Pick, true } });
-	Label(TEXT("How hard (1, 2, 3)"), Faint);
-	Choices({ { TEXT("Light"), ESliceDemoCommand::Light, Power < 1.15, true },
+	Choices({ { PC->IsWalking() ? TEXT("Saw (Q)") : TEXT("Saw (S)"), ESliceDemoCommand::Saw, Tool == ESliceDemoTool::Saw, true },
+		{ TEXT("Trace a line (T)"), ESliceDemoCommand::Trace, Tool == ESliceDemoTool::Trace, true } });
+	Choices({ { TEXT("Pick a piece (V)"), ESliceDemoCommand::Pick, Tool == ESliceDemoTool::Pick, true } });
+	Label(TEXT("Start from (B)"), Faint);
+	Choices({ { TEXT("A block"), ESliceDemoCommand::Block, !B->IsStatue(), true },
+		{ TEXT("A statue"), ESliceDemoCommand::Statue, B->IsStatue(), B->HasStatue() } });
+	Label(TEXT("View (Tab)"), Faint);
+	Choices({ { TEXT("From outside"), ESliceDemoCommand::Orbit, !PC->IsWalking(), true },
+		{ TEXT("On foot"), ESliceDemoCommand::Walk, PC->IsWalking(), true } });
+	Label(TEXT("How hard (1, 2, 3, 4)"), Faint);
+	Choices({ { TEXT("Tap"), ESliceDemoCommand::Tap, Power < 0.7, true },
+		{ TEXT("Light"), ESliceDemoCommand::Light, Power >= 0.7 && Power < 1.15, true },
 		{ TEXT("Medium"), ESliceDemoCommand::Medium, Power >= 1.15 && Power < 1.95, true },
 		{ TEXT("Hard"), ESliceDemoCommand::Hard, Power >= 1.95, true } });
 	Label(TEXT("Gravity (G)"), Faint);
@@ -317,7 +503,21 @@ void ASliceDemoHUD::DrawHUD()
 	Label(Under >= 0 ? FString::Printf(TEXT("Under the mouse: piece %d, %s"), Under, *Share(Under)) : FString(TEXT("Under the mouse: nothing")), Faint);
 	Y += Gap;
 	Choices({ { TEXT("Undo (Z)"), ESliceDemoCommand::Undo, false, true }, { TEXT("New block (R)"), ESliceDemoCommand::NewBlock, false, true } });
-	Label(TEXT("Drag to turn, wheel to come closer."), Faint);
+	if (PC->IsWalking())
+	{
+		Label(TEXT("W A S D walk, Space jumps, Shift runs."), Faint);
+		Label(Tool == ESliceDemoTool::Trace ? TEXT("Drag on the block to draw, right button to look.")
+			: TEXT("Drag, or hold the right button, to look around."), Faint);
+	}
+	else if (Tool == ESliceDemoTool::Trace)
+	{
+		Label(TEXT("Drag on the block to draw a line."), Faint);
+		Label(TEXT("Drag beside it, or with the right button, to turn."), Faint);
+	}
+	else
+	{
+		Label(TEXT("Drag to turn, wheel to come closer."), Faint);
+	}
 	Y += Pad - Gap;
 
 	Panel = FBox2D(FVector2D(X0, Y0), FVector2D(X0 + Width, Y));

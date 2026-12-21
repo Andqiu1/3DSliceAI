@@ -2,9 +2,10 @@
 //
 // A block is a box of voxels (color, and the stored relief in alpha) whose longest side spans -1..1 in block
 // units.  Its frame is the browser's: x right, y up, z towards the viewer.  The record of an object is the list
-// of operations made on it (saw cuts, hammer blows, deleted pieces); the pieces follow from that record the same
-// way every time.  A surface is a plane and, for a crack, heights over a window of it.  A piece is the block on
-// one chosen side of every surface that bounds it.
+// of operations made on it (saw cuts, hammer blows, deleted pieces, scored lines); the pieces follow from that
+// record the same way every time.  A surface is a plane and, for a crack, heights over a window of it.  A piece is
+// the block on one chosen side of every surface that bounds it.  A scored line changes no piece: it is a groove in
+// the block's voxels.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -58,7 +59,14 @@ struct SLICESIM_API FSliceSurface
 };
 using FSliceSurfaceRef = TSharedPtr<FSliceSurface, ESPMode::ThreadSafe>;
 
-enum class ESliceTool : uint8 { Saw, Hammer, Chip, Delete };
+/** A point of a scored line: on the surface of a piece, with the way into the stone there. */
+struct SLICESIM_API FSliceScorePoint
+{
+	FVector3d Point = FVector3d::ZeroVector, Inward = FVector3d::ZeroVector;
+	bool bJoined = false;   // the line runs on from the point before this one
+};
+
+enum class ESliceTool : uint8 { Saw, Hammer, Chip, Delete, Score };
 
 struct SLICESIM_API FSliceOp
 {
@@ -75,6 +83,12 @@ struct SLICESIM_API FSliceOp
 	TArray<FVector3d> Away;   // the way each part of the blow falls
 	double Grow = 1.0;        // 0 to 1 while the pieces of a blow come apart
 	bool bOff = false;        // a chip that has fallen away: its piece is gone
+	// A scored line: its points, the voxels it changed with the four bytes each held before (for undo), the
+	// voxels it counts as scored, and the box of voxels it changed (ScoreMax is one past the last).
+	TArray<FSliceScorePoint> Line;
+	TArray<int32> Scored, Marks;
+	TArray<uint32> Before;
+	FIntVector ScoreMin = FIntVector::ZeroValue, ScoreMax = FIntVector::ZeroValue;
 };
 using FSliceOpRef = TSharedPtr<FSliceOp, ESPMode::ThreadSafe>;
 
@@ -178,6 +192,23 @@ public:
 	/** One of cut.js's six saw planes, in turn. */
 	void SawNext(int32 Target, double Pos = 0.0);
 	void Delete(int32 Target);
+	/**
+	 * Score a line into the stone: a groove HalfWidth voxels to each side of the line and Depth voxels deep.  Its
+	 * voxels get the brightness DarkLuminance (0..1, that of the material's darkest veins or less) and a lower
+	 * stored height, so the groove shows.  Nothing else records it for the networks: they read dark stone as weak,
+	 * as they do for veins, and so find a line of weak stone there.  A line scored over an older one goes deeper
+	 * by Depth.  Returns the operation, or nothing when the line changed no voxel.  It changes the block's voxels:
+	 * call it on the thread that owns the record, while no blow is being worked out.
+	 */
+	FSliceOpRef Score(const TArray<FSliceScorePoint>& Line, double HalfWidth, double Depth, double DarkLuminance);
+	/** The point of a scored line nearest to P and no further than Reach voxels from it. */
+	bool NearestScore(const FVector3d& P, double Reach, FVector3d& Out) const;
+	/**
+	 * How much of the scored lines around a blow its cracks run along: the share of the lines' points on the struck
+	 * piece and within Reach voxels of the blow that are no more than Near voxels from a crack.  OutPoints is how
+	 * many points that was.  Call it before the blow is committed.
+	 */
+	double ScoreFollowed(const FSliceOp& Blow, int32& OutPoints, double Reach = 100.0, double Near = 5.0) const;
 	bool Undo();
 	void Reset();
 	void Commit(const FSliceOpRef& Op);
@@ -216,6 +247,27 @@ public:
 	static constexpr double ChiselEdge = 6.0;     // half the chisel's edge, in voxels,
 	static constexpr double ChipBack = 5.0;       // how near the face a crack ends that came back to it,
 	static constexpr double ChipWide = 0.4;       // and half the chip's width across, as a share of its length
+	static constexpr double ScoreGroove = 2.0;    // how many voxels lower a scored line's stored height is
+
+	/**
+	 * A form the block starts as in place of the whole box, such as a statue.  It is one more thing a point of a
+	 * piece has to be inside, like the box itself: `Depths` says how deep inside the form every voxel of a grid
+	 * is, in counts of `Unit` voxels (negative outside), laid out as the block's voxels are.  The grid stands in
+	 * the middle of the block's floor.  False when it does not fit in the block.  Starts the record again.
+	 */
+	bool SetForm(TArray<int8>&& Depths, const FIntVector& Dim, double Unit);
+	void ClearForm();
+	bool HasForm() const { return Form.Num() > 0; }
+	/** Half the size of the stone the block starts as: the block's own, or the box around its form. */
+	FVector3d StoneHalf() const
+	{
+		if (!Form.Num()) return HalfSize;
+		return FVector3d(FMath::Min(HalfSize.X, 0.5 * FormDim.X * VoxSize), HalfSize.Y, FMath::Min(HalfSize.Z, 0.5 * FormDim.Z * VoxSize));
+	}
+	/** How deep inside the form a point is, in block units, negative outside; very deep when there is no form. */
+	double FormDepth(const FVector3d& P) const;
+	/** The way into the form at a point near its surface, or zero where it cannot be told. */
+	FVector3d FormInward(const FVector3d& P) const;
 
 	// ---- geometry ------------------------------------------------------------------------------------
 	bool InPiece(const TArray<TPair<int32, int32>>& Sides, const FVector3d& P) const;
@@ -230,7 +282,12 @@ public:
 	 * Without bTurn the pieces slide apart and do not turn. */
 	void PieceMotion(const FSlicePiece& Piece, double Open, FSliceRot& OutRot, FVector3d& OutMove, bool bTurn = true) const;
 	/** The share of the coarse grid's points inside a piece: about how much of the block it is. */
-	double ShareOf(const FSlicePiece& Piece) const { return GridPoints.Num() ? (double)Piece.Count / GridPoints.Num() : 0.0; }
+	/** A piece's share of the stone it started as: the whole block, or the form the block starts as. */
+	double ShareOf(const FSlicePiece& Piece) const
+	{
+		const int32 All = Form.Num() ? FormPoints : GridPoints.Num();
+		return All ? (double)Piece.Count / All : 0.0;
+	}
 	/** The operation that made a piece what it is and which of its parts the piece is, or false for the whole block. */
 	bool MadeBy(const FSlicePiece& Piece, int32& OutOp, int32& OutPart) const;
 	int32 VoxelIndex(const FVector3d& P) const;
@@ -244,6 +301,13 @@ private:
 	double VoxSize = 1.0;
 	TArray<FVector3d> GridPoints;
 	TArray<FSliceOpRef> Record;
+	TBitArray<> Marked;   // the voxels that are part of a scored line
+	TArray<int8> Form;    // the form the block starts as, if any
+	FIntVector FormDim = FIntVector::ZeroValue, FormAt = FIntVector::ZeroValue;   // its grid, and where that starts in the block's voxels
+	double FormUnit = 0.0;
+	int32 FormPoints = 0;   // how many of the grid's points are inside the form
+	void Unscore(const FSliceOp& Op);
+	void Remark();
 	FSliceLayout Laid;
 	bool bLaidOut = false;
 

@@ -18,6 +18,8 @@
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PhysicsEngine/AggregateGeom.h"
+#include "RenderingThread.h"
+#include "RHICommandList.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "TextureResource.h"
@@ -35,6 +37,11 @@ double ASliceBlockActor::Scale() const { return UnitsPerVoxel / Sim.Vox(); }
 FVector ASliceBlockActor::GetBlockExtent() const
 {
 	return FVector(SliceMesher::ToUnreal(Sim.Half(), Scale()));
+}
+
+FVector ASliceBlockActor::GetStoneExtent() const
+{
+	return FVector(SliceMesher::ToUnreal(Sim.StoneHalf(), Scale()));
 }
 
 void ASliceBlockActor::Say(const FString& Message)
@@ -165,6 +172,44 @@ void ASliceBlockActor::MakeVolume()
 	PickedMaterial = Make(1.0f);
 }
 
+// The voxels of a box (Max is one past the last) as they are now, sent to the volume texture: a scored line, or
+// one taken back.  Only that box is sent, so a line costs a few hundred kilobytes and not the whole block.
+void ASliceBlockActor::UpdateVolume(const FIntVector& Min, const FIntVector& Max)
+{
+	FTextureResource* Resource = Volume ? Volume->GetResource() : nullptr;
+	if (!Resource) return;
+	const FSliceBlock& B = Sim.GetBlock();
+	const FIntVector Lo(FMath::Max(Min.X, 0), FMath::Max(Min.Y, 0), FMath::Max(Min.Z, 0));
+	const FIntVector Hi(FMath::Min(Max.X, B.Size.X), FMath::Min(Max.Y, B.Size.Y), FMath::Min(Max.Z, B.Size.Z));
+	const FIntVector N = Hi - Lo;
+	if (N.X <= 0 || N.Y <= 0 || N.Z <= 0) return;
+	TArray<uint8> Data;
+	Data.SetNumUninitialized((int64)N.X * N.Y * N.Z * 4);
+	uint8* Out = Data.GetData();
+	for (int32 Z = Lo.Z; Z < Hi.Z; ++Z)
+	{
+		for (int32 Y = Lo.Y; Y < Hi.Y; ++Y)
+		{
+			const uint8* In = &B.Voxels[4 * (((int64)Z * B.Size.Y + Y) * B.Size.X + Lo.X)];
+			for (int32 X = 0; X < N.X; ++X, In += 4, Out += 4)
+			{
+				Out[0] = In[2];
+				Out[1] = In[1];
+				Out[2] = In[0];
+				Out[3] = In[3];
+			}
+		}
+	}
+	const FUpdateTextureRegion3D Region(Lo.X, Lo.Y, Lo.Z, 0, 0, 0, N.X, N.Y, N.Z);
+	ENQUEUE_RENDER_COMMAND(SliceUpdateVolume)([Resource, Region, Data = MoveTemp(Data)](FRHICommandListImmediate& RHICmdList)
+	{
+		if (FRHITexture* Texture = Resource->GetTexture3DRHI())
+		{
+			RHICmdList.UpdateTexture3D(Texture, 0, Region, Region.Width * 4, Region.Width * Region.Height * 4, Data.GetData());
+		}
+	});
+}
+
 void ASliceBlockActor::BeginPlay()
 {
 	Super::BeginPlay();
@@ -174,6 +219,8 @@ void ASliceBlockActor::BeginPlay()
 		Say(TEXT("The sim did not load: ") + Error + TEXT(". Run scripts/export_unreal_sim.py for this project."));
 		return;
 	}
+	if (const double Stands = 2.0 * GetBlockExtent().Z; BlockHeight > 0.0 && Stands > 0.0) UnitsPerVoxel *= BlockHeight / Stands;
+	bStatueFound = FPaths::FileExists(StatuePath());
 	MakeVolume();
 	bReady = true;
 	if (bToughnessGrid && Fracture.IsValid() && Fracture->Handles(Sim.GetBlock().Name))
@@ -261,7 +308,8 @@ void ASliceBlockActor::Remesh()
 		PendingKeys.Add(Key);
 		// A piece on a break that is still coarse gets cells twice as big: quicker, and it shows no less of it.
 		const bool bCoarse = P.Sides.ContainsByPredicate([&L](const TPair<int32, int32>& S) { return L.Geo[S.Key]->Refine.IsValid(); });
-		Cells.Add(bCoarse ? 2.0 * MeshCellVoxels : MeshCellVoxels);
+		const double Cell = Sim.HasForm() ? StatueMeshCellVoxels : MeshCellVoxels;
+		Cells.Add(bCoarse ? 2.0 * Cell : Cell);
 	}
 	PlacePieces();
 	if (!Build.Num())
@@ -550,8 +598,23 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 		PendingStrike.Reset();
 		NetworkSeconds = Result.Seconds;
 		UE_LOG(LogSliceSim, Log, TEXT("Networks: %.0f ms in all: %s"), Result.Seconds * 1000.0, *Result.Times);
+		LastFollowed = -1.0f;
 		if (Result.bBroke && Result.Op.IsValid())
 		{
+			// With scored lines near the blow: did its cracks run along them?  Asked before the blow is in the record.
+			int32 Near = 0;
+			const double Along = Result.Op->Tool == ESliceTool::Hammer ? Sim.ScoreFollowed(*Result.Op, Near) : 0.0;
+			if (Near >= 8)
+			{
+				LastFollowed = (float)Along;
+				UE_LOG(LogSliceSim, Log, TEXT("Score: the cracks ran along %.0f%% of the scored line near the blow (%d points of it)."), Along * 100.0, Near);
+				FVector3d OnLine;
+				if (Sim.NearestScore(Result.Op->Point, 12.0, OnLine))   // said only of a blow that was aimed at a line
+				{
+					Result.Message += Along >= 0.6 ? TEXT(" It followed the scored line.") : Along >= 0.3 ? TEXT(" It followed part of the scored line.")
+						: TEXT(" It did not follow the scored line.");
+				}
+			}
 			Result.Op->Grow = bPhysics ? 1.0 : 0.0;   // with physics the pieces come apart by themselves
 			Sim.Commit(Result.Op);
 			if (Result.Op->Cracks.ContainsByPredicate([](const FSliceSurfaceRef& G) { return G->Refine.IsValid(); })) ToRefine.Add(Result.Op);
@@ -580,6 +643,12 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 		FSliceRefined Done = PendingRefine.Consume();
 		PendingRefine.Reset();
 		ApplyRefine(MoveTemp(Done));
+	}
+	if (ScoreWaiting.IsSet() && !IsBusy())
+	{
+		const TArray<FSliceScorePoint> Line = MoveTemp(ScoreWaiting.GetValue());
+		ScoreWaiting.Reset();
+		ScoreNow(Line);
 	}
 	if (Queued.IsSet() && !IsBusy())
 	{
@@ -712,7 +781,7 @@ FVector ASliceBlockActor::GetViewCenter(float& OutRadius) const
 	}
 	if (!Box.IsValid)
 	{
-		OutRadius = (float)GetBlockExtent().Size();
+		OutRadius = (float)GetStoneExtent().Size();
 		return GetActorLocation();
 	}
 	OutRadius = (float)Box.GetExtent().Size();
@@ -743,6 +812,9 @@ bool ASliceBlockActor::UseTool(ESliceDemoTool Tool, FVector Origin, FVector Dire
 		return true;
 	case ESliceDemoTool::Delete:
 		return DeletePiece(Hit.Piece);
+	case ESliceDemoTool::Trace:
+		Say(TEXT("Hold the button down and draw a line across the block."));
+		return false;
 	case ESliceDemoTool::Saw:
 		if (Sim.Room() < 1) { Say(TEXT("That is as many pieces as the sim keeps.")); return false; }
 		Sim.SawNext(Hit.Piece);
@@ -755,6 +827,17 @@ bool ASliceBlockActor::UseTool(ESliceDemoTool Tool, FVector Origin, FVector Dire
 	}
 	if (!Cracks.IsLoaded()) { Say(TEXT("The crack network is not loaded.")); return false; }
 	const bool bChisel = Tool == ESliceDemoTool::Chisel;
+	if (!bChisel && ScoreSeatVoxels > 0.0)   // a blow right beside a scored line lands on it, as a point seats in a groove
+	{
+		FVector3d On;
+		FSliceHit Seated;
+		if (Sim.NearestScore(Hit.Point, ScoreSeatVoxels, On)
+			&& Sim.Trace(Sim.Layout().Pieces[Hit.Piece], On - Hit.Ray * (8.0 * Sim.Vox()), Hit.Ray, Seated)
+			&& (Seated.Point - On).Length() < 3.0 * Sim.Vox())
+		{
+			Hit = Seated;
+		}
+	}
 	if (!bChisel) Sim.PointsIn(Hit.Piece);   // the hammer's blow reads the piece's points; the chisel does not
 	const FSliceSim* S = &Sim;
 	const FSliceCrackNet* Net = &Cracks;
@@ -768,6 +851,95 @@ bool ASliceBlockActor::UseTool(ESliceDemoTool Tool, FVector Origin, FVector Dire
 	});
 	Say(bChisel ? TEXT("Chiselling...") : TEXT("Working out the cracks..."));
 	return true;
+}
+
+// ---- scored lines ----------------------------------------------------------------------------------------
+
+void ASliceBlockActor::BeginTrace()
+{
+	Tracing.Reset();
+	bTracing = bReady;
+	bTraceBroken = false;
+	TracePiece = -1;
+}
+
+void ASliceBlockActor::CancelTrace()
+{
+	Tracing.Reset();
+	bTracing = false;
+}
+
+bool ASliceBlockActor::TraceTo(FVector Origin, FVector Direction)
+{
+	if (!bReady || !bTracing) return false;
+	FSliceHit Hit;
+	if (!BestHit(Origin, Direction, Hit))
+	{
+		bTraceBroken = true;
+		return false;
+	}
+	FSliceScorePoint P;
+	P.Point = Hit.Point;
+	P.Inward = Hit.Inward.GetSafeNormal();
+	if (Tracing.Num() && !bTraceBroken)
+	{
+		// The line runs on over the same piece, and over to a piece that still lies against it.
+		const double Step = (P.Point - Tracing.Last().Point).Length() / Sim.Vox();
+		if (Step < 0.5) return true;   // the hand has hardly moved
+		P.bJoined = Step < (Hit.Piece == TracePiece ? 48.0 : 6.0);
+	}
+	Tracing.Add(P);
+	TracePiece = Hit.Piece;
+	bTraceBroken = false;
+	return true;
+}
+
+bool ASliceBlockActor::EndTrace()
+{
+	if (!bTracing) return false;
+	const TArray<FSliceScorePoint> Line = MoveTemp(Tracing);
+	CancelTrace();
+	double Length = 0.0;
+	for (int32 I = 1; I < Line.Num(); ++I) if (Line[I].bJoined) Length += (Line[I].Point - Line[I - 1].Point).Length() / Sim.Vox();
+	if (Length < 4.0)
+	{
+		Say(TEXT("Hold the button down and draw a line across the block."));
+		return false;
+	}
+	if (IsBusy())   // a blow may be reading the block's voxels: score it as soon as the last tool is in
+	{
+		ScoreWaiting = Line;
+		return true;
+	}
+	return ScoreNow(Line);
+}
+
+bool ASliceBlockActor::ScoreNow(const TArray<FSliceScorePoint>& Line)
+{
+	const double Start = FPlatformTime::Seconds();
+	double Dark = 0.2;
+	if (Cracks.DarkEnd(Sim.GetBlock().Name, Dark)) Dark *= 0.6;   // darker than the darkest veins, so it shows on any stone
+	const FSliceOpRef Op = Sim.Score(Line, ScoreHalfWidth, ScoreDepth, Dark);
+	if (!Op.IsValid())
+	{
+		Say(TEXT("There was nothing there to score."));
+		return false;
+	}
+	UpdateVolume(Op->ScoreMin, Op->ScoreMax);
+	double Length = 0.0;
+	for (int32 I = 1; I < Line.Num(); ++I) if (Line[I].bJoined) Length += (Line[I].Point - Line[I - 1].Point).Length() / Sim.Vox();
+	const FIntVector Box = Op->ScoreMax - Op->ScoreMin;
+	UE_LOG(LogSliceSim, Log, TEXT("Scored: a line of %.0f voxels, %.1f wide and %.0f deep: %d voxels changed in a box of %d x %d x %d, in %.1f ms."),
+		Length, 2.0 * ScoreHalfWidth, ScoreDepth, Op->Scored.Num(), Box.X, Box.Y, Box.Z, (FPlatformTime::Seconds() - Start) * 1000.0);
+	Say(TEXT("Scored. Hit the line with the hammer and the split tends to run along it. A tap is enough."));
+	return true;
+}
+
+int32 ASliceBlockActor::NumScores() const
+{
+	int32 N = 0;
+	for (const FSliceOpRef& Op : Sim.Ops()) N += Op->Tool == ESliceTool::Score ? 1 : 0;
+	return N;
 }
 
 void ASliceBlockActor::SawBiggest()
@@ -784,7 +956,14 @@ void ASliceBlockActor::SawBiggest()
 void ASliceBlockActor::UndoLast()
 {
 	if (!bReady || IsBusy()) return;
+	const FSliceOpRef Last = Sim.Ops().Num() ? Sim.Ops().Last() : FSliceOpRef();
 	if (!Sim.Undo()) return;
+	if (Last.IsValid() && Last->Tool == ESliceTool::Score)   // a scored line: the pieces are as they were
+	{
+		UpdateVolume(Last->ScoreMin, Last->ScoreMax);
+		Say(TEXT("Undone: that scored line is gone."));
+		return;
+	}
 	// The pieces of the undone operation are gone, and the next operation uses their numbers again.  A mesh is
 	// recognised by the addresses of its piece's surfaces, which a new surface can get again, so nothing of
 	// theirs is kept: a later piece of the same number would be shown with the old one's mesh.
@@ -853,10 +1032,64 @@ void ASliceBlockActor::DropPiece(int32 Id)
 	Push.Remove(Id);
 }
 
+FString ASliceBlockActor::StatuePath() const
+{
+	return (DataDirectory.IsEmpty() ? FPaths::ProjectDir() / TEXT("SliceData") : DataDirectory) / TEXT("statue") / TEXT("statue.shape");
+}
+
+bool ASliceBlockActor::SetStatue(bool bOn)
+{
+	if (!bReady || IsBusy()) return false;
+	if (bOn == Sim.HasForm()) return true;
+	StartAgain(bOn ? 1 : 0, bOn ? TEXT("A statue, of the same stone.") : TEXT("A new block."));
+	return bOn == Sim.HasForm();
+}
+
 void ASliceBlockActor::ResetBlock()
 {
 	if (!bReady || IsBusy()) return;
+	StartAgain(-1, Sim.HasForm() ? TEXT("A new statue.") : TEXT("A new block."));
+}
+
+void ASliceBlockActor::StartAgain(int32 Statue, const FString& News)
+{
+	FIntVector Lo(MAX_int32, MAX_int32, MAX_int32), Hi(0, 0, 0);   // the voxels the scored lines changed
+	for (const FSliceOpRef& Op : Sim.Ops())
+	{
+		if (Op->Tool != ESliceTool::Score || !Op->Scored.Num()) continue;
+		Lo = FIntVector(FMath::Min(Lo.X, Op->ScoreMin.X), FMath::Min(Lo.Y, Op->ScoreMin.Y), FMath::Min(Lo.Z, Op->ScoreMin.Z));
+		Hi = FIntVector(FMath::Max(Hi.X, Op->ScoreMax.X), FMath::Max(Hi.Y, Op->ScoreMax.Y), FMath::Max(Hi.Z, Op->ScoreMax.Z));
+	}
+	FString Trouble;
+	if (Statue == 1)
+	{
+		// The file: "SSH1", the grid's size along x, y and z, how many voxels one count is, then a depth for every voxel.
+		TArray<uint8> Bytes;
+		int32 N[3] = { 0, 0, 0 };
+		float Unit = 0.0f;
+		if (FFileHelper::LoadFileToArray(Bytes, *StatuePath()) && Bytes.Num() > 20 && FMemory::Memcmp(Bytes.GetData(), "SSH1", 4) == 0)
+		{
+			FMemory::Memcpy(N, Bytes.GetData() + 4, 12);
+			FMemory::Memcpy(&Unit, Bytes.GetData() + 16, 4);
+		}
+		TArray<int8> Depths;
+		if (N[0] > 0 && N[1] > 0 && N[2] > 0 && (int64)N[0] * N[1] * N[2] == Bytes.Num() - 20)
+		{
+			Depths.SetNumUninitialized(Bytes.Num() - 20);
+			FMemory::Memcpy(Depths.GetData(), Bytes.GetData() + 20, Depths.Num());
+		}
+		if (!Depths.Num()) Trouble = TEXT("There is no statue to start from: run scripts/make_statue_shape.py for this project.");
+		else if (!Sim.SetForm(MoveTemp(Depths), FIntVector(N[0], N[1], N[2]), Unit)) Trouble = TEXT("The statue does not fit in this block.");
+	}
+	else if (Statue == 0)
+	{
+		Sim.ClearForm();
+	}
 	Sim.Reset();
+	UpdateVolume(Lo, Hi);
+	CancelTrace();
+	ScoreWaiting.Reset();
+	LastFollowed = -1.0f;
 	FallingChips.Reset();
 	Highlight = Picked = -1;
 	Focus.Reset();
@@ -869,7 +1102,7 @@ void ASliceBlockActor::ResetBlock()
 	MeshKeys.Reset();
 	ToolStart = FPlatformTime::Seconds();
 	Remesh();
-	Say(TEXT("A new block."));
+	Say(Trouble.IsEmpty() ? News : Trouble);
 }
 
 void ASliceBlockActor::SetOpen(double Amount) { Open = FMath::Clamp(Amount, 0.0, 100.0); }

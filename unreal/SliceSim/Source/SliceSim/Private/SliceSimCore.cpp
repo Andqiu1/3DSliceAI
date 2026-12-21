@@ -129,7 +129,9 @@ void FSliceSim::OnGrid(const FSliceSurface& G, int32 U0, int32 V0, FSliceFractur
 
 void FSliceSim::SetBlock(FSliceBlock&& InBlock)
 {
+	Record.Reset();   // the scored lines of the block before are not taken back out of this one
 	Block = MoveTemp(InBlock);
+	Marked.Init(false, Block.Size.X * Block.Size.Y * Block.Size.Z);
 	Toughness.Reset();
 	const double Big = FMath::Max3(Block.Size.X, Block.Size.Y, Block.Size.Z);
 	HalfSize = FVector3d(Block.Size.X / Big, Block.Size.Y / Big, Block.Size.Z / Big);   // the longest side spans -1..1
@@ -142,8 +144,65 @@ void FSliceSim::SetBlock(FSliceBlock&& InBlock)
 	Reset();
 }
 
+// ---- the form the block starts as ------------------------------------------------------------------------
+
+bool FSliceSim::SetForm(TArray<int8>&& Depths, const FIntVector& Dim, double Unit)
+{
+	const FIntVector Size = Block.Size;
+	if (Dim.X < 2 || Dim.Y < 2 || Dim.Z < 2 || Dim.X > Size.X || Dim.Y > Size.Y || Dim.Z > Size.Z || Unit <= 0.0
+		|| Depths.Num() != (int64)Dim.X * Dim.Y * Dim.Z)
+	{
+		return false;
+	}
+	Reset();   // before the form changes: scored lines are taken back out of the voxels
+	Form = MoveTemp(Depths);
+	FormDim = Dim;
+	FormUnit = Unit;
+	FormAt = FIntVector((Size.X - Dim.X) / 2, Size.Y - Dim.Y, (Size.Z - Dim.Z) / 2);   // rows run downwards: the last is the floor
+	FormPoints = 0;
+	for (const FVector3d& P : GridPoints) FormPoints += FormDepth(P) > 0.0;
+	Changed();
+	return true;
+}
+
+void FSliceSim::ClearForm()
+{
+	Reset();
+	Form.Empty();
+	FormDim = FormAt = FIntVector::ZeroValue;
+	FormPoints = 0;
+	Changed();
+}
+
+double FSliceSim::FormDepth(const FVector3d& P) const
+{
+	if (!Form.Num()) return 1e9;
+	// In the grid's own voxels; its value (i, j, k) is for the middle of that voxel.  Past its edges the value at
+	// the edge holds: outside on every side, and at the floor whatever stands on the floor.
+	const double X = FMath::Clamp((P.X + HalfSize.X) / VoxSize - FormAt.X - 0.5, 0.0, FormDim.X - 1.0);
+	const double Y = FMath::Clamp((HalfSize.Y - P.Y) / VoxSize - FormAt.Y - 0.5, 0.0, FormDim.Y - 1.0);
+	const double Z = FMath::Clamp((P.Z + HalfSize.Z) / VoxSize - FormAt.Z - 0.5, 0.0, FormDim.Z - 1.0);
+	const int32 I = FMath::Min((int32)X, FormDim.X - 2), J = FMath::Min((int32)Y, FormDim.Y - 2), K = FMath::Min((int32)Z, FormDim.Z - 2);
+	const double U = X - I, V = Y - J, W = Z - K;
+	const int8* At = &Form[((int64)K * FormDim.Y + J) * FormDim.X + I];
+	const int64 Row = FormDim.X, Layer = (int64)FormDim.X * FormDim.Y;
+	const double A = FMath::Lerp(FMath::Lerp((double)At[0], (double)At[1], U), FMath::Lerp((double)At[Row], (double)At[Row + 1], U), V);
+	const double B = FMath::Lerp(FMath::Lerp((double)At[Layer], (double)At[Layer + 1], U), FMath::Lerp((double)At[Layer + Row], (double)At[Layer + Row + 1], U), V);
+	return FMath::Lerp(A, B, W) * FormUnit * VoxSize;
+}
+
+FVector3d FSliceSim::FormInward(const FVector3d& P) const
+{
+	if (!Form.Num()) return FVector3d::ZeroVector;
+	const double H = 1.5 * VoxSize;   // the depth grows going in
+	const FVector3d Slope(FormDepth(P + FVector3d(H, 0, 0)) - FormDepth(P - FVector3d(H, 0, 0)), FormDepth(P + FVector3d(0, H, 0)) - FormDepth(P - FVector3d(0, H, 0)),
+		FormDepth(P + FVector3d(0, 0, H)) - FormDepth(P - FVector3d(0, 0, H)));
+	return Slope.SizeSquared() > 1e-18 ? Norm(Slope) : FVector3d::ZeroVector;
+}
+
 bool FSliceSim::InPieceGeo(const TArray<TPair<int32, int32>>& Sides, const TArray<FSliceSurfaceRef>& Geo, const FVector3d& P) const
 {
+	if (Form.Num() && FormDepth(P) <= 0.0) return false;
 	// The newest surface first: a chip is cut out of its piece by its last one, which most points fail at once.
 	for (int32 I = Sides.Num() - 1; I >= 0; --I)
 	{
@@ -187,6 +246,7 @@ const FSliceLayout& FSliceSim::Layout()
 	{
 		FSliceOp& Op = *Record[O];
 		const int32 At = Op.Target = FMath::Clamp(Op.Target, 0, L.Pieces.Num() - 1);
+		if (Op.Tool == ESliceTool::Score) continue;   // a groove in the voxels: the pieces stay as they are
 		if (Op.Tool == ESliceTool::Delete)
 		{
 			L.Pieces[At].bGone = true;   // its number stays taken, so the others keep theirs
@@ -308,15 +368,225 @@ void FSliceSim::Delete(int32 Target)
 bool FSliceSim::Undo()
 {
 	if (!Record.Num()) return false;
-	Record.Pop();
+	const FSliceOpRef Last = Record.Pop();
+	if (Last->Tool == ESliceTool::Score)   // the pieces are as they were
+	{
+		Unscore(*Last);
+		Remark();
+		return true;
+	}
 	Changed();
 	return true;
 }
 
 void FSliceSim::Reset()
 {
+	for (int32 O = Record.Num() - 1; O >= 0; --O) if (Record[O]->Tool == ESliceTool::Score) Unscore(*Record[O]);
 	Record.Reset();
+	Remark();
 	Changed();
+}
+
+// ---- scored lines ----------------------------------------------------------------------------------------
+
+// A scored line is a groove in the stone.  Its voxels are made as dark as the material's darkest veins and their
+// stored height is lowered, and that is all: the networks get the same inputs as before, read from the block as
+// it now is.  They read dark stone as weak, which is how veins steer a crack, so a blow on the line finds weak
+// stone leading away from it on both sides.
+FSliceOpRef FSliceSim::Score(const TArray<FSliceScorePoint>& Line, double HalfWidth, double Depth, double DarkLuminance)
+{
+	const FIntVector Size = Block.Size;
+	if (Marked.Num() != Size.X * Size.Y * Size.Z || !Size.X) return nullptr;
+	// Voxel (x, y, z) holds the points from (x, y, z) to (x + 1, y + 1, z + 1) of this frame; rows run downwards.
+	auto ToVoxel = [this](const FVector3d& P) { return FVector3d((P.X + HalfSize.X) / VoxSize, (HalfSize.Y - P.Y) / VoxSize, (P.Z + HalfSize.Z) / VoxSize); };
+	auto IsMarked = [this, &Size](const FVector3d& V)
+	{
+		const int32 X = FMath::FloorToInt32(V.X), Y = FMath::FloorToInt32(V.Y), Z = FMath::FloorToInt32(V.Z);
+		return X >= 0 && Y >= 0 && Z >= 0 && X < Size.X && Y < Size.Y && Z < Size.Z && Marked[(Z * Size.Y + Y) * Size.X + X];
+	};
+
+	// A blade at every step along the line, from just above the surface down into the stone.  The groove is what
+	// lies within HalfWidth of a blade, so its bottom is round.
+	struct FBlade { FVector3d A, B; };
+	TArray<FBlade> Blades;
+	for (int32 I = 1; I < Line.Num(); ++I)
+	{
+		if (!Line[I].bJoined) continue;
+		const FSliceScorePoint& A = Line[I - 1];
+		const FSliceScorePoint& B = Line[I];
+		const int32 Steps = FMath::Max(1, FMath::CeilToInt32((B.Point - A.Point).Length() / (0.75 * VoxSize)));
+		for (int32 S = A.bJoined ? 1 : 0; S <= Steps; ++S)   // a point two stretches share is stamped once
+		{
+			const double T = (double)S / Steps;
+			const FVector3d P = ToVoxel(FMath::Lerp(A.Point, B.Point, T)), N = Norm(FMath::Lerp(A.Inward, B.Inward, T));
+			const FVector3d Down(N.X, -N.Y, N.Z);   // the way in, in voxels
+			int32 Already = 0;   // a line scored over an older one starts at the bottom of that one
+			while (Already < 96 && IsMarked(P + Down * (Already + 0.5))) ++Already;
+			Blades.Add({ P - Down, P + Down * FMath::Max(1.0, Already + Depth - 1.0) });
+		}
+	}
+	if (!Blades.Num()) return nullptr;
+	const double Reach = HalfWidth + 1.5;
+	FVector3d Lo(1e18, 1e18, 1e18), Hi(-1e18, -1e18, -1e18);
+	for (const FBlade& S : Blades)
+	{
+		Lo = FVector3d(FMath::Min3(Lo.X, S.A.X, S.B.X), FMath::Min3(Lo.Y, S.A.Y, S.B.Y), FMath::Min3(Lo.Z, S.A.Z, S.B.Z));
+		Hi = FVector3d(FMath::Max3(Hi.X, S.A.X, S.B.X), FMath::Max3(Hi.Y, S.A.Y, S.B.Y), FMath::Max3(Hi.Z, S.A.Z, S.B.Z));
+	}
+	auto Floor = [](double V, int32 Most) { return FMath::Clamp(FMath::FloorToInt32(V), 0, Most); };
+	const FIntVector Min(Floor(Lo.X - Reach, Size.X), Floor(Lo.Y - Reach, Size.Y), Floor(Lo.Z - Reach, Size.Z));
+	const FIntVector Max(Floor(Hi.X + Reach + 1.0, Size.X), Floor(Hi.Y + Reach + 1.0, Size.Y), Floor(Hi.Z + Reach + 1.0, Size.Z));
+	const FIntVector N = Max - Min;
+	if (N.X <= 0 || N.Y <= 0 || N.Z <= 0) return nullptr;
+
+	// How much of each voxel of that box the groove takes: 1 inside it, falling to 0 over a voxel at its edge.
+	TArray<float> Strength;
+	Strength.SetNumZeroed((int64)N.X * N.Y * N.Z);
+	for (const FBlade& S : Blades)
+	{
+		const FVector3d AB = S.B - S.A;
+		const double Long = FMath::Max(AB.SizeSquared(), 1e-12);
+		const int32 X0 = FMath::Max(Min.X, FMath::FloorToInt32(FMath::Min(S.A.X, S.B.X) - Reach)), X1 = FMath::Min(Max.X - 1, FMath::FloorToInt32(FMath::Max(S.A.X, S.B.X) + Reach));
+		const int32 Y0 = FMath::Max(Min.Y, FMath::FloorToInt32(FMath::Min(S.A.Y, S.B.Y) - Reach)), Y1 = FMath::Min(Max.Y - 1, FMath::FloorToInt32(FMath::Max(S.A.Y, S.B.Y) + Reach));
+		const int32 Z0 = FMath::Max(Min.Z, FMath::FloorToInt32(FMath::Min(S.A.Z, S.B.Z) - Reach)), Z1 = FMath::Min(Max.Z - 1, FMath::FloorToInt32(FMath::Max(S.A.Z, S.B.Z) + Reach));
+		for (int32 Z = Z0; Z <= Z1; ++Z)
+		{
+			for (int32 Y = Y0; Y <= Y1; ++Y)
+			{
+				float* Row = &Strength[((int64)(Z - Min.Z) * N.Y + (Y - Min.Y)) * N.X];
+				for (int32 X = X0; X <= X1; ++X)
+				{
+					const FVector3d C = FVector3d(X + 0.5, Y + 0.5, Z + 0.5) - S.A;
+					const double Far = (C - AB * FMath::Clamp(C.Dot(AB) / Long, 0.0, 1.0)).SizeSquared();   // from the blade, squared
+					if (Far >= FMath::Square(HalfWidth + 0.5)) continue;
+					const float V = (float)FMath::Min(1.0, HalfWidth + 0.5 - FMath::Sqrt(Far));
+					if (V > Row[X - Min.X]) Row[X - Min.X] = V;
+				}
+			}
+		}
+	}
+
+	const FSliceOpRef Op = MakeShared<FSliceOp, ESPMode::ThreadSafe>();
+	Op->Tool = ESliceTool::Score;
+	Op->Line = Line;
+	const int32 Groove = FMath::RoundToInt32(255.0 * FMath::Min(0.3, ScoreGroove / FMath::Max(StoredDeep(), 1.0)));
+	FIntVector First(MAX_int32, MAX_int32, MAX_int32), Final(-1, -1, -1);
+	for (int32 Z = Min.Z; Z < Max.Z; ++Z)
+	{
+		for (int32 Y = Min.Y; Y < Max.Y; ++Y)
+		{
+			for (int32 X = Min.X; X < Max.X; ++X)
+			{
+				const float S = Strength[((int64)(Z - Min.Z) * N.Y + (Y - Min.Y)) * N.X + (X - Min.X)];
+				if (S < 0.02f) continue;
+				const int32 Cell = (Z * Size.Y + Y) * Size.X + X;
+				if (S >= 0.5f)
+				{
+					Op->Marks.Add(Cell);
+					Marked[Cell] = true;
+				}
+				uint8* C = &Block.Voxels[4 * Cell];
+				const double Bright = (0.299 * C[0] + 0.587 * C[1] + 0.114 * C[2]) / 255.0;
+				const double Keep = 1.0 - S * (1.0 - FMath::Min(1.0, DarkLuminance / FMath::Max(Bright, 1e-3)));
+				const uint8 New[4] = { (uint8)FMath::RoundToInt32(C[0] * Keep), (uint8)FMath::RoundToInt32(C[1] * Keep),
+					(uint8)FMath::RoundToInt32(C[2] * Keep), (uint8)FMath::Max(0, C[3] - FMath::RoundToInt32(S * Groove)) };
+				if (FMemory::Memcmp(New, C, 4) == 0) continue;
+				uint32 Was;
+				FMemory::Memcpy(&Was, C, 4);
+				Op->Scored.Add(4 * Cell);
+				Op->Before.Add(Was);
+				FMemory::Memcpy(C, New, 4);
+				First = FIntVector(FMath::Min(First.X, X), FMath::Min(First.Y, Y), FMath::Min(First.Z, Z));
+				Final = FIntVector(FMath::Max(Final.X, X), FMath::Max(Final.Y, Y), FMath::Max(Final.Z, Z));
+			}
+		}
+	}
+	if (!Op->Scored.Num() && !Op->Marks.Num()) return nullptr;
+	if (Op->Scored.Num())
+	{
+		Op->ScoreMin = First;
+		Op->ScoreMax = Final + FIntVector(1, 1, 1);
+	}
+	Record.Add(Op);   // not Commit: the pieces are as they were, and so is their layout
+	return Op;
+}
+
+void FSliceSim::Unscore(const FSliceOp& Op)
+{
+	for (int32 I = Op.Scored.Num() - 1; I >= 0; --I) FMemory::Memcpy(&Block.Voxels[Op.Scored[I]], &Op.Before[I], 4);
+}
+
+// The voxels the scored lines of the record take up.
+void FSliceSim::Remark()
+{
+	Marked.Init(false, Block.Size.X * Block.Size.Y * Block.Size.Z);
+	for (const FSliceOpRef& Op : Record)
+	{
+		if (Op->Tool != ESliceTool::Score) continue;
+		for (const int32 Cell : Op->Marks) Marked[Cell] = true;
+	}
+}
+
+bool FSliceSim::NearestScore(const FVector3d& P, double Reach, FVector3d& Out) const
+{
+	double Best = FMath::Square(Reach * VoxSize);
+	bool bFound = false;
+	for (const FSliceOpRef& Op : Record)
+	{
+		if (Op->Tool != ESliceTool::Score) continue;
+		for (int32 I = 1; I < Op->Line.Num(); ++I)
+		{
+			if (!Op->Line[I].bJoined) continue;
+			const FVector3d A = Op->Line[I - 1].Point, AB = Op->Line[I].Point - A;
+			const FVector3d Q = A + AB * FMath::Clamp((P - A).Dot(AB) / FMath::Max(AB.SizeSquared(), 1e-18), 0.0, 1.0);
+			const double D = (P - Q).SizeSquared();
+			if (D < Best)
+			{
+				Best = D;
+				Out = Q;
+				bFound = true;
+			}
+		}
+	}
+	return bFound;
+}
+
+double FSliceSim::ScoreFollowed(const FSliceOp& Blow, int32& OutPoints, double Reach, double Near) const
+{
+	OutPoints = 0;
+	if (!bLaidOut || !Laid.Pieces.IsValidIndex(Blow.Target) || !Blow.Cracks.Num()) return 0.0;
+	const TArray<TPair<int32, int32>>& Sides = Laid.Pieces[Blow.Target].Sides;
+	int32 On = 0;
+	for (const FSliceOpRef& Op : Record)
+	{
+		if (Op->Tool != ESliceTool::Score) continue;
+		for (int32 I = 1; I < Op->Line.Num(); ++I)
+		{
+			if (!Op->Line[I].bJoined) continue;
+			const FSliceScorePoint& A = Op->Line[I - 1];
+			const FSliceScorePoint& B = Op->Line[I];
+			const int32 Steps = FMath::Max(1, FMath::CeilToInt32((B.Point - A.Point).Length() / (2.0 * VoxSize)));
+			for (int32 S = 1; S <= Steps; ++S)
+			{
+				const double T = (double)S / Steps;
+				// A voxel and a half under the line: the point itself is on the piece's own surface.
+				const FVector3d P = FMath::Lerp(A.Point, B.Point, T) + Norm(FMath::Lerp(A.Inward, B.Inward, T)) * (1.5 * VoxSize);
+				if ((P - Blow.Point).Length() > Reach * VoxSize || !InPiece(Sides, P)) continue;
+				++OutPoints;
+				for (int32 K = 0; K < Blow.Cracks.Num(); ++K)
+				{
+					const FSliceSurface& G = *Blow.Cracks[K];
+					if (K > 0 && (P - Blow.Point).Dot(G.T1) < 0.0) continue;   // a further crack runs one way from the blow only
+					if (FMath::Abs(G.Offset(P, VoxSize)) <= Near * VoxSize)
+					{
+						++On;
+						break;
+					}
+				}
+			}
+		}
+	}
+	return OutPoints ? (double)On / OutPoints : 0.0;
 }
 
 void FSliceSim::Commit(const FSliceOpRef& Op)
@@ -375,7 +645,7 @@ bool FSliceSim::Through(const FVector3d& P, const FVector3d& D, const TArray<TPa
 		Leave = FMath::Min(Leave, FMath::Max(One, Two));
 	}
 	if (Leave <= Enter) return false;
-	if (!Sides.Num()) { Out = FVector3d(Enter, Leave, Axis); return true; }
+	if (!Sides.Num() && !Form.Num()) { Out = FVector3d(Enter, Leave, Axis); return true; }
 	const double Step = 3 * VoxSize, Skim = 0.25 * VoxSize;
 	auto There = [&](double Z) { return InPiece(Sides, P + D * Z); };
 	// Walk in from one end until the piece starts, then close in on the spot.
@@ -410,6 +680,7 @@ double FSliceSim::Within(const FSlicePiece& Piece, const FVector3d& P) const
 		const double W = S.Value * (G.N.Dot(P) - G.D), Hr = 0.5 * G.Range;
 		Least = FMath::Min(Least, W >= Hr ? W : S.Value * G.Offset(P, VoxSize));   // past the heights no lookup is needed
 	}
+	if (Form.Num()) Least = FMath::Min(Least, FormDepth(P));
 	return Least;
 }
 
@@ -463,6 +734,16 @@ bool FSliceSim::Trace(const FSlicePiece& Piece, const FVector3d& Ro, const FVect
 		Out.T = T;
 		Out.Point = Ro + Rd * T;
 		Out.Ray = RdIn.GetSafeNormal();
+		if (Form.Num() && T > T0)   // on the form's own surface, when that is nearer than any cut
+		{
+			const double Off = FMath::Abs(FormDepth(Out.Point));
+			const FVector3d In = FormInward(Out.Point);
+			if (Off < 1.5 * VoxSize && !In.IsZero() && (Cut < 0 || Off < FMath::Abs(Laid.Geo[Cut]->Offset(Out.Point, VoxSize))))
+			{
+				Out.Inward = In;
+				return true;
+			}
+		}
 		if (Cut >= 0)
 		{
 			const TPair<int32, int32>* Side = Piece.Sides.FindByPredicate([Cut](const TPair<int32, int32>& S) { return S.Key == Cut; });
@@ -474,10 +755,10 @@ bool FSliceSim::Trace(const FSlicePiece& Piece, const FVector3d& Ro, const FVect
 		}
 		return true;
 	};
-	const bool bCloses = Sa < Sb;
+	const bool bCloses = Sa < Sb && !Form.Num();   // a form may leave the ray outside all the way through
 	const double Te = bCloses ? Sa : Tx;
 	double T = Ts, Tp = Ts;
-	for (int32 N = 0; N < 120; ++N)
+	for (int32 N = 0, Most = Form.Num() ? 320 : 120; N < Most; ++N)
 	{
 		const double M = Within(Piece, Ro + Rd * T);
 		if (M > 0.0)

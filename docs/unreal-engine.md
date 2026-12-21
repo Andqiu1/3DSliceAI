@@ -1,6 +1,7 @@
 # Unreal Engine: how our pieces fit
 
-Status: exploration. Nothing here has been tried inside the editor yet. Each route below lists what to test.
+Status: the three routes below are still exploration, and each lists what to test. The breaking sim further down
+(the plugin `unreal/SliceSim`) is built and runs in the editor.
 
 The files named below come from `python scripts/export_unreal.py --out <a folder outside the repo>`.
 
@@ -119,11 +120,14 @@ Then open the project and run `unreal/setup_slice_sim.py` from File > Execute Py
 `/Game/SliceSim/L_SliceDemo` from the engine's basic template, places a `SliceBlockActor` in it and sets that
 level's game mode to `SliceDemoGameMode`. In Play:
 
-- left click uses the tool or a button of the menu; left drag turns the camera around the block; the wheel zooms
-- H hammer, C chisel, S saw, V pick a piece, 1 2 3 how hard
+- left click uses the tool or a button of the menu; left drag turns the camera around the block, and so does a
+  right drag with any tool; the wheel zooms
+- H hammer, C chisel, S saw, V pick a piece, T trace a line (below), 1 2 3 4 how hard (tap, light, medium, hard)
 - X (or Delete) deletes the picked piece, or the one under the mouse; F zooms in on the picked piece or shows them all
 - G gravity on or off, O pieces apart or together (without gravity), K chisel chips delete themselves or stay,
   Z undo, R new block
+- B starts from a statue in place of the block, or from the block again (below)
+- Tab walks around the block on foot, or goes back to the view from outside (below)
 
 The menu in the top right corner shows the tool, how hard, gravity, the picked piece and its share of the block,
 and the piece under the mouse; its buttons do the same as the keys. The last news is along the bottom. Over the
@@ -240,6 +244,7 @@ plugin used to set each piece's material every frame, and a dynamic mesh makes i
 | `SliceMesher` | surface nets per piece, simplification above a triangle limit, the volume texture coordinates, the convex parts |
 | `ASliceBlockActor` | loads `SliceData`, keeps one dynamic mesh per piece, physics, picking and deleting, runs the networks and meshing on worker threads |
 | `ASliceDemoController`, `ASliceDemoHUD` | the camera, the keys above and the menu |
+| `ASliceDemoWalker` | the person on foot |
 
 ## Chips: blows that do not split the piece
 
@@ -268,6 +273,104 @@ weights; the network's size is unchanged at 487,233 parameters), measured on hel
 | straight hammer | after | 78% | 72% | 56% | 3.9 degrees |
 | slanted hammer | before | 76% | 75% | 60% | 4.1 degrees |
 | slanted hammer | after | 78% | 72% | 64% | 4.4 degrees |
+
+## Scored lines: tracing where it should split
+
+With the trace tool (T) a left drag that starts on the block draws a line over it. On release the line is scored
+into the stone: a groove 6 voxels wide and 12 deep (`ScoreHalfWidth`, `ScoreDepth`). Tracing over a line again
+takes it 12 deeper. Undo takes the last line out, and a new block has none. From Blueprint or Python the same is
+`BeginTrace`, `TraceTo` for each ray, `EndTrace`.
+
+The networks are not told about the line. Scoring only changes the block's voxels along it: their colour goes
+darker than the stone's darkest veins, and their stored height drops by 2 voxels so the material lights a groove.
+The crack network already reads dark stone as weak, which is how veins steer a crack, so a blow on the line finds
+weak stone leading away from it on both sides. It reads colour and the piece's outline, not the stored height,
+which is why the groove is dark as well as low. The fracture network gets the same slab as before; it roughens the
+break and does not steer it.
+
+Two things were added around the networks, and neither is an input to them. A hammer blow that lands within 7
+voxels of a line is put on the line (`ScoreSeatVoxels`), as a point seats in a groove. After a blow near a line the
+menu says whether the cracks ran along it (`GetLastFollowed`: the share of the line within 100 voxels of the blow
+that lies within 5 voxels of a crack).
+
+Measured in Play on the marble block. Each row is 5 blows at each strength (3 on the slanted line and the
+curves), straight down unless it says otherwise:
+
+| The line and the blow | Share of the line the cracks ran along |
+| --- | --- |
+| straight line, blow on it, strength 0.6, 0.8 and 1.5 | 75 to 100% |
+| blow 4 voxels beside it (set on the line) | 77 to 100% |
+| blow 12 voxels beside it | 0 to 23% |
+| blow far from it | 0 to 8% |
+| line traced twice | 77 to 100%, no better than once |
+| hammer leaning 20 or 35 degrees along the line | 73 to 100% |
+| hammer leaning 20 degrees across the line, strength 0.8 | 83 to 100% |
+| hammer leaning 35 degrees across the line | 5 of 10 blows only took a chip off; the 5 splits ran along 25 to 83% |
+| line slanted across the top | 72 to 100%; 1 blow of 9 took a chip off |
+| curve of radius 300 voxels | 93 to 100% |
+| curve of radius 150 voxels | 59 to 91% |
+| curve of radius 80 voxels | 40 to 55% |
+
+So it works for straight and gently curved lines struck on the line with the hammer coming down on the face. The
+network's cracks run nearly straight from the blow, so a tight curve is followed for about half its length. Wood
+was not tried in Play; on the crack network alone (in Python) a score across pine was followed less often than on
+marble, since wood splits along its grain.
+
+Strength 1 is a tap (0.5). Straight down on the marble block, 10 taps on plain stone all held, and 4 of 5 taps on
+a scored line split it along the line. That is not a rule: one slanted tap on plain stone, with a line elsewhere
+on the block, split it. Scoring a line 165 to 300 voxels long took 9 to 30 ms, and only the changed box of the
+volume texture is sent to the GPU again.
+
+## On foot
+
+Tab (or "On foot" in the menu) puts a person beside the block, seen through their own eyes; Tab again goes back
+to the view from outside and leaves them where they stand. W A S D walk, Space jumps, Shift runs. The mouse stays
+free for the tools and the menu, which work as they do from outside, so looking around is a drag with the right
+button held, or a left drag that starts beside the block. S walks backwards, so on foot the saw is on Q.
+
+The person (`ASliceDemoWalker`) is 175 units tall, with the eyes 11 below the top of the head. The block stands
+180 tall: `BlockHeight` sets `UnitsPerVoxel` when play starts (1.125 for the blocks here, which are 160 voxels
+tall, so 252 by 180 on the ground). Walking is 280 units a second, running 520, and a jump rises 82 (measured).
+The pieces block the person's way. Tested in Play through the real keys and mouse events: walking each way,
+jumping, looking around, tracing a line and splitting the block along it from where the person stood.
+
+## A statue in place of the block
+
+B (or "A statue" in the menu) starts from a statue in place of the whole block, and B again goes back to the
+block. The statue is made of the block's own stone: the same voxels, cut to a shape. It is sawn, struck,
+chiselled and scored as the block is, and it can be walked around.
+
+The shape comes from a mesh. `scripts/make_statue_shape.py` reads `assets/statue/marble_bust_01` (Poly Haven's
+"Marble Bust 01", CC0; only its shape is used, not its textures) and writes `SliceData/statue/statue.shape`: for
+every voxel of a grid around the statue, how deep inside the statue it is, up to 6 voxels either way, one byte
+each. A voxel is inside when lines through it along the three axes cross the mesh an odd number of times, and two
+of the three have to agree, so a small hole in a mesh does not leak. The bust is 154 voxels tall in a grid of
+98 x 157 x 106 (1.6 MB), which takes about 35 seconds to make. `export_unreal_sim.py` makes it when the project
+has none.
+
+In the sim the shape is one more thing a point of a piece has to be inside, like the block's own box
+(`FSliceSim::SetForm`). The inside test, the mesher, the ray under the mouse and the lines that measure how
+thick the stone is under a blow all read it, so nothing else had to learn about statues. The networks get what
+they got before: colour from the block's voxels and the piece's outline, which is now the statue's. A piece's
+share in the menu counts against the statue, not the block.
+
+The statue's mesh cells are 1 voxel (`StatueMeshCellVoxels`) against the block's 2, since the statue fills about
+a tenth of the block and its shape is what is looked at.
+
+Measured in Play on the marble block (one run, the laptop's CPU):
+
+| | |
+| --- | --- |
+| the whole statue | 102,598 triangles, meshed in about 330 ms (the whole block: 97,280 in about 260 ms) |
+| a medium blow on the chest | 3 pieces, shown after 0.3 seconds, the full break 1.1 seconds later |
+| a line traced across the chest | 78 voxels long, scored in 9 ms |
+| a light blow on that line | 4 pieces, and the cracks ran along 64% of the line |
+| the chisel on the head | a chip, after 0.5 seconds (0.4 of it meshing the rest of the statue again) |
+
+Limits. It is a bust with a small pedestal, not a whole figure, and its page does not say it is a 3D scan. Its
+colour is the block's marble, not the bust's own. Where a line through the statue leaves the stone and enters it
+again (under the chin, say) the thickness under a blow counts the gap as stone. Undo is ignored while pieces are
+still being meshed, as it always was, and the statue's finer mesh makes that wait about 0.3 seconds.
 
 ## How Nanite relates
 
