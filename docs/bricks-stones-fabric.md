@@ -49,6 +49,11 @@ every brick or paver is a real one:
 - **Staggered bonds** (`lattice_for`). When `pitch.lattice_params` measures a stagger, the lattice is (px, 0) and
   (bond x px, py). In the 2-D autocorrelation the stagger peak sits on the ridge of the bed joints and drifts
   along it: `whitewashed_brick` gave (51, 36) instead of (57, 37), and the copies showed half-brick joints.
+  - A stagger within 0.08 of a half brick is taken as exactly half. The measurement reads half bonds a little
+    low (0.45 to 0.49), and an error of 0.01 moves a copy taken ten courses away by a tenth of a brick.
+  - On six staggered textures, three seeds each, the copies' edge correlation at the lattice vectors was as high
+    or higher with exactly half than with the measured stagger. `red_slate_roof_tiles_01`, measured at 0.45, lost
+    its stagger in the copies for some seeds.
 - **Fallback.** When the 2-D search finds nothing, the axis pitches of `pitch.lattice_params` are used, doubled
   when the doubled pitch still repeats 5 times. Without a measured stagger the pattern may alternate from one cell
   to the next: a basketweave turns every square (`double_brick_floor`), and twice the pitch is a period either
@@ -107,18 +112,18 @@ textures with a pitch and 8 without, held-out and training alike:
 
 | Check | Run L | Patches |
 |---|---|---|
-| Colour VGG distance / floor, median, textures with a pitch | 4.6 | 1.0 |
-| Colour VGG distance / floor, median, plain textures | 6.2 | 1.6 |
+| Colour VGG distance / floor, median, textures with a pitch | 4.3 to 4.6 | 1.0 to 1.1 |
+| Colour VGG distance / floor, median, plain textures | 5.9 to 7.4 | 1.6 to 1.7 |
 | Mean colour error | 0.004 | 0.002 |
-| Pitch reproduced (of 64 axes) | 58, none wrong | 48, 3 wrong |
+| Pitch reproduced (of 64 axes) | 58, none wrong | 49, 2 wrong |
 | Invented structure on plain axes (of 16) | 0 | 0 |
 
 - **Closeness.** The floor is two crops of the photo itself, so the patches are about as close to the photo as the
-  photo is to itself. The score uses random projections, and run L's medians moved by about 0.4 between runs.
+  photo is to itself. The score uses random projections; the ranges are over three runs.
 - **Lost pitches.**
   - The large ones, 150 to 310 px, left out by the 5-repeat rule: formwork, corrugated iron, wall panels, the
-    carpet and the running track's lanes.
-  - The stagger of `wooden_gate` and `red_slate_roof_tiles_01`, where half the pitch is found in the copies.
+    carpet, the running track's lanes and the tiles of `roof_09` (where a third of the pitch is found instead).
+  - `wooden_gate`, where half the pitch is found in the copies. Its crossbars are cut at the cell borders.
   - `pavement_06`'s x pitch, where the 2-D lattice disagrees with the 1-D one.
 - **No invented structure** on plain textures, so the cell grid does not show up as a repeat.
 

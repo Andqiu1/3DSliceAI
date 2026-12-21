@@ -154,7 +154,8 @@ def flatten_height(h, sigma):
 
 
 HEIGHT_BLEND = 0.04         # height (stretched to [0, 1]) over which a higher patch takes over in a cross-fade
-FALLBACK_MIN_REPEATS = 5.0  # a 1-D pitch used when no 2-D lattice is found must repeat this often
+FALLBACK_MIN_REPEATS = 5.0
+HALF_BOND_SNAP = 0.08       # a measured stagger this close to half a brick is taken as exactly half  # a 1-D pitch used when no 2-D lattice is found must repeat this often
 
 
 def lattice_for(rgb):
@@ -169,7 +170,11 @@ def lattice_for(rgb):
     vy = (0.0, float(py)) if py > 0 and sy > 0 and H / py >= FALLBACK_MIN_REPEATS else None
     if vx and vy and bond > 0:
         # a staggered bond measured course by course: in the 2-D autocorrelation its stagger peak sits on the ridge
-        # of the bed joints and drifts along it, so the measured shift is the better vector
+        # of the bed joints and drifts along it, so the measured shift is the better vector. Running bonds are nearly
+        # always half bonds, and the measurement reads them a little low (0.45 to 0.49): an error of 0.01 moves a
+        # copy taken ten courses away by a tenth of a brick.
+        if abs(bond - 0.5) <= HALF_BOND_SNAP:
+            bond = 0.5
         return (vx, (bond * px, float(py))) if not vert else ((float(px), bond * py), vy)
     lat = find_lattice(rgb)
     if lat:
