@@ -7,6 +7,13 @@ same set is chosen every time, skips non-square ones, downloads each 1k diffuse 
 against what the API lists, and decodes it as a last check.  Writes <id>_diff.png and manifest.json (name, author,
 categories, source URL, licence).  All Poly Haven assets are CC0.  The images are not meant to be committed to
 git (about 2 MB each): run this script to get them.  Downloads are resumable: files already there are kept.
+
+    python -I scripts/fetch_polyhaven.py --out assets/polyhaven --maps disp            # height of every texture
+    python -I scripts/fetch_polyhaven.py --out assets/polyhaven --maps nor --ids a,b   # normals of a few
+
+With --maps, the textures already in manifest.json (or --ids) get more of their maps: disp (16-bit height, written
+as <id>_disp.png) or nor (OpenGL normal map, <id>_nor.png), the 1k PNGs, size- and MD5-checked and stored
+byte for byte as Poly Haven serves them (no re-encoding, so 16-bit heights keep their precision).
 """
 import argparse, hashlib, io, json, os, random, sys, time, urllib.request
 
@@ -51,13 +58,50 @@ def choose(assets, count, seed):
     return picked[:count]
 
 
+MAP_KEYS = {"disp": "Displacement", "nor": "nor_gl"}
+
+
+def fetch_maps(out, kind, ids):
+    """Download map `kind` (disp or nor) of each texture id into out/<id>_<kind>.png, checked, byte for byte."""
+    failed = []
+    for n, tid in enumerate(ids, 1):
+        dest = os.path.join(out, f"{tid}_{kind}.png")
+        try:
+            if not os.path.exists(dest):
+                f = json.loads(get(f"{API}/files/{tid}"))[MAP_KEYS[kind]]["1k"]["png"]
+                data = get(f["url"])
+                if len(data) != f["size"] or hashlib.md5(data).hexdigest() != f["md5"]:
+                    raise ValueError("size/md5 mismatch")
+                im = Image.open(io.BytesIO(data)); im.load()
+                if im.size != (1024, 1024):
+                    raise ValueError(f"unexpected size {im.size}")
+                with open(dest + ".part", "wb") as fh:
+                    fh.write(data)
+                os.replace(dest + ".part", dest)
+                time.sleep(0.2)
+            print(f"[{n:3d}/{len(ids)}] {tid}_{kind}", flush=True)
+        except Exception as e:
+            failed.append((tid, str(e)))
+            print(f"[{n:3d}/{len(ids)}] {tid}_{kind}  FAILED: {e}", flush=True)
+    print(f"done: {len(ids) - len(failed)} {kind} maps, {len(failed)} failed {failed}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="assets/polyhaven")
     ap.add_argument("--count", type=int, default=150)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--maps", choices=sorted(MAP_KEYS), help="fetch this map of textures already in manifest.json")
+    ap.add_argument("--ids", default="", help="with --maps: only these texture ids (comma-separated)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    if a.maps:
+        known = [e["id"] for e in json.load(open(os.path.join(a.out, "manifest.json")))]
+        ids = [i for i in a.ids.split(",") if i] if a.ids else known
+        unknown = [i for i in ids if i not in known]
+        if unknown:
+            sys.exit(f"not in manifest.json: {unknown}")
+        return fetch_maps(a.out, a.maps, ids)
     assets = json.loads(get(f"{API}/assets?t=textures"))
     ids = choose(assets, a.count, a.seed)
     print(f"{len(assets)} textures listed, taking {len(ids)}", flush=True)
