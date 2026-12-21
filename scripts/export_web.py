@@ -6,6 +6,15 @@
 Writes model.json (architecture, texture names, tensor offsets) and model.bin (float16 weights, packed
 four channels per texel in the order the WebGL shaders read them).  Needs the shared-model code
 (`texsynth.checkpoint`, texture-conditioned `Generator`).  Pass --src to use another source tree.
+
+A model with height (models/universal_height) also gets, per texture, the constants the page needs to draw it:
+the parametric lattice, the colour correction and the normal steepness.  Name the textures to ship with
+--textures, and give a photo for one with --photo name=path (it is encoded if the checkpoint does not have it):
+
+    python scripts/export_web.py models/universal_height/model.pt --out pages/assets/model_height \
+        --textures brick_wall_006,trail,marble --photo trail=assets/trail_diff.png --photo marble=assets/marble_diff.png
+
+A texture without a photo gets a thumbnail of its own output (thumb_<name>.jpg) and no colour correction.
 """
 import argparse, json, os, sys
 
@@ -24,6 +33,48 @@ def pack_conv(w, k):
     return np.ascontiguousarray(p.transpose(0, 4, 2, 1, 3)).reshape(-1)
 
 
+def height_textures(model, seed, ckpt, codes, names, photos, out):
+    """Per-texture constants of a model with height, as `scripts/render_maps.py` computes them.  Adds to `codes`
+    the code of any texture that is only known by its photo."""
+    import numpy as np
+    import torch
+    from PIL import Image
+    from texsynth import checkpoint
+    from texsynth.color import color_transform
+    from texsynth.maps import generate_maps, texture_strength
+    from texsynth.noise import canon_params
+    from texsynth.pitch import lattice_params
+
+    stored = checkpoint.load_lattice_params(ckpt)
+    os.makedirs(out, exist_ok=True)
+    enc, textures = None, []
+    for n in names:
+        ex = np.asarray(Image.open(photos[n]).convert("RGB")) if n in photos else None
+        lp = stored.get(n)
+        if n not in codes:
+            if ex is None:
+                raise SystemExit(f"{n}: not in the checkpoint, give its photo with --photo {n}=path")
+            enc = enc or checkpoint.load_encoder(ckpt)
+            with torch.no_grad():
+                codes[n] = enc.encode(torch.from_numpy(ex.copy()).permute(2, 0, 1).float() / 255.0)
+        if lp is None:
+            if ex is None:
+                raise SystemExit(f"{n}: no stored lattice, give its photo")
+            lp = lattice_params(ex.astype(np.float64) / 255.0)
+        color = None if ex is None else color_transform(model, seed, ex, code=codes[n], lattice_params=lp)
+        strength = texture_strength(model, seed, ex, code=codes[n], lattice_params=lp, color=color)
+        Px, Py, num, den, vert, sx, sy = canon_params(lp)
+        t = {"lattice": [Px, Py, num, den, vert, sx, sy], "strength": strength, "photo": ex is not None}
+        if color is not None:
+            t["colorA"], t["colorB"] = color[0].tolist(), color[1].tolist()
+        textures.append(t)
+        if ex is None:
+            m = generate_maps(model, seed, 1_000_000, 0, 160, 160, code=codes[n], lattice_params=lp, normal_strength=strength)
+            Image.fromarray(m["diffuse"]).save(os.path.join(out, f"thumb_{n}.jpg"), quality=85)
+        print(f"  {n}: lattice {t['lattice']}, normal strength {strength:.2f}", flush=True)
+    return textures
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ckpt")
@@ -33,6 +84,8 @@ def main():
     ap.add_argument("--coarse-interp", choices=["auto", "block", "smooth"], default="auto",
                     help="how coarse noise lattices are read (auto: from the noise module)")
     ap.add_argument("--gallery", default=None, help="also write a generated-vs-exemplar JPEG here")
+    ap.add_argument("--textures", default=None, help="comma-separated textures to ship (default: all)")
+    ap.add_argument("--photo", action="append", default=[], help="name=path of a texture's colour photo (height models)")
     a = ap.parse_args()
     sys.path.insert(0, a.src)
     import inspect, torch
@@ -72,15 +125,23 @@ def main():
             raise SystemExit(f"unsupported layer {name}")
     out = {"cin": model.out.in_channels, "cout": model.out.out_channels,
            "w": add(pack_conv(model.out.weight.detach().numpy(), 1)), "b": add(model.out.bias.detach().numpy())}
-    names = list(codes)
+    photos = dict(p.split("=", 1) for p in a.photo)
+    names = a.textures.split(",") if a.textures else list(codes)
+    textures = None
+    if cfg.out_ch == 4:
+        textures = height_textures(model, seed, a.ckpt, codes, names, photos, a.out)
     code_off = add(np.stack([codes[n].detach().cpu().numpy() for n in names]))
 
     os.makedirs(a.out, exist_ok=True)
     np.concatenate(chunks).tofile(os.path.join(a.out, "model.bin"))
+    extra = {}
+    if textures is not None:
+        extra = {"plattice": bool(cfg.plattice), "platticeStages": bool(cfg.plattice_stages),
+                 "noiseStages": cfg.noise_stages, "inject": sorted(model.inject), "textures": textures}
     manifest = {"seed": int(seed), "noiseCh": cfg.noise_ch, "coarse": [list(c) for c in cfg.coarse],
                 "coarseInterp": interp, "embedDim": cfg.embed_dim, "stride": cfg.stride,
                 "receptiveField": model.receptive_field(), "params": model.n_params(), "ops": ops, "out": out,
-                "names": names, "codes": code_off, "note": a.note, "format": "fp16"}
+                "names": names, "codes": code_off, "note": a.note, "format": "fp16", **extra}
     with open(os.path.join(a.out, "model.json"), "w") as fh:
         json.dump(manifest, fh, separators=(",", ":"))
     print(f"wrote {a.out}/model.bin ({off * 2 / 1e6:.2f} MB) and model.json: {len(names)} textures {names}, "

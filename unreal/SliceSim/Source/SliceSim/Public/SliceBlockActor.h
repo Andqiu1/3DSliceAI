@@ -78,6 +78,10 @@ public:
 	 * this many pixels) and meshed in cells twice as big, so its pieces show at once; the full break and fine meshes
 	 * follow in the background.  0 works every break out in full before showing it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0")) int32 PreviewPixels = 16384;
+	/** Work the stone's toughness out once for the whole block when play starts (a second or two in the background),
+	 * so a break reads its slab from it instead of hashing noise for it: much quicker, and the stone is the same
+	 * stone wherever it is cut.  Breaks made before it is ready hash their own. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bToughnessGrid = true;
 	/** With physics, set the block down on whatever is under it when play starts. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bRestOnFloor = true;
 	/** Print the status on screen.  The demo's menu shows it instead. */
@@ -111,6 +115,8 @@ public:
 	/** About how much of the block a piece is, 0..1. */
 	UFUNCTION(BlueprintCallable, Category = "Slice") float PieceShare(int32 Piece);
 	UFUNCTION(BlueprintPure, Category = "Slice") bool IsBusy() const;
+	/** Whether the block's toughness has been worked out (bToughnessGrid), so breaks read their slabs from it. */
+	UFUNCTION(BlueprintPure, Category = "Slice") bool HasToughness() const { return Sim.HasToughness(); }
 	UFUNCTION(BlueprintPure, Category = "Slice") FString GetStatus() const { return Status; }
 	UFUNCTION(BlueprintPure, Category = "Slice") FString GetBlockLabel() const { return Sim.GetBlock().Label; }
 	UFUNCTION(BlueprintPure, Category = "Slice") FVector GetBlockExtent() const;
@@ -150,9 +156,15 @@ private:
 	// Blows whose breaks are still coarse, oldest first, and the one being worked out in full.
 	TArray<FSliceOpRef> ToRefine;
 	TFuture<FSliceRefined> PendingRefine;
+	TFuture<TSharedPtr<const FSliceToughness, ESPMode::ThreadSafe>> PendingToughness;
+	// What each frame costs on the game thread, logged now and then (log LogSliceSim Verbose).
+	double PickMs = 0.0, PlaceMs = 0.0, TickMs = 0.0;
+	int32 Frames = 0, Picks = 0;
 	bool bRefining = false;   // the meshes being made are those of a refined break
 	double RefineSeconds = 0.0;
 	FString LastResult;       // what the last tool did, said again when its full break is in
+	struct FQueuedTool { ESliceDemoTool Tool = ESliceDemoTool::Hammer; FVector Origin, Direction; double Power = 1.5; };
+	TOptional<FQueuedTool> Queued;   // a click that came while the last one was still being worked out
 	FSliceOpRef RefinedOp;    // the blow whose full break is being meshed
 
 	bool LoadAll(FString& OutError);

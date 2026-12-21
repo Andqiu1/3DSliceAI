@@ -5,7 +5,6 @@
 #include "HAL/PlatformTime.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "DynamicMesh/MeshNormals.h"
-#include "Generators/MarchingCubes.h"
 #include "MeshSimplification.h"
 
 using namespace UE::Geometry;
@@ -58,79 +57,134 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 		Hi[A] = FMath::Min(Hi[A], Half[A] + 1.5 * Cell);
 	}
 
-	FMarchingCubes MC;
-	MC.Bounds = FAxisAlignedBox3d(ToUnreal(Lo, Scale), ToUnreal(Hi, Scale));
-	MC.CubeSize = Cell * Scale;
-	MC.IsoValue = 0.0;
-	MC.RootMode = ERootfindingModes::Bisection;
-	MC.RootModeSteps = 3;   // a sixteenth of a cell: finer than the triangles show
-	MC.bParallelCompute = true;
-	MC.Implicit = [&Sim, &Piece, Half, Scale](TVector<double> P) -> double
+	// The inside test once at every node of a grid of cells of Cell, in parallel; negative inside.  The grid
+	// reaches past the piece, so its outer nodes are all outside.
+	const auto Field = [&Sim, &Piece, Half](const FVector3d& B) -> float
 	{
-		const FVector3d B = ToBlock(P, Scale);
 		const double Box = FMath::Min3(Half.X - FMath::Abs(B.X), Half.Y - FMath::Abs(B.Y), Half.Z - FMath::Abs(B.Z));
-		return -FMath::Min(Sim.Within(Piece, B), Box);   // negative inside
+		return (float)-FMath::Min(Sim.Within(Piece, B), Box);
 	};
-
-	// The inside test on a coarse grid first.  Where it changes between two neighbours the surface passes, and a
-	// point found there by bisection is a seed: marching cubes then follows the surface out from the seeds instead
-	// of testing every cell of the box.  The inside points also make the collision below.
-	const FVector3d Size = Hi - Lo;
-	const double Coarse = 3.0 * Cell;
-	const bool bBig = FMath::Min3(Size.X, Size.Y, Size.Z) > 4.0 * Coarse;
-	const int32 Nx = FMath::Max(2, (int32)(Size.X / Coarse)), Ny = FMath::Max(2, (int32)(Size.Y / Coarse)), Nz = FMath::Max(2, (int32)(Size.Z / Coarse));
-	auto Node = [&](int32 I, int32 J, int32 K) { return ToUnreal(Lo + FVector3d((I + 0.5) * Size.X / Nx, (J + 0.5) * Size.Y / Ny, (K + 0.5) * Size.Z / Nz), Scale); };
-	TArray<uint8> In;
-	TArray<FVector3d> Inside, Seeds;
-	if (bBig)
+	const int32 Nx = FMath::Max(2, (int32)FMath::CeilToDouble((Hi.X - Lo.X) / Cell)), Ny = FMath::Max(2, (int32)FMath::CeilToDouble((Hi.Y - Lo.Y) / Cell)),
+		Nz = FMath::Max(2, (int32)FMath::CeilToDouble((Hi.Z - Lo.Z) / Cell));   // cells; nodes are one more each way
+	const int32 Mx = Nx + 1, My = Ny + 1, Mz = Nz + 1;
+	auto NodeAt = [&](int32 I, int32 J, int32 K) { return Lo + FVector3d(I, J, K) * Cell; };
+	auto NodeIndex = [Mx, My](int32 I, int32 J, int32 K) { return ((int64)K * My + J) * Mx + I; };
+	TArray<float> Value;
+	Value.SetNumUninitialized((int64)Mx * My * Mz);
+	ParallelFor(Mz, [&](int32 K)
 	{
-		In.SetNumZeroed(Nx * Ny * Nz);
-		ParallelFor(Nz, [&](int32 K)
-		{
-			for (int32 J = 0; J < Ny; ++J)
-				for (int32 I = 0; I < Nx; ++I) In[(K * Ny + J) * Nx + I] = MC.Implicit(Node(I, J, K)) < 0.0;
-		});
-		TArray<TArray<FVector3d>> InRows, SeedRows;
-		InRows.SetNum(Nz);
-		SeedRows.SetNum(Nz);
-		ParallelFor(Nz, [&](int32 K)
-		{
-			for (int32 J = 0; J < Ny; ++J)
-				for (int32 I = 0; I < Nx; ++I)
+		for (int32 J = 0; J < My; ++J)
+			for (int32 I = 0; I < Mx; ++I) Value[NodeIndex(I, J, K)] = Field(NodeAt(I, J, K));
+	});
+
+	// Surface nets: a vertex in every cell the surface passes through, at the mean of the points where the
+	// surface crosses the cell's edges (the test is close to a distance, so linear in between); its normal is
+	// the gradient of the test across the cell.  Each grid edge the surface crosses then joins the vertices
+	// of the four cells around it into a quad.
+	static const int32 EdgeEnds[12][2] = { {0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7} };
+	TArray<int32> VertexOf;
+	VertexOf.Init(-1, Nx * Ny * Nz);
+	TArray<TArray<FVector3d>> SlabPoints, SlabNormals;
+	SlabPoints.SetNum(Nz);
+	SlabNormals.SetNum(Nz);
+	ParallelFor(Nz, [&](int32 K)
+	{
+		for (int32 J = 0; J < Ny; ++J)
+			for (int32 I = 0; I < Nx; ++I)
+			{
+				float V[8];
+				int32 Mask = 0;
+				for (int32 C = 0; C < 8; ++C)
 				{
-					const bool bIn = In[(K * Ny + J) * Nx + I] != 0;
-					if (bIn) InRows[K].Add(Node(I, J, K));
-					const FIntVector Next[3] = { FIntVector(I + 1, J, K), FIntVector(I, J + 1, K), FIntVector(I, J, K + 1) };
-					for (const FIntVector& O : Next)
-					{
-						if (O.X >= Nx || O.Y >= Ny || O.Z >= Nz || (In[(O.Z * Ny + O.Y) * Nx + O.X] != 0) == bIn) continue;
-						FVector3d A = Node(I, J, K), B = Node(O.X, O.Y, O.Z);
-						if (!bIn) Swap(A, B);   // A inside, B outside
-						for (int32 Step = 0; Step < 6; ++Step)
-						{
-							const FVector3d M = 0.5 * (A + B);
-							(MC.Implicit(M) < 0.0 ? A : B) = M;
-						}
-						SeedRows[K].Add(0.5 * (A + B));
-					}
+					V[C] = Value[NodeIndex(I + (C & 1), J + ((C >> 1) & 1), K + ((C >> 2) & 1))];
+					Mask |= (V[C] < 0.0f) << C;
 				}
-		});
-		for (int32 K = 0; K < Nz; ++K) { Inside.Append(InRows[K]); Seeds.Append(SeedRows[K]); }
-	}
-	if (Seeds.Num()) MC.GenerateContinuation(Seeds);
-	if (!Seeds.Num() || MC.Triangles.Num() == 0) MC.Generate();
-	FDynamicMesh3 Mesh(&MC);
+				if (Mask == 0 || Mask == 255) continue;
+				FVector3d Sum(0.0);
+				int32 Count = 0;
+				for (const int32* E : EdgeEnds)
+				{
+					const float A = V[E[0]], B = V[E[1]];
+					if ((A < 0.0f) == (B < 0.0f)) continue;
+					const double T = A / (A - B);
+					const FVector3d Pa((E[0] & 1), (E[0] >> 1) & 1, (E[0] >> 2) & 1), Pb((E[1] & 1), (E[1] >> 1) & 1, (E[1] >> 2) & 1);
+					Sum += Pa + (Pb - Pa) * T;
+					++Count;
+				}
+				const FVector3d Gradient(
+					(V[1] + V[3] + V[5] + V[7]) - (V[0] + V[2] + V[4] + V[6]),
+					(V[2] + V[3] + V[6] + V[7]) - (V[0] + V[1] + V[4] + V[5]),
+					(V[4] + V[5] + V[6] + V[7]) - (V[0] + V[1] + V[2] + V[3]));
+				VertexOf[((int64)K * Ny + J) * Nx + I] = SlabPoints[K].Num();
+				SlabPoints[K].Add(Lo + (FVector3d(I, J, K) + Sum / Count) * Cell);
+				SlabNormals[K].Add(Gradient.GetSafeNormal());
+			}
+	});
+	TArray<int32> First;
+	First.SetNumZeroed(Nz + 1);
+	for (int32 K = 0; K < Nz; ++K) First[K + 1] = First[K] + SlabPoints[K].Num();
+	ParallelFor(Nz, [&](int32 K)
+	{
+		for (int32 C = K * Nx * Ny; C < (K + 1) * Nx * Ny; ++C) if (VertexOf[C] >= 0) VertexOf[C] += First[K];
+	});
+	auto CellVertex = [&](int32 I, int32 J, int32 K) { return VertexOf[((int64)K * Ny + J) * Nx + I]; };
+	TArray<TArray<FIndex3i>> SlabTriangles;
+	SlabTriangles.SetNum(Mz);
+	ParallelFor(Mz, [&](int32 K)
+	{
+		TArray<FIndex3i>& Tris = SlabTriangles[K];
+		auto Quad = [&](int32 A, int32 B, int32 C, int32 D, bool bFlip)   // A B C D round the edge
+		{
+			if (A < 0 || B < 0 || C < 0 || D < 0) return;
+			if (bFlip) Swap(B, D);
+			Tris.Add(FIndex3i(A, B, C));
+			Tris.Add(FIndex3i(A, C, D));
+		};
+		for (int32 J = 0; J < My; ++J)
+			for (int32 I = 0; I < Mx; ++I)
+			{
+				const bool bIn = Value[NodeIndex(I, J, K)] < 0.0f;
+				// Along x: the cells round the edge in y and z, counter-clockwise seen from +x.
+				if (I + 1 < Mx && J > 0 && K > 0 && J < Ny && K < Nz && (Value[NodeIndex(I + 1, J, K)] < 0.0f) != bIn)
+					Quad(CellVertex(I, J - 1, K - 1), CellVertex(I, J, K - 1), CellVertex(I, J, K), CellVertex(I, J - 1, K), !bIn);
+				if (J + 1 < My && I > 0 && K > 0 && I < Nx && K < Nz && (Value[NodeIndex(I, J + 1, K)] < 0.0f) != bIn)
+					Quad(CellVertex(I - 1, J, K - 1), CellVertex(I - 1, J, K), CellVertex(I, J, K), CellVertex(I, J, K - 1), !bIn);
+				if (K + 1 < Mz && I > 0 && J > 0 && I < Nx && J < Ny && (Value[NodeIndex(I, J, K + 1)] < 0.0f) != bIn)
+					Quad(CellVertex(I - 1, J - 1, K), CellVertex(I, J - 1, K), CellVertex(I, J, K), CellVertex(I - 1, J, K), !bIn);
+			}
+	});
+
+	// Into a mesh, in Unreal's frame.  The frame swaps two axes, which turns the winding round; the signed
+	// volume decides, so the triangles face out whatever the tables above did.
+	FDynamicMesh3 Mesh;
+	TArray<FVector3f> Normals;
+	Normals.Reserve(First[Nz]);
+	for (int32 K = 0; K < Nz; ++K)
+		for (int32 V = 0; V < SlabPoints[K].Num(); ++V)
+		{
+			Mesh.AppendVertex(ToUnreal(SlabPoints[K][V], Scale));
+			Normals.Add(FVector3f(ToUnreal(SlabNormals[K][V], 1.0)));
+		}
+	double Volume = 0.0;
+	for (const TArray<FIndex3i>& Tris : SlabTriangles)
+		for (const FIndex3i& T : Tris)
+			if (Mesh.AppendTriangle(T) >= 0)
+				Volume += Mesh.GetVertex(T.A).Dot(Mesh.GetVertex(T.B).Cross(Mesh.GetVertex(T.C)));
 	if (Mesh.TriangleCount() == 0) return;
-	Mesh.ReverseOrientation();   // marching cubes winds its triangles the other way round from what Unreal draws as front
+	// Unreal draws the side a triangle winds clockwise to (left-handed): with Cross(B - A, C - A) pointing out the
+	// signed volume is positive, and that is the inside.
+	if (Volume > 0.0) Mesh.ReverseOrientation();
 	const double Marched = FPlatformTime::Seconds();
 	Out.MarchMs = (Marched - Start) * 1000.0;
 
+	bool bSimplified = false;
 	if (MaxTriangles > 0 && Mesh.TriangleCount() > MaxTriangles)
 	{
 		FQEMSimplification Simplifier(&Mesh);
 		Simplifier.SimplifyToTriangleCount(MaxTriangles);
+		bSimplified = true;
 	}
-	Mesh.CompactInPlace();
+	if (bSimplified) Mesh.CompactInPlace();
 
 	// The place of every vertex in the block's volume texture, as the browser's tc(p).
 	Mesh.EnableAttributes();
@@ -138,27 +192,41 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	Attributes->SetNumUVLayers(2);
 	FDynamicMeshUVOverlay* UV0 = Attributes->GetUVLayer(0);
 	FDynamicMeshUVOverlay* UV1 = Attributes->GetUVLayer(1);
+	FDynamicMeshNormalOverlay* NormalLayer = Attributes->PrimaryNormals();
 	UV0->ClearElements();
 	UV1->ClearElements();
-	TArray<int32> E0, E1;
+	NormalLayer->ClearElements();
+	TArray<int32> E0, E1, En;
 	E0.Init(-1, Mesh.MaxVertexID());
 	E1.Init(-1, Mesh.MaxVertexID());
+	En.Init(-1, Mesh.MaxVertexID());
 	for (const int32 V : Mesh.VertexIndicesItr())
 	{
 		const FVector3d B = ToBlock(Mesh.GetVertex(V), Scale);
 		E0[V] = UV0->AppendElement(FVector2f((float)(B.X / Half.X * 0.5 + 0.5), (float)(-B.Y / Half.Y * 0.5 + 0.5)));
 		E1[V] = UV1->AppendElement(FVector2f((float)(B.Z / Half.Z * 0.5 + 0.5), 0.0f));
+		En[V] = NormalLayer->AppendElement(bSimplified ? FVector3f::UpVector : Normals[V]);
 	}
 	for (const int32 T : Mesh.TriangleIndicesItr())
 	{
 		const FIndex3i Tri = Mesh.GetTriangle(T);
 		UV0->SetTriangle(T, FIndex3i(E0[Tri.A], E0[Tri.B], E0[Tri.C]));
 		UV1->SetTriangle(T, FIndex3i(E1[Tri.A], E1[Tri.B], E1[Tri.C]));
+		NormalLayer->SetTriangle(T, FIndex3i(En[Tri.A], En[Tri.B], En[Tri.C]));
 	}
-	FMeshNormals::InitializeOverlayTopologyFromOpeningAngle(&Mesh, Attributes->PrimaryNormals(), 60.0);
-	FMeshNormals::QuickRecomputeOverlayNormals(Mesh);
+	if (bSimplified) FMeshNormals::QuickRecomputeOverlayNormals(Mesh);
 	const double Simplified = FPlatformTime::Seconds();
 	Out.SimplifyMs = (Simplified - Marched) * 1000.0;
+
+	// Points inside the piece on a grid three cells apart, for the collision below.
+	const FVector3d Size = Hi - Lo;
+	const bool bBig = FMath::Min3(Size.X, Size.Y, Size.Z) > 12.0 * Cell;
+	TArray<FVector3d> Inside;
+	if (bBig)
+		for (int32 K = 1; K < Mz; K += 3)
+			for (int32 J = 1; J < My; J += 3)
+				for (int32 I = 1; I < Mx; I += 3)
+					if (Value[NodeIndex(I, J, K)] < 0.0f) Inside.Add(ToUnreal(NodeAt(I, J, K), Scale));
 
 	// Collision.  One hull around a broken piece stands out over the hollows of its broken face, into the piece
 	// that fits there, so pieces that lie together push each other away.  So a bigger piece is cut into a few
@@ -211,8 +279,11 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 			TArray<TArray<FVector3d>> Groups;
 			Groups.SetNum(Parts);
 			for (const FVector3d& P : Inside) Groups[Nearest(P)].Add(P);
+			const int32 Every = FMath::Max(1, Mesh.VertexCount() / 12000);   // enough surface points for the hulls
+			int32 Seen = 0;
 			for (const int32 V : Mesh.VertexIndicesItr())
 			{
+				if (Seen++ % Every) continue;
 				const FVector3d P = Mesh.GetVertex(V);
 				Groups[Nearest(P)].Add(P);
 			}

@@ -1,9 +1,12 @@
 // The crack network, which decides how many cracks a hammer blow makes and where they go.
 // Mirrors pages/assets/cracks.js (and src/texsynth/cracks.py) and reads the same weights:
-// model.json and model.bin from scripts/export_cracks_web.py.
+// model.json and model.bin from scripts/export_cracks_web.py.  With cracks.onnx beside them
+// (scripts/export_unreal_fast.py) the network runs through Unreal's NNE instead of the loops here.
 #pragma once
 
 #include "CoreMinimal.h"
+
+struct FSliceCrackOnnx;
 
 class SLICESIM_API FSliceCrackNet
 {
@@ -20,6 +23,7 @@ public:
 
 	bool Load(const FString& Directory, FString& OutError);
 	bool IsLoaded() const { return Weights.Num() > 0; }
+	bool RunsOnnx() const { return Onnx.IsValid(); }
 	bool Handles(const FString& Material) const { return Luminance.Contains(Material); }
 	int32 NumParams() const { return Params; }
 	uint64 GetHashZ() const { return HashZ; }
@@ -64,6 +68,7 @@ private:
 	double Likely = 0.2, Disorder = 0.25;
 	int32 BiasAt = 0, Params = 0;
 	uint64 HashZ = 0;
+	TSharedPtr<FSliceCrackOnnx, ESPMode::ThreadSafe> Onnx;
 
 	void Flaws(int64 Seed, const TArray<double>& Us, const TArray<double>& Vs, TArray<double>& Out) const;
 	TArray<float> Conv(const TCHAR* Name, const TArray<float>& X, int32 H, int32 W, int32 Stride, bool bAct) const;

@@ -1,5 +1,5 @@
 // Turns a piece of the sim into a mesh.  The browser ray casts the pieces; a game needs triangles for
-// lighting, shadows and physics, so each piece is polygonized from the same inside test (marching cubes).
+// lighting, shadows and physics, so each piece is polygonized from the same inside test (surface nets on a grid).
 //
 // Unreal frame: X = block x, Y = block z, Z = block y (up), scaled by UnitsPerBlock.  The mesh stays in the
 // block's frame, so a piece moves by its component's transform and its texture moves with it.  UV0 and UV1.x

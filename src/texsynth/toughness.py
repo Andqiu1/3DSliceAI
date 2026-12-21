@@ -146,3 +146,64 @@ def stone_toughness(color, seed, u0, v0, depth, luminance, disorder=0.6, strikes
             toughness = toughness * ((1.0 - zone) + zone * 0.7 * shards)              # shattered around the blow
             toughness = toughness * (1.0 - 0.9 * torch.exp(-(r2 + z * z) / NOTCH_RADIUS ** 2))
     return toughness
+
+
+def block_toughness(seed, shape, disorder=0.6, device="cpu"):
+    """The toughness of a whole block before a face's seams and blows, as the Unreal plugin keeps it.
+
+    At every lattice point (z, y, x) of ``shape``, counted from the origin:
+    ``base``, the log of the grains' toughness plus ``disorder`` times the
+    flaws (the hashed part of ``stone_toughness``), and ``shards``, the
+    boundaries of the small cells a blow shatters, rounded to 8 bits as the
+    plugin stores them.  A break reads its slab from these with
+    ``slab_from_block`` instead of hashing the noise again for each slab, so the
+    stone is the same stone wherever it is cut.  Returns (base, shards).
+    """
+    base = boundaries(grain_gap(seed, LEVEL + 1, 0, 0, shape, (64, 64, 64), device), 0.06, 0.4).log()
+    base += boundaries(grain_gap(seed, LEVEL + 2, 0, 0, shape, (32, 32, 32), device), 0.12, 0.3).log()
+    base += boundaries(grain_gap(seed, LEVEL + 3, 0, 0, shape, (8, 8, 8), device), 0.3, 0.5).log()
+    scales = (4, 16, 64)
+    flaws = sum(smooth_noise(seed, LEVEL + 4 + k, 0, 0, shape, (s, s, s), device) for k, s in enumerate(scales))
+    base += disorder * flaws / math.sqrt(len(scales) * (1.0 / 3.0) * (2.0 / 3.0) ** 3)
+    shards = boundaries(grain_gap(seed, LEVEL + 8, 0, 0, shape, (5, 5, 5), device), 0.35, 0.15)
+    shards = 0.15 + torch.round((shards - 0.15) * (255.0 / 0.85)) * (0.85 / 255.0)
+    return base, shards
+
+
+def slab_from_block(base, shards, color, luminance, at, u, v, n, depth, lift=None, strikes=()):
+    """Toughness (D, H, W) of a slab read from ``block_toughness``, as the Unreal plugin reads it.
+
+    Pixel (x, y) and layer z of the slab lie at ``at + u x + v y + n (lift[y, x]
+    + z - (depth - 1) / 2)`` in lattice units, given in (x, y, z) order, and
+    are read between lattice points, mirrored past the block's sides.
+    ``color`` and ``luminance`` are as for ``stone_toughness``; ``strikes`` are
+    (x, y, energy) in the slab's own pixels.
+    """
+    device = base.device
+    color = color.to(device)
+    _, height, width = color.shape
+    low, high = luminance
+    brightness = (color * torch.tensor([0.299, 0.587, 0.114], device=device).view(3, 1, 1)).sum(0)
+    dark = 1.0 - ((brightness - low) / (high - low)).clamp(0.0, 1.0)
+    dark = F.avg_pool2d(F.pad(dark[None, None], (1, 1, 1, 1), mode="replicate"), 3, stride=1)[0, 0]
+    seams = 1.0 - 0.8 * smoothstep(dark, 0.4, 0.8)
+
+    x = torch.arange(width, dtype=torch.float32, device=device).view(1, 1, -1, 1)
+    y = torch.arange(height, dtype=torch.float32, device=device).view(1, -1, 1, 1)
+    z = (torch.arange(depth, dtype=torch.float32, device=device) - (depth - 1) / 2.0).view(-1, 1, 1)
+    off = z + (lift.to(device)[None] if lift is not None else 0.0)
+    vec = lambda w: torch.as_tensor(w, dtype=torch.float32, device=device).view(1, 1, 1, 3)
+    pos = vec(at) + vec(u) * x + vec(v) * y + vec(n) * off[..., None]          # (D, H, W, 3) as x, y, z
+    size = torch.tensor([base.shape[2], base.shape[1], base.shape[0]], dtype=torch.float32, device=device)
+    grid = pos / (size - 1) * 2.0 - 1.0
+    read = F.grid_sample(torch.stack([base, shards])[None], grid[None], mode="bilinear",
+                         padding_mode="reflection", align_corners=True)[0]
+    log_t = seams.log()[None] + read[0]
+    xs, ys = x[..., 0], y[..., 0]
+    for su, sv, energy in strikes:
+        r2 = (xs - su) ** 2 + (ys - sv) ** 2
+        zone = torch.exp(-r2 / (STRIKE_RADIUS ** 2 * float(energy)))
+        log_t = log_t + torch.log((1.0 - zone) + zone * 0.7 * read[1])
+        log_t = log_t + torch.log(1.0 - 0.9 * torch.exp(-(r2 + z * z) / NOTCH_RADIUS ** 2))
+    return log_t.exp()
+

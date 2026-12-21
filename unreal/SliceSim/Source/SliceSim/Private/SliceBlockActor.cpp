@@ -118,6 +118,14 @@ bool ASliceBlockActor::LoadAll(FString& OutError)
 		FString Error;
 		if (Net->Load(Dir / TEXT("fracture"), Dir / TEXT("fracture") / TEXT("fracture.onnx"), Error)) Fracture = Net;
 		else UE_LOG(LogSliceSim, Warning, TEXT("Fracture network not loaded (%s); breaks keep the stored relief."), *Error);
+		const FString PreviewDir = Dir / TEXT("fracture_preview");
+		if (Fracture.IsValid() && FPaths::FileExists(PreviewDir / TEXT("fracture.onnx"))
+			&& !Fracture->LoadPreview(PreviewDir, PreviewDir / TEXT("fracture.onnx"), Error))
+			UE_LOG(LogSliceSim, Warning, TEXT("Preview fracture network not loaded (%s); first looks average the full slab."), *Error);
+		const FString QuarterDir = Dir / TEXT("fracture_preview4");   // optional: a preview for big faces
+		if (Fracture.IsValid() && FPaths::FileExists(QuarterDir / TEXT("fracture.onnx"))
+			&& !Fracture->LoadPreview(QuarterDir, QuarterDir / TEXT("fracture.onnx"), Error, 4))
+			UE_LOG(LogSliceSim, Warning, TEXT("Quarter-resolution preview network not loaded (%s)."), *Error);
 	}
 	return true;
 }
@@ -168,8 +176,21 @@ void ASliceBlockActor::BeginPlay()
 	}
 	MakeVolume();
 	bReady = true;
+	if (bToughnessGrid && Fracture.IsValid() && Fracture->Handles(Sim.GetBlock().Name))
+	{
+		const TSharedPtr<FSliceFractureNet, ESPMode::ThreadSafe> Net = Fracture;
+		const FIntVector Size = Sim.GetBlock().Size;
+		const double Vox = Sim.Vox();
+		const int64 Seed = 7919 * (int64)GetTypeHash(Sim.GetBlock().Name) + 1;   // the same stone every time this block is made
+		PendingToughness = Async(EAsyncExecution::Thread, [Net, Size, Vox, Seed]() { return Net->MakeToughness(Size, Vox, Seed); });
+	}
 	if (bPhysics && bRestOnFloor) RestOnFloor();
 	ToolStart = FPlatformTime::Seconds();
+	UE_LOG(LogSliceSim, Log, TEXT("Networks: crack network through %s; fracture network %s; preview network %s."),
+		Cracks.RunsOnnx() ? TEXT("ONNX Runtime") : TEXT("the plugin's own loops"),
+		Fracture.IsValid() ? *FString::Printf(TEXT("%d parameters"), Fracture->NumParams()) : TEXT("not loaded"),
+		!Fracture.IsValid() || !Fracture->HasPreview() ? TEXT("none")
+			: Fracture->HasQuarterPreview() ? TEXT("loaded, with its own for big faces") : TEXT("loaded"));
 	Remesh();
 	Say(FString::Printf(TEXT("%s, %d x %d x %d voxels. Crack network %d parameters%s."), *Sim.GetBlock().Label, Sim.GetBlock().Size.X,
 		Sim.GetBlock().Size.Y, Sim.GetBlock().Size.Z, Cracks.NumParams(),
@@ -200,6 +221,7 @@ void ASliceBlockActor::EndPlay(const EEndPlayReason::Type Reason)
 	if (PendingStrike.IsValid()) PendingStrike.Wait();   // the workers read the sim
 	if (PendingMeshes.IsValid()) PendingMeshes.Wait();
 	if (PendingRefine.IsValid()) PendingRefine.Wait();
+	if (PendingToughness.IsValid()) PendingToughness.Wait();
 	Super::EndPlay(Reason);
 }
 
@@ -251,7 +273,7 @@ void ASliceBlockActor::Remesh()
 	const double Units = Scale();
 	const int32 Most = MaxTrianglesPerPiece, Parts = CollisionParts;   // also without gravity, so turning it on needs no new meshes
 	MeshStart = FPlatformTime::Seconds();
-	PendingMeshes = Async(EAsyncExecution::ThreadPool, [S, Build, Cells, Units, Most, Parts]()
+	PendingMeshes = Async(EAsyncExecution::Thread, [S, Build, Cells, Units, Most, Parts]()
 	{
 		TArray<FSlicePieceMesh> Out;
 		Out.SetNum(Build.Num());
@@ -263,7 +285,7 @@ void ASliceBlockActor::Remesh()
 void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 {
 	const double Arrived = FPlatformTime::Seconds();
-	double March = 0.0, Simplify = 0.0, Collide = 0.0;
+	double March = 0.0, Simplify = 0.0, Collide = 0.0, SetMs = 0.0, BodyMs = 0.0;
 	int32 Triangles = 0, Hulls = 0, HullPoints = 0;
 	for (int32 I = 0; I < Built.Num(); ++I)
 	{
@@ -289,6 +311,7 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 			M->SetLinearDamping(0.05f);
 			M->SetAngularDamping(0.2f);
 			M->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+			M->SetDeferredCollisionUpdatesEnabled(true, false);   // one rebuild below, after the mesh and its parts are in
 			M->RegisterComponent();
 			Meshes[Id] = M;
 		}
@@ -305,7 +328,10 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 		const bool bMoving = M->IsSimulatingPhysics();
 		const FVector Linear = bMoving ? M->GetPhysicsLinearVelocity() : FVector::ZeroVector;
 		const FVector Angular = bMoving ? M->GetPhysicsAngularVelocityInDegrees() : FVector::ZeroVector;
+		const double SetStart = FPlatformTime::Seconds();
 		M->SetMesh(MoveTemp(Piece.Mesh));
+		const double BodyStart = FPlatformTime::Seconds();
+		SetMs += (BodyStart - SetStart) * 1000.0;
 		FKAggregateGeom Shapes;
 		for (const TArray<FVector>& Points : Piece.Hulls)
 		{
@@ -314,7 +340,9 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 			Hull.UpdateElemBox();
 			Shapes.ConvexElems.Add(MoveTemp(Hull));
 		}
-		M->SetSimpleCollisionShapes(Shapes, true);
+		M->SetSimpleCollisionShapes(Shapes, false);
+		M->UpdateCollision(false);
+		BodyMs += (FPlatformTime::Seconds() - BodyStart) * 1000.0;
 		if (bMoving && M->IsSimulatingPhysics())
 		{
 			M->SetPhysicsLinearVelocity(Linear);
@@ -322,7 +350,9 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 		}
 		MeshKeys[Id] = PendingKeys.IsValidIndex(I) ? PendingKeys[I] : FString();
 	}
+	const double PlaceStart = FPlatformTime::Seconds();
 	PlacePieces();   // bodies, what shows, and materials
+	const double PlacedMs = (FPlatformTime::Seconds() - PlaceStart) * 1000.0;
 	for (const FSlicePieceMesh& Piece : Built)
 	{
 		const FVector* Speed = Push.Find(Piece.PieceId);
@@ -331,8 +361,8 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 		Push.Remove(Piece.PieceId);
 	}
 	const double Now = FPlatformTime::Seconds();
-	UE_LOG(LogSliceSim, Log, TEXT("Meshes: %d pieces in %.0f ms (slowest piece: marching cubes %.0f ms, simplify and normals %.0f ms, collision %.0f ms), %d triangles, %d convex parts of up to %d points; placing them %.0f ms"),
-		Built.Num(), (Arrived - MeshStart) * 1000.0, March, Simplify, Collide, Triangles, Hulls, HullPoints, (Now - Arrived) * 1000.0);
+	UE_LOG(LogSliceSim, Log, TEXT("Meshes: %d pieces in %.0f ms (slowest piece: grid and surface %.0f ms, simplify and normals %.0f ms, collision %.0f ms), %d triangles, %d convex parts of up to %d points; placing them %.0f ms (meshes %.0f, collision %.0f, bodies and materials %.0f)"),
+		Built.Num(), (Arrived - MeshStart) * 1000.0, March, Simplify, Collide, Triangles, Hulls, HullPoints, (Now - Arrived) * 1000.0, SetMs, BodyMs, PlacedMs);
 	if (bRefining)
 	{
 		bRefining = false;
@@ -439,7 +469,7 @@ void ASliceBlockActor::StartRefine()
 	if (!Job.Surfaces.Num() || !Fracture.IsValid()) return;
 	const FSliceSim* S = &Sim;
 	const TSharedPtr<FSliceFractureNet, ESPMode::ThreadSafe> Net = Fracture;
-	PendingRefine = Async(EAsyncExecution::ThreadPool, [S, Net, Job = MoveTemp(Job)]() mutable
+	PendingRefine = Async(EAsyncExecution::Thread, [S, Net, Job = MoveTemp(Job)]() mutable
 	{
 		// Reads only the surfaces' own coarse records, which stay as they are until this is put in.
 		const double Start = FPlatformTime::Seconds();
@@ -451,7 +481,7 @@ void ASliceBlockActor::StartRefine()
 		TArray<FString> Notes;
 		Spent.SetNum(N);
 		Notes.SetNum(N);
-		ParallelFor(N, [&](int32 K) { Job.bDone[K] = S->Refined(*Job.Surfaces[K], *Net, Job.Data[K], Job.Range[K], Spent[K], Notes[K]); });
+		ParallelFor(N, [&](int32 K) { Job.bDone[K] = S->Refined(*Job.Surfaces[K], *Net, Job.Data[K], Job.Range[K], Spent[K], Notes[K]); }, EParallelForFlags::BackgroundPriority);
 		for (int32 K = 0; K < N; ++K)
 		{
 			Job.Times.Add(Spent[K]);
@@ -489,6 +519,18 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (!bReady) return;
+	const double TickStart = FPlatformTime::Seconds();
+	// The block's toughness goes in when nothing reads the sim.
+	if (PendingToughness.IsValid() && PendingToughness.IsReady() && !PendingStrike.IsValid() && !PendingMeshes.IsValid() && !PendingRefine.IsValid())
+	{
+		const TSharedPtr<const FSliceToughness, ESPMode::ThreadSafe> T = PendingToughness.Consume();
+		PendingToughness.Reset();
+		if (T.IsValid())
+		{
+			Sim.SetToughness(T);
+			UE_LOG(LogSliceSim, Log, TEXT("Toughness of the block: %d x %d x %d points in %.0f ms."), T->Size.X, T->Size.Y, T->Size.Z, T->Seconds * 1000.0);
+		}
+	}
 	if (PendingStrike.IsValid() && PendingStrike.IsReady())
 	{
 		FSliceStrikeResult Result = PendingStrike.Consume();
@@ -525,6 +567,15 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 		PendingRefine.Reset();
 		ApplyRefine(MoveTemp(Done));
 	}
+	if (Queued.IsSet() && !IsBusy())
+	{
+		const FQueuedTool Q = Queued.GetValue();
+		Queued.Reset();
+		const double Was = Power;
+		Power = Q.Power;
+		UseTool(Q.Tool, Q.Origin, Q.Direction);
+		Power = Was;
+	}
 	if (!PendingRefine.IsValid() && ToRefine.Num() && !PendingStrike.IsValid() && !PendingMeshes.IsValid()) StartRefine();
 	if (Growing.IsValid())
 	{
@@ -540,7 +591,18 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 			Growing.Reset();
 		}
 	}
+	const double PlaceStart = FPlatformTime::Seconds();
 	PlacePieces();
+	const double Now = FPlatformTime::Seconds();
+	PlaceMs += (Now - PlaceStart) * 1000.0;
+	TickMs += (Now - TickStart) * 1000.0;
+	if (++Frames == 120)
+	{
+		UE_LOG(LogSliceSim, Verbose, TEXT("Frames: %.1f ms a frame in this actor's tick (placing pieces %.1f), picking %.1f ms (%d picks)"),
+			TickMs / Frames, PlaceMs / Frames, Picks ? PickMs / Picks : 0.0, Picks);
+		Frames = Picks = 0;
+		PickMs = PlaceMs = TickMs = 0.0;
+	}
 }
 
 // ---- tools -----------------------------------------------------------------------------------------------
@@ -577,8 +639,12 @@ bool ASliceBlockActor::BestHit(const FVector& Origin, const FVector& Direction, 
 int32 ASliceBlockActor::PickPiece(FVector Origin, FVector Direction)
 {
 	if (!bReady) return -1;
+	const double Start = FPlatformTime::Seconds();
 	FSliceHit Hit;
-	return BestHit(Origin, Direction, Hit) ? Hit.Piece : -1;
+	const int32 Piece = BestHit(Origin, Direction, Hit) ? Hit.Piece : -1;
+	PickMs += (FPlatformTime::Seconds() - Start) * 1000.0;
+	++Picks;
+	return Piece;
 }
 
 void ASliceBlockActor::SetHighlight(int32 Piece) { Highlight = Piece; }
@@ -642,7 +708,11 @@ FVector ASliceBlockActor::GetViewCenter(float& OutRadius) const
 bool ASliceBlockActor::UseTool(ESliceDemoTool Tool, FVector Origin, FVector Direction)
 {
 	if (!bReady) return false;
-	if (IsBusy()) { Say(TEXT("Still working on the last one.")); return false; }
+	if (IsBusy())   // run it as soon as the last one is in, with the strength it was given
+	{
+		Queued = FQueuedTool{ Tool, Origin, Direction, Power };
+		return true;
+	}
 	FSliceHit Hit;
 	if (!BestHit(Origin, Direction, Hit))
 	{
@@ -721,6 +791,7 @@ void ASliceBlockActor::ResetBlock()
 	StartAt.Reset();
 	Push.Reset();
 	ToRefine.Reset();   // a refinement still running finds its blow gone and is dropped
+	Queued.Reset();
 	for (UDynamicMeshComponent* M : Meshes) if (M) M->DestroyComponent();   // the whole block starts again where it began
 	Meshes.Reset();
 	MeshKeys.Reset();
