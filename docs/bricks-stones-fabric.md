@@ -67,7 +67,8 @@ bright and the dark side of a photo otherwise show as blocks (`running_track`).
 **Height.** It is copied with the colour, with its slow swells removed (`flatten_height`, blur of a quarter of a
 cell). Otherwise every patch sits at its own level and the normals draw a ridge at every seam. With a photo alone,
 `extend_texture.py` uses the photo's brightness as a rough stand-in. With `--normal` it recovers the height from the
-normal map.
+normal map and leans the normals as much as the given map does on average (15.5 degrees given, 14.1 generated, on
+`brick_wall_006`).
 
 **Guarantees.** Each pixel depends only on its position and on the hashed choices of at most four cells. 22 tests in
 `tests/test_patches.py` check that:
@@ -240,5 +241,7 @@ For the generator (the network), all of the original list is still open:
 For the patches:
 - **The clean-up network** of section 11.9, for the cross-fades.
 - **Lattices dominated by grain** (`brown_planks_04`): weight the joints more than the grain inside a plank.
-- **Seams through a line or seam of the photo** (denim): a line could be kept whole by placing cell borders away
-  from strong straight edges.
+- **Seams through a line or seam of the photo** (denim, the running track's lanes): a line could be kept whole by
+  placing cell borders away from strong straight edges.
+- **Half-light pavers.** Where two aligned copies cross-fade, a light paver and a dark one at the same spot average
+  out (`brick_pavement_03`). Switching copies per lattice cell, at the joints, would need the lattice's phase.

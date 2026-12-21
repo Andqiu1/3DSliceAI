@@ -18,7 +18,8 @@ import torch
 from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-from texsynth.maps import estimate_strength, exemplar_height, height_from_normal, load_height  # noqa: E402
+from texsynth.maps import (estimate_strength, exemplar_height, height_from_normal, load_height,  # noqa: E402
+                           normal_tilt, strength_for_tilt)
 from texsynth.normals import encode_normals, normals_from_height  # noqa: E402
 from texsynth.patches import cell_size, extend, lattice_for  # noqa: E402
 from texsynth.pitch import luminance  # noqa: E402
@@ -59,7 +60,8 @@ def main():
     t0 = time.time()
     lat = lattice_for(rgb)
     size = min(a.patch, (min(rgb.shape[:2]) * 2) // 3) if a.patch else cell_size(lat, rgb.shape[:2])[0]
-    strength = estimate_strength(ex, eh)
+    # with a normal map, lean the normals as much as it does on average; otherwise estimate it from the shading
+    strength = strength_for_tilt(eh, normal_tilt(nm_in)) if (a.normal and not a.height) else estimate_strength(ex, eh)
     out = extend(rgb, eh, a.seed, a.x - 1, a.y - 1, w + 2, h + 2, lattice=lat, size=size)
     nm = encode_normals(normals_from_height(torch.from_numpy(out[..., 3].astype(np.float64)), strength))
     os.makedirs(a.out, exist_ok=True)
