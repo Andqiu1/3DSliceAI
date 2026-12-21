@@ -15,7 +15,8 @@ python scripts/render_maps.py models/universal_height/model.pt --exemplar path/t
 python scripts/render_maps.py models/universal_height/model.pt --texture marble --w 1024 --h 1024 -o out/marble
 ```
 
-`--exemplar` encodes the photo, estimates its lattice pitch and the normal steepness from its shading, and matches its
+With `--normal path/to/normal.png` (the photo's OpenGL normal map) the relief is turned the right way up and the normals
+are made as steep as the example's; see `docs/height-and-normals.md`. `--exemplar` encodes the photo, estimates its lattice pitch and the normal steepness from its shading, and matches its
 colours. Outputs: `_diff.png` (8-bit RGB), `_disp.png` (16-bit), `_nor.png` (OpenGL), `_lit.png` (four light directions).
 
 ## How it was trained (H100, 2.6 hours)

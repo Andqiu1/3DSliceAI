@@ -105,9 +105,52 @@ equally busy, the H100 time fell from 3.9 to 5.1 s to 1.2 to 1.5 s (diffuse only
 did not change. Repetition
 at long lags is +0.20 (structured) and +0.01 (plain) against +1.00 for the tiled photo.
 
+## From a colour photo and a normal map
+
+Textures often come as a colour photo and a normal map, with no height map. `render_maps.py --exemplar photo.png
+--normal normal.png` uses both:
+
+1. **Height from the normal map.** `maps.height_from_normal` rebuilds the height whose slopes best match the
+   normals: least squares in the Fourier domain, with the same central difference the normals are drawn with. On the
+   8 held-out textures with real maps, the rebuilt height correlates 0.67 to 0.90 with the real height map. A normal
+   map holds slopes, so the largest swells are the least certain part.
+2. **The relief the right way up.** The colour-height correlation of the photo and the rebuilt height is compared
+   with the generated one. If they clearly disagree, the generated height is flipped. Its mean and spread are also
+   set to the example's.
+3. **Normals as steep as the example's.** The strength is chosen so the generated normals lean as far from straight
+   up, on average, as the example's (`maps.strength_for_tilt`).
+4. **Optionally, `--fit-steps N`**: the texture's code is refined with the generator frozen, on colour and the
+   rebuilt height, using the training losses (`texsynth.fit`).
+
+Steps 2 to 4 give constants for the whole texture, measured on the fixed sample region, so seams stay exact
+(`tests/test_normal_guide.py`).
+
+On the 8 held-out textures with real normal maps (run L, scored against the real height and normal maps):
+
+| | Colour photo only | + normal map | + normal map, 200 fit steps |
+|---|---|---|---|
+| Normal tilt off by, mean (degrees) | 8.3 | 0.6 | 0.4 |
+| Relief the right way up (clear cases) | 3 of 5 | 5 of 5 | 5 of 5 |
+| Colour-height correlation off by, mean | 0.27 | 0.19 | 0.11 |
+| Height VGG/floor, median, against the real height map | 13.1 | 13.6 | 17.9 |
+| Colour VGG/floor, median | 10.6 | 10.7 | 9.9 |
+
+The guide (steps 1 to 3) is a clear gain at no cost: it takes about a second. It fixed the steepness and flipped the
+two upside-down textures (castle brick, whitewashed brick).
+
+Fitting the code is mixed:
+- **Better:** denim (height VGG/floor 84 to 70, colour 21.5 to 11.0) and stone tiles (10.6 to 5.3). The colour
+  improves on six of eight.
+- **Worse:** against the real height map, on five of eight (wooden gate 15.8 to 37.3). Part of that is the target:
+  the fit follows the height rebuilt from the normal map, which is not the stored height map.
+- **Cost:** about 2 to 4 minutes per texture.
+
+So `--fit-steps` defaults to 0. Scoring the generated normal map against the real one would show better whether the
+fit helps.
+
 ## Open
 
-- Normals on unseen textures are still about half as steep as real ones.
+- Normals on unseen textures are still about half as steep as real ones, unless a normal map is given.
 - The steepness estimate is off by a factor of about 2 for a single texture.
 - The colour-height relation is right on 29 of 47 clear cases for run K and 6 of 9 for run L, not all.
 - Fine relief on textures unlike any in training (denim).
