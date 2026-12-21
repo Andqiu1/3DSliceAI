@@ -30,7 +30,7 @@ def main():
     ap.add_argument("ckpt")
     ap.add_argument("--out", default=os.path.join(ROOT, "pages", "assets", "slides"))
     ap.add_argument("--hero", default="desert_sand")
-    ap.add_argument("--demo", default="marble", help="texture for the far-coordinate, tile and blend images")
+    ap.add_argument("--demo", default="marble", help="texture for the far-coordinate and tile images")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     torch.set_num_threads(max(1, (os.cpu_count() or 4) - 2))
@@ -64,12 +64,6 @@ def main():
     tiled = np.tile(crop, (2, 3, 1))
     save(tiled, a.out, "tiled.jpg")
     save(gen(1_000_000, 0, 576, 384, codes[a.demo]), a.out, "unique.jpg")
-
-    # 5. blend two texture codes, same noise
-    A, B = "pine", "marble"
-    for k, t in enumerate((0, 0.25, 0.5, 0.75, 1)):
-        c = (1 - t) * codes[A] + t * codes[B]
-        save(gen(1_000_000, 0, 256, 256, c), a.out, f"blend_{k}.jpg")
 
     # 6. hashed noise, shown as colour: three channels of each lattice
     def vis(z):

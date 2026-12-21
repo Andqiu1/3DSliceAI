@@ -16,10 +16,12 @@ and which way they go, or that the piece holds.  Without it a simple rule does: 
 is darkest, --energy below 0.8 makes two pieces, below 1.4 three, from there four, and pine hit across its
 grain splits in two along it.
 
-Two models are used.  The texture model (the shared 2D generator, --texture-model) makes the outside of
-the object once, when the object is made: six faces that depend on the object's seed.  The split model
-(the checkpoint, a 3D solid texture from scripts/train_solid.py) makes every face a cut exposes.  A saw
-cut is flat.  A hammer break has the relief the model learned, at the depth recorded in the checkpoint.
+The split model (the checkpoint, a 3D solid texture from scripts/train_solid.py) makes every face a cut
+exposes, and by default the outside too: the outer faces are the same 3D field, so a vein on the outside
+goes on around every edge and corner and into every cut.  With --outside texture the texture model (the
+shared 2D generator, --texture-model) makes the outside instead, once, when the object is made: six faces
+that depend on the object's seed, whose lines do not continue onto the cut faces or around the edges.  A
+saw cut is flat.  A hammer break has the relief the model learned, at the depth recorded in the checkpoint.
 
 With --fracture-model a third network takes part: the fracture network (scripts/train_fracture.py).
 Every hammer cut then records the blow, the point given for the cut and --energy, and the network
@@ -29,8 +31,7 @@ the cut plane, one voxel per pixel, and the break is drawn at true scale.  It co
 Writes pieces.json (the record of every piece: material, seed, size and cuts, which is all that has to be
 stored), section.png (a slice through the object with the pieces together and pulled apart), the six
 outer faces of the new object, and for every piece each of its faces: color, outline mask and an OBJ
-mesh, plus 16-bit height and normal map for the cut faces.  The outside and the cut faces look like the
-same material, but lines do not continue from one to the other, because they come from different models.
+mesh, plus 16-bit height and normal map for the cut faces.
 """
 import argparse, json, os, sys, time
 import numpy as np
@@ -98,9 +99,11 @@ def section_image(pieces, source, axis, spread=0.45, zoom=3):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("ckpt", help="the split model: a 3D solid texture checkpoint from train_solid.py")
+    ap.add_argument("--outside", choices=("solid", "texture", "none"), default="solid",
+                    help="what makes the outside: the split model's solid (default), the 2D texture model, or nothing")
     ap.add_argument("--texture-model", default=os.path.join(ROOT, "models", "shared_7tex", "model.pt"),
-                    help="the texture model that makes the outside: the shared 2D generator, or 'none' to leave the outside out")
-    ap.add_argument("--texture", help="its texture to use (default: the material of the split model)")
+                    help="with --outside texture: the texture model, the shared 2D generator")
+    ap.add_argument("--texture", help="with --outside texture: its texture to use (default: the material of the split model)")
     ap.add_argument("--object-seed", type=int, default=7, help="another seed gives another object of the same material")
     ap.add_argument("--size", type=float, nargs=3, default=(0.7, 0.5, 0.5), help="the uncut box in object units")
     ap.add_argument("--ppu", type=float, default=256.0, help="pixels (voxels) per object unit")
@@ -139,8 +142,8 @@ def main():
             print(f"fracture network: no toughness recipe for {material}, so hammer cuts keep the learned relief")
     cracks = Cracks.load(a.crack_model) if a.crack_model else None
     pieces = [new_object(material, a.object_seed, a.size, a.ppu, depth)]
-    skin = None
-    if a.texture_model != "none":
+    skin = FaceSource.solid(model, device=device) if a.outside == "solid" else None
+    if a.outside == "texture":
         texture_model, codes, _ = shared.load(a.texture_model)
         name = a.texture or material
         if name not in codes:
@@ -181,7 +184,7 @@ def main():
             rows, cols = np.nonzero(face.mask)
             Image.fromarray(face.color[rows.min():rows.max() + 1, cols.min():cols.max() + 1]).save(
                 os.path.join(a.out, f"object_side_{SIDE[key]}_color.png"))
-        print(f"outside: six faces from the texture model in {time.time() - start:.0f} s")
+        print(f"outside: six faces from the {'solid' if a.outside == 'solid' else 'texture model'} in {time.time() - start:.0f} s")
     sheet, share = section_image(pieces, source, "xyz".index(a.section))
     sheet.save(os.path.join(a.out, "section.png"))
     print(f"section.png in {time.time() - start:.0f} s")
