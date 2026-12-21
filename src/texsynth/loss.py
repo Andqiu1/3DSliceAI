@@ -99,8 +99,24 @@ class VGGSlicedLoss(nn.Module):
     def forward(self, gen, ref):
         """gen, ref: (N, 3, H, W) in [0, 1].  Sample i of `gen` is compared only with sample i
         of `ref` (a shared model sees a different texture in each sample)."""
+        return self.sw(self._feats(gen), self._feats(ref.detach()))
+
+    def feats(self, x):
+        """VGG features of (N, 3, H, W) images, one tensor per matched layer (for `sw` and `joint`)."""
+        return self._feats(x)
+
+    @staticmethod
+    def joint(*feature_lists):
+        """Features of several aligned images (e.g. colour and height, from `feats`) joined per layer along the
+        channel axis: a sliced Wasserstein loss on them matches the JOINT distribution, so a texture's bright
+        stones must also be its high ones, not just colour and height each looking right on their own."""
+        return [torch.cat(fs, dim=1) for fs in zip(*feature_lists)]
+
+    def sw(self, feats_gen, feats_ref):
+        """The loss of `forward` on precomputed feature lists (per layer, (N, C, h, w))."""
         total = 0.0
-        for fg_all, fr_all in zip(self._feats(gen), self._feats(ref.detach())):
+        for fg_all, fr_all in zip(feats_gen, feats_ref):
+            fr_all = fr_all.detach()
             for i in range(fg_all.shape[0]):
                 fg = fg_all[i].flatten(1).t()
                 fr = fr_all[i].flatten(1).t()
@@ -109,7 +125,7 @@ class VGGSlicedLoss(nn.Module):
                 fr = fr[torch.randperm(fr.shape[0], device=fr.device)[:m]]
                 scale = fr.pow(2).mean().clamp(min=1e-8)           # equalise the layers
                 total = total + sliced_wasserstein(fg, fr, self.n_proj) / scale
-        return total / (len(self.LAYERS) * gen.shape[0])
+        return total / (len(feats_gen) * feats_gen[0].shape[0])
 
 
 def spectrum_loss(gen, ref, smooth=3, eps=1e-8, peak_weight=4.0):
@@ -200,3 +216,88 @@ def color_stats_loss(gen, ref):
     mg, cg = moments(gen)
     mr, cr = moments(ref.detach())
     return (mg - mr).abs().mean() + 20.0 * (cg - cr).abs().mean()
+
+
+def _luminance(x):
+    return 0.299 * x[:, 0] + 0.587 * x[:, 1] + 0.114 * x[:, 2]
+
+
+def _edge_energy(g):
+    """Squared gradient magnitude of a (N,H,W) luminance image after a light binomial blur."""
+    k = torch.tensor([1.0, 2.0, 1.0], device=g.device) / 4.0
+    b = F.conv2d(g[:, None], (k[:, None] * k[None, :])[None, None], padding=1)[:, 0]
+    gx = b[:, 1:-1, 2:] - b[:, 1:-1, :-2]
+    gy = b[:, 2:, 1:-1] - b[:, :-2, 1:-1]
+    return gx ** 2 + gy ** 2
+
+
+def axis_autocorr(s, max_lag):
+    """Normalised autocorrelation of (N,H,W) signals along x and along y: (N, 2, max_lag) for lags 1..max_lag.
+
+    Linear (zero-padded) correlation, each lag divided by the number of pixel pairs that contribute, so the
+    estimate is not biased towards small lags; the mean is removed and lag 0 is 1.  Periodic structure
+    (courses of bricks, plank edges, tiles) shows up as peaks at its pitch; the width of the central peak is the
+    size of the grain."""
+    n, h, w = s.shape
+    max_lag = min(max_lag, h - 2, w - 2)
+    s = s - s.mean(dim=(1, 2), keepdim=True)
+    f = torch.fft.rfft2(s, s=(2 * h, 2 * w))
+    ac = torch.fft.irfft2(f.real ** 2 + f.imag ** 2, s=(2 * h, 2 * w))
+    lags = torch.arange(max_lag + 1, device=s.device, dtype=s.dtype)
+    ax = ac[:, 0, :max_lag + 1] / (h * (w - lags))
+    ay = ac[:, :max_lag + 1, 0] / (w * (h - lags))
+    v0 = ax[:, :1].clamp(min=1e-10)
+    return torch.stack([ax, ay], dim=1)[:, :, 1:] / v0[:, None]
+
+
+def autocorr_profiles(x, max_lag):
+    """(N, 4 * max_lag): autocorrelation along x and y of the luminance and of the edge energy, for (N,3,H,W)
+    images.  The edge-energy version shows mortar lines and plank edges even when brick colours vary."""
+    g = _luminance(x)
+    return torch.cat([axis_autocorr(g, max_lag).flatten(1), axis_autocorr(_edge_energy(g), max_lag).flatten(1)], dim=1)
+
+
+def autocorr_loss(gen, ref, max_lag=96):
+    """Mean absolute difference of the autocorrelation profiles (see `autocorr_profiles`) of generated and
+    exemplar images, sample by sample.  Needs images at least ~3 x max_lag wide.
+
+    Neither the VGG feature loss (a bag of local features) nor the patch statistics say how far apart
+    things sit, so without this term every texture gets the same structure size."""
+    a, b = autocorr_profiles(gen, max_lag), autocorr_profiles(ref.detach(), max_lag)
+    return (a - b).abs().mean()
+
+
+def color_height_corr(x, scales=(1, 4, 16), eps=1e-6):
+    """Correlation of each colour channel with height, (N, 3 * len(scales)), for (N, 4, H, W) colour + height
+    stacks, at the pixel level and after average pooling by each of `scales` (does the bright stone stand high, at
+    the size of a stone, not only pixel by pixel)."""
+    out = []
+    for s in scales:
+        y = F.avg_pool2d(x, s) if s > 1 else x
+        f = y.flatten(2)
+        f = f - f.mean(dim=2, keepdim=True)
+        sd = f.pow(2).mean(dim=2).add(eps).sqrt()
+        out.append((f[:, :3] * f[:, 3:4]).mean(dim=2) / (sd[:, :3] * sd[:, 3:4]))
+    return torch.cat(out, dim=1)
+
+
+def color_height_loss(gen, ref, scales=(1, 4, 16)):
+    """Match, sample by sample, how colour and height go together (see `color_height_corr`).  Feature losses on
+    colour and height, even joint ones, barely see whether the relief is the right way up under the colours:
+    flipping the height keeps every edge.  This term pins it: in the exemplar the bricks may be the light, high
+    parts and the mortar the dark, low ones, and the generated maps must agree."""
+    return (color_height_corr(gen, scales) - color_height_corr(ref.detach(), scales)).abs().mean()
+
+
+def slope_loss(gen_h, ref_h, scales=(1, 2, 4), floor=1e-4):
+    """Log ratio of the mean height slope, generated vs exemplar, per sample, at the pixel level and after average
+    pooling by 2 and 4.  The slope is what a normal map shows; a height that is right in its large shapes but too
+    smooth in the small ones gives normals that are much too flat.  gen_h, ref_h: (N, 1, H, W)."""
+    def slopes(h):
+        out = []
+        for s in scales:
+            y = F.avg_pool2d(h, s) if s > 1 else h
+            g = (y[..., :, 1:] - y[..., :, :-1]).abs().mean((1, 2, 3)) + (y[..., 1:, :] - y[..., :-1, :]).abs().mean((1, 2, 3))
+            out.append(g * s)
+        return torch.stack(out, dim=1)
+    return (torch.log(slopes(gen_h) + floor) - torch.log(slopes(ref_h.detach()) + floor)).abs().mean()

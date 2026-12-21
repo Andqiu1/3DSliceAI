@@ -5,9 +5,13 @@
  * so any region of the infinite texture is generated from "region + halo" with no stored state.
  * Weights come from scripts/export_web.py (model.json + model.bin, float16).
  *
+ * A model with height (four outputs, assets/model_height/) also takes a parametric lattice and fine noise, as
+ * src/texsynth/noise.py builds them, and `maps()` returns colour, height and normals (src/texsynth/maps.py).
+ *
  *   const m = await UniversalModel.load("assets/model/");
  *   m.setCode("soil", "marble", 0.3);          // texture A, texture B, mix
  *   const rgba = m.region(1000000, -2000, 128, 128);   // Uint8ClampedArray, w*h*4
+ *   const { color, height, normal } = m.maps(1000000, -2000, 128, 128);   // height models only
  */
 (function (global) {
   "use strict";
@@ -83,9 +87,106 @@
     return out;
   }
 
+  /* ------------------------------------------------------ parametric lattice (noise.param_lattice_field) */
+  const N_PL = 10, PL_UNIT = 64, PL_LEVEL = 900, STAGE_NOISE_LEVEL = 600;
+  const fr = Math.fround;
+  const floorDiv = (a, b) => Math.floor(a / b);
+  const floorMod = (a, b) => a - Math.floor(a / b) * b;
+
+  function baseHash(seed, level) { // _base
+    const [sh, sl] = split(seed);
+    mul64(GH, GL, 0, level + 1); add64(sh, sl, H, L); mix(H, L);
+    return [H, L];
+  }
+  function hashVals(base, keys) { // _hash_vals: 64-bit result left in H, L
+    let h = base[0], l = base[1];
+    for (const k of keys) {
+      const [kh, kl] = split(k);
+      mul64(kh, kl, GH, GL); add64(H, L, CXH, CXL); mix(H, L);
+      mix(h ^ H, l ^ L); h = H; l = L;
+    }
+    H = h >>> 0; L = l >>> 0;
+  }
+  const toUnit = () => fr((((H >>> 8) / 16777216) * 2 - 1) * SQRT3);
+  const hashMod = (p) => ((H % p) * (TWO32 % p) + (L % p)) % p;
+
+  /** Float32Array (N_PL, h, w): the lattice channels of one texture for cells [x0, x0+w) x [y0, y0+h),
+   *  each cell `stride` pixels wide.  `lat` = [Px, Py, bondNum, bondDen, vert, sx, sy] (pitches in 1/64 px). */
+  function latticeField(seed, x0, y0, w, h, lat, stride) {
+    const [Px, Py, num, den, vert, sx, sy] = lat;
+    const out = new Float32Array(N_PL * h * w);
+    if (!Px && !Py) return out;
+    const Pu = vert ? Py : Px, Pv = vert ? Px : Py;          // u runs along the rows, v across them
+    const base = baseHash(seed, PL_LEVEL);
+    let offU = 0, offV = 0;
+    if (Pu) { hashVals(base, [1]); offU = hashMod(Pu); }
+    if (Pv) { hashVals(base, [2]); offV = hashMod(Pv); }
+    const sa = fr(Math.max(sx, sy)), vals = new Map(), rowVals = new Map();
+    const cellVal = (r, c) => {
+      const key = r + "," + c;
+      let v = vals.get(key);
+      if (v === undefined) { hashVals(base, [3, r, c]); v = toUnit(); vals.set(key, v); }
+      return v;
+    };
+    const rowVal = (r) => {
+      let v = rowVals.get(r);
+      if (v === undefined) { hashVals(base, [4, r]); v = toUnit(); rowVals.set(r, v); }
+      return v;
+    };
+    const feats = (rem, P, f) => { // four features of the position inside a cell
+      const frac = rem / P, ang = frac * (2 * Math.PI), d = Math.min(rem, P - rem) / PL_UNIT;
+      f[0] = 2 * Math.min(frac, 1 - frac); f[1] = Math.min(d, 12) / 12; f[2] = Math.sin(ang); f[3] = Math.cos(ang);
+    };
+    const xCh = [2, 4, 6, 7], yCh = [3, 5, 8, 9], fu = new Float32Array(4), fv = new Float32Array(4);
+    const px = new Float32Array(N_PL), acc = new Float32Array(N_PL), n2 = stride * stride;
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i++) {
+        acc.fill(0);
+        for (let a = 0; a < stride; a++) {          // the same summation order as the Python code
+          for (let b = 0; b < stride; b++) {
+            const X = (x0 + i) * stride + b, Y = (y0 + j) * stride + a;
+            const U = vert ? Y : X, V = vert ? X : Y;
+            let r = 0, remv = 0, c = 0, remu = 0;
+            if (Pv) { const vq = PL_UNIT * V + offV; r = floorDiv(vq, Pv); remv = vq - r * Pv; }
+            const shift = Pu && Pv && num ? floorMod(floorMod(r, Pu) * Math.floor((Pu * num) / den), Pu) : 0;
+            if (Pu) { const uq = PL_UNIT * U + offU + shift; c = floorDiv(uq, Pu); remu = uq - c * Pu; }
+            px.fill(0);
+            px[0] = fr(cellVal(r, c) * sa);
+            if (Pv) px[1] = fr(rowVal(r) * sa);
+            if (Pu) feats(remu, Pu, fu);
+            if (Pv) feats(remv, Pv, fv);
+            const hasX = vert ? Pv : Pu, hasY = vert ? Pu : Pv, fx = vert ? fv : fu, fy = vert ? fu : fv;
+            if (hasX) for (let k = 0; k < 4; k++) px[xCh[k]] = fr(fx[k] * fr(sx));
+            if (hasY) for (let k = 0; k < 4; k++) px[yCh[k]] = fr(fy[k] * fr(sy));
+            for (let k = 0; k < N_PL; k++) acc[k] = fr(acc[k] + px[k]);
+          }
+        }
+        for (let k = 0; k < N_PL; k++) out[(k * h + j) * w + i] = acc[k] / n2;
+      }
+    }
+    return out;
+  }
+
+  /** Channels (C, h, w) laid out as [layer][y][x][4], starting at channel `base` of `out`. */
+  function packInto(out, base, src, channels, w, h) {
+    for (let k = 0; k < channels; k++) {
+      const ch = base + k, l = ch >> 2, c = ch & 3;
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) out[((l * h + j) * w + i) * 4 + c] = src[(k * h + j) * w + i];
+    }
+  }
+
+  /** The extra channels appended at a later stage: lattice and white noise at that stage's own resolution. */
+  function stageInput(man, seed, x0, y0, w, h, lat, stage) {
+    const nl = man.platticeStages ? N_PL : 0, nn = man.noiseStages || 0, layers = Math.ceil((nl + nn) / 4);
+    const data = new Float32Array(layers * h * w * 4);
+    if (nl) packInto(data, 0, latticeField(seed, x0, y0, w, h, lat, man.stride >> stage), nl, w, h);
+    if (nn) packInto(data, nl, noiseField(seed, x0, y0, w, h, nn, STAGE_NOISE_LEVEL + stage), nn, w, h);
+    return { data, layers };
+  }
+
   /** Generator input window [x0,x0+w) x [y0,y0+h) packed four channels per texel: [layer][y][x][4]. */
-  function buildInput(man, seed, x0, y0, w, h) {
-    const cin = man.noiseCh + man.coarse.reduce((s, c) => s + c[1], 0);
+  function buildInput(man, seed, x0, y0, w, h, lat) {
+    const cin = man.noiseCh + man.coarse.reduce((s, c) => s + c[1], 0) + (man.plattice ? N_PL : 0);
     const layers = Math.ceil(cin / 4);
     const out = new Float32Array(layers * h * w * 4);
     let base = 0;
@@ -128,6 +229,7 @@
       }
       base += ch;
     });
+    if (man.plattice) packInto(out, base, latticeField(seed, x0, y0, w, h, lat, man.stride), N_PL, w, h);
     return { data: out, layers };
   }
 
@@ -173,6 +275,18 @@ void main(){
   }
   vec3 c = 1.0 / (1.0 + exp(-(acc.rgb + uBias.rgb)));
   o = vec4(floor(clamp(c, 0.0, 1.0) * 255.0 + 0.5) / 255.0, 1.0);
+}`;
+
+  const FS_OUTF = (cinL) => HEAD + `
+#define CINL ${cinL}
+uniform int uWBase; uniform ivec2 uCrop; uniform vec4 uBias;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy) + uCrop; vec4 acc = vec4(0.0); int wi = uWBase;
+  for (int il = 0; il < CINL; il++) {
+    vec4 v = texelFetch(uIn, ivec3(p, il), 0);
+    acc += vec4(dot(fetchW(wi), v), dot(fetchW(wi+1), v), dot(fetchW(wi+2), v), dot(fetchW(wi+3), v)); wi += 4;
+  }
+  o = 1.0 / (1.0 + exp(-(acc + uBias)));
 }`;
 
   let f16tab = null;
@@ -243,6 +357,7 @@ void main(){
       const m = mix || 0, E = this.man.embedDim;
       const code = new Float32Array(E);
       for (let i = 0; i < E; i++) code[i] = (1 - m) * this.codes[ia][i] + m * this.codes[ib][i];
+      this.tex = this.man.textures ? this.man.textures[ia] : null;   // lattice, colour correction, normal steepness
       this.ab = this.film.map((f, k) => {
         if (!f) return null;
         const co = this.man.ops[k].cout, A = new Float32Array(co), B = new Float32Array(co);
@@ -305,13 +420,22 @@ void main(){
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
-    /** Generate pixels [x0,x0+w) x [y0,y0+h) of the infinite texture. Returns Uint8ClampedArray RGBA, row 0 = y0. */
-    region(x0, y0, w, h, seed) {
+    /** The window [lo, hi) of the activation after op `upto`, in that op's cells, for a stage-0 window [a, b). */
+    _window(a, b, upto) {
+      const pads = this._pads();
+      for (let i = 0; i <= upto; i++) { const [k, p] = pads[i]; if (k === "conv") { a += p; b -= p; } else { a *= 2; b *= 2; } }
+      return [a, b];
+    }
+
+    /** Run the network up to its last layer for pixels [x0,x0+w) x [y0,y0+h). */
+    _forward(x0, y0, w, h, seed) {
       const gl = this.gl, man = this.man;
       seed = seed == null ? this.seed : seed;
       const [ax0, ax1] = this.inRange(x0, x0 + w), [ay0, ay1] = this.inRange(y0, y0 + h);
       let cw = ax1 - ax0, ch = ay1 - ay0;
-      const z = buildInput(man, seed, ax0, ay0, cw, ch);
+      const lat = this.tex ? this.tex.lattice : null;
+      const z = buildInput(man, seed, ax0, ay0, cw, ch, lat);
+      let stage = 0;
       let cur = this._tex(cw, ch, z.layers);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, cur.t);
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, cw, ch, z.layers, gl.RGBA, gl.FLOAT, z.data);
@@ -333,7 +457,19 @@ void main(){
         } else if (op.t === "up") {
           const blur = ops[k + 1] && ops[k + 1].t === "binomial";
           const ow = blur ? 2 * cw - 2 : 2 * cw, oh = blur ? 2 * ch - 2 : 2 * ch;
-          const out = this._tex(ow, oh, cur.layers), p = this._prog(blur ? "upblur" : "up", blur ? FS_UPBLUR : FS_UP);
+          // a height model appends lattice and noise channels after the blur of each upsampling
+          let extra = null;
+          if (blur && man.inject && man.inject.includes(k + 1)) {
+            stage++;
+            // the stage's window in absolute coordinates, at that stage's resolution
+            const [wx] = this._window(ax0, ax1, k + 1), [wy] = this._window(ay0, ay1, k + 1);
+            extra = stageInput(man, seed, wx, wy, ow, oh, lat, stage);
+          }
+          const out = this._tex(ow, oh, cur.layers + (extra ? extra.layers : 0)), p = this._prog(blur ? "upblur" : "up", blur ? FS_UPBLUR : FS_UP);
+          if (extra) {
+            gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, out.t);
+            gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, cur.layers, ow, oh, extra.layers, gl.RGBA, gl.FLOAT, extra.data);
+          }
           for (let l = 0; l < cur.layers; l++) this._run(p, cur, out, ow, oh, l, (g, u) => g.uniform1i(u.uLayer, l));
           this._free(cur); cur = out; cw = ow; ch = oh;
           if (blur) k++; // the binomial blur was fused into this pass
@@ -341,11 +477,20 @@ void main(){
           throw new Error("binomial blur must follow an upsample");
         }
       }
-      // final 1x1 conv + sigmoid + 8-bit quantisation, cropped to the requested region
       const [ox0] = this.outRange(ax0, ax1), [oy0] = this.outRange(ay0, ay1);
+      return { cur, cropX: x0 - ox0, cropY: y0 - oy0 };
+    }
+
+    /** Generate pixels [x0,x0+w) x [y0,y0+h) of the infinite texture. Returns Uint8ClampedArray RGBA, row 0 = y0. */
+    region(x0, y0, w, h, seed) {
+      if (this.man.textures) return this.maps(x0, y0, w, h, seed).color;
+      const gl = this.gl;
+      seed = seed == null ? this.seed : seed;
+      const { cur, cropX, cropY } = this._forward(x0, y0, w, h, seed);
+      // final 1x1 conv + sigmoid + 8-bit quantisation, cropped to the requested region
       const fb = this._outTarget(w, h), p = this._prog("out" + this.outConv.cinL, FS_OUT(this.outConv.cinL));
       this._run(p, cur, fb, w, h, 0, (g, u) => {
-        g.uniform1i(u.uWBase, this.outConv.wBase); g.uniform2i(u.uCrop, x0 - ox0, y0 - oy0);
+        g.uniform1i(u.uWBase, this.outConv.wBase); g.uniform2i(u.uCrop, cropX, cropY);
         g.uniform4f(u.uBias, this.outBias[0], this.outBias[1], this.outBias[2], 0);
       });
       this._free(cur);
@@ -354,6 +499,60 @@ void main(){
       const err = gl.getError();
       if (err) throw new Error("WebGL error 0x" + err.toString(16));
       return new Uint8ClampedArray(px.buffer);
+    }
+
+    /** Colour, height and normal maps of a region (height models). Each is RGBA, w*h*4, row 0 = y0.
+     *  Normals are the slope of the generated height, so the region is made one pixel larger on every side. */
+    maps(x0, y0, w, h, seed) {
+      const gl = this.gl, t = this.tex;
+      if (!t) throw new Error("this model has no height");
+      seed = seed == null ? this.seed : seed;
+      const W = w + 2, Hh = h + 2;
+      const { cur, cropX, cropY } = this._forward(x0 - 1, y0 - 1, W, Hh, seed);
+      const fb = this._floatTarget(W, Hh), p = this._prog("outf" + this.outConv.cinL, FS_OUTF(this.outConv.cinL));
+      this._run(p, cur, fb, W, Hh, 0, (g, u) => {
+        g.uniform1i(u.uWBase, this.outConv.wBase); g.uniform2i(u.uCrop, cropX, cropY);
+        g.uniform4f(u.uBias, this.outBias[0], this.outBias[1], this.outBias[2], this.outBias[3]);
+      });
+      this._free(cur);
+      const f = new Float32Array(W * Hh * 4);
+      gl.readPixels(0, 0, W, Hh, gl.RGBA, gl.FLOAT, f);
+      const err = gl.getError();
+      if (err) throw new Error("WebGL error 0x" + err.toString(16));
+
+      const color = new Uint8ClampedArray(w * h * 4), height = new Uint8ClampedArray(w * h * 4), normal = new Uint8ClampedArray(w * h * 4);
+      const A = t.colorA, b = t.colorB, k = t.strength, clamp = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+      const byte = (v) => Math.floor(clamp(v) * 255 + 0.5);
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) {
+          const s = ((j + 1) * W + i + 1) * 4, d = (j * w + i) * 4;
+          let r = f[s], g = f[s + 1], bl = f[s + 2];
+          if (A) {
+            const cr = A[0][0] * r + A[0][1] * g + A[0][2] * bl + b[0];
+            const cg = A[1][0] * r + A[1][1] * g + A[1][2] * bl + b[1];
+            const cb = A[2][0] * r + A[2][1] * g + A[2][2] * bl + b[2];
+            r = cr; g = cg; bl = cb;
+          }
+          color[d] = byte(r); color[d + 1] = byte(g); color[d + 2] = byte(bl); color[d + 3] = 255;
+          height[d] = height[d + 1] = height[d + 2] = byte(f[s + 3]); height[d + 3] = 255;
+          const right = (f[s + 7] - f[s - 1]) * 0.5, up = (f[s - W * 4 + 3] - f[s + W * 4 + 3]) * 0.5;
+          const nx = -k * right, ny = -k * up, len = Math.hypot(nx, ny, 1);
+          normal[d] = byte((nx / len) * 0.5 + 0.5); normal[d + 1] = byte((ny / len) * 0.5 + 0.5); normal[d + 2] = byte((1 / len) * 0.5 + 0.5); normal[d + 3] = 255;
+        }
+      }
+      return { color, height, normal };
+    }
+
+    _floatTarget(w, h) {
+      const gl = this.gl;
+      if (!this._outF || this._outF.w !== w || this._outF.h !== h) {
+        if (this._outF) gl.deleteTexture(this._outF.t);
+        const t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, w, h);
+        this._outF = { t, w, h, target: "2d" };
+      }
+      return this._outF;
     }
 
     /** Free pooled GPU textures (call after one-off regions of unusual size). */
@@ -376,5 +575,5 @@ void main(){
   }
 
   global.UniversalModel = UniversalModel;
-  global.UniversalNoise = { noiseField, buildInput };
+  global.UniversalNoise = { noiseField, buildInput, latticeField };
 })(typeof window !== "undefined" ? window : globalThis);
