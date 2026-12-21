@@ -67,9 +67,45 @@ On textures it trained on, run K's fine height detail and slopes match the real 
 case: the only denim in training has a smooth height map, so the model gives the unseen `denim_fabric_06` (a sharp
 weave) almost no fine relief. More varied training textures are the fix (run L trains on all of them).
 
+## Run L: all textures, 9,000 steps
+
+Run L trains run K's setup on 135 textures with height maps (128 from Poly Haven, seven of the project's own),
+holding out 16 more (eight with a clear pitch, eight without, eight of them with real normal maps). It ran 9,000 steps in 2.6 hours on the H100: 2,000 steps on a
+14,000-step schedule, then resumed with `--reschedule` onto a 9,000-step cosine so it would finish.
+
+On the 16 held-out textures (none of which runs I or K saw either):
+
+| | Run I (no height) | Run K | Run L |
+|---|---|---|---|
+| Colour VGG/floor, median, structured / plain | 8.6 / 8.8 | | 7.7 / 6.6 |
+| Mean colour error, median | 0.007 | | 0.004 |
+| Pitch found (strong axes) | 10 of 10 | | 9 of 10 |
+| Height VGG/floor, median | | 8.3 | 9.9 (better than K on 11 of 16) |
+| Better than brightness-as-height | | | 15 of 16 |
+| Right light/dark-high/low relation, clear cases | | 5 of 9 | 6 of 9 |
+| Error in that relation, mean | | 0.24 | 0.18 |
+| Normal tilt with the estimated steepness, median (real 15.8) | | 9.9 | 9.8 |
+
+So the longer, wider run wins back the colour fidelity height had cost (it is now better than run I), keeps the
+relief the right way up a little more often, and finds every pitch but one: `snow_04`'s weak 309 px swell. Bricks,
+mortar, tiles and plank gaps are high and low in the right places in the lit renders (`runs/proto_L/maps_check.png`).
+
+Still wrong: denim. Both denims are held out and the training fabrics have smooth height maps, so `denim_fabric_06`'s
+height is blotchy (height VGG/floor 86, worse than brightness-as-height) and its normals nearly flat. A sharp-weave
+fabric in training, or a fine-detail term that does not depend on the training set, is the fix.
+
+Size and speed (`scripts/spec_report.py`): the generator has 3.29 million parameters (13 MB, 6.6 MB in float16) and
+the encoder 2.2 million plus the public VGG-19; the 135 training photos it replaces take 454 MB. A 1024 x 1024
+region with all three maps takes 0.53 s on an Apple M6 GPU and 1.8 s on its CPU. On the shared H100 it took 3.8 s:
+profiling shows 70% of that is `build_input` interpolating the coarse noise lattices on the CPU, which another
+user's job was keeping busy (load 12 to 22 on 26 cores). Doing that interpolation on the GPU is the fix. Repetition
+at long lags is +0.20 (structured) and +0.01 (plain) against +1.00 for the tiled photo.
+
 ## Open
 
 - Normals on unseen textures are still about half as steep as real ones.
 - The steepness estimate is off by a factor of about 2 for a single texture.
-- The colour-height relation is right on 29 of 47 clear cases, not all.
+- The colour-height relation is right on 29 of 47 clear cases for run K and 6 of 9 for run L, not all.
+- Fine relief on textures unlike any in training (denim).
+- `build_input` interpolates coarse noise on the CPU, which dominates region time on a busy machine.
 - The web demo and the Unreal export do not use height from this model yet.
