@@ -132,6 +132,8 @@ def main():
                     help="add the parametric lattice: pitch, bond and strength estimated from each exemplar (texsynth.pitch)")
     ap.add_argument("--plattice-stages", action="store_true",
                     help="with --plattice, also feed the lattice to every later stage at full resolution (2 px, then 1 px)")
+    ap.add_argument("--reschedule", action="store_true",
+                    help="with --resume: anneal the learning rate to --steps from the resumed step (to shorten or lengthen a run)")
     ap.add_argument("--height", action="store_true", help="also generate height, from <name>_disp.png")
     ap.add_argument("--w-height", type=float, default=1.0, help="weight of the height and colour+height VGG losses")
     ap.add_argument("--w-hcorr", type=float, default=1.0, help="weight of the colour-height correlation loss")
@@ -215,8 +217,20 @@ def main():
     if a.resume and os.path.exists(state_path):
         st = torch.load(state_path, map_location="cpu")
         model.load_state_dict(st["model"]); enc.load_state_dict(st["enc"])
-        opt.load_state_dict(st["opt"]); sched.load_state_dict(st["sched"]); start = st["step"]
-        print(f"resumed from step {start}", flush=True)
+        opt.load_state_dict(st["opt"]); start = st["step"]
+        if a.reschedule:                      # cosine from the current step to the new --steps, in closed form
+            eta = 0.05
+            f = lambda t: eta + (1 - eta) * 0.5 * (1 + np.cos(np.pi * min(t, a.steps) / a.steps))
+            for g in opt.param_groups:
+                g["initial_lr"] = a.lr
+            sched = torch.optim.lr_scheduler.LambdaLR(opt, f)
+            sched.last_epoch = start
+            for g in opt.param_groups:
+                g["lr"] = a.lr * f(start)
+        else:
+            sched.load_state_dict(st["sched"])
+        print(f"resumed from step {start}" + (f", learning rate {opt.param_groups[0]['lr']:.2e} annealed to step {a.steps}"
+                                              if a.reschedule else ""), flush=True)
 
     def save_model():
         enc.eval(); model.eval()
