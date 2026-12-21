@@ -16,7 +16,7 @@ seam guarantees are unchanged.  A new texture needs only a new code (generator f
 from dataclasses import dataclass, field, asdict
 from typing import Tuple
 
-from .noise import N_LATTICE, N_PL
+from .noise import N_CELL_FULL, N_CELL_STAGE, N_LATTICE, N_PL, N_STREAK
 
 import torch
 import torch.nn as nn
@@ -53,13 +53,26 @@ class GenConfig:
     # large structure (courses of bricks, stone blocks, plank runs).  Its `layout_ch` output channels are
     # upsampled bilinearly and added to the renderer's input.  0 = off.
     layout_ch: int = 0
+    # Stone cells (`noise.cell_field`): Voronoi cells of these sizes in px, one random value per cell, with the
+    # distance to the cell's border, at stage 0 and (value and border only) at every later stage.  () = off.
+    cells: Tuple[int, ...] = ()
+    # Streaks (`noise.streak_field`): values constant along 8 directions, at every later stage.  For grain, twill,
+    # brushed surfaces, seams and lines.
+    streaks: bool = False
     layout_noise: int = 8
     layout_width: int = 64
     layout_dil: Tuple[int, ...] = (1, 2, 4, 8, 4, 2, 1)
 
     @property
     def in_ch(self):
-        return self.noise_ch + sum(ch for _, ch in self.coarse) + (N_LATTICE if self.lattice else 0) + (N_PL if self.plattice else 0) + self.layout_ch
+        return (self.noise_ch + sum(ch for _, ch in self.coarse) + (N_LATTICE if self.lattice else 0) + (N_PL if self.plattice else 0)
+                + N_CELL_FULL * len(self.cells) + self.layout_ch)
+
+    @property
+    def stage_ch(self):
+        """Extra channels appended at every later stage."""
+        return ((N_PL if self.plattice_stages else 0) + self.noise_stages + N_CELL_STAGE * len(self.cells)
+                + (N_STREAK if self.streaks else 0))
 
     @property
     def layout_margin(self):
@@ -79,6 +92,7 @@ class GenConfig:
         d["widths"] = tuple(d["widths"])
         d["dilations"] = tuple(tuple(x) for x in d["dilations"])
         d["coarse"] = tuple(tuple(x) for x in d.get("coarse", ()))     # older checkpoints: none
+        d["cells"] = tuple(d.get("cells", ()))
         if "layout_dil" in d:
             d["layout_dil"] = tuple(d["layout_dil"])
         return GenConfig(**d)
@@ -150,7 +164,7 @@ class Generator(nn.Module):
         self.film = nn.ModuleList()      # one code -> (scale, shift) map per conv
         assert not cfg.plattice_stages or cfg.plattice, "plattice_stages needs plattice"
         self.inject = set()              # body indices after which the stage's extra channels are appended
-        extra = (N_PL if cfg.plattice_stages else 0) + cfg.noise_stages
+        extra = cfg.stage_ch
         cin = cfg.in_ch
         for s, (width, dils) in enumerate(zip(cfg.widths, cfg.dilations)):
             if s > 0:

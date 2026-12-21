@@ -1,0 +1,303 @@
+# Bricks, stones, fabric and artifacts (2026-12-21)
+
+These problems came from the contact sheets of all 144 textures (run L, `scripts/contact_sheets.py`):
+
+1. **Bricks and rocks**
+   - Pavers that are one colour each (`brick_pavement_03`) come out as several blotches per paver, on straight
+     rows.
+   - Bricks of many colours (`brick_wall_005`, `brick_wall_006`) become brick-like noise.
+   - Rocky ground sometimes turns into bricks and sometimes into thick noise.
+   - Diagonal bricks and planks fail, as do large planks.
+   - Basketweave patterns (`double_brick_floor`, `patterned_paving`: pairs of bricks turned 90 degrees in each square)
+     become single squares.
+2. **Fabric**
+   - Fabric grain comes out as noise with no direction.
+   - The plaits of `dirty_carpet` are missing.
+   - Lines of one colour and seams are lost.
+3. **Artifacts**
+   - Invented bricks.
+   - Things blending into each other.
+   - Rocks or pine needles lying on the ground become noise in their colours instead of rocks or needles.
+
+**Outcome.**
+- **The generator is not fixed.** It has two new kinds of input that should help. A short fine-tune of run L with
+  them left its output almost unchanged ("Runs M and M2"). A run with them from the start leans on them heavily, but
+  it was stopped undertrained at step 1,000 ("Run N").
+- **Copying patches of the photo on a hashed grid fixes most of the list.** This is the "exemplar as memory" of
+  `docs/next-steps.md`, section 11.9, without its clean-up network (next section).
+
+## Exemplar patches (`texsynth.patches`, `scripts/extend_texture.py`)
+
+The plane is cut into rows of cells, 128 to 256 px. Each row is shifted by a hashed amount, so seams do not line up.
+Each cell copies the photo, colour and height together, from a position hashed from the cell and the seed.
+Neighbouring cells cross-fade over a margin, with weights that sum to one.
+
+For a regular texture, the offset between a cell and its source is a whole lattice vector, so joints line up and
+every brick or paver is a real one:
+- **Finding the lattice** (`find_lattice`). The 2-D autocorrelation of the edges of the slightly blurred photo gives
+  up to two vectors. They need not be axis-aligned, so diagonal parquet, rotated pavers and basketweave work too.
+  - A candidate must be a local peak that fits 3.5 times across the photo.
+  - The correlation must dip a third, a half and two thirds of the way to it, so ridges (grain, stripes) are not
+    periods.
+  - It must reach 0.75 of the best candidate, so the partial match from one course to the next in a running bond
+    is not taken for a period.
+  - The basis is reduced to its shortest vectors, and each reduced vector must pass the same tests. Reduction can
+    turn two good vectors into one along the grain: rows of planks gave (71, 173) - (0, 167) = (71, 6), which shifted
+    the rows 6 px at every seam.
+  - A lone vector within 6 degrees of an axis is put on the axis. With one vector the copies are free along the rows
+    and whole across them. A vector 2 degrees off would tilt the rows and shift a copy taken 800 px away by 11 px.
+- **Staggered bonds** (`lattice_for`). When `pitch.lattice_params` measures a stagger, the lattice is (px, 0) and
+  (bond x px, py). In the 2-D autocorrelation the stagger peak sits on the ridge of the bed joints and drifts
+  along it: `whitewashed_brick` gave (51, 36) instead of (57, 37), and the copies showed half-brick joints.
+  - A stagger within 0.08 of a half brick is taken as exactly half. The measurement reads half bonds a little
+    low (0.45 to 0.49), and an error of 0.01 moves a copy taken ten courses away by a tenth of a brick.
+  - On six staggered textures, three seeds each, the copies' edge correlation at the lattice vectors was as high
+    or higher with exactly half than with the measured stagger. `red_slate_roof_tiles_01`, measured at 0.45, lost
+    its stagger in the copies for some seeds.
+- **Fallback.** When the 2-D search finds nothing, the axis pitches of `pitch.lattice_params` are used, doubled
+  when the doubled pitch still repeats 5 times. Without a measured stagger the pattern may alternate from one cell
+  to the next: a basketweave turns every square (`double_brick_floor`), and twice the pitch is a period either
+  way. This also covers courses of irregular bricks (`brick_wall_005`).
+- Pitches must repeat at least 5 times across the photo. A pitch of a quarter of the photo leaves only a few source
+  positions, and a false one would then repeat the same few patches. So large structures (formwork panels,
+  corrugated iron, a wall's planks at 256 px) are not kept across cells.
+- **Without a lattice** the sources are free, and the cells copy real stones, pebbles, leaves and weave. In a
+  cross-fade the higher surface wins (`height_blend`: weights times exp((height - highest) / 0.04)), as terrain
+  layers blend by height. A stone then lies on top of its neighbour instead of the two showing through each other,
+  as they did with Heitz and Neyret's variance-preserving blend (still available as `preserve=1`).
+- **One entry point**, `patches.extend(rgb, height, seed, x0, y0, w, h)`, holds these settings. It is used by
+  `scripts/extend_texture.py`, `scripts/contact_sheets.py` and `scripts/pitch_check.py` (pass `patches` in place
+  of a checkpoint).
+
+**Long lines** (`find_lines`, `layout_for`). A seam, a crack, a streak or a formwork joint that runs across the
+whole photo used to end at every cell border, because each cell copies from its own place.
+- **Finding them.** The luminance minus a 6 px blur is averaged down each column (and along each row). A line is a
+  column that stands 6 robust deviations out, and still shows, at half that, in three of the photo's four quarters,
+  so a single spot does not count. Weaker peaks within 18 px of a found line are its blur's side lobes.
+- **Lines the lattice already lines up are left alone.** With two lattice vectors (bricks, tiles), nothing changes.
+  With one vector along an axis (rows of planks), only lines along the other axis can be new.
+- **Evenly spaced lines** that repeat at least 5 times become a lattice vector across them, so the copies keep
+  their spacing: tile grout every 128 px (`terrazzo_tiles`) or 171 px (`mixed_stone_tiles`).
+- **Other lines are kept whole with strips.** For vertical lines the cells form columns, shifted up and down; for
+  horizontal ones, rows shifted sideways; for both, a plain grid. A column whose shared source holds a line copies
+  from that same x in every cell, so the line runs through the column without a break. Every other cell picks its
+  own source, among those that hold no line, so no line is cut short. Lines then come about as often as in the
+  photo, and the rest keeps its variety. A first try that shared the source in every column stacked the small
+  cracks of `asphalt_02` down the columns.
+- **Effect.** 34 of the 144 textures get strips. The seams of `denim_fabric`, the strips of `concrete`, the main
+  crack of `asphalt_02`, the streaks of `bitumen`, the grout of `granite_tile_03`, the formwork of
+  `concrete_wall_008`, the lanes of `running_track`, the tracks of `snow_04` and the crossbars of `wooden_gate` and
+  `rough_pine_door` now run unbroken. Courses of irregular bricks also line up better (`brick_wall_04`,
+  `random_bricks_thick`, `cobblestone_floor_02`).
+- **Not kept: the spacing of lines that repeat fewer than 5 times** (formwork panels and wall boards at 256 px).
+  The lines are whole but their spacing is random, which the held-out check counts as a wrong pitch.
+- **Rare lines are rare.** The one big crack of `asphalt_02` shows in about one column in six, as in the photo, so
+  a 1,500 px view may not have it.
+
+**Uneven light.** The colour's slowest swells (blur of half a cell) are removed before copying. Copies from the
+bright and the dark side of a photo otherwise show as blocks (`running_track`).
+
+**Height.** It is copied with the colour, with its slow swells removed (`flatten_height`, blur of a quarter of a
+cell). Otherwise every patch sits at its own level and the normals draw a ridge at every seam. With a photo alone,
+`extend_texture.py` uses the photo's brightness as a rough stand-in. With `--normal` it recovers the height from the
+normal map and leans the normals as much as the given map does on average (15.5 degrees given, 14.1 generated, on
+`brick_wall_006`).
+
+**Guarantees.** Each pixel depends only on its position and on the hashed choices of at most four cells. 34 tests in
+`tests/test_patches.py` check that:
+- overlapping regions agree exactly, at 0 and at 2^40
+- the output is deterministic
+- the weights sum to one
+- a periodic exemplar continues exactly
+- the running-bond lattice is found, with a stagger near half a brick taken as exactly half
+- long lines are found, but not short marks or noise, and evenly spaced ones become a lattice
+- with strips, the seams, determinism and far offsets still hold, and a line is never cut short (and was before)
+- noise gets no lattice
+- planks get only their row spacing
+- the height blend keeps all of the above and lets the higher patch win
+
+A 2048 x 2048 region takes 1.5 s on the CPU.
+
+**Results** (`scripts/contact_sheets.py models/universal_height/model.pt patches`, on all 144 textures):
+
+| Problem | Patches |
+|---|---|
+| One colour per wavy paver (`brick_pavement_03`) | Fixed: real pavers, lined up; some look half-light at seams |
+| Multicoloured bricks (`brick_wall_005`, `brick_wall_006`) | Fixed: real bricks, courses lined up |
+| Rocky ground turning into bricks or noise | Fixed: real rocks |
+| Diagonal bricks and planks (`diagonal_parquet`) | Fixed: lattice found along the diagonals |
+| Basketweave (`patterned_paving`) | Fixed: exact |
+| Basketweave (`double_brick_floor`) | Fixed: squares and their turns line up |
+| Large planks (`brown_planks_04`) | Real planks, rows lined up (a joint can jog 1 to 2 px) |
+| Fabric grain, plaits | Kept |
+| One long line, crack or seam (`denim_fabric`, `asphalt_02`, `concrete_wall_008`) | Fixed: kept whole along its length |
+| Invented bricks | None: nothing is drawn that is not in the photo |
+| Blending | Only in the cross-fades. Free copies blend by height, so stones overlap rather than show through |
+| Rocks and needles on the ground | Real ones, copied |
+
+**Measured** with `scripts/pitch_check.py models/universal_height/model.pt patches --vgg --color-match`, on 55
+textures with a pitch and 8 without, held-out and training alike:
+
+| Check | Run L | Patches |
+|---|---|---|
+| Colour VGG distance / floor, median, textures with a pitch | 4.3 to 4.8 | 1.0 to 1.1 |
+| Colour VGG distance / floor, median, plain textures | 5.9 to 7.4 | 1.6 to 1.8 |
+| Mean colour error | 0.004 | 0.002 |
+| Pitch reproduced (of 64 axes) | 58, none wrong | 48, 6 wrong (49, 2 wrong before long lines) |
+| Invented structure on plain axes (of 16) | 0 | 0 |
+
+- **Closeness.** The floor is two crops of the photo itself, so the patches are about as close to the photo as the
+  photo is to itself. The score uses random projections; the ranges are over three runs.
+- **Lost pitches.**
+  - The large ones, 150 to 310 px, left out by the 5-repeat rule: formwork, corrugated iron, wall panels, the
+    carpet, the running track's lanes and the tiles of `roof_09` (where a third of the pitch is found instead).
+  - Since long lines are kept whole, `concrete_wall_008` (both axes), `japanese_wooden_wall`, `metal_plate_02` and
+    `roof_09`'s courses count as wrong instead of missing or right: their lines run unbroken, at random spacing.
+    `wooden_gate` is now right: its crossbars are no longer cut.
+  - `pavement_06`'s x pitch, where the 2-D lattice disagrees with the 1-D one.
+- **No invented structure** on plain textures, so the cell grid does not show up as a repeat.
+
+**Costs.**
+- The photo is part of the "model": about 4 MB for 1024 x 1024 colour and height. The spec's size comparison no
+  longer favours it.
+- Real content repeats. A distinctive feature, such as the one big white rock of `rocks_ground_03`, can come back
+  in another cell. The texture is not periodic, though.
+- Seams can show where the cross-fade mixes unrelated patches.
+- Not wired into the web demo or the Unreal plugin.
+
+**Next.** Section 11.9 adds one small network, shared by all textures, trained to clean up the cross-fades. Another
+option is to feed the copied patches to the generator as an input, so it learns to keep their shapes.
+
+## Why
+
+The generator turns hashed noise into a texture with a stack of small convolutions, steered by one code per texture.
+Its inputs had:
+- smooth noise at several sizes
+- white noise
+- for textures with a detected pitch, a straight lattice of joints with one random value per cell
+
+Nothing in that input has the shape of a stone, a paver or a strand. A stack of 3 x 3 convolutions over smooth noise
+makes rounded blotches, and nothing gives it sharp borders between neighbours of different colours. Fine detail had
+no direction: every input was the same in every direction. So the network fell back on blotches. Where a lattice was
+detected it drew straight bricks, even under irregular stones.
+
+The invented bricks on rocky ground do not come from the pitch estimator. None of `rocky_terrain`, `rocks_ground_03`,
+`rocks_ground_06`, `gravel_stones`, `ganges_river_pebbles`, `flower_scattered_gravel` or `mossy_rock` gets a lattice.
+The model draws them from the texture's code alone.
+
+## What changed
+
+- **Stone cells** (`noise.cell_field`, `--cells 16,32,64,128`). A Voronoi diagram of hashed points, at four sizes. Each
+  pixel belongs to the cell of its nearest point. The channels are:
+  - the cell's two random values: one colour per stone, paver or pebble
+  - the distance to the cell's point: a dome per stone, for shading
+  - the distance to the cell's border: sharp joints between neighbours
+
+  They are fed at stage 0 and, as value and border, at both finer stages. Points are integers in half-pixel units and
+  squared distances are exact integers, so the cells are exact at any distance and regions still meet without seams.
+  Tests: `tests/test_cells_streaks.py`.
+- **Streaks** (`noise.streak_field`, `--streaks`). Values that stay constant along 8 directions, at the 2 px and
+  1 px stages. Each direction gives:
+  - one channel per whole line: grain, twill, combed or brushed surfaces, lines of one colour
+  - one channel per 16-cell segment: short strokes such as straw, needles and fibres
+- **Starting from a trained model** (`train_universal.py --init-from`, `checkpoint.expand_state`). A model with new
+  inputs starts from a trained model's weights. The new inputs' weights start at zero, so it computes exactly what
+  the old model did, or at random with `--init-new-scale`.
+- **Comparing models** (`scripts/contact_sheets.py`). It now takes several models and `--names`, and puts their
+  generated colour and normals side by side for chosen textures.
+
+## Runs M and M2
+
+Both start from run L, with the same textures and the same 16 held-out ones, adding stone cells at 16, 32, 64 and
+128 px and streaks. The shared H100 was busy with another user's two jobs, so both are short fine-tunes at batch 8 on
+320 px patches, about 1.7 s per step.
+
+**Run M** started the new inputs' weights at zero, so it began exactly at L. At step 1,000 it still looked like L on
+every problem texture:
+- The new inputs' weights had grown to only 3 to 9% of the old inputs'. Mean weight norm per input: 0.10 against 2.95
+  at stage 0, then 0.10 against 1.17 and 0.07 against 1.17 at the later stages.
+- The old weights had moved 4 to 6%.
+
+The losses only compare feature statistics with unrelated crops of the photo, so nothing pulls hard toward a new kind
+of input. A converged network keeps doing what it did. M was stopped there.
+
+**Run M2** started the new inputs' weights at random, at 0.4 of the old inputs' size (`--init-new-scale 0.4`):
+- Steps 1 to 500 ran at learning rate 1.5e-4.
+- It then resumed on a 1,400-step schedule, from 1.1e-4 annealed to zero.
+- The new weights stayed at 37 to 40% of the old ones'.
+
+Even so, M2 changed little:
+
+| Check | Run L | Run M2 |
+|---|---|---|
+| Colour VGG distance / floor, median, 55 textures with a pitch | 4.8 | 4.6 |
+| Colour VGG distance / floor, median, 8 plain textures | 6.6 | 7.1 |
+| Mean colour error | 0.004 | 0.003 |
+| Pitch reproduced (of 64 axes) | 53 | 53 |
+| Invented structure on plain axes (of 16) | 0 | 0 |
+
+- **Layout.** The 24 named problem textures keep run L's layout. The generated colour differs from L's by 2 to 12
+  levels (of 255) on average.
+- **Use of the new inputs.** Cutting them out of M2 changes its output by 2.4 to 6.3 levels. It uses them for fine
+  detail, not for where stones, pavers or strands go.
+- **Measurement.** Both models were measured the same way, with the pitch rule below still active, so they compare
+  with each other but not with earlier notes.
+
+M2 is not adopted. `models/universal_height` stays run L. M2 is in `runs/proto_M2/` (not committed).
+
+To find out whether stone cells and streaks help, the layout has to be learned with them: train with them from the
+start, or much longer than 1,400 steps. A loss that rewards structure, not only feature statistics, may also be
+needed.
+
+## Run N
+
+Run N trained from scratch with stone cells and streaks, on the same data and held-out textures as L. It used
+batch 8, 320 px patches and a 2,400-step schedule.
+- **Stopped at step 1,000.** Another user's jobs slowed the shared H100 to 3 s per step (load average 82 on 26
+  cores), so the run could not finish in the session.
+- **To resume:** its state is in `~/checkpoints/proto_N/state.pt` on the H100 (wiped 2026-12-24), and
+  `run_proto.sh N` resumes it. The step-1,000 model is in `runs/proto_N/model_step1000.pt` (not committed).
+
+What it showed:
+- **It uses the new inputs.** Their weights are as large as the old inputs' (96 to 102%). Cutting them changes
+  the output by 11 to 25 levels of 255; for M2 it was 2 to 6.
+- **It is undertrained at step 1,000.** The output is grainy, with cell-shaped blotches, and worse than run L on
+  every one of the 24 named textures.
+- **Open question.** Whether a fully trained model with these inputs beats L needs the whole run, several hours on
+  this box.
+
+## Tried and reverted: dropping pitches with no visible repeat
+
+A pitch that repeats fewer than 5 times across the photo had to repeat in brightness as well (autocorrelation at
+least 0.15), or it was dropped. This was aimed at grids invented on carpet, denim and sand. Of 151 labels it dropped 9.
+
+Rendering run L with and without it showed real structure lost:
+- the formwork joints of `concrete_wall_008`, visible in the photo and in L's output
+- the seam line of `denim_fabric`
+- probably also the planks of `pine` and the panel seams of `metal_plate_02` and `t_concrete_wall_002`
+
+Thin joints on a flat surface barely change the brightness, so brightness can't tell them from noise. Those lines,
+seams and planks are things the list above says are already missing, so the rule was reverted.
+
+## Still open
+
+For the generator (the network), all of the original list is still open:
+- **Training with the new inputs from the start, to the end.** Run N leans on them but stopped at step 1,000.
+- **Diagonal bricks and planks.** The generator's lattice is axis-aligned. The patches' `find_lattice` already finds
+  diagonal vectors. The generator would need a lattice from two vectors, exact at any distance with integer cross
+  products.
+- **Basketweave and other layouts** where the joint inside each cell turns from cell to cell. This needs a layout type
+  in the lattice parameters.
+- **Objects lying on a surface** (rocks, needles, leaves) are drawn as textures, not as objects. Patches copy them.
+- **Large planks and long structures** are limited by the 96 px receptive field and the coarsest noise.
+- **Invented bricks on rocky ground** come from the model, not from a false lattice (see "Why").
+
+For the patches:
+- **The clean-up network** of section 11.9, for the cross-fades.
+- **Lattices dominated by grain** (`brown_planks_04`): weight the joints more than the grain inside a plank.
+- **Spacing of lines that repeat fewer than 5 times** (formwork panels, wall boards): the lines are whole, the
+  spacing random. Keeping it would leave only two or three sources per strip.
+- **Diagonal and curved long lines**: `find_lines` looks along the axes only. A wandering crack is kept whole, but
+  where two copies of it meet, its two ends can be a few px apart.
+- **Half-light pavers.** Where two aligned copies cross-fade, a light paver and a dark one at the same spot average
+  out (`brick_pavement_03`). Switching copies per lattice cell, at the joints, would need the lattice's phase.

@@ -3,7 +3,7 @@ import numpy as np
 import torch
 
 from .color import apply_transform
-from .noise import build_input, layout_noise, noise_field, param_lattice_field
+from .noise import build_input, cell_field, layout_noise, noise_field, param_lattice_field, streak_field
 
 STAGE_NOISE_LEVEL = 600            # noise_field level of stage s's white noise is STAGE_NOISE_LEVEL + s
 
@@ -22,6 +22,10 @@ def stage_inputs(model, seed, ax0, ay0, ax1, ay1, params=None, device=None):
             parts.append(param_lattice_field(seed, x0, y0, x1 - x0, y1 - y0, params, stride=model.stride >> s))
         if cfg.noise_stages:
             parts.append(noise_field(seed, x0, y0, x1 - x0, y1 - y0, cfg.noise_stages, level=STAGE_NOISE_LEVEL + s))
+        if cfg.cells:
+            parts.append(cell_field(seed, x0, y0, x1 - x0, y1 - y0, cfg.cells, stride=model.stride >> s, full=False))
+        if cfg.streaks:
+            parts.append(streak_field(seed, x0, y0, x1 - x0, y1 - y0, level=s))
         t = torch.cat(parts, dim=0)
         out.append(t if device is None else t.to(device))
     return out
@@ -46,7 +50,7 @@ def generate_region_float(model, seed, x0, y0, w, h, device="cpu", code=None, la
     ay0, ay1 = model.in_range(y0, y0 + h)
     z = build_input(cfg.noise_ch, cfg.coarse, seed, ax0, ay0, ax1 - ax0, ay1 - ay0,
                     lattice=cfg.lattice, device=device,
-                    plattice=lattice_params if cfg.plattice else None).to(device)
+                    plattice=lattice_params if cfg.plattice else None, cells=cfg.cells, stride=model.stride).to(device)
     extra = {}
     if cfg.layout_ch:
         lx0, lx1, sx = model.layout_range(ax0, ax1)

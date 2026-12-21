@@ -35,7 +35,8 @@ def noise_batch(model, seed, bs, patch, rng, device, plattices=None, with_stages
         x0, y0 = px // S + ax0, py // S + ay0
         zs.append(build_input(model.cfg.noise_ch, model.cfg.coarse, seed, x0, y0,
                               ax1 - ax0, ay1 - ay0, lattice=model.cfg.lattice, device=device,
-                              plattice=None if plattices is None else plattices[i]))
+                              plattice=None if plattices is None else plattices[i],
+                              cells=model.cfg.cells, stride=model.stride))
         if model.inject:
             st.append(stage_inputs(model, seed, x0, y0, x0 + ax1 - ax0, y0 + ay1 - ay0, None if plattices is None else plattices[i]))
     z = torch.stack(zs).to(device)

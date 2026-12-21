@@ -1,4 +1,5 @@
 """Save / load a shared texture model, its texture codes and (optionally) its exemplar encoder."""
+import numpy as np
 import torch
 
 from .model import GenConfig, Generator
@@ -51,3 +52,34 @@ def load_encoder(path, device="cpu"):
 def load_lattice_params(path):
     """{texture name: parametric-lattice parameters} stored with a checkpoint (empty if none)."""
     return torch.load(path, map_location="cpu").get("lattice_params", {})
+
+
+def expand_state(old_state, model, new_scale=0.0, seed=0):
+    """Load `old_state` (a Generator state dict) into `model`, a Generator with the same layers but more input
+    channels in some convolutions (new inputs appended after the old ones, e.g. stone cells or streaks).  The weights
+    of the new input channels start at zero, so the model computes exactly what the old one did until training
+    moves them; with `new_scale` > 0 they start random instead, each new input's weights as large as `new_scale`
+    times the old inputs' average (zero weights let training ignore the new inputs: after 1,000 steps they had grown
+    to under a tenth of the old ones).  Returns the names of the expanded tensors."""
+    new_state = model.state_dict()
+    grown = []
+    for k, v in old_state.items():
+        if k not in new_state:
+            raise KeyError(f"{k} is not in the new model")
+        t = new_state[k]
+        if t.shape == v.shape:
+            new_state[k] = v.clone()
+        elif t.dim() == 4 and t.shape[0] == v.shape[0] and t.shape[2:] == v.shape[2:] and t.shape[1] > v.shape[1]:
+            w = torch.zeros_like(t)
+            w[:, :v.shape[1]] = v
+            if new_scale > 0:
+                per_input = v.pow(2).sum(dim=(0, 2, 3)).sqrt().mean()
+                std = new_scale * per_input / np.sqrt(v.shape[0] * v.shape[2] * v.shape[3])
+                g = torch.Generator().manual_seed(seed)
+                w[:, v.shape[1]:] = torch.randn(w[:, v.shape[1]:].shape, generator=g) * std
+            new_state[k] = w
+            grown.append(k)
+        else:
+            raise ValueError(f"{k}: {tuple(v.shape)} cannot grow into {tuple(t.shape)}")
+    model.load_state_dict(new_state)
+    return grown
