@@ -130,3 +130,14 @@ def test_slope_loss_sees_a_height_that_is_too_smooth():
     smooth = torch.nn.functional.avg_pool2d(h, 5, 1, 2)
     assert slope_loss(h, h).item() < 1e-6
     assert slope_loss(smooth, h).item() > 0.5
+
+
+def test_estimated_strength_follows_the_shading_and_ignores_the_region():
+    from texsynth.maps import estimate_strength, texture_strength
+    rng = np.random.default_rng(1)
+    h = rng.random((64, 64)); lum = rng.random((64, 64, 3)) * 0.5
+    s = estimate_strength(lum, h)
+    assert abs(estimate_strength(lum * 2, h) - 2 * s) < 1e-9          # twice the shading contrast: twice as steep
+    assert abs(estimate_strength(lum, h * 2) - s / 2) < 1e-9          # the same shading over twice the height range
+    a = texture_strength(MODEL, 3)
+    assert a > 0 and a == texture_strength(MODEL, 3)                 # one value per texture, whatever is drawn

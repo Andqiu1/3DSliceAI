@@ -144,3 +144,26 @@ Idea A, step 1 of the order above:
   `padded_outer_faces` is for atlas consumers.
 
 Not done: Ideas B and C; checking the learned marble solid for 3D coherence.
+
+## Next: one solid model for any texture
+
+Today each material needs its own solid (`train_solid.py --texture marble`, 10,000 steps). The 2D side already has
+one model for any photo (`train_universal.py`: an exemplar encoder picks the texture, the generator draws it). The
+same recipe should carry over to 3D:
+
+- **Generator:** `solid.py`'s 3D network with the 2D model's FiLM conditioning on the code, and the 3D counterparts of
+  its inputs that make sense in a volume (coarse noise; no parametric lattice at first: brick and plank courses are
+  2D ideas, and a material with a grain needs the axes rule below).
+- **Encoder:** the 2D model's `ExemplarEncoder`, unchanged. It sees only the colour photo, so any photo gives a block.
+- **Training:** as `train_solid.py`, slices through slabs in the x, y and z directions compared with crops of each
+  texture's colour and height (or simulated break) maps, with the universal model's losses (VGG on colour and on
+  height, colour-height correlation, slope), many textures per batch, each sample its own code.
+- **Materials with a grain:** a per-texture axis label (none, or the grain direction), so wood trains only the slice
+  directions that contain its grain, as `train_solid.py --axes zy` does today.
+- **Cost:** a slab is as thick as the network's receptive field (56 voxels for the current solid), so it has about
+  56 times as many voxels as the slice it gives. With small slices (128 voxels) and the per-material solid's widths
+  (96, 64, 48), a marble solid trains at about 0.4 s per step on the H100 (12 slices per step), the same order as
+  the 2D universal run (0.9 s for 16 crops of 384 px); many textures per batch need no more per step.
+- **First check:** train on marble, dark rock and pine together and compare each with its own per-material solid
+  (VGG over floor of slices in all three directions, and the vein coherence check above). Then add the Poly Haven
+  stone, concrete and ground textures, which have no grain.

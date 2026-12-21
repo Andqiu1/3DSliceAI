@@ -18,6 +18,9 @@ from .normals import encode_normals, fit_normal_strength, normals_from_height
 from .region import generate_region_float, quantize
 
 DEFAULT_STRENGTH = 8.0           # px of relief per unit of stretched height: about the median fitted on Poly Haven exemplars
+# `estimate_strength`: normals as steep as the photo's shading suggests.  Fitted on the 18 exemplars with a normal map
+# made from their height map: off by a factor of about 1.9 (leave-one-out), against 2.5 for DEFAULT_STRENGTH.
+SHADING_K = 4.53
 
 
 def generate_maps(model, seed, x0, y0, w, h, device="cpu", code=None, lattice_params=None, color=None,
@@ -76,3 +79,32 @@ def lit(diffuse, normal, light=(0.5, 0.5, 0.7), ambient=0.25):
     n = normal.astype(np.float64) / 255.0 * 2.0 - 1.0
     shade = ambient + (1 - ambient) * np.clip((n * L).sum(axis=2), 0, 1)
     return np.clip(diffuse.astype(np.float64) * shade[..., None] * 1.3, 0, 255).astype(np.uint8)
+
+
+def _mean_slope(a):
+    a = np.asarray(a, np.float64)
+    return np.abs(np.diff(a, axis=0)).mean() + np.abs(np.diff(a, axis=1)).mean()
+
+
+def estimate_strength(rgb, height):
+    """Normal strength for a texture with no normal map, from its colour (H, W, 3, uint8 or float in [0, 1]) and its
+    stretched height (H, W, any size): the steepness of the relief that would explain the brightness changes of the
+    photo, SHADING_K * mean luminance slope / mean height slope.  A photo shows how rough its surface is in its
+    shading, which the height map alone (stretched to [0, 1]) no longer says.  Pass the texture's photo and a FIXED
+    region of generated height (`texture_strength`), never the region being drawn, or tiles would get different
+    normals and show seams."""
+    c = np.asarray(rgb)
+    c = c.astype(np.float64) / 255.0 if c.dtype == np.uint8 else c.astype(np.float64)
+    lum = c[..., 0] * 0.299 + c[..., 1] * 0.587 + c[..., 2] * 0.114
+    return float(SHADING_K * _mean_slope(lum) / max(_mean_slope(height), 1e-6))
+
+
+def texture_strength(model, seed, rgb=None, device="cpu", code=None, lattice_params=None, color=None):
+    """`estimate_strength` for one texture, from the generated maps of the fixed sample region of `color.py`
+    (STATS_ORIGIN, STATS_SIZE) and from `rgb`, the texture's photo, or else the generated colour there.  The same
+    for every region drawn, so normals stay seamless."""
+    from .color import STATS_ORIGIN, STATS_SIZE
+    f = generate_region_float(model, seed, STATS_ORIGIN, STATS_ORIGIN, STATS_SIZE, STATS_SIZE, device=device,
+                              code=code, lattice_params=lattice_params, color=color)
+    photo = f[:3].permute(1, 2, 0).clamp(0, 1).numpy() if rgb is None else rgb
+    return estimate_strength(photo, f[3].clamp(0, 1).numpy())

@@ -10,6 +10,8 @@ The model must have been trained with height (train_universal.py --height).  A n
 the encoder picks the texture, the lattice estimate and colour correction come from the photo too.
 --strength is how many pixels of relief a full height range stands for (the normals' steepness); with --normal
 (the exemplar's own normal map, plus --disp its height map) it is fitted so the normals match the real ones.
+Without either it is estimated from the shading of the photo (or of the generated colour, for --texture), on a
+fixed sample region, so every region of the same texture gets the same normals.
 """
 import argparse, os, sys
 
@@ -21,7 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from texsynth import checkpoint
 from texsynth.color import color_transform
 from texsynth.device import pick_device, use_exact_gpu_math
-from texsynth.maps import DEFAULT_STRENGTH, fit_strength, generate_maps, lit, load_height
+from texsynth.maps import fit_strength, generate_maps, lit, load_height, texture_strength
 from texsynth.pitch import lattice_params
 
 
@@ -33,7 +35,7 @@ def main():
     ap.add_argument("--x", type=int, default=0); ap.add_argument("--y", type=int, default=0)
     ap.add_argument("--w", type=int, default=1024); ap.add_argument("--h", type=int, default=None)
     ap.add_argument("--seed", type=int, default=None, help="default: the seed used in training")
-    ap.add_argument("--strength", type=float, default=None, help=f"normal steepness (default {DEFAULT_STRENGTH})")
+    ap.add_argument("--strength", type=float, default=None, help="normal steepness (default: estimated from the photo's shading)")
     ap.add_argument("--normal", help="the exemplar's OpenGL normal map, to fit --strength (needs --disp)")
     ap.add_argument("--disp", help="the exemplar's height map, to fit --strength")
     ap.add_argument("--no-color-match", action="store_true", help="for --exemplar: skip the colour correction")
@@ -49,7 +51,7 @@ def main():
     seed = seed if a.seed is None else a.seed
     if model.cfg.out_ch < 4:
         sys.exit("this model has no height channel: train one with train_universal.py --height")
-    color = None
+    color, ex = None, None
     if a.texture:
         if a.texture not in codes:
             sys.exit(f"unknown texture {a.texture!r}; available: {', '.join(sorted(codes))}")
@@ -71,8 +73,10 @@ def main():
             sys.exit("--normal needs --disp (the exemplar's height map) to fit the strength")
         strength = fit_strength(load_height(a.disp), np.asarray(Image.open(a.normal).convert("RGB")))
         print(f"fitted normal strength {strength:.2f}")
-    strength = DEFAULT_STRENGTH if strength is None else strength
     with torch.no_grad():
+        if strength is None:
+            strength = texture_strength(model, seed, ex, device=device, code=code, lattice_params=lp, color=color)
+            print(f"estimated normal strength {strength:.2f}")
         m = generate_maps(model, seed, a.x, a.y, a.w, a.h or a.w, device=device, code=code, lattice_params=lp,
                           color=color, normal_strength=strength)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
