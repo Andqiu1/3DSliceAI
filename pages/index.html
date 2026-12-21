@@ -8,7 +8,7 @@
 <meta property="og:title" content="Infinite Texture Synthesis">
 <meta property="og:description" content="A student project in progress: textures that never repeat, and blocks you can break with a hammer.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css?v=20261220">
+<link rel="stylesheet" href="assets/style.css?v=20261221">
 </head>
 <body>
 
@@ -18,6 +18,7 @@
     <a class="l" href="#idea">Idea</a>
     <a class="l" href="#demo">Demo</a>
     <a class="l" href="#universal">Live model</a>
+    <a class="l" href="#height">Height maps</a>
     <a class="l" href="#cut">Cut</a>
     <a class="l" href="#maps">Materials</a>
     <a class="l" href="#status">Status</a>
@@ -173,7 +174,7 @@
   <div class="wrap">
     <div class="eyebrow">Latest progress</div>
     <h2>One universal model, extended in your browser</h2>
-    <p class="lede">Seven materials now share <b>one</b> network. A learned code per texture steers every layer, and the noise is the same hashed field for all of them. The viewer below runs the <b>real trained network</b> in your browser through WebGL: nothing is pre-rendered, and each tile is generated on demand from hashed noise plus a halo.</p>
+    <p class="lede">Seven materials share <b>one</b> network. A learned code per texture steers every layer, and the noise is the same hashed field for all of them. The viewer below runs the <b>real trained network</b> in your browser through WebGL: nothing is pre-rendered, and each tile is generated on demand from hashed noise plus a halo. This model makes color only. A newer one that also makes height is <a href="#height">below</a>.</p>
     <div class="grid g3" style="margin-top:22px">
       <div class="card"><div class="k">Model</div><div class="stat" id="uParams">1.42 M</div><p class="small">parameters, shared by 7 textures. Receptive field <span id="uRf">96</span> px; noise at four scales, the coarsest with 256 px cells.</p></div>
       <div class="card"><div class="k">Checkpoint</div><div class="stat">step 8,500</div><p class="small">Trained on an H100 in three stages with growing crops; stopped early, before the planned schedule ended.</p></div>
@@ -220,6 +221,41 @@
       </div>
       <p class="note">Each 128 px tile is produced alone: hash the noise for the tile plus the 96 px halo, run the network, crop. Tiles arrive nearest-first and never see each other, so a seam would show as a visible edge. The weights are exported from the PyTorch checkpoint (float16); the in-browser output matches PyTorch to within 1/255 per pixel. Bitwise equality across different GPUs is not guaranteed.</p>
     </div>
+  </div>
+</section>
+
+<section id="height">
+  <div class="wrap">
+    <div class="eyebrow">Newest model</div>
+    <h2>Height and normal maps, from any texture photo</h2>
+    <p class="lede">Give it one color photo of a surface. A second network, the <b>encoder</b>, turns the photo into the texture code, and the generator draws color and height together. Normals are computed from that height, so the three maps cannot disagree, and separately made regions still join exactly on all three. This model does not run in the browser yet: the pictures below were rendered with it ahead of time.</p>
+    <div class="grid g3" style="margin-top:22px">
+      <div class="card"><div class="k">Model</div><div class="stat">3.29 M</div><p class="small">parameters in the generator, plus a 2.2 M encoder on top of the public VGG-19.</p></div>
+      <div class="card"><div class="k">Training</div><div class="stat">135</div><p class="small">textures with height maps, 9,000 steps on an H100. 16 more textures were held out to check it.</p></div>
+      <div class="card"><div class="k">Cost per region</div><div class="stat">0.53 s</div><p class="small">for all three maps of a 1024 &times; 1024 region on an Apple M6 GPU.</p></div>
+    </div>
+
+    <h3 style="margin-top:36px">A brick wall it never trained on</h3>
+    <div class="grid maps" style="margin-top:14px">
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_brick_diff.jpg" alt="Generated brick wall color" loading="lazy"><figcaption>Color</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_brick_disp.jpg" alt="Generated height map: bricks light, mortar dark" loading="lazy"><figcaption>Height</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_brick_nor.jpg" alt="Normal map computed from the height" loading="lazy"><figcaption>Normals</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_brick_lit.jpg" alt="The brick color lit through the normals" loading="lazy"><figcaption>Lit from one side</figcaption></figure>
+    </div>
+    <h3 style="margin-top:30px">A harder one: a dirt trail, also never seen</h3>
+    <div class="grid maps" style="margin-top:14px">
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_trail_photo.jpg" alt="The photo given to the model: a dirt trail with small pebbles" loading="lazy"><figcaption>The photo it was given</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_trail_diff.jpg" alt="Generated dirt color" loading="lazy"><figcaption>Color</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_trail_disp.jpg" alt="Generated height map of the dirt" loading="lazy"><figcaption>Height</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_trail_lit.jpg" alt="The dirt color lit through the normals" loading="lazy"><figcaption>Lit from one side</figcaption></figure>
+    </div>
+    <p class="note">The color is close, but the pebbles are mostly gone and the relief is guesswork.</p>
+
+    <div class="grid g2" style="margin-top:28px">
+      <div class="card"><h3>What works, on the 16 held-out textures</h3><ul class="clean"><li>Height is closer to the real maps than using brightness as height, on 15 of 16</li><li>Brick, tile and plank spacing is read from the photo, and found on 9 of 10 strong axes</li><li>Color is closer to the real photos than in the earlier run without height</li></ul></div>
+      <div class="card"><h3>What is still wrong</h3><ul class="clean"><li>Normals are about half as steep as the real ones</li><li>The relief is the right way up (bricks high, mortar low) in only 6 of 9 clear cases</li><li>Sharp weaves such as denim get blotchy, nearly flat height</li></ul></div>
+    </div>
+    <p class="note">Details and the checks behind these numbers are in <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/docs/height-and-normals.md">the height and normals notes</a>.</p>
   </div>
 </section>
 
@@ -286,7 +322,7 @@
         <p class="note" id="cBlockNote" hidden></p>
       </div>
       <p class="note">What is real here: the block, inside and outside, is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps: slices of the volume are trained to match the photographed color of the material, and their height is trained to match a simulated break of it. <b>That network does not run here:</b> the block is stored, so there is no new object to make. The crack network does run here, once for every blow, and so does the fracture network, once for every crack in marble or dark rock.</p>
-      <p class="note">The outside and the cut faces are one 3D texture, so a vein or a line of grain carries on around every edge and corner of the block and into every crack. The outside has no height, so it is lit flat. Earlier the outside came from the 2D texture model, one picture per face, and lines stopped at every edge. The ends of the pine block show end grain, which the 3D network learned from an end-grain face we built from the colors of the board.</p>
+      <p class="note">The outside and the cut faces are one 3D texture, so a vein or a line of grain carries on around every edge and corner of the block and into every crack. The outside takes its relief from the height stored in the block. Earlier the outside came from the 2D texture model, one picture per face, and lines stopped at every edge. The ends of the pine block show end grain, which the 3D network learned from an end-grain face we built from the colors of the board.</p>
       <p class="note">How a blow works: the hammer goes in the way you are looking, so turning the block first changes how it breaks. If you look at the face from too far to the side (more than 45 degrees), the hammer slips and hits less hard. The crack network gets a map of the piece around the point you hit, as seen from the hammer. The map holds how tough the material is in every direction (dark veins are weak), where the piece ends, which way the fibers run in wood, and how hard you hit. The network marks where cracks run, and the page follows each one from the point to the edge. Cracks that would stop inside the piece are left out, and if fewer than two get through, the piece holds. The network learned this from 6,842 simulated blows. In the simulation the hammer pushes the stone apart at the point, and cracks open wherever the pull gets too strong. On 384 simulated blows it had not seen, the network found 75% of the cracks to within 15 degrees, and 77% of the cracks it drew were real. The rule we used before found 40%. It told a blow that breaks the piece from one that does not 96% of the time. The fracture network then makes the broken surface. The demo stops at 14 pieces to keep the drawing fast. Deleting pieces makes room for more. Pieces fit because both sides of a crack read the same numbers.</p>
       <p class="note">What is simulated and what is learned: breaks come from a physical model, not from photos of broken samples. The model looks for the surface through a slab that costs the least energy to open, where dark veins, grain boundaries and the stone around the blow are weak. The fracture network was trained on 48 slabs solved that way. On four slabs it had not seen, its surface lies 1.8 voxels from the solver's on average, where the breaks themselves have a standard deviation of 7.7, and it takes 0.2 seconds on a data-center GPU where the solver takes about 3. It covers marble and dark rock. Pine uses the relief stored in the block, which a network learned from simulated breaks with tough fibres along the grain, and its end grain was built from the colors of the board because there was no photo of it.</p>
       <p class="note">What this leaves out: the simulation is flat. It averages the block along the line of the blow, so the cracks go straight through in that direction. A crack that forks keeps only one branch. There is no dust, and the animation is only a drawing of the finished result spreading from the point. We compared the broken faces with 3D scans of six real broken rocks (<a href="https://doi.org/10.14279/depositonce-9592.3">Kristofer Marsch, TU Berlin, CC BY 4.0</a>). How the bumps get smaller with their size was about right from the start, but they were about three times too steep. So the demo keeps a third of their height, which makes them about as steep as the real ones on average. We measured that factor, the network did not learn it. Where the cracks go has not been compared with real hits. The red ring marks the last blow.</p>
@@ -323,26 +359,24 @@
 <section id="status">
   <div class="wrap">
     <div class="eyebrow">Status</div>
-    <h2>Day 1: the foundation holds</h2>
-    <p class="lede">Hashed noise, the fully convolutional generator, random-access region generation, the sliced Wasserstein loss and the seam tests are in place. What works and what does not yet:</p>
+    <h2>Where it stands</h2>
+    <p class="lede">The core works: any region on demand, exact seams, many materials, and height with normals. What works and what does not yet:</p>
     <div class="tw"><table>
-      <tr><th>Exit check</th><th>State</th><th>Detail</th></tr>
-      <tr><td>Seam test exact</td><td><span class="tag t-ok">passing</span></td><td>Independent overlapping regions differ by exactly 0, including at 10<sup>6</sup> and 2<sup>40</sup>.</td></tr>
-      <tr><td>One texture looks right</td><td><span class="tag t-part">partial</span></td><td>Soil is plausible but not crisp (image below).</td></tr>
-      <tr><td>Nanite displacement</td><td><span class="tag t-todo">not started</span></td><td>First Unreal task; a normal-map-only fallback is ready.</td></tr>
-      <tr><td>3D solid texture (stretch)</td><td><span class="tag t-part">partial</span></td><td>The seam, determinism and locality tests pass in 3D. Marble, dark rock and pine are trained from 2D maps, with the relief of a cut learned from simulated breaks. Their slices are softer than the 2D model's. See <a href="#cut">Cut</a>.</td></tr>
-        <tr><td>Breaking stone with a network</td><td><span class="tag t-part">partial</span></td><td>A network of 1.9 M parameters predicts the break of a face from its colors and the hammer blow, for marble and dark rock. It is trained on a physics solver and runs in the <a href="#cut">demo</a>. Wood still uses the older learned relief. Its breaks were about three times steeper than scans of six real broken rocks, so we flatten them to match.</td></tr>
+      <tr><th>Goal</th><th>State</th><th>Detail</th></tr>
+      <tr><td>Seam test exact</td><td><span class="tag t-ok">passing</span></td><td>Independent overlapping regions match exactly on color, height and normals, including at coordinates of 2<sup>40</sup> and beyond.</td></tr>
+      <tr><td>One model for many textures</td><td><span class="tag t-ok">working</span></td><td>Seven materials in one color-only network, live in <a href="#universal">the browser</a>. A newer model trained on 135 textures also makes height.</td></tr>
+      <tr><td>Height and normal maps</td><td><span class="tag t-part">partial</span></td><td>Made by the <a href="#height">newest model</a>. Normals on unseen textures are about half as steep as real ones. The browser demo does not use them yet.</td></tr>
+      <tr><td>A new texture from one photo</td><td><span class="tag t-part">partial</span></td><td>The encoder needs no extra training. Strong patterns such as brick carry over; fine detail and sharp weaves often do not.</td></tr>
+      <tr><td>Large structure</td><td><span class="tag t-part">partial</span></td><td>The newest model gets most brick and plank spacing right. Long cracks and ridges still come out short.</td></tr>
+      <tr><td>3D solid texture (stretch)</td><td><span class="tag t-part">partial</span></td><td>The seam, determinism and locality tests pass in 3D. Marble, dark rock and pine are trained from 2D maps, with the relief of a cut learned from simulated breaks. Their slices are softer than the 2D model's. A check of a learned marble model found that its structure carries through depth as far as across a slice, but it lacks large veins. See <a href="#cut">Cut</a>.</td></tr>
+      <tr><td>Breaking stone with a network</td><td><span class="tag t-part">partial</span></td><td>A network of 1.9 M parameters predicts the break of a face from its colors and the hammer blow, for marble and dark rock. It is trained on a physics solver and runs in the <a href="#cut">demo</a>. Wood still uses the older learned relief. Its breaks were about three times steeper than scans of six real broken rocks, so we flatten them to match.</td></tr>
       <tr><td>Choosing where the cracks go</td><td><span class="tag t-part">partial</span></td><td>A network of 0.49 M parameters decides how many cracks leave the point you hit and where they run, for marble, dark rock and pine. It is trained on simulated blows and runs in the <a href="#cut">demo</a>. The blow goes in the way you are looking.</td></tr>
-      <tr><td>Cutting an object more than once</td><td><span class="tag t-part">partial</span></td><td>The code keeps a record per object (material, seed, frame, list of saw and hammer cuts), and every piece can be cut again with faces that still fit. The outside of a new object and its cut faces come from the same 3D solid, so they match at every edge. It is tested and has a script, and the <a href="#cut">demo on this page</a> breaks blocks generated ahead of time into up to 14 pieces, which can be worked on one by one or deleted. Nothing runs in Unreal yet.</td></tr>
+      <tr><td>Cutting an object more than once</td><td><span class="tag t-part">partial</span></td><td>The code keeps a record per object (material, seed, frame, list of saw and hammer cuts), and every piece can be cut again with faces that still fit. The outside of a new object and its cut faces come from the same 3D solid, so they match at every edge. It is tested and has a script, and the <a href="#cut">demo on this page</a> breaks blocks generated ahead of time into up to 14 pieces, which can be worked on one by one or deleted. The same breaking runs in Unreal as a plugin.</td></tr>
+      <tr><td>Unreal Engine</td><td><span class="tag t-part">partial</span></td><td>The breaking demo runs there as a C++ plugin. Putting our generated ground on a landscape, with displacement, has not been done.</td></tr>
     </table></div>
-    <figure class="figure">
-      <img src="assets/img/day1_soil.jpg" alt="Soil exemplar on the left and generated soil on the right" loading="lazy">
-      <div class="pair"><span>exemplar</span><span>generated (Day 1, diffuse only)</span></div>
-      <figcaption>The generated texture matches the grain and color but lacks the larger structure. This is expected: there is no multi-scale noise yet, so the receptive field of about 88 px cannot produce pebbles, cracks or planks.</figcaption>
-    </figure>
     <div class="grid g2" style="margin-top:28px">
-      <div class="card"><h3>What is in the repo</h3><ul class="clean"><li><code>noise.py</code> hashed lattice noise, 64-bit coordinates</li><li><code>model.py</code> valid convolutions, no normalization, exact halo</li><li><code>region.py</code> random-access <code>generate_region</code></li><li><code>loss.py</code> sliced Wasserstein on whitened patches</li></ul></div>
-      <div class="card"><h3>Known limits, Day 2 work</h3><ul class="clean"><li>No multi-scale noise, so large structure is missing</li><li>Diffuse only; displacement and normals come next</li><li>One texture; the shared model with embeddings is not built yet</li></ul></div>
+      <div class="card"><h3>What is in the repo</h3><ul class="clean"><li><code>models/shared_7tex</code> the seven-material color model in the browser demo</li><li><code>models/universal_height</code> the newest model, with height and an encoder</li><li><code>scripts/render_maps.py</code> color, height and normal maps of any region, from any photo</li><li><code>unreal/SliceSim</code> the breaking demo as an Unreal plugin</li></ul></div>
+      <div class="card"><h3>Next</h3><ul class="clean"><li>Sharper height on textures unlike any in training</li><li>The new model in the web demo and the Unreal export</li><li>Longer cracks and ridges</li></ul></div>
     </div>
   </div>
 </section>
@@ -354,10 +388,10 @@
     <p class="lede">The main part should be done by the end of Day 2. The extras come after that.</p>
     <div class="tw"><table>
       <tr><th>Day</th><th>Topic</th><th>What we do</th><th>Done when</th></tr>
-      <tr><td>1 <span class="tag t-part">in progress</span></td><td>Foundation</td><td>Pick 8 to 10 CC0 materials. Hash noise and generator with halo and stride alignment. Train one texture. In parallel, test Nanite displacement in Unreal.</td><td>Seam test exact. One texture looks right. Nanite works, or fallback chosen.</td></tr>
-      <tr><td>2</td><td>Maps and many textures</td><td>Displacement output, normals computed from it, joint training. Multi-scale noise and embeddings for 5 to 10 textures. Pan viewer with lighting. Measure size and speed.</td><td>Seam test passes on all maps. Lit render looks right. Core works end to end.</td></tr>
-      <tr><td>3</td><td>Extend</td><td>Fit a new embedding for an unseen texture. Paint-a-map blending demo. Start the encoder.</td><td>New-texture fit works. Go or no-go on encoder and 3D recorded.</td></tr>
-      <tr><td>4</td><td>Integrate and evaluate</td><td>Held-out textures against the tiled baseline, repetition metric. Export tiles to Unreal on a landscape with Nanite tessellation. Check chunk borders in-engine.</td><td>Unreal demo shows a large patch with displacement and no visible seams. Metrics table filled.</td></tr>
+      <tr><td>1 <span class="tag t-part">mostly done</span></td><td>Foundation</td><td>Pick 8 to 10 CC0 materials. Hash noise and generator with halo and stride alignment. Train one texture. In parallel, test Nanite displacement in Unreal.</td><td>Seam test exact. One texture looks right. Nanite works, or fallback chosen.</td></tr>
+      <tr><td>2 <span class="tag t-part">mostly done</span></td><td>Maps and many textures</td><td>Displacement output, normals computed from it, joint training. Multi-scale noise and embeddings for 5 to 10 textures. Pan viewer with lighting. Measure size and speed.</td><td>Seam test passes on all maps. Lit render looks right. Core works end to end.</td></tr>
+      <tr><td>3 <span class="tag t-part">in progress</span></td><td>Extend</td><td>Fit a new embedding for an unseen texture. Paint-a-map blending demo. Start the encoder.</td><td>New-texture fit works. Go or no-go on encoder and 3D recorded.</td></tr>
+      <tr><td>4 <span class="tag t-part">started</span></td><td>Integrate and evaluate</td><td>Held-out textures against the tiled baseline, repetition metric. Export tiles to Unreal on a landscape with Nanite tessellation. Check chunk borders in-engine.</td><td>Unreal demo shows a large patch with displacement and no visible seams. Metrics table filled.</td></tr>
       <tr><td>5</td><td>Wrap up</td><td>Polish, backup video, final metrics, report, final presentation.</td><td>Demo runs from a clean start. Backup recording exists.</td></tr>
     </table></div>
 
@@ -385,15 +419,16 @@
 
 <section id="unreal">
   <div class="wrap">
-    <div class="eyebrow">Planned demo</div>
-    <h2>Unreal Engine, after the core works</h2>
-    <p class="lede">The research core stays in Python so it can be tested and iterated quickly. Unreal is where we plan to show the result.</p>
+    <div class="eyebrow">Unreal Engine · in progress</div>
+    <h2>Breaking runs in Unreal, the ground comes next</h2>
+    <p class="lede">The research core stays in Python so it can be tested and iterated quickly. Unreal is where we show the result.</p>
     <div class="grid g3" style="margin-top:28px">
-      <div class="card"><div class="k">Nanite</div><h3>Via tessellation</h3><p class="muted">Nanite handles geometry, not textures. Tessellation displaces a Nanite mesh with a displacement map, and the generator outputs one, so the same deterministic field drives displaced terrain.</p></div>
-      <div class="card"><div class="k">Offline route (planned)</div><h3>Export tiles</h3><p class="muted">Generate tiles in Python, export them as images and import them as textures for a landscape material.</p></div>
-      <div class="card"><div class="k">In-engine route (stretch)</div><h3>ONNX through NNE</h3><p class="muted">Export the trained model to ONNX and run it with Unreal's Neural Network Engine. NNE is inference only, so training stays in PyTorch. Every operator must be checked for runtime support first.</p></div>
+      <div class="card"><div class="k">Working</div><h3>Breakable blocks</h3><p class="muted">The <code>SliceSim</code> plugin runs the saw, hammer and chisel in a level, with pieces that fall under gravity. The crack and fracture networks run on the CPU. It builds on Windows and on a Mac.</p></div>
+      <div class="card"><div class="k">Next</div><h3>Ground from our squares</h3><p class="muted">Export color, height and normals as images and put them on a landscape, with Nanite tessellation displacing the surface.</p></div>
+      <div class="card"><div class="k">Stretch</div><h3>The texture network in-engine</h3><p class="muted">Run it through Unreal's Neural Network Engine, so squares are made while the player walks around. Training stays in PyTorch.</p></div>
     </div>
     <p class="note">Nanite tessellation has been marked experimental in some engine versions and has reported bugs on terrain in recent ones, so it will be tested on the exact engine version on the first day of Unreal work. A normal-map-only fallback is kept ready.</p>
+    <p class="note">What has been tried, with timings, is in <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/docs/unreal-engine.md">the Unreal notes</a>.</p>
   </div>
 </section>
 
