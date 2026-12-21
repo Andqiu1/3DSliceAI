@@ -22,6 +22,7 @@ from texsynth.color import color_transform
 from texsynth.device import pick_device, use_exact_gpu_math
 from texsynth.maps import estimate_strength, exemplar_height, generate_maps, load_height, texture_strength
 from texsynth.normals import encode_normals, normals_from_height
+from texsynth.patches import cell_size, extend, flatten_height, lattice_for, patch_region
 from texsynth.pitch import lattice_params
 
 
@@ -30,6 +31,25 @@ def font(size):
         if os.path.exists(f):
             return ImageFont.truetype(f, size)
     return ImageFont.load_default()
+
+
+def patch_maps(ex, disp_path, x0, C, seed=1234, soft=False):
+    """Colour and normals (C x C, uint8) made of exemplar patches (texsynth.patches.extend); the height is copied
+    along with the colour. `soft`: free copies cross-fade without the height deciding."""
+    eh = exemplar_height(load_height(disp_path)).numpy().astype(np.float32)
+    if eh.shape != ex.shape[:2]:
+        eh = np.asarray(Image.fromarray(eh, mode="F").resize(ex.shape[1::-1], Image.BILINEAR))
+    rgb = ex.astype(np.float32) / 255.0
+    st = estimate_strength(ex, eh)
+    if soft:
+        lat = lattice_for(rgb)
+        size, margin = cell_size(lat, rgb.shape[:2])
+        out = patch_region(np.concatenate([rgb, flatten_height(eh, size / 4)[..., None]], axis=2), seed, x0 - 1, -1,
+                           C + 2, C + 2, lattice=lat, size=size, margin=margin, preserve=0.0 if lat else 1.0)
+    else:
+        out = extend(rgb, eh, seed, x0 - 1, -1, C + 2, C + 2)
+    nm = encode_normals(normals_from_height(torch.from_numpy(out[..., 3].astype(np.float64)), st))
+    return [(out[1:-1, 1:-1, :3] * 255 + 0.5).astype(np.uint8), (nm.permute(1, 2, 0).numpy() * 255 + 0.5).astype(np.uint8)]
 
 
 def main():
@@ -46,7 +66,9 @@ def main():
     ap.add_argument("--out", default="runs/contact_sheets")
     a = ap.parse_args()
     dev = pick_device(a.device); use_exact_gpu_math()
-    models = [checkpoint.load(c, dev) + (checkpoint.load_encoder(c, dev), os.path.basename(os.path.dirname(os.path.abspath(c))))
+    # "patches" stands for exemplar patches on a hashed grid (texsynth.patches) instead of a model
+    models = [(None, None, None, None, c) if c.startswith("patches") else
+              checkpoint.load(c, dev) + (checkpoint.load_encoder(c, dev), os.path.basename(os.path.dirname(os.path.abspath(c))))
               for c in a.ckpt]
     hold_path = os.path.join(os.path.dirname(a.ckpt[0]), "holdout.json")
     held = set(json.load(open(hold_path))["holdout"]) if os.path.exists(hold_path) else set()
@@ -87,6 +109,9 @@ def main():
             tiles = [ex[:C, :C], ex_nm[:C, :C]]
             lp = None
             for model, _, seed, enc, label in models:
+                if model is None:
+                    tiles += patch_maps(ex, os.path.join(a.data, f"{n}_disp.png"), a.x, C, soft=label == "patches-soft")
+                    continue
                 with torch.no_grad():
                     code = enc.encode(torch.from_numpy(ex.copy()).permute(2, 0, 1).float() / 255.0).to(dev)
                     if model.cfg.plattice and lp is None:

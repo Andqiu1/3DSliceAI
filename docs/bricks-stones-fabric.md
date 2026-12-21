@@ -19,9 +19,115 @@ These problems came from the contact sheets of all 144 textures (run L, `scripts
    - Things blending into each other.
    - Rocks or pine needles lying on the ground become noise in their colours instead of rocks or needles.
 
-**Outcome of this session: none of these is fixed yet.** The generator has two new kinds of input that should help.
-A short fine-tune of run L with them left its output almost unchanged. They need a longer training run that learns
-the layout with them from the start. The details follow.
+**Outcome.**
+- **The generator is not fixed.** It has two new kinds of input that should help, but a short fine-tune of run L
+  with them left its output almost unchanged ("Runs M and M2"). A run with them from the start is in "Run N".
+- **Copying patches of the photo on a hashed grid fixes most of the list.** This is the "exemplar as memory" of
+  `docs/next-steps.md`, section 11.9, without its clean-up network (next section).
+
+## Exemplar patches (`texsynth.patches`, `scripts/extend_texture.py`)
+
+The plane is cut into rows of cells, 128 to 256 px. Each row is shifted by a hashed amount, so seams do not line up.
+Each cell copies the photo, colour and height together, from a position hashed from the cell and the seed.
+Neighbouring cells cross-fade over a margin, with weights that sum to one.
+
+For a regular texture, the offset between a cell and its source is a whole lattice vector, so joints line up and
+every brick or paver is a real one:
+- **Finding the lattice** (`find_lattice`). The 2-D autocorrelation of the edges of the slightly blurred photo gives
+  up to two vectors. They need not be axis-aligned, so diagonal parquet, rotated pavers and basketweave work too.
+  - A candidate must be a local peak that fits 3.5 times across the photo.
+  - The correlation must dip a third, a half and two thirds of the way to it, so ridges (grain, stripes) are not
+    periods.
+  - It must reach 0.75 of the best candidate, so the partial match from one course to the next in a running bond
+    is not taken for a period.
+  - The basis is reduced to its shortest vectors, and each reduced vector must pass the same tests. Reduction can
+    turn two good vectors into one along the grain: rows of planks gave (71, 173) - (0, 167) = (71, 6), which shifted
+    the rows 6 px at every seam.
+  - A lone vector within 6 degrees of an axis is put on the axis. With one vector the copies are free along the rows
+    and whole across them. A vector 2 degrees off would tilt the rows and shift a copy taken 800 px away by 11 px.
+- **Staggered bonds** (`lattice_for`). When `pitch.lattice_params` measures a stagger, the lattice is (px, 0) and
+  (bond x px, py). In the 2-D autocorrelation the stagger peak sits on the ridge of the bed joints and drifts
+  along it: `whitewashed_brick` gave (51, 36) instead of (57, 37), and the copies showed half-brick joints.
+- **Fallback.** When the 2-D search finds nothing, the axis pitches of `pitch.lattice_params` are used. This covers
+  courses of irregular bricks (`brick_wall_005`).
+- Pitches must repeat at least 5 times across the photo. A pitch of a quarter of the photo leaves only a few source
+  positions, and a false one would then repeat the same few patches. So large structures (formwork panels,
+  corrugated iron, a wall's planks at 256 px) are not kept across cells.
+- **Without a lattice** the sources are free, and the cells copy real stones, pebbles, leaves and weave. In a
+  cross-fade the higher surface wins (`height_blend`: weights times exp((height - highest) / 0.04)), as terrain
+  layers blend by height. A stone then lies on top of its neighbour instead of the two showing through each other,
+  as they did with Heitz and Neyret's variance-preserving blend (still available as `preserve=1`).
+- **One entry point**, `patches.extend(rgb, height, seed, x0, y0, w, h)`, holds these settings. It is used by
+  `scripts/extend_texture.py`, `scripts/contact_sheets.py` and `scripts/pitch_check.py` (pass `patches` in place
+  of a checkpoint).
+
+**Uneven light.** The colour's slowest swells (blur of half a cell) are removed before copying. Copies from the
+bright and the dark side of a photo otherwise show as blocks (`running_track`).
+
+**Height.** It is copied with the colour, with its slow swells removed (`flatten_height`, blur of a quarter of a
+cell). Otherwise every patch sits at its own level and the normals draw a ridge at every seam. With a photo alone,
+`extend_texture.py` uses the photo's brightness as a rough stand-in. With `--normal` it recovers the height from the
+normal map.
+
+**Guarantees.** Each pixel depends only on its position and on the hashed choices of at most four cells. 22 tests in
+`tests/test_patches.py` check that:
+- overlapping regions agree exactly, at 0 and at 2^40
+- the output is deterministic
+- the weights sum to one
+- a periodic exemplar continues exactly
+- the running-bond lattice is found
+- noise gets no lattice
+- planks get only their row spacing
+- the height blend keeps all of the above and lets the higher patch win
+
+A 2048 x 2048 region takes 1.5 s on the CPU.
+
+**Results** (`scripts/contact_sheets.py models/universal_height/model.pt patches`, on all 144 textures):
+
+| Problem | Patches |
+|---|---|
+| One colour per wavy paver (`brick_pavement_03`) | Fixed: real pavers, lined up |
+| Multicoloured bricks (`brick_wall_005`, `brick_wall_006`) | Fixed: real bricks, courses lined up |
+| Rocky ground turning into bricks or noise | Fixed: real rocks |
+| Diagonal bricks and planks (`diagonal_parquet`) | Fixed: lattice found along the diagonals |
+| Basketweave (`patterned_paving`) | Fixed: exact |
+| Basketweave (`double_brick_floor`) | Squares line up; a square's turn can repeat at a seam |
+| Large planks (`brown_planks_04`) | Real planks, rows lined up (a joint can jog 1 to 2 px) |
+| Fabric grain, plaits, lines, seams | Kept inside each cell; a seam or line ends at a cell border |
+| Invented bricks | None: nothing is drawn that is not in the photo |
+| Blending | Only in the cross-fades. Free copies blend by height, so stones overlap rather than show through |
+| Rocks and needles on the ground | Real ones, copied |
+
+**Measured** with `scripts/pitch_check.py models/universal_height/model.pt patches --vgg --color-match`, on 55
+textures with a pitch and 8 without, held-out and training alike:
+
+| Check | Run L | Patches |
+|---|---|---|
+| Colour VGG distance / floor, median, textures with a pitch | 4.6 | 1.0 |
+| Colour VGG distance / floor, median, plain textures | 6.2 | 1.6 |
+| Mean colour error | 0.004 | 0.002 |
+| Pitch reproduced (of 64 axes) | 58, none wrong | 48, 3 wrong |
+| Invented structure on plain axes (of 16) | 0 | 0 |
+
+- **Closeness.** The floor is two crops of the photo itself, so the patches are about as close to the photo as the
+  photo is to itself. The score uses random projections, and run L's medians moved by about 0.4 between runs.
+- **Lost pitches.**
+  - The large ones, 150 to 310 px, left out by the 5-repeat rule: formwork, corrugated iron, wall panels, the
+    carpet and the running track's lanes.
+  - The stagger of `wooden_gate` and `red_slate_roof_tiles_01`, where half the pitch is found in the copies.
+  - `pavement_06`'s x pitch, where the 2-D lattice disagrees with the 1-D one.
+- **No invented structure** on plain textures, so the cell grid does not show up as a repeat.
+
+**Costs.**
+- The photo is part of the "model": about 4 MB for 1024 x 1024 colour and height. The spec's size comparison no
+  longer favours it.
+- Real content repeats. A distinctive feature, such as the one big white rock of `rocks_ground_03`, can come back
+  in another cell. The texture is not periodic, though.
+- Seams can show where the cross-fade mixes unrelated patches.
+- Not wired into the web demo or the Unreal plugin.
+
+**Next.** Section 11.9 adds one small network, shared by all textures, trained to clean up the cross-fades. Another
+option is to feed the copied patches to the generator as an input, so it learns to keep their shapes.
 
 ## Why
 
@@ -119,14 +225,20 @@ seams and planks are things the list above says are already missing, so the rule
 
 ## Still open
 
+For the generator (the network), all of the original list is still open:
 - **Training with the new inputs from the start.** This is the next experiment for one colour per stone, fabric grain,
-  lines and less blending.
-- **Diagonal bricks and planks.** The lattice is axis-aligned. The fix is a lattice from two integer vectors, exact at
-  any distance with integer cross products, plus a pitch search over orientations.
+  lines and less blending (run N is a first, short try).
+- **Diagonal bricks and planks.** The generator's lattice is axis-aligned. The patches' `find_lattice` already finds
+  diagonal vectors. The generator would need a lattice from two vectors, exact at any distance with integer cross
+  products.
 - **Basketweave and other layouts** where the joint inside each cell turns from cell to cell. This needs a layout type
-  in the lattice parameters, detected from the photo, and training.
-- **Objects lying on a surface** (rocks, needles, leaves) are still drawn as textures, not as objects. A network that
-  only sees noise has to invent each object's shape. Stamping pieces of the exemplar (the "exemplar as memory" idea
-  in `docs/next-steps.md`) is the likely next step.
-- **Large planks and long structures** are still limited by the 96 px receptive field and the coarsest noise.
+  in the lattice parameters.
+- **Objects lying on a surface** (rocks, needles, leaves) are drawn as textures, not as objects. Patches copy them.
+- **Large planks and long structures** are limited by the 96 px receptive field and the coarsest noise.
 - **Invented bricks on rocky ground** come from the model, not from a false lattice (see "Why").
+
+For the patches:
+- **The clean-up network** of section 11.9, for the cross-fades.
+- **Lattices dominated by grain** (`brown_planks_04`): weight the joints more than the grain inside a plank.
+- **Seams through a line or seam of the photo** (denim): a line could be kept whole by placing cell borders away
+  from strong straight edges.

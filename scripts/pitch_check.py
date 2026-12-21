@@ -24,6 +24,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from texsynth import checkpoint
 from texsynth.device import pick_device, use_exact_gpu_math
 from texsynth.loss import VGGSlicedLoss
+from texsynth.maps import exemplar_height, load_height
+from texsynth.patches import extend
 from texsynth.pitch import estimate, lattice_params
 from texsynth.region import generate_region
 from texsynth.color import color_transform
@@ -65,17 +67,26 @@ def main():
 
     summary = {}
     for ck in a.ckpts:
-        model, _, seed = checkpoint.load(ck, dev)
-        enc = checkpoint.load_encoder(ck, dev); enc._vgg = [vgg]
+        if ck == "patches":                       # exemplar patches on a hashed grid (texsynth.patches)
+            model = None
+        else:
+            model, _, seed = checkpoint.load(ck, dev)
+            enc = checkpoint.load_encoder(ck, dev); enc._vgg = [vgg]
         found = missing = wrong = total = invented = nplain = 0
         rows, ratios, colerr = [], {"structured": [], "plain": []}, []
         for n in structured + plain:
             ex = exemplars[n]
             exf = torch.from_numpy(ex.copy()).permute(2, 0, 1).float() / 255.0
-            lp = lattice_params(ex.astype(np.float64) / 255) if model.cfg.plattice else None
-            code = enc.encode(exf).to(dev)
-            ct = color_transform(model, seed, ex, code=code, lattice_params=lp, device=dev) if a.color_match else None
-            g = generate_region(model, seed, 0, 0, a.size, a.size, device=dev, code=code, lattice_params=lp, color=ct)[..., :3]
+            if model is None:
+                eh = exemplar_height(load_height(os.path.join(a.data, f"{n}_disp.png"))).numpy().astype(np.float32)
+                if eh.shape != ex.shape[:2]:
+                    eh = np.asarray(Image.fromarray(eh, mode="F").resize(ex.shape[1::-1], Image.BILINEAR))
+                g = (extend(ex.astype(np.float32) / 255.0, eh, 1234, 0, 0, a.size, a.size)[..., :3] * 255 + 0.5).astype(np.uint8)
+            else:
+                lp = lattice_params(ex.astype(np.float64) / 255) if model.cfg.plattice else None
+                code = enc.encode(exf).to(dev)
+                ct = color_transform(model, seed, ex, code=code, lattice_params=lp, device=dev) if a.color_match else None
+                g = generate_region(model, seed, 0, 0, a.size, a.size, device=dev, code=code, lattice_params=lp, color=ct)[..., :3]
             colerr.append(np.abs(g.reshape(-1, 3).mean(0) - ex.reshape(-1, 3).mean(0)).mean() / 255)
             eg = estimate(g.astype(np.float64) / 255)
             if torch.cuda.is_available():
