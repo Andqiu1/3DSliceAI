@@ -103,6 +103,8 @@ def main():
         row = {"name": n, "structured": structured, "fidelity": fid, "repetition": long_range_corr(g),
                "repetition_tiled": long_range_corr(tiled)}
         rows.append(row)
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()          # shapes vary per texture: without this the cache grows to tens of GB
         print(f"{n:30s} {'structured' if structured else 'plain':10s} fidelity (VGG/floor) {fid:6.1f} (tiled 1.0)   "
               f"repetition {row['repetition']:+.2f} (tiled {row['repetition_tiled']:+.2f})", flush=True)
     for kind in (True, False):

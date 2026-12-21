@@ -94,10 +94,15 @@ def main():
                "r_generated": r_gen, "strength": strength, "estimated_strength": est}
         if real_nm is not None:
             row["tilt_real"], row["tilt_generated"] = tilt(real_nm), tilt(m["normal"])
+            est_nm = (encode_normals(normals_from_height(torch.from_numpy(gh), est)).permute(1, 2, 0).numpy() * 255 + 0.5).astype(np.uint8)
+            row["tilt_estimated"] = tilt(est_nm)            # what render_maps.py draws: the estimated strength
         rows.append(row)
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()          # shapes vary per texture: without this the cache grows to tens of GB
         print(f"{n:34s} height VGG/floor {r_model:6.1f} (luminance baseline {r_base:6.1f})   colour-height r "
               f"exemplar {r_ex:+.2f} generated {r_gen:+.2f}"
-              + (f"   tilt real {row['tilt_real']:4.1f} gen {row['tilt_generated']:4.1f} deg (strength {strength:.1f}, estimated {est:.1f})"
+              + (f"   tilt real {row['tilt_real']:4.1f} gen {row['tilt_generated']:4.1f} deg (strength {strength:.1f}), "
+                 f"with the estimated strength {est:.1f}: {row['tilt_estimated']:4.1f} deg"
                  if real_nm is not None else ""), flush=True)
         if n in show:
             ex_nm = real_nm if real_nm is not None else (encode_normals(normals_from_height(
@@ -118,8 +123,8 @@ def main():
     if tl:
         print(f"tilt (deg), {len(tl)} with real normal maps: real median {med('tilt_real'):.1f}, generated median "
               f"{med('tilt_generated'):.1f}, mean abs diff {np.mean([abs(r['tilt_real'] - r['tilt_generated']) for r in tl]):.1f}; "
-              f"estimated strength off by a factor of {np.exp(np.mean([abs(np.log(r['estimated_strength'] / r['strength'])) for r in tl])):.2f} "
-              f"(the default {DEFAULT_STRENGTH:g}: {np.exp(np.mean([abs(np.log(DEFAULT_STRENGTH / r['strength'])) for r in tl])):.2f})")
+              f"with the estimated strength (what render_maps.py draws): median {med('tilt_estimated'):.1f}, mean abs diff "
+              f"{np.mean([abs(r['tilt_real'] - r['tilt_estimated']) for r in tl]):.1f}")
     out = os.path.dirname(a.ckpt)
     json.dump(rows, open(os.path.join(out, "maps_check.json"), "w"), indent=1)
     if tiles:

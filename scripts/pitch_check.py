@@ -78,6 +78,8 @@ def main():
             g = generate_region(model, seed, 0, 0, a.size, a.size, device=dev, code=code, lattice_params=lp, color=ct)[..., :3]
             colerr.append(np.abs(g.reshape(-1, 3).mean(0) - ex.reshape(-1, 3).mean(0)).mean() / 255)
             eg = estimate(g.astype(np.float64) / 255)
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()          # shapes vary per texture: without this the cache grows to tens of GB
             if a.vgg:
                 with torch.no_grad():
                     gt = torch.from_numpy(g.copy()).permute(2, 0, 1).float()[None].to(dev) / 255.0
