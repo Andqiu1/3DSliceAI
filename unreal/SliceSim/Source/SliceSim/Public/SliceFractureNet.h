@@ -58,7 +58,6 @@ public:
 	bool HasPreview() const { return Preview.IsValid() || Preview4.IsValid(); }
 	bool HasQuarterPreview() const { return Preview4.IsValid(); }
 	bool Handles(const FString& Material) const { return IsLoaded() && Luminance.Contains(Material); }
-	int32 GetDepth() const { return Depth; }
 	int32 NumParams() const { return Params; }
 
 	struct FArgs

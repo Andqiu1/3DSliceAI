@@ -152,8 +152,9 @@ private:
 	FSliceOpRef Growing;
 	// With physics: chips falling, and when each deletes itself (-1 until its piece is made).
 	TArray<TPair<FSliceOpRef, double>> FallingChips;
-	// With physics: where a piece that is new, or made again, starts, and how fast it starts moving.
-	TMap<int32, FTransform> StartAt;
+	// With physics: the piece a new piece comes out of, where it starts, and the speed it starts with in the
+	// block's own axes.  Both are read when its mesh arrives, from where that piece is by then.
+	TMap<int32, int32> StartFrom;
 	TMap<int32, FVector> Push;
 	// What the last tool did, said once its pieces are made, with how long that took.
 	FString PendingMessage;
@@ -182,6 +183,8 @@ private:
 	void NoteNewPieces();
 	void ForgetGonePieces();   // the picked, hovered and zoomed-in pieces that are no longer there
 	void DropFallenChips();
+	void ChipsWentOff();          // after chips were marked off: the layout, meshes and bodies without them
+	void DropPiece(int32 Id);      // give up a piece's mesh and body
 	void StartRefine();
 	void ApplyRefine(FSliceRefined&& Done);
 	void SetBody(UDynamicMeshComponent* M, bool bSimulate);

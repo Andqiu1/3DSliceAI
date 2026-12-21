@@ -24,9 +24,7 @@ public:
 	bool Load(const FString& Directory, FString& OutError);
 	bool IsLoaded() const { return Weights.Num() > 0; }
 	bool RunsOnnx() const { return Onnx.IsValid(); }
-	bool Handles(const FString& Material) const { return Luminance.Contains(Material); }
 	int32 NumParams() const { return Params; }
-	uint64 GetHashZ() const { return HashZ; }
 
 	/** What the network reads. `At` is the point in the section's own coordinates (u, v), in voxels. */
 	struct FFeatureArgs
@@ -46,7 +44,6 @@ public:
 	struct FPrediction
 	{
 		TArray<TArray<FVector2d>> Paths;   // each crack, as [du, dv] in voxels from the point, out to the edge
-		double Ms = 0.0;
 	};
 	/** InSliver: the smallest piece between two cracks, as a share of the section (smaller for a chisel's chips). */
 	FPrediction Predict(const TArray<float>& X, double InSliver = Sliver) const;
@@ -54,9 +51,6 @@ public:
 	/** cracks.js drive: the way a hammer goes in for a blow along D on a face whose outward normal is N, and
 	 * the share of its energy that does.  Past 45 degrees from straight on, the hammer slips. */
 	static void Drive(const FVector3d& D, const FVector3d& N, FVector3d& OutD, double& OutShare);
-
-	/** Toughness of a color: 1, and less where the material is dark, because veins are weak. */
-	double Softness(int32 R, int32 G, int32 B, const FString& Material) const;
 
 private:
 	struct FOp { int32 Cin = 0, Cout = 0, W = 0, B = 0; };

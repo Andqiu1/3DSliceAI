@@ -53,14 +53,6 @@ namespace
 
 // ---- small things ----------------------------------------------------------------------------------------
 
-FSliceRot FSliceRot::Transposed() const
-{
-	FSliceRot T;
-	for (int32 I = 0; I < 3; ++I)
-		for (int32 J = 0; J < 3; ++J) T.R[I][J] = R[J][I];
-	return T;
-}
-
 FSliceRot FSliceRot::operator*(const FSliceRot& B) const
 {
 	FSliceRot P;
@@ -143,21 +135,19 @@ void FSliceSim::SetBlock(FSliceBlock&& InBlock)
 	HalfSize = FVector3d(Block.Size.X / Big, Block.Size.Y / Big, Block.Size.Z / Big);   // the longest side spans -1..1
 	VoxSize = 2.0 / Big;
 	GridPoints.Reset();
-	GridRim.Reset();
 	for (int32 X = 0; X <= Grid; ++X)
 		for (int32 Y = 0; Y <= Grid; ++Y)
 			for (int32 Z = 0; Z <= Grid; ++Z)
-			{
 				GridPoints.Add(FVector3d((2.0 * X / Grid - 1) * HalfSize.X, (2.0 * Y / Grid - 1) * HalfSize.Y, (2.0 * Z / Grid - 1) * HalfSize.Z));
-				GridRim.Add(X % Grid == 0 || Y % Grid == 0 || Z % Grid == 0);
-			}
 	Reset();
 }
 
 bool FSliceSim::InPieceGeo(const TArray<TPair<int32, int32>>& Sides, const TArray<FSliceSurfaceRef>& Geo, const FVector3d& P) const
 {
-	for (const TPair<int32, int32>& S : Sides)
+	// The newest surface first: a chip is cut out of its piece by its last one, which most points fail at once.
+	for (int32 I = Sides.Num() - 1; I >= 0; --I)
 	{
+		const TPair<int32, int32>& S = Sides[I];
 		const double Off = Geo[S.Key]->OffsetNearest(P, VoxSize);
 		if (S.Value > 0 ? Off < 0.0 : Off >= 0.0) return false;
 	}
@@ -250,7 +240,6 @@ const FSliceLayout& FSliceSim::Layout()
 		{
 			if (!InPieceGeo(Piece.Sides, L.Geo, GridPoints[G])) continue;
 			++Piece.Count;
-			if (GridRim[G]) Piece.Rim.Add(GridPoints[G]);
 			break;
 		}
 	}
@@ -266,12 +255,19 @@ TArray<int32> FSliceSim::Alive()
 	return Out;
 }
 
-int32 FSliceSim::Room()
+int32 FSliceSim::Room() { return RoomIn(Layout()); }
+
+int32 FSliceSim::RoomIn(const FSliceLayout& L)
 {
-	const TArray<int32> Left = Alive();
+	int32 Left = 0;
 	TSet<int32> Bounds;
-	for (int32 Id : Left) for (const TPair<int32, int32>& S : Laid.Pieces[Id].Sides) Bounds.Add(S.Key);
-	return FMath::Min(MaxSurfaces - Bounds.Num(), MaxPieces - Left.Num());
+	for (const FSlicePiece& P : L.Pieces)
+	{
+		if (P.bGone) continue;
+		++Left;
+		for (const TPair<int32, int32>& S : P.Sides) Bounds.Add(S.Key);
+	}
+	return FMath::Min(MaxSurfaces - Bounds.Num(), MaxPieces - Left);
 }
 
 int32 FSliceSim::BiggestPiece()
@@ -339,6 +335,7 @@ const TArray<FVector3d>& FSliceSim::PointsIn(int32 PieceId)
 	for (const FVector3d& P : GridPoints) if (InPiece(Piece.Sides, P)) Points.Add(P);
 	if (Points.Num() < 200)
 	{
+		Piece.bFine = true;
 		Points.Reset();
 		for (int32 X = 0; X <= FineGrid; ++X)
 			for (int32 Y = 0; Y <= FineGrid; ++Y)
@@ -428,8 +425,12 @@ bool FSliceSim::Trace(const FSlicePiece& Piece, const FVector3d& Ro, const FVect
 		Lo[A] = FMath::Min(T0, T1);
 		Hi[A] = FMath::Max(T0, T1);
 	}
-	const double T0 = FMath::Max3(Lo.X, Lo.Y, Lo.Z), T1 = FMath::Min3(Hi.X, Hi.Y, Hi.Z);
-	if (T0 >= T1 || T0 <= 0.0) return false;
+	const double Enter = FMath::Max3(Lo.X, Lo.Y, Lo.Z), T1 = FMath::Min3(Hi.X, Hi.Y, Hi.Z);
+	if (Enter >= T1 || T1 <= 0.0) return false;
+	// Every piece's box is the whole block's, so close to a small piece the eye is inside it: the ray then
+	// starts at the eye.  (cut.js keeps its camera outside the block and has no such case.)
+	const bool bFromInside = Enter <= 0.0;
+	const double T0 = FMath::Max(Enter, 0.0);
 	FVector3d Fn = FVector3d::ZeroVector;   // the box face the ray enters through
 	for (int32 A = 0; A < 3; ++A) if (Lo[A] >= T0) Fn[A] = -FMath::Sign(Rd[A]);
 
@@ -462,7 +463,6 @@ bool FSliceSim::Trace(const FSlicePiece& Piece, const FVector3d& Ro, const FVect
 		Out.T = T;
 		Out.Point = Ro + Rd * T;
 		Out.Ray = RdIn.GetSafeNormal();
-		Out.Surface = Cut;
 		if (Cut >= 0)
 		{
 			const TPair<int32, int32>* Side = Piece.Sides.FindByPredicate([Cut](const TPair<int32, int32>& S) { return S.Key == Cut; });
@@ -482,7 +482,11 @@ bool FSliceSim::Trace(const FSlicePiece& Piece, const FVector3d& Ro, const FVect
 		const double M = Within(Piece, Ro + Rd * T);
 		if (M > 0.0)
 		{
-			if (N == 0) return Finish(Ts, Ts > T0 ? CutAt(Ro + Rd * Ts) : -1);
+			if (N == 0)
+			{
+				if (bFromInside && Ts <= T0) return false;   // the eye is inside the stone
+				return Finish(Ts, Ts > T0 ? CutAt(Ro + Rd * Ts) : -1);
+			}
 			for (int32 K = 0; K < 7; ++K)
 			{
 				const double Tm = 0.5 * (Tp + T);
@@ -494,7 +498,7 @@ bool FSliceSim::Trace(const FSlicePiece& Piece, const FVector3d& Ro, const FVect
 		Tp = T;
 		T = FMath::Min(Te, T + FMath::Max(0.8 * VoxSize, -0.35 * M));
 	}
-	if (bCloses) return Finish(Te, Te > T0 ? CutAt(Ro + Rd * Te) : -1);
+	if (bCloses && !(bFromInside && Te <= T0)) return Finish(Te, Te > T0 ? CutAt(Ro + Rd * Te) : -1);
 	return false;
 }
 
@@ -707,7 +711,6 @@ void FSliceSim::BreakAlong(const FSliceOp& Op, FSliceSurface& G, const TArray<FV
 			Later->Seed = Seed;
 			Later->Strike = A.Strike;
 			Later->Polish = A.Polish;
-			Later->Step = A.Step;
 		}
 	}
 	const double Deep = StoredDeep();
@@ -776,15 +779,7 @@ FSliceStrikeResult FSliceSim::Strike(int32 Target, const FVector3d& PointIn, con
 	const double Start = FPlatformTime::Seconds();
 	FSliceStrikeResult Result;
 	const FSliceLayout& L = CachedLayout();
-	int32 LeftPieces = 0;
-	TSet<int32> Bounds;
-	for (const FSlicePiece& P : L.Pieces)
-	{
-		if (P.bGone) continue;
-		++LeftPieces;
-		for (const TPair<int32, int32>& S : P.Sides) Bounds.Add(S.Key);
-	}
-	const int32 Left = FMath::Min(MaxSurfaces - Bounds.Num(), MaxPieces - LeftPieces);
+	const int32 Left = RoomIn(L);
 	if (Left < 1)
 	{
 		Result.Message = TEXT("That is as many pieces as the sim keeps. Delete some, undo, or start over.");

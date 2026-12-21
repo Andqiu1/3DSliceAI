@@ -17,7 +17,6 @@ struct SLICESIM_API FSliceRot
 {
 	FVector3d R[3] = { FVector3d(1, 0, 0), FVector3d(0, 1, 0), FVector3d(0, 0, 1) };
 	FVector3d Apply(const FVector3d& V) const { return FVector3d(R[0].Dot(V), R[1].Dot(V), R[2].Dot(V)); }
-	FSliceRot Transposed() const;
 	FSliceRot operator*(const FSliceRot& B) const;
 	/** Rodrigues: a turn by Angle (radians) about the unit Axis. */
 	static FSliceRot Rotation(const FVector3d& Axis, double Angle);
@@ -43,7 +42,7 @@ struct SLICESIM_API FSliceSurface
 		FString Material;
 		int64 Seed = 0;
 		FVector3d Strike = FVector3d::ZeroVector;
-		int32 Polish = -1, Step = 1;
+		int32 Polish = -1;
 	};
 	TSharedPtr<FRefine, ESPMode::ThreadSafe> Refine;   // set while only the coarse break is in Data
 
@@ -86,9 +85,9 @@ struct SLICESIM_API FSlicePiece
 	TArray<TPair<int32, int32>> Path;    // (operation, part): how it moves when the block is opened
 	bool bGone = false;
 	int32 Count = 0;                     // points of the coarse grid inside it
-	TArray<FVector3d> Rim;
 	TArray<FVector3d> Points;            // filled by FSliceSim::PointsIn
 	bool bHasPoints = false;
+	bool bFine = false;                  // Points are of the fine grid: the piece holds under 200 of the coarse one
 };
 
 struct SLICESIM_API FSliceLayout
@@ -112,7 +111,6 @@ struct SLICESIM_API FSliceHit
 	int32 Piece = -1;
 	double T = 0.0;
 	FVector3d Point = FVector3d::ZeroVector, Ray = FVector3d::ZeroVector, Inward = FVector3d::ZeroVector;
-	int32 Surface = -1;   // the surface that was hit, or -1 for an outer face of the block
 };
 
 struct SLICESIM_API FSliceStrikeResult
@@ -154,7 +152,6 @@ public:
 	static constexpr double ReliefCap = 0.24;
 
 	void SetBlock(FSliceBlock&& InBlock);
-	bool HasBlock() const { return Block.Voxels.Num() > 0; }
 	/** The block's toughness (FSliceFractureNet::MakeToughness), which breaks then read their slabs from.  Set it
 	 * when nothing else reads the sim; SetBlock drops it. */
 	void SetToughness(const TSharedPtr<const FSliceToughness, ESPMode::ThreadSafe>& InToughness) { Toughness = InToughness; }
@@ -172,6 +169,8 @@ public:
 	const FSliceLayout& CachedLayout() const { check(bLaidOut); return Laid; }
 	TArray<int32> Alive();
 	int32 Room();
+	/** How many more pieces and surfaces a layout has room for: the smaller of the two. */
+	static int32 RoomIn(const FSliceLayout& L);
 	int32 BiggestPiece();
 
 	/** A saw cut through a piece (or the biggest, for -1).  Tilt and turn as cut.js PLANES, in degrees. */
@@ -244,7 +243,6 @@ private:
 	FVector3d HalfSize = FVector3d(1, 1, 1);
 	double VoxSize = 1.0;
 	TArray<FVector3d> GridPoints;
-	TArray<uint8> GridRim;
 	TArray<FSliceOpRef> Record;
 	FSliceLayout Laid;
 	bool bLaidOut = false;

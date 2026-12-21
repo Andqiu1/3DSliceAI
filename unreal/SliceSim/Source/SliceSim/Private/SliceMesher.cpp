@@ -85,7 +85,7 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	FVector3d Lo = -Half, Hi = Half;
 	if (Piece.bHasPoints && Piece.Points.Num())
 	{
-		const FVector3d Spacing = Half * (2.0 / (Piece.Points.Num() >= 200 ? FSliceSim::Grid : FSliceSim::FineGrid));
+		const FVector3d Spacing = Half * (2.0 / (Piece.bFine ? FSliceSim::FineGrid : FSliceSim::Grid));
 		Lo = FVector3d(1e9);
 		Hi = FVector3d(-1e9);
 		for (const FVector3d& P : Piece.Points)

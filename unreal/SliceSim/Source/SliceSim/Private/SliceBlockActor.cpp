@@ -287,6 +287,7 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 	const double Arrived = FPlatformTime::Seconds();
 	double March = 0.0, Simplify = 0.0, Collide = 0.0, SetMs = 0.0, BodyMs = 0.0;
 	int32 Triangles = 0, Hulls = 0, HullPoints = 0;
+	TMap<int32, int32> CameFrom;   // pieces set where another is: they also take its motion, below
 	for (int32 I = 0; I < Built.Num(); ++I)
 	{
 		FSlicePieceMesh& Piece = Built[I];
@@ -302,7 +303,8 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 		UDynamicMeshComponent* M = Meshes[Id];
 		if (!M)
 		{
-			M = NewObject<UDynamicMeshComponent>(this, *FString::Printf(TEXT("Piece%d"), Id));
+			// A name of its own: an earlier piece of this number may have left a component that is not collected yet.
+			M = NewObject<UDynamicMeshComponent>(this, MakeUniqueObjectName(this, UDynamicMeshComponent::StaticClass(), TEXT("Piece")));
 			M->SetupAttachment(RootComponent);
 			M->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
 			M->SetCollisionProfileName(UCollisionProfile::PhysicsActor_ProfileName);
@@ -315,14 +317,16 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 			M->RegisterComponent();
 			Meshes[Id] = M;
 		}
-		if (const FTransform* From = StartAt.Find(Id))   // a piece that comes out of another starts where that one is
+		if (const int32* Parent = StartFrom.Find(Id))   // a piece that comes out of another starts where that one is now
 		{
 			if (bPhysics)
 			{
+				const UDynamicMeshComponent* Of = MeshOf(*Parent);
 				SetBody(M, false);
-				M->SetWorldTransform(*From, false, nullptr, ETeleportType::ResetPhysics);
+				M->SetWorldTransform(Of ? Of->GetComponentTransform() : GetActorTransform(), false, nullptr, ETeleportType::ResetPhysics);
+				CameFrom.Add(Id, *Parent);
 			}
-			StartAt.Remove(Id);
+			StartFrom.Remove(Id);
 		}
 		// New collision makes the body again, which would stop a piece where it is: it keeps its motion.
 		const bool bMoving = M->IsSimulatingPhysics();
@@ -355,9 +359,18 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 	const double PlacedMs = (FPlatformTime::Seconds() - PlaceStart) * 1000.0;
 	for (const FSlicePieceMesh& Piece : Built)
 	{
-		const FVector* Speed = Push.Find(Piece.PieceId);
 		UDynamicMeshComponent* M = MeshOf(Piece.PieceId);
-		if (Speed && M && M->IsSimulatingPhysics()) M->AddImpulse(*Speed, NAME_None, true);   // a change of speed, whatever its mass
+		const bool bMoves = M && M->IsSimulatingPhysics();
+		const int32* Parent = CameFrom.Find(Piece.PieceId);
+		const UDynamicMeshComponent* Of = Parent ? MeshOf(*Parent) : nullptr;
+		if (bMoves && Of && Of->IsSimulatingPhysics())   // it was part of that piece until now, so it moves as that one does
+		{
+			M->SetPhysicsLinearVelocity(Of->GetPhysicsLinearVelocityAtPoint(M->GetCenterOfMass()));
+			M->SetPhysicsAngularVelocityInDegrees(Of->GetPhysicsAngularVelocityInDegrees());
+		}
+		const FVector* Speed = Push.Find(Piece.PieceId);
+		// A change of speed, whatever its mass, along the block's axes as the piece lies now.
+		if (Speed && bMoves) M->AddImpulse(M->GetComponentTransform().TransformVectorNoScale(*Speed), NAME_None, true);
 		Push.Remove(Piece.PieceId);
 	}
 	const double Now = FPlatformTime::Seconds();
@@ -441,20 +454,18 @@ void ASliceBlockActor::NoteNewPieces()
 	if (O < 0) return;
 	const FSliceOp& Op = *Sim.Ops()[O];
 	const bool bFocused = Focus.Contains(Op.Target);
-	const UDynamicMeshComponent* Parent = MeshOf(Op.Target);
-	const FTransform From = Parent ? Parent->GetComponentTransform() : GetActorTransform();
 	for (const FSlicePiece& P : L.Pieces)
 	{
 		int32 Of = -1, Part = 0;
 		if (P.bGone || !Sim.MadeBy(P, Of, Part) || Of != O) continue;
 		if (bFocused) Focus.Add(P.Id);
 		if (!bPhysics) continue;
-		if (P.Id != Op.Target) StartAt.Add(P.Id, From);
+		if (P.Id != Op.Target) StartFrom.Add(P.Id, Op.Target);
 		FVector3d Way = FVector3d::ZeroVector;
 		if (Op.Tool == ESliceTool::Saw && Op.Cut.IsValid()) Way = Op.Cut->N * (Part ? 1.0 : -1.0);
 		else if (Op.Tool == ESliceTool::Chip) Way = Part ? -Op.Inward : FVector3d::ZeroVector;
 		else if (Op.Away.IsValidIndex(Part)) Way = Op.Away[Part];
-		if (!Way.IsNearlyZero()) Push.Add(P.Id, From.TransformVectorNoScale(FVector(SliceMesher::ToUnreal(Way.GetSafeNormal(), 1.0))) * PushApart);
+		if (!Way.IsNearlyZero()) Push.Add(P.Id, FVector(SliceMesher::ToUnreal(Way.GetSafeNormal(), 1.0)) * PushApart);
 	}
 }
 
@@ -588,9 +599,7 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 			if (Growing->Tool == ESliceTool::Chip && bChipsDeleteThemselves && !bPhysics)   // the chip falls away
 			{
 				Growing->bOff = true;
-				Sim.Refresh();
-				ForgetGonePieces();
-				Remesh();
+				ChipsWentOff();
 			}
 			Growing.Reset();
 		}
@@ -745,13 +754,13 @@ bool ASliceBlockActor::UseTool(ESliceDemoTool Tool, FVector Origin, FVector Dire
 		break;
 	}
 	if (!Cracks.IsLoaded()) { Say(TEXT("The crack network is not loaded.")); return false; }
-	Sim.PointsIn(Hit.Piece);
+	const bool bChisel = Tool == ESliceDemoTool::Chisel;
+	if (!bChisel) Sim.PointsIn(Hit.Piece);   // the hammer's blow reads the piece's points; the chisel does not
 	const FSliceSim* S = &Sim;
 	const FSliceCrackNet* Net = &Cracks;
 	const TSharedPtr<FSliceFractureNet, ESPMode::ThreadSafe> Break = Fracture;
 	const double Strength = Power, Polish = PolishSteps;
 	const int32 Preview = PreviewPixels;
-	const bool bChisel = Tool == ESliceDemoTool::Chisel;
 	PendingStrike = Async(EAsyncExecution::Thread, [S, Net, Break, Hit, Strength, Polish, Preview, bChisel]()
 	{
 		return bChisel ? S->Chisel(Hit.Piece, Hit.Point, Hit.Inward, Hit.Ray, Strength * 0.6, Net, Break.Get(), Polish)
@@ -776,7 +785,10 @@ void ASliceBlockActor::UndoLast()
 {
 	if (!bReady || IsBusy()) return;
 	if (!Sim.Undo()) return;
-	Growing.Reset();
+	// The pieces of the undone operation are gone, and the next operation uses their numbers again.  A mesh is
+	// recognised by the addresses of its piece's surfaces, which a new surface can get again, so nothing of
+	// theirs is kept: a later piece of the same number would be shown with the old one's mesh.
+	for (int32 Id = Sim.Layout().Pieces.Num(); Id < Meshes.Num(); ++Id) DropPiece(Id);
 	Remesh();
 	ForgetGonePieces();
 	Say(TEXT("Undone."));
@@ -811,21 +823,44 @@ void ASliceBlockActor::DropFallenChips()
 		Op->bOff = true;
 		bDropped = true;
 	}
-	if (!bDropped) return;
+	if (bDropped) ChipsWentOff();
+}
+
+// After chips were marked off: the layout without them, and their meshes and bodies given up.  A chip that is
+// off never comes back under its number (undo takes its whole chisel cut out), so nothing of it is kept.
+void ASliceBlockActor::ChipsWentOff()
+{
 	Sim.Refresh();
+	for (const FSlicePiece& P : Sim.Layout().Pieces)
+	{
+		int32 Of = -1, Part = 0;
+		if (P.bGone && Sim.MadeBy(P, Of, Part) && Part == 1 && Sim.Ops()[Of]->Tool == ESliceTool::Chip && Sim.Ops()[Of]->bOff) DropPiece(P.Id);
+	}
 	ForgetGonePieces();
 	Remesh();
+}
+
+// Give up a piece's mesh and body, and what was kept to recognise or place it.
+void ASliceBlockActor::DropPiece(int32 Id)
+{
+	if (Meshes.IsValidIndex(Id) && Meshes[Id])
+	{
+		Meshes[Id]->DestroyComponent();
+		Meshes[Id] = nullptr;
+	}
+	if (MeshKeys.IsValidIndex(Id)) MeshKeys[Id].Reset();
+	StartFrom.Remove(Id);
+	Push.Remove(Id);
 }
 
 void ASliceBlockActor::ResetBlock()
 {
 	if (!bReady || IsBusy()) return;
 	Sim.Reset();
-	Growing.Reset();
 	FallingChips.Reset();
 	Highlight = Picked = -1;
 	Focus.Reset();
-	StartAt.Reset();
+	StartFrom.Reset();
 	Push.Reset();
 	ToRefine.Reset();   // a refinement still running finds its blow gone and is dropped
 	Queued.Reset();
