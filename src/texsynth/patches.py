@@ -155,7 +155,12 @@ def flatten_height(h, sigma):
 
 HEIGHT_BLEND = 0.04         # height (stretched to [0, 1]) over which a higher patch takes over in a cross-fade
 FALLBACK_MIN_REPEATS = 5.0
-HALF_BOND_SNAP = 0.08       # a measured stagger this close to half a brick is taken as exactly half  # a 1-D pitch used when no 2-D lattice is found must repeat this often
+HALF_BOND_SNAP = 0.08       # a measured stagger this close to half a brick is taken as exactly half
+LINE_Z = 6.0                # a long line: its mean across the photo stands this many robust deviations out
+LINE_PARTS = 4              # ... and it shows (at half that) in all but one of this many lengths of the photo
+LINE_TOL = 4                # px a line may wander between those lengths
+LINE_MERGE = 18             # px: weaker lines this close to a found one are its blur's side lobes, or its twin
+LINE_BORDER = 8             # px at the photo's edges where lines are not trusted  # a 1-D pitch used when no 2-D lattice is found must repeat this often
 
 
 def lattice_for(rgb):
@@ -186,6 +191,129 @@ def lattice_for(rgb):
     return tuple(v for v in (vx2, vy2) if v)
 
 
+def _robust_z(p):
+    p = p - np.median(p)
+    return p / (1.4826 * np.median(np.abs(p)) + 1e-9)
+
+
+def find_lines(rgb):
+    """Long straight lines across the whole photo (a seam, a crack, a formwork joint, a streak), axis-aligned:
+    ({'vertical': [x, ...], 'horizontal': [y, ...]}). A line is a column (row) whose mean of the fine detail
+    (luminance minus a blur of 6 px) stands LINE_Z robust deviations out, and which shows at half that in all
+    but one of LINE_PARTS lengths of the photo, so a single spot does not count."""
+    g = np.asarray(rgb, np.float64).mean(-1)
+    h = g - _blur(g, 6.0)
+    out = {}
+    for name, hh in (("vertical", h), ("horizontal", h.T)):
+        z = _robust_z(hh.mean(0))
+        n = hh.shape[0] // LINE_PARTS
+        zs = [_robust_z(hh[k * n:(k + 1) * n].mean(0)) for k in range(LINE_PARTS)]
+        found = []
+        for x in np.argsort(-np.abs(z)):
+            if abs(z[x]) < LINE_Z:
+                break
+            if x < LINE_BORDER or x >= len(z) - LINE_BORDER or any(abs(x - f) < LINE_MERGE for f in found):
+                continue
+            lo, hi = x - LINE_TOL, x + LINE_TOL + 1
+            if sum((np.sign(z[x]) * zk[lo:hi]).max() > LINE_Z / 2 for zk in zs) >= LINE_PARTS - 1:
+                found.append(int(x))
+        out[name] = sorted(found)
+    return out
+
+
+def lines_for(rgb, lattice):
+    """The long lines to keep whole, (x of vertical lines, y of horizontal lines) in the photo: those the lattice
+    does not already line up. With two lattice vectors there are none (joints of bricks and tiles already line up);
+    with one vector along an axis, only lines along it can be new (rows of planks are its own lines)."""
+    if len(lattice) >= 2:
+        return (), ()
+    lines = find_lines(rgb)
+    vert, horiz = tuple(lines["vertical"]), tuple(lines["horizontal"])
+    if len(lattice) == 1:
+        vx, vy = (abs(c) for c in lattice[0])
+        if vx < 1e-6 * max(vy, 1.0):          # rows across y: horizontal lines are the lattice's
+            return vert, ()
+        if vy < 1e-6 * max(vx, 1.0):
+            return (), horiz
+        return (), ()
+    return vert, horiz
+
+
+def line_period(pos, n):
+    """The spacing of evenly spaced lines at positions `pos` across a photo `n` px wide, or 0: at least 3 lines,
+    three quarters of them within max(3 px, 3% of the spacing) of a grid x0 + k * spacing."""
+    pos = np.sort(np.asarray(pos, np.float64))
+    if len(pos) < 3:
+        return 0.0
+    best = 0.0, 0
+    for p in np.diff(pos):
+        if p < 2 * LINE_MERGE:
+            continue
+        for x0 in pos:
+            k = np.round((pos - x0) / p)
+            fit = np.abs(pos - x0 - k * p) <= max(3.0, 0.03 * p)
+            if fit.sum() >= 3 and fit.sum() > best[1]:
+                kk, xx = k[fit], pos[fit]
+                period = float(np.polyfit(kk, xx, 1)[0]) if len(np.unique(kk)) > 1 else p
+                best = period, int(fit.sum())
+    return best[0] if best[1] >= max(3, 0.75 * len(pos)) else 0.0
+
+
+def layout_for(rgb):
+    """The lattice and the long lines to keep whole, for `extend`. Evenly spaced lines that repeat at least
+    FALLBACK_MIN_REPEATS times become a lattice vector across them (tile grout, a grid of formwork joints), so the
+    copies keep their spacing; other long lines are kept whole with strips (`lines_for`)."""
+    lat = lattice_for(rgb)
+    if len(lat) < 2:
+        H, W = np.asarray(rgb).shape[:2]
+        lines = find_lines(rgb)
+        add = []
+        for name, n, along in (("vertical", W, 0), ("horizontal", H, 1)):
+            if any(abs(v[along]) > 1e-6 and abs(v[1 - along]) < 1e-6 for v in lat):
+                continue                          # the lattice already has a vector across these lines
+            p = line_period(lines[name], n)
+            if p and n / p >= FALLBACK_MIN_REPEATS:
+                add.append((p, 0.0) if along == 0 else (0.0, p))
+        if add and all(min(abs(v[0]), abs(v[1])) < 1e-6 for v in lat):     # a diagonal lattice is left alone
+            lat = tuple(lat) + tuple(add[:2 - len(lat)])
+    return lat, lines_for(rgb, lat)
+
+
+def _line_free(a, b, lines, size, margin):
+    """Starts and lengths of the intervals of [a, b] whose cells (their source spans [c - margin, c + size + margin])
+    hold none of `lines`."""
+    cuts = sorted((l - size - margin - LINE_MERGE, l + margin + LINE_MERGE) for l in lines)
+    starts, lens, x = [], [], a
+    for lo, hi in cuts:
+        if lo > x:
+            starts.append(x); lens.append(min(lo, b) - x)
+        x = max(x, hi)
+        if x >= b:
+            break
+    if x < b:
+        starts.append(x); lens.append(b - x)
+    keep = [k for k, l in enumerate(lens) if l > 0]
+    return np.array([starts[k] for k in keep], np.float64), np.array([lens[k] for k in keep], np.float64)
+
+
+def _keep_lines(u_line, u_cell, a, b, lines, size, margin):
+    """Source starts along one axis that keep `lines` whole. `u_line` is the uniform shared by the cells of a strip
+    (a row for horizontal lines), `u_cell` each cell's own. A strip whose shared start holds a line copies from that
+    start in every cell, so the line runs through it; any other cell picks its own start, among those holding no
+    line, so no line is cut short. Lines then come as often as in the photo."""
+    c_line = a + u_line * (b - a)
+    held = np.zeros(c_line.shape, bool)
+    for l in lines:
+        held |= (c_line - margin - LINE_MERGE <= l) & (l <= c_line + size + margin + LINE_MERGE)
+    starts, lens = _line_free(a, b, lines, size, margin)
+    if not len(lens):
+        return c_line                       # lines everywhere: every strip carries some
+    cum = np.concatenate([[0.0], np.cumsum(lens)])
+    t = u_cell * cum[-1]
+    k = np.clip(np.searchsorted(cum, t, side="right") - 1, 0, len(lens) - 1)
+    return np.where(held, c_line, starts[k] + (t - cum[k]))
+
+
 def _ramp(t):
     t = np.clip(t, 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
@@ -198,8 +326,10 @@ def _weights(t, size, margin):
     return _ramp((t + margin) / (2.0 * margin)) * _ramp((size + margin - t) / (2.0 * margin))
 
 
-def _sources(base, i, j, ox, oy, shape, lattice, size, margin):
-    """Source origins (sx, sy) in the exemplar for cells (i, j) whose world origins are (ox, oy) (int64 arrays)."""
+def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ())):
+    """Source origins (sx, sy) in the exemplar for cells (i, j) whose world origins are (ox, oy) (int64 arrays).
+    `lines` are the exemplar's long lines (x of vertical ones, y of horizontal ones) to keep whole: columns i (rows j)
+    share their source x (y) where it holds one (`_keep_lines`)."""
     H, W = shape
     lo, hi_x, hi_y = margin, W - size - margin, H - size - margin
     vecs = [np.asarray(v, np.float64) for v in lattice]
@@ -211,11 +341,13 @@ def _sources(base, i, j, ox, oy, shape, lattice, size, margin):
         slack = np.zeros(2)
     if hi_x - lo - 2 * slack[0] < 1 or hi_y - lo - 2 * slack[1] < 1:
         vecs, slack = [], np.zeros(2)          # the exemplar is too small to keep the lattice
+    unit = lambda hv: (hv >> _U(11)).astype(np.float64) / float(1 << 53)
     hs = _hash_vals(base, 1, i, j)
-    ux = (hs >> _U(11)).astype(np.float64) / float(1 << 53)
-    uy = (_hash_vals(hs, 2) >> _U(11)).astype(np.float64) / float(1 << 53)
-    cx = lo + slack[0] + ux * (hi_x - lo - 2 * slack[0])
-    cy = lo + slack[1] + uy * (hi_y - lo - 2 * slack[1])
+    ux, uy = unit(hs), unit(_hash_vals(hs, 2))
+    ax, bx = lo + slack[0], hi_x - slack[0]
+    ay, by = lo + slack[1], hi_y - slack[1]
+    cx = _keep_lines(unit(_hash_vals(base, 3, i)), ux, ax, bx, lines[0], size, margin) if lines[0] else ax + ux * (bx - ax)
+    cy = _keep_lines(unit(_hash_vals(base, 4, j)), uy, ay, by, lines[1], size, margin) if lines[1] else ay + uy * (by - ay)
     dx, dy = cx - ox.astype(np.float64), cy - oy.astype(np.float64)
     if len(vecs) == 2:
         (ax, ay), (bx, by) = vecs                          # d = p * v1 + q * v2, solved by hand (2 x 2)
@@ -233,7 +365,7 @@ def _sources(base, i, j, ox, oy, shape, lattice, size, margin):
 
 
 def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preserve=1.0, height_blend=0.0,
-                 level=PATCH_LEVEL):
+                 level=PATCH_LEVEL, lines=((), ())):
     """(h, w, C) float32: the region [x0, x0 + w) x [y0, y0 + h) of the texture made of exemplar patches.
 
     `ex` is the exemplar, (H, W, C) float (colour and height stacked). `lattice` comes from `find_lattice`.
@@ -241,7 +373,20 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     (Heitz and Neyret's variance-preserving blend: right for unrelated patches); 0 is a plain average (right for
     copies whose joints line up). With `height_blend` > 0 the last channel is taken as height, and in a cross-fade
     the higher surface wins: weights are multiplied by exp((height - highest) / height_blend), so a stone lies on top
-    of its neighbour instead of the two showing through each other."""
+    of its neighbour instead of the two showing through each other.
+
+    `lines` keeps long lines of the exemplar whole: (x of vertical lines, y of horizontal lines). For horizontal
+    lines, a row whose shared source height holds a line copies from that height in every cell, so the line crosses
+    the row without a break; other cells avoid the heights that hold one (`_keep_lines`). Vertical lines are the
+    same, transposed: columns of cells, shifted up and down instead of rows shifted sideways. For both, the cells
+    form a plain grid."""
+    lines = (tuple(lines[0]), tuple(lines[1]))
+    if lines[0] and not lines[1]:
+        tr = tuple((v[1], v[0]) for v in lattice)
+        out = patch_region(np.swapaxes(np.asarray(ex), 0, 1), seed, y0, x0, h, w, tr, size, margin, preserve,
+                           height_blend, level, lines=((), lines[0]))
+        return np.ascontiguousarray(np.swapaxes(out, 0, 1))
+    grid = bool(lines[0]) and bool(lines[1])
     ex = np.asarray(ex, np.float32)
     H, W, C = ex.shape
     if 2 * margin > size or size + 2 * margin > min(H, W):
@@ -257,7 +402,7 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     for dj in (0, 1):
         j = j_lo + dj                                          # (h,)
         wy = _weights(ys - j * size, size, margin)             # (h,)
-        shift = (_hash_vals(base, 0, j) % _U(size)).astype(np.int64)
+        shift = np.zeros_like(j) if grid else (_hash_vals(base, 0, j) % _U(size)).astype(np.int64)
         i_lo = np.floor_divide(xs[None, :] - shift[:, None] - margin, size)   # (h, w)
         for di in (0, 1):
             i = i_lo + di
@@ -268,7 +413,7 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
                 continue
             jj = np.broadcast_to(j[:, None], i.shape)
             oy = jj * size
-            sx, sy = _sources(base, i, jj, ox, oy, (H, W), lattice, size, margin)
+            sx, sy = _sources(base, i, jj, ox, oy, (H, W), lattice, size, margin, lines)
             px = sx + (xs[None, :] - ox)
             py = sy + (ys[:, None] - oy)
             vals = ex[np.clip(py, 0, H - 1), np.clip(px, 0, W - 1)]
@@ -298,17 +443,22 @@ def cell_size(lattice, shape):
     return size, size // 6
 
 
-def extend(rgb, height, seed, x0, y0, w, h, lattice=None, size=0):
+def extend(rgb, height, seed, x0, y0, w, h, lattice=None, size=0, lines=None):
     """Colour and height, (h, w, 4) float32 in [0, 1], of the region [x0, x0 + w) x [y0, y0 + h) of the texture
     extended from a photo `rgb` (H, W, 3) float in [0, 1] and its height (H, W) in [0, 1], with this module's
     settings: copies along `lattice_for(rgb)` (or the given lattice) with a plain cross-fade, or free copies in which
     the higher surface wins; the height's slow swells removed (a quarter of a cell), and the colour's slowest ones
-    (half a cell: uneven light)."""
+    (half a cell: uneven light). Long lines the lattice does not line up are kept whole (`layout_for`)."""
     rgb = np.asarray(rgb, np.float32)
-    lat = lattice_for(rgb) if lattice is None else lattice
+    if lattice is None and lines is None:
+        lat, lines = layout_for(rgb)
+    else:
+        lat = lattice_for(rgb) if lattice is None else lattice
+        lines = lines_for(rgb, lat) if lines is None else lines
     size, margin = (size, size // 6) if size else cell_size(lat, rgb.shape[:2])
     eh = flatten_height(height, size / 4)
     # uneven light across the photo: copies from its bright and dark parts would show as blocks
     rgb = np.stack([flatten_height(rgb[..., c], size / 2) for c in range(3)], axis=2).clip(0.0, 1.0)
     return patch_region(np.concatenate([rgb, eh[..., None]], axis=2), seed, x0, y0, w, h, lattice=lat, size=size,
-                        margin=margin, preserve=0.0 if lat else 1.0, height_blend=0.0 if lat else HEIGHT_BLEND)
+                        margin=margin, preserve=0.0 if lat else 1.0, height_blend=0.0 if lat else HEIGHT_BLEND,
+                        lines=lines)

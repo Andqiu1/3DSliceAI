@@ -69,6 +69,31 @@ every brick or paver is a real one:
   `scripts/extend_texture.py`, `scripts/contact_sheets.py` and `scripts/pitch_check.py` (pass `patches` in place
   of a checkpoint).
 
+**Long lines** (`find_lines`, `layout_for`). A seam, a crack, a streak or a formwork joint that runs across the
+whole photo used to end at every cell border, because each cell copies from its own place.
+- **Finding them.** The luminance minus a 6 px blur is averaged down each column (and along each row). A line is a
+  column that stands 6 robust deviations out, and still shows, at half that, in three of the photo's four quarters,
+  so a single spot does not count. Weaker peaks within 18 px of a found line are its blur's side lobes.
+- **Lines the lattice already lines up are left alone.** With two lattice vectors (bricks, tiles), nothing changes.
+  With one vector along an axis (rows of planks), only lines along the other axis can be new.
+- **Evenly spaced lines** that repeat at least 5 times become a lattice vector across them, so the copies keep
+  their spacing: tile grout every 128 px (`terrazzo_tiles`) or 171 px (`mixed_stone_tiles`).
+- **Other lines are kept whole with strips.** For vertical lines the cells form columns, shifted up and down; for
+  horizontal ones, rows shifted sideways; for both, a plain grid. A column whose shared source holds a line copies
+  from that same x in every cell, so the line runs through the column without a break. Every other cell picks its
+  own source, among those that hold no line, so no line is cut short. Lines then come about as often as in the
+  photo, and the rest keeps its variety. A first try that shared the source in every column stacked the small
+  cracks of `asphalt_02` down the columns.
+- **Effect.** 34 of the 144 textures get strips. The seams of `denim_fabric`, the strips of `concrete`, the main
+  crack of `asphalt_02`, the streaks of `bitumen`, the grout of `granite_tile_03`, the formwork of
+  `concrete_wall_008`, the lanes of `running_track`, the tracks of `snow_04` and the crossbars of `wooden_gate` and
+  `rough_pine_door` now run unbroken. Courses of irregular bricks also line up better (`brick_wall_04`,
+  `random_bricks_thick`, `cobblestone_floor_02`).
+- **Not kept: the spacing of lines that repeat fewer than 5 times** (formwork panels and wall boards at 256 px).
+  The lines are whole but their spacing is random, which the held-out check counts as a wrong pitch.
+- **Rare lines are rare.** The one big crack of `asphalt_02` shows in about one column in six, as in the photo, so
+  a 1,500 px view may not have it.
+
 **Uneven light.** The colour's slowest swells (blur of half a cell) are removed before copying. Copies from the
 bright and the dark side of a photo otherwise show as blocks (`running_track`).
 
@@ -78,13 +103,15 @@ cell). Otherwise every patch sits at its own level and the normals draw a ridge 
 normal map and leans the normals as much as the given map does on average (15.5 degrees given, 14.1 generated, on
 `brick_wall_006`).
 
-**Guarantees.** Each pixel depends only on its position and on the hashed choices of at most four cells. 23 tests in
+**Guarantees.** Each pixel depends only on its position and on the hashed choices of at most four cells. 34 tests in
 `tests/test_patches.py` check that:
 - overlapping regions agree exactly, at 0 and at 2^40
 - the output is deterministic
 - the weights sum to one
 - a periodic exemplar continues exactly
 - the running-bond lattice is found, with a stagger near half a brick taken as exactly half
+- long lines are found, but not short marks or noise, and evenly spaced ones become a lattice
+- with strips, the seams, determinism and far offsets still hold, and a line is never cut short (and was before)
 - noise gets no lattice
 - planks get only their row spacing
 - the height blend keeps all of the above and lets the higher patch win
@@ -102,7 +129,8 @@ A 2048 x 2048 region takes 1.5 s on the CPU.
 | Basketweave (`patterned_paving`) | Fixed: exact |
 | Basketweave (`double_brick_floor`) | Fixed: squares and their turns line up |
 | Large planks (`brown_planks_04`) | Real planks, rows lined up (a joint can jog 1 to 2 px) |
-| Fabric grain, plaits, lines, seams | Kept inside each cell; a seam or line ends at a cell border |
+| Fabric grain, plaits | Kept |
+| One long line, crack or seam (`denim_fabric`, `asphalt_02`, `concrete_wall_008`) | Fixed: kept whole along its length |
 | Invented bricks | None: nothing is drawn that is not in the photo |
 | Blending | Only in the cross-fades. Free copies blend by height, so stones overlap rather than show through |
 | Rocks and needles on the ground | Real ones, copied |
@@ -112,10 +140,10 @@ textures with a pitch and 8 without, held-out and training alike:
 
 | Check | Run L | Patches |
 |---|---|---|
-| Colour VGG distance / floor, median, textures with a pitch | 4.3 to 4.6 | 1.0 to 1.1 |
-| Colour VGG distance / floor, median, plain textures | 5.9 to 7.4 | 1.6 to 1.7 |
+| Colour VGG distance / floor, median, textures with a pitch | 4.3 to 4.8 | 1.0 to 1.1 |
+| Colour VGG distance / floor, median, plain textures | 5.9 to 7.4 | 1.6 to 1.8 |
 | Mean colour error | 0.004 | 0.002 |
-| Pitch reproduced (of 64 axes) | 58, none wrong | 49, 2 wrong |
+| Pitch reproduced (of 64 axes) | 58, none wrong | 48, 6 wrong (49, 2 wrong before long lines) |
 | Invented structure on plain axes (of 16) | 0 | 0 |
 
 - **Closeness.** The floor is two crops of the photo itself, so the patches are about as close to the photo as the
@@ -123,7 +151,9 @@ textures with a pitch and 8 without, held-out and training alike:
 - **Lost pitches.**
   - The large ones, 150 to 310 px, left out by the 5-repeat rule: formwork, corrugated iron, wall panels, the
     carpet, the running track's lanes and the tiles of `roof_09` (where a third of the pitch is found instead).
-  - `wooden_gate`, where half the pitch is found in the copies. Its crossbars are cut at the cell borders.
+  - Since long lines are kept whole, `concrete_wall_008` (both axes), `japanese_wooden_wall`, `metal_plate_02` and
+    `roof_09`'s courses count as wrong instead of missing or right: their lines run unbroken, at random spacing.
+    `wooden_gate` is now right: its crossbars are no longer cut.
   - `pavement_06`'s x pitch, where the 2-D lattice disagrees with the 1-D one.
 - **No invented structure** on plain textures, so the cell grid does not show up as a repeat.
 
@@ -265,7 +295,9 @@ For the generator (the network), all of the original list is still open:
 For the patches:
 - **The clean-up network** of section 11.9, for the cross-fades.
 - **Lattices dominated by grain** (`brown_planks_04`): weight the joints more than the grain inside a plank.
-- **Seams through a line or seam of the photo** (denim, the running track's lanes): a line could be kept whole by
-  placing cell borders away from strong straight edges.
+- **Spacing of lines that repeat fewer than 5 times** (formwork panels, wall boards): the lines are whole, the
+  spacing random. Keeping it would leave only two or three sources per strip.
+- **Diagonal and curved long lines**: `find_lines` looks along the axes only. A wandering crack is kept whole, but
+  where two copies of it meet, its two ends can be a few px apart.
 - **Half-light pavers.** Where two aligned copies cross-fade, a light paver and a dark one at the same spot average
   out (`brick_pavement_03`). Switching copies per lattice cell, at the joints, would need the lattice's phase.

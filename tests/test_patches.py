@@ -161,3 +161,82 @@ def test_planks_get_only_their_row_spacing():
     img = np.where(y % 40 < 3, 0.05, img)                # the dark gaps between planks
     lat = find_lattice(np.repeat(img[..., None], 3, axis=2))
     assert len(lat) == 1 and abs(lat[0][0]) < 1.0 and abs(abs(lat[0][1]) - 40.0) < 1.0
+
+
+def _lined(n=320, vx=(), hy=(), seed=3):
+    """Noise in [0, 0.5] with bright lines (value 1) at columns vx and rows hy, two px wide."""
+    ex = 0.5 * np.random.default_rng(seed).random((n, n, 3)).astype(np.float32)
+    for x in vx:
+        ex[:, x:x + 2] = 1.0
+    for y in hy:
+        ex[y:y + 2, :] = 1.0
+    return ex
+
+
+def test_find_lines_finds_a_long_line_and_not_noise():
+    from texsynth.patches import find_lines
+    assert find_lines(_lined(vx=(150,)))["vertical"] in ([150], [151])
+    assert find_lines(_lined(vx=(150,)))["horizontal"] == []
+    assert find_lines(_lined(hy=(90,)))["horizontal"] in ([90], [91])
+    assert find_lines(_lined()) == {"vertical": [], "horizontal": []}
+    spot = _lined()
+    spot[100:140, 200:202] = 1.0            # a short mark is not a line
+    assert find_lines(spot)["vertical"] == []
+
+
+def test_lines_for_leaves_lattice_lines_alone():
+    from texsynth.patches import lines_for
+    ex = _lined(vx=(150,), hy=(90,))
+    assert lines_for(ex, ()) != ((), ())
+    assert lines_for(ex, ((40.0, 0.0), (20.0, 16.0))) == ((), ())
+    v, h = lines_for(ex, ((0.0, 40.0),))     # rows of planks: their lines across are the lattice's
+    assert v and not h
+    v, h = lines_for(ex, ((40.0, 0.0),))
+    assert h and not v
+
+
+@pytest.mark.parametrize("lines", [((151,), ()), ((), (91,)), ((151,), (91,))])
+@pytest.mark.parametrize("origin", [(0, 0), (2**40 + 7, -(2**41) + 3)])
+def test_lines_keep_seams_and_determinism(lines, origin):
+    ex = _lined(vx=(151,), hy=(91,))
+    x0, y0 = origin
+    kw = dict(size=96, margin=16, lines=lines)
+    a = patch_region(ex, 5, x0, y0, 300, 260, **kw)
+    b = patch_region(ex, 5, x0 + 97, y0 + 61, 250, 230, **kw)
+    assert np.array_equal(a[61:, 97:], b[:199, :203])
+    assert np.array_equal(a, patch_region(ex, 5, x0, y0, 300, 260, **kw))
+    assert not np.array_equal(a, patch_region(ex, 6, x0, y0, 300, 260, **kw))
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_a_line_is_never_cut_short(both):
+    """Every column that shows the vertical line shows it as strongly from top to bottom (a column in a cross-fade
+    between strips shows it fainter, but all the way), and some column shows it fully."""
+    ex = _lined(vx=(151,), hy=(91,) if both else ())
+
+    def spread(lines):
+        out = patch_region(ex, 9, -5000, 70000, 1600, 1200, size=96, margin=16, preserve=0.0, lines=lines)
+        lum = out.mean(-1)
+        if both:                               # leave out the rows of the horizontal lines
+            lum = lum[lum.mean(1) < 0.6]
+        n = lum.shape[0] // 100
+        blocks = np.median(lum[:n * 100].reshape(n, 100, -1), axis=1)     # (blocks down, columns)
+        return blocks.min(0).max(), (blocks.max(0) - blocks.min(0)).max()  # a cut line: 1.0 in one block, 0.25 in another
+
+    full, worst = spread(((151,), (91,) if both else ()))
+    assert full > 0.9 and worst < 0.25, (full, worst)
+    assert spread(((), ()))[1] > 0.5          # without keeping lines, they are cut at the cell borders
+
+
+def test_evenly_spaced_lines_become_a_lattice():
+    """Grout lines every 40 px repeat 8 times across the photo: copies keep their spacing (a lattice), instead of
+    strips that keep each line whole but space them at random."""
+    from texsynth.patches import layout_for, line_period
+    assert line_period([10, 50, 90, 130, 170], 320) == pytest.approx(40.0)
+    assert line_period([10, 50, 77, 160], 320) == 0.0
+    assert line_period([10, 50], 320) == 0.0
+    lat, lines = layout_for(_lined(vx=(20, 60, 100, 140, 180, 220, 260, 300), hy=(91,)))
+    assert any(abs(v[0] - 40.0) < 1.0 and abs(v[1]) < 1e-6 for v in lat)
+    assert lines[0] == () and lines[1]           # the lone horizontal line still gets strips
+    lat, lines = layout_for(_lined(vx=(60, 200)))
+    assert lat == () and lines[0]                # too few to repeat: kept whole, not a lattice
