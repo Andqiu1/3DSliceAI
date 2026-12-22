@@ -118,12 +118,20 @@ float fresh = smoothstep(0.75, 1.0, Vc.b);
 // Timber that has stood in the rain for years is grey; where it breaks, its own colour shows.
 float grey = dot(c, float3(0.3, 0.55, 0.15));
 if (id == 10.0 || id == 11.0) c = lerp(grey.xxx * float3(1.16, 1.0, 0.86), c, lerp(0.22, 0.62, fresh)) * (id == 10.0 ? lerp(0.8, 1.5, fresh) : 1.25);
+if (id == 11.0)
+{
+    // Boards of a hand's breadth, no two weathered alike, with gaps between them.  Far off they melt into one tone.
+    float x = Uv.x * 11.0 + 0.12 * (Big - 0.5), e = min(frac(x), 1.0 - frac(x)), near = saturate(1.5 - 5.0 * fwidth(x));
+    float board = lerp(0.7, 1.35, frac(sin(floor(x) * 12.9898) * 43758.5453)) * lerp(0.22, 1.0, smoothstep(0.015, 0.06, e));
+    c *= lerp(1.0, board, near * (1.0 - fresh));
+}
 if (id == 8.0) c = lerp(grey.xxx * float3(1.1, 1.0, 0.88), c, 0.55) * 0.72;
 if (id == 9.0) c = lerp(c, float3(0.40, 0.27, 0.15) * (0.5 + 1.2 * grey), 0.8 * fresh);
-if (id == 15.0)
+if (id >= 15.0)
 {
     float g = dot(c, float3(0.3, 0.55, 0.15));
     float3 stone = lerp(float3(0.30, 0.29, 0.27), float3(0.42, 0.27, 0.13), smoothstep(0.35, 0.8, big + 0.35 * (h - 0.5)));
+    if (id == 16.0) stone = lerp(float3(0.47, 0.355, 0.225), float3(0.50, 0.32, 0.155), smoothstep(0.3, 0.9, big + 0.35 * (h - 0.5)));      // inside sandstone
     c = stone * (0.35 + 6.0 * g) * lerp(0.55, 1.0, smoothstep(0.03, 0.16, abs(Big - 0.5) + 0.25 * h));
 }
 // Inside, brick is red, and patches of mortar stick to it.
@@ -149,10 +157,10 @@ return normalize(float3(n, sqrt(saturate(1.0 - dot(n, n))) + 0.02));
 def make_skin(colors, normals):
     m = new_material("M_Village")
     vc, uv = vertex_color(m, -1500, 200), node(m, "TextureCoordinate", -1500, 0)
-    at = custom(m, "Slice", -1250, 0, 3, "return float3(Uv, round(Vc.r * 255.0));", Uv=(uv, ""), Vc=(vc, ""))
+    at = custom(m, "Slice", -1250, 0, 3, "return float3(Uv, min(round(Vc.r * 255.0), 15.0));", Uv=(uv, ""), Vc=(vc, ""))
     far = custom(m, "Wide", -1250, 250, 3, "return float3(Uv * 0.23 + 0.37, 13.0);", Uv=(uv, ""))
     tex, nor, big = sample(m, -950, 0, "Colors", colors, True, at), sample(m, -950, 300, "Normals", normals, False, at), sample(m, -950, 550, "Colors", colors, True, far)
-    skin = custom(m, "Skin", -550, 0, 4, SKIN, Tex=(tex, "RGBA"), Big=(big, "A"), Vc=(vc, ""))
+    skin = custom(m, "Skin", -550, 0, 4, SKIN, Tex=(tex, "RGBA"), Big=(big, "A"), Vc=(vc, ""), Uv=(uv, ""))
     rgb, ao = node(m, "ComponentMask", -300, 0, r=True, g=True, b=True, a=False), node(m, "ComponentMask", -300, 150, r=False, g=False, b=False, a=True)
     connect(skin, "", rgb, "", "Input")
     connect(skin, "", ao, "", "Input")
@@ -161,7 +169,7 @@ def make_skin(colors, normals):
     much = node(m, "ScalarParameter", -800, 800, parameter_name="Relief", default_value=1.0)
     n = custom(m, "Relief", -550, 350, 3, NORMAL, Nor=(nor, "RGBA"), Much=(much, ""), Vc=(vc, ""))
     mel.connect_material_property(n, "", P.MP_NORMAL)
-    rough = custom(m, "Roughness", -550, 600, 1, "float id = round(Vc.r * 255.0); return (id == 6.0 ? 0.62 : id == 7.0 || id == 2.0 || id == 15.0 ? 0.78 : 0.88) - 0.12 * Tex.a;", Vc=(vc, ""), Tex=(tex, "RGBA"))
+    rough = custom(m, "Roughness", -550, 600, 1, "float id = round(Vc.r * 255.0); return (id == 6.0 ? 0.62 : id == 7.0 || id == 2.0 || id >= 15.0 ? 0.78 : 0.88) - 0.12 * Tex.a;", Vc=(vc, ""), Tex=(tex, "RGBA"))
     mel.connect_material_property(rough, "", P.MP_ROUGHNESS)
     mel.connect_material_property(node(m, "Constant", -300, 700, r=0.28), "", P.MP_SPECULAR)
     finish(m)

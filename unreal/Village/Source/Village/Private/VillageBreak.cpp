@@ -223,6 +223,13 @@ namespace village
 			const double k = f == Family::Stone ? 1 : 0.6;
 			return { u + k * (2.2 * facet(salt + 5, u / 10, v / 10) + 0.7 * facet(salt + 6, u / 3.2, v / 3.2)), v + k * (2.2 * facet(salt + 7, u / 10, v / 10) + 0.7 * facet(salt + 8, u / 3.2, v / 3.2)) };
 		}
+		if (f == Family::Rotten)
+		{                                                                 // soft fibres: short blunt ends, ragged but never long splinters
+			const bool gu = panel->grainAlongU > 0.5;
+			const double along = gu ? u : v, across = gu ? v : u;
+			const double move = 2.3 * noise(salt + 5, along / 19, across / 6.5) + 1.7 * noise(salt + 6, along / 9, across / 1.8), small = 0.7 * facet(salt + 7, along / 5, across / 5);
+			return gu ? V2{ u + move, v + small } : V2{ u + small, v + move };
+		}
 		if (f != Family::Wood)
 			return { u + 0.8 * noise(salt + 5, u / 11, v / 11) + 0.5 * noise(salt + 6, u / 3.5, v / 3.5), v + 0.8 * noise(salt + 7, u / 11, v / 11) + 0.5 * noise(salt + 8, u / 3.5, v / 3.5) };
 		// Wood tears along its fibres: every fibre ends somewhere else, so an end is all spikes.
@@ -299,7 +306,7 @@ namespace village
 		if (fixedU && fixedV) return { u, v };
 		if (soft) { free = true; return { u, v }; }
 		const Stuff& s = stuffOf(bulkOf(*panel));
-		const bool units = s.across || s.down;
+		const bool units = (s.across || s.down) && s.family != Family::Rotten;      // rot parts wood in small blocks, but crumbles their corners
 		const bool ju0 = units && jointU(i, j - 1), ju1 = units && jointU(i, j), jv0 = units && jointV(i - 1, j), jv1 = units && jointV(i, j);
 		V2 p{ u, v };
 		// On the joints that meet here, where there are any.
@@ -323,7 +330,7 @@ namespace village
 		const Stuff& s = stuffOf(bulkOf(*panel));
 		free = true;
 		if (soft) { out.push_back((a + b) * 0.5); return; }
-		const bool joint = (s.across || s.down) && (upright ? jointU(i, j) : jointV(i, j));
+		const bool joint = (s.across || s.down) && s.family != Family::Rotten && (upright ? jointU(i, j) : jointV(i, j));
 		if (s.family == Family::Wood)
 		{
 			free = false;
@@ -725,13 +732,15 @@ namespace village
 			default: break;
 			}
 		const uint8_t sideLight = (uint8_t)((frontLight + backLight) / 2);
+		// Sandstone breaks to sand, not to grey rock: 16 is rock in its colour (SKIN in unreal/setup_village.py).
+		const auto shown = [&](Material m) { return (uint8_t)(m == Rock && P.front == Ashlar ? 16 : m); };
 		const bool mirrored = (P.U.cross(P.V).dot(P.N) < 0) != WindingOut;       // which way round the front's triangles go
 
 		const auto put = [&](double u, double v, double t, const V3& n, const V3& a, const V3& b, V2 tex, Material m, uint8_t light, uint8_t broken, uint8_t crack)
 		{
 			const V3 p = P.at(u, v, t) - origin;
 			out.vertices.push_back({ (float)p.x, (float)p.y, (float)p.z, (float)n.x, (float)n.y, (float)n.z, (float)a.x, (float)a.y, (float)a.z, (float)b.x, (float)b.y, (float)b.z,
-				(float)tex.x, (float)tex.y, (uint8_t)m, light, broken, crack });
+				(float)tex.x, (float)tex.y, shown(m), light, broken, crack });
 		};
 		// Which way the texture grows on a face spanned by U and V.
 		const auto axes = [](const Frame& f, const V3& u, const V3& v, V3& a, V3& b) { if (f.turned) { a = v; b = u; } else { a = u; b = v * -1; } };
@@ -801,7 +810,7 @@ namespace village
 			{
 				const V2 tex = sideways ? f.at(t[k], uv[k].y) : f.at(uv[k].x, -t[k]);
 				out.vertices.push_back({ (float)q[k].x, (float)q[k].y, (float)q[k].z, (float)n.x, (float)n.y, (float)n.z, (float)a.x, (float)a.y, (float)a.z, (float)b.x, (float)b.y, (float)b.z,
-					(float)tex.x, (float)tex.y, (uint8_t)m, light, broken, 0 });
+					(float)tex.x, (float)tex.y, shown(m), light, broken, 0 });
 			}
 			for (const uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) out.indices.push_back(first + k);
 			if (WindingOut != flip) for (size_t k = out.indices.size() - 6; k < out.indices.size(); k += 3) std::swap(out.indices[k + 1], out.indices[k + 2]);
@@ -899,6 +908,7 @@ namespace village
 					if (!(up ? crackUp : crackRight)[c] || !solid(i, j) || !solid(up ? i : i + 1, up ? j + 1 : j)) continue;
 					if (whole)                              // cracks show in the joints, and across a brick only now and then
 						if (const int64_t unit = unitOf(i, j); unit == unitOf(up ? i : i + 1, up ? j + 1 : j) && (up || unitHash(hashOf(salt, 54, (uint64_t)unit)) > 0.2 || (i + unit) % 5)) continue;
+					if (fam == Family::Rotten && (P.grainAlongU > 0.5) != up && (i + 3 * j) % 7) continue;      // the cracks one sees in rot run with the fibres
 					// Along the grain a board opens in a few long splits, not beside every fibre.
 					if (fam == Family::Wood && (P.grainAlongU > 0.5) == up)
 						if (unitHash(hashOf(salt, 55, (uint64_t)((up ? j + oj : i + oi) + 4096))) > 0.3 && !(unitOf(i, j) != unitOf(up ? i : i + 1, up ? j + 1 : j))) continue;
@@ -924,7 +934,7 @@ namespace village
 						// In plaster a crack only follows the joints behind it roughly, and some do not show at all.
 						const bool skin = level(cell[c], back) == 0 && layered(back) && stuffOf(layer(back)).family == Family::Plaster;
 						if (skin && noise(salt + 57, i / 5.0, j / 5.0) > 0.1) continue;
-						const auto wander = [&](const V2& p) { return skin ? V2{ p.x + 2.6 * noise(salt + 58, p.x / 11, p.y / 11) + 0.9 * noise(salt + 59, p.x / 3, p.y / 3), p.y + 2.6 * noise(salt + 60, p.x / 11, p.y / 11) + 0.9 * noise(salt + 61, p.x / 3, p.y / 3) } : p; };
+						const auto wander = [&](const V2& p) { return fam == Family::Rotten ? V2{ p.x + 1.5 * noise(salt + 58, p.x / 13, p.y / 13) + 0.5 * noise(salt + 59, p.x / 3, p.y / 3), p.y + 1.5 * noise(salt + 60, p.x / 13, p.y / 13) + 0.5 * noise(salt + 61, p.x / 3, p.y / 3) } : skin ? V2{ p.x + 2.6 * noise(salt + 58, p.x / 11, p.y / 11) + 0.9 * noise(salt + 59, p.x / 3, p.y / 3), p.y + 2.6 * noise(salt + 60, p.x / 11, p.y / 11) + 0.9 * noise(salt + 61, p.x / 3, p.y / 3) } : p; };
 						const double fine = skin ? 0.13 : fam == Family::Wood && (P.grainAlongU > 0.5) != up ? 0.09 : 0.24, wa = gape(ni, nj), wb = up ? gape(ni + 1, nj) : gape(ni, nj + 1), pieces = (double)line.size() - 1;
 						for (size_t k = 0; k + 1 < line.size(); ++k)
 						{
@@ -1449,7 +1459,7 @@ namespace village
 			else take(panel, label, count, speed, out, fam == Family::Rotten, r);
 		}
 		const int crumbs = fam == Family::Rotten ? 16 : fam == Family::Stone ? 9 : fam == Family::Wood ? 7 : 11;
-		dust((int)(crumbs * clamp(force, 0.3, 1.6)), P.core == Rock ? Rock : P.core, fam == Family::Wood ? 1.8 : 2.6);
+		dust((int)(crumbs * clamp(force, 0.3, 1.6)), P.core == Rock && P.front == Ashlar ? Ashlar : P.core, fam == Family::Wood ? 1.8 : 2.6);
 	}
 
 	void Structure::split(Slab& piece, double u, double v, Tool tool, double power, uint64_t salt, Outcome& out)

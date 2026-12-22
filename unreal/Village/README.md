@@ -7,7 +7,7 @@ A game for Unreal 5.9: walk around an abandoned village and break its walls, roo
 In a C++ project with this folder copied to `Plugins/Village` and the engine plugin `NNERuntimeORT` turned on:
 
 ```
-python scripts/export_unreal_village.py --textures runs/village_s/model.pt --panel runs/panel/model.pt --out <project>/VillageData
+python scripts/export_unreal_village.py --textures models/village/textures.pt --panel models/village/panel.pt --out <project>/VillageData
 ```
 
 Build the project, open it, run `unreal/setup_village.py` with File > Execute Python Script, open `/Game/Village/VillageMap` and press Play. `unreal/package_slice_demo.ps1` makes a game that runs without Unreal.
