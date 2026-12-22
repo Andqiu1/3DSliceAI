@@ -28,6 +28,7 @@ from texsynth.maps import exemplar_height, load_height
 from texsynth.patches import extend
 from texsynth.pitch import estimate, lattice_params
 from texsynth.region import generate_region
+from texsynth.flow import flow_params_for
 from texsynth.color import color_transform
 
 
@@ -71,6 +72,7 @@ def main():
             model = None
         else:
             model, _, seed = checkpoint.load(ck, dev)
+            stored_flow = torch.load(ck, map_location="cpu", weights_only=False).get("flow_params")
             enc = checkpoint.load_encoder(ck, dev); enc._vgg = [vgg]
         found = missing = wrong = total = invented = nplain = 0
         rows, ratios, colerr = [], {"structured": [], "plain": []}, []
@@ -85,8 +87,10 @@ def main():
             else:
                 lp = lattice_params(ex.astype(np.float64) / 255) if model.cfg.plattice else None
                 code = enc.encode(exf).to(dev)
+                fp = flow_params_for(model, stored_flow, n, ex.astype(np.float64) / 255)
                 ct = color_transform(model, seed, ex, code=code, lattice_params=lp, device=dev) if a.color_match else None
-                g = generate_region(model, seed, 0, 0, a.size, a.size, device=dev, code=code, lattice_params=lp, color=ct)[..., :3]
+                g = generate_region(model, seed, 0, 0, a.size, a.size, device=dev, code=code, lattice_params=lp, color=ct,
+                                    flow_params=fp)[..., :3]
             colerr.append(np.abs(g.reshape(-1, 3).mean(0) - ex.reshape(-1, 3).mean(0)).mean() / 255)
             eg = estimate(g.astype(np.float64) / 255)
             if torch.cuda.is_available():

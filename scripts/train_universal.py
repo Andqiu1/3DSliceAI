@@ -29,6 +29,8 @@ from texsynth.loss import (VGGSlicedLoss, fit_whiteners, multiscale_swd, spectru
 from texsynth.model import Generator, GenConfig
 from texsynth.noise import transform_params
 from texsynth.pitch import lattice_params
+from texsynth.flow import measure_flow, transform_flow
+from texsynth.adversarial import MultiScaleDisc, d_loss, g_loss
 from texsynth.region import generate_region
 from texsynth.maps import load_height
 from texsynth.data import stretch_to_unit
@@ -85,7 +87,7 @@ class Aug:
         return x
 
 
-def montage(model, enc, exemplars, names, seed, device, size=256, labels=None, heights=None):
+def montage(model, enc, exemplars, names, seed, device, size=256, labels=None, heights=None, flows=None):
     """Row 1: generated from the encoded exemplar; row 2: exemplar crop.  With height, rows 3 and 4 are the
     generated and the exemplar height."""
     rows = 4 if model.cfg.out_ch > 3 else 2
@@ -94,7 +96,7 @@ def montage(model, enc, exemplars, names, seed, device, size=256, labels=None, h
         img = exemplars[n].float() / 255.0
         code = enc.encode(img)
         g = generate_region(model, seed, 0, 0, size, size, device=device, code=code,
-                            lattice_params=labels[n] if labels else None)
+                            lattice_params=labels[n] if labels else None, flow_params=flows[n] if flows else None)
         m.paste(Image.fromarray(g[..., :3]), (size * i, 0))
         e = (img[:, :size, :size].permute(1, 2, 0) * 255).round().byte().numpy()
         m.paste(Image.fromarray(e), (size * i, size))
@@ -159,6 +161,18 @@ def main():
     ap.add_argument("--focus-frac", type=float, default=0.5, help="share of each batch drawn from --focus")
     ap.add_argument("--no-lattice", default="", help="textures whose measured lattice is false: train them with none "
                     "(the label is stored in model.pt, so --texture renders use it)")
+    ap.add_argument("--flow-dir", action="store_true", help="stretch the coarse noise along each texture's measured "
+                    "direction (texsynth.flow.measure_flow)")
+    ap.add_argument("--flow", action="store_true", help="add the smooth line and contour-band inputs (texsynth.flow), "
+                    "switched on per texture by --flow-lines and --flow-bands")
+    ap.add_argument("--flow-lines", default="", help="textures that get the line inputs (cracks, veins)")
+    ap.add_argument("--flow-bands", default="", help="textures that get the contour-band inputs (layers, rings)")
+    ap.add_argument("--no-dir", default="", help="textures whose measured direction is false: no stretch")
+    ap.add_argument("--w-adv", type=float, default=0.0, help="weight of the detector loss: patch discriminators at full, "
+                    "1/2 and 1/4 size that also see the texture code (texsynth.adversarial)")
+    ap.add_argument("--adv-lr", type=float, default=2e-4)
+    ap.add_argument("--adv-r1", type=float, default=1.0, help="R1 gradient penalty weight on the photo crops")
+    ap.add_argument("--adv-start", type=int, default=200, help="steps the discriminator trains before the generator feels it")
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--prefetch", type=int, default=3, help="steps of noise/crops prepared ahead in background threads")
@@ -224,10 +238,20 @@ def main():
         print(f"lattice labels: {sum(1 for p in tr if p[4] and p[5])} textures with both axes, "
               f"{sum(1 for p in tr if bool(p[4]) != bool(p[5]))} with one, {sum(1 for p in tr if not (p[4] or p[5]))} with none; "
               f"{sum(1 for p in tr if p[2] > 0)} with a bond", flush=True)
+    flows = {}
+    if a.flow or a.flow_dir:
+        lines, bands, nodir = (set(v for v in t.split(",") if v) for t in (a.flow_lines, a.flow_bands, a.no_dir))
+        for n, x in {**exemplars, **hold_ex}.items():
+            th, r = (0.0, 1.0) if (n in nodir or not a.flow_dir) else measure_flow(x.permute(1, 2, 0).numpy().astype(np.float64) / 255.0)
+            flows[n] = (th, r, int(a.flow and n in lines), int(a.flow and n in bands), 1.0)
+        json.dump(flows, open(os.path.join(a.out, "flow_params.json"), "w"), indent=1)
+        print("flow params: " + ", ".join(f"{n} {np.degrees(f[0]):.0f}deg r{f[1]:.1f}" + (" lines" if f[2] else "") + (" bands" if f[3] else "")
+                                          for n, f in flows.items() if f[1] > 1 or f[2] or f[3]), flush=True)
     cfg = GenConfig(n_textures=1, out_ch=4 if a.height else 3, coarse=tuple(tuple(int(v) for v in c.split(":")) for c in a.coarse.split(",")),
                     widths=tuple(int(w) for w in a.widths.split(",")), lattice=a.lattice, plattice=a.plattice, plattice_stages=a.plattice_stages, noise_stages=a.noise_stages,
                     layout_ch=a.layout_ch, layout_width=a.layout_width,
-                    cells=tuple(int(v) for v in a.cells.split(",")) if a.cells else (), streaks=a.streaks)
+                    cells=tuple(int(v) for v in a.cells.split(",")) if a.cells else (), streaks=a.streaks,
+                    flow=a.flow, flow_dir=a.flow_dir)
     torch.manual_seed(0); rng = random.Random(0)
     model = Generator(cfg).to(a.device)
     vgg = VGGSlicedLoss().to(a.device)
@@ -243,12 +267,19 @@ def main():
     print(f"generator {model.n_params():,} params, receptive field ~{model.receptive_field()} px; "
           f"encoder {sum(p.numel() for p in enc.parameters_()):,} params, {cfg.in_ch} input channels", flush=True)
     opt = torch.optim.Adam(params, lr=a.lr)
+    disc = opt_d = None
+    if a.w_adv:
+        torch.manual_seed(1)
+        disc = MultiScaleDisc(cfg.out_ch, cfg.embed_dim).to(a.device)
+        opt_d = torch.optim.Adam(disc.parameters(), lr=a.adv_lr, betas=(0.0, 0.99))
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.steps, eta_min=a.lr * 0.05)
     state_path = os.path.join(a.out, "state.pt")
     start = 0
     if a.resume and os.path.exists(state_path):
         st = torch.load(state_path, map_location="cpu")
         model.load_state_dict(st["model"]); enc.load_state_dict(st["enc"])
+        if disc is not None and "disc" in st:
+            disc.load_state_dict(st["disc"]); opt_d.load_state_dict(st["opt_d"])
         opt.load_state_dict(st["opt"]); start = st["step"]
         if a.reschedule:                      # cosine from the current step to the new --steps, in closed form
             eta = 0.05
@@ -269,7 +300,7 @@ def main():
         with torch.no_grad():
             codes = {n: enc.encode(x.float() / 255.0).cpu() for n, x in {**exemplars, **hold_ex}.items()}
         checkpoint.save(os.path.join(a.out, "model.pt"), model.cpu(), ["_none"], a.seed, codes, enc,
-                        lattice_params=labels or None)
+                        lattice_params=labels or None, flow_params=flows or None)
         model.to(a.device).train(); enc.train()
 
     t0 = time.time()
@@ -288,11 +319,12 @@ def main():
         scales = [float(np.exp(r.uniform(-np.log(a.rescale), np.log(a.rescale)))) if a.rescale > 1 and r.random() < a.rescale_p
                   else 1.0 for _ in idx]
         pls = [transform_params(labels[n], g.k, s_) for n, g, s_ in zip(idx, augs, scales)] if cfg.plattice else None
+        fls = [transform_flow(flows[n], g.k, g.flip, s_) for n, g, s_ in zip(idx, augs, scales)] if flows else None
         if cfg.layout_ch:
             z, c, zl, lay = noise_batch_layout(model, a.seed, a.batch, a.patch, r, "cpu")
             stages = None
         else:
-            (z, c, stages), zl, lay = noise_batch(model, a.seed, a.batch, a.patch, r, "cpu", plattices=pls, with_stages=True), None, None
+            (z, c, stages), zl, lay = noise_batch(model, a.seed, a.batch, a.patch, r, "cpu", plattices=pls, with_stages=True, flows=fls), None, None
         refs, encs = [], []
         for n, aug, s_ in zip(idx, augs, scales):
             ex = exemplars[n]
@@ -314,6 +346,7 @@ def main():
         gen = model(z, code, zl=zl, lay=lay, stages=stages)[..., c:c + a.patch, c:c + a.patch]
         gen = random_align(gen, rng)
         zero = torch.zeros((), device=a.device)
+        gen_full, ref_full = gen, ref.float()
         if a.height:
             gh, rh = gen[:, 3:4].expand(-1, 3, -1, -1), ref[:, 3:4].expand(-1, 3, -1, -1)
             gen, ref = gen[:, :3], ref[:, :3]
@@ -340,24 +373,36 @@ def main():
         l_ac = autocorr_loss(gen, ref, a.ac_lag) if a.w_ac else zero
         l_patch = (sum(multiscale_swd(gen[k:k + 1], ref[k:k + 1, :3], whiten[n]) for k, n in enumerate(idx)) / len(idx)
                    if a.w_patch else zero)
-        loss = (a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
+        if disc is not None and step > a.adv_start:
+            disc.requires_grad_(False)
+            l_adv = g_loss(disc, gen_full, code)
+            disc.requires_grad_(True)
+        else:
+            l_adv = zero
+        loss = (a.w_adv * l_adv + a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
                 + a.w_height * l_h + a.w_ac * l_hac + a.w_hcorr * l_hcor + l_hfine)
         opt.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step(); sched.step()
+        dacc = []
+        if disc is not None:                  # the detector learns on this step's crops; R1 every 4 steps, 4x weight
+            l_d, dacc = d_loss(disc, ref_full, gen_full.detach(), code, r1=4 * a.adv_r1 if step % 4 == 0 else 0.0)
+            opt_d.zero_grad(set_to_none=True); l_d.backward(); opt_d.step()
         if step % 100 == 0 or step == 1:
             print(f"step {step:6d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} col {l_col.item():.4f} "
                   f"patch {l_patch.item():.3f} zoom {l_zoom.item():.4f} spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
-                  + (f" height {l_h.item():.4f} hac {l_hac.item():.3f} hcorr {l_hcor.item():.3f} hfine {l_hfine.item():.3f}" if a.height else "") + f")  {time.time()-t0:6.0f}s", flush=True)
+                  + (f" height {l_h.item():.4f} hac {l_hac.item():.3f} hcorr {l_hcor.item():.3f} hfine {l_hfine.item():.3f}" if a.height else "")
+                  + (f" adv {l_adv.item():.3f} dacc {'/'.join(f'{v:.2f}' for v in dacc)}" if disc is not None else "") + f")  {time.time()-t0:6.0f}s", flush=True)
         if step % 500 == 0 or step == a.steps:
             torch.save({"model": model.state_dict(), "enc": enc.state_dict(), "opt": opt.state_dict(),
-                        "sched": sched.state_dict(), "step": step}, state_path)
+                        "sched": sched.state_dict(), "step": step,
+                        **({"disc": disc.state_dict(), "opt_d": opt_d.state_dict()} if disc is not None else {})}, state_path)
         if step % 1000 == 0 or step == a.steps:
             save_model()
             model.eval(); enc.eval()
             with torch.no_grad():
                 show = {n: hold_ex[n] for n in sorted(hold_ex)[:8]}
                 show.update({n: exemplars[n] for n in names[:4]})
-                montage(model, enc, show, list(show), a.seed, a.device, labels=labels, heights=heights or None).save(os.path.join(a.out, f"samples_{step:06d}.png"))
+                montage(model, enc, show, list(show), a.seed, a.device, labels=labels, heights=heights or None, flows=flows or None).save(os.path.join(a.out, f"samples_{step:06d}.png"))
             model.train(); enc.train()
 
 

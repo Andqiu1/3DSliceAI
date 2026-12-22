@@ -329,7 +329,8 @@ def streak_field(seed, x0, y0, w, h, level=0):
     return torch.from_numpy(np.stack(out).astype(np.float32))
 
 
-def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None, plattice=None, cells=(), stride=4):
+def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None, plattice=None, cells=(), stride=4,
+                flow=None, flow_dir=False, flow_ch=False):
     """Generator input for the stage-0 lattice window [x0, x0+w) x [y0, y0+h): (in_ch, h, w).
 
     Level 0 is fine noise, one cell per stage-0 cell.  Each (factor, channels) in `coarse` adds an
@@ -341,9 +342,16 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
     channels of `lattice_field` are appended (computed on `device` if given).  With `plattice`, the
     parameters of one texture (see `param_lattice_field`), its N_PL parametric-lattice channels are appended.
     With `cells` (sizes in px), the stone-cell channels of `cell_field` for stage-0 cells `stride` px wide.
+    `flow` = flow params of one texture (`flow.py`): with `flow_dir` the coarse levels are stretched along its
+    direction (`flow.coarse_levels`), with `flow_ch` its N_FLOW line and band channels are appended.
     """
     parts = [noise_field(seed, x0, y0, w, h, noise_ch, level=0)]
-    for lv, (f, ch) in enumerate(coarse, start=1):
+    if flow_dir or flow_ch:
+        assert flow is not None, "this input needs the texture's flow params (texsynth.flow)"
+        from .flow import coarse_levels
+    if flow_dir:
+        parts += coarse_levels(seed, coarse, x0, y0, w, h, flow[0], flow[1])
+    for lv, (f, ch) in enumerate(() if flow_dir else coarse, start=1):
         def axis(a0, n):
             i = np.arange(a0, a0 + n, dtype=np.int64)
             c = i // f                                           # floor: correct for negatives
@@ -369,6 +377,9 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
         parts.append(param_lattice_field(seed, x0, y0, w, h, plattice))
     if cells:
         parts.append(cell_field(seed, x0, y0, w, h, cells, stride=stride, full=True))
+    if flow_ch:
+        from .flow import flow_field
+        parts.append(flow_field(seed, x0, y0, w, h, flow, step=stride))
     z = torch.cat(parts if device is None else [p.to(device) for p in parts], 0)
     if lattice:
         lat = lattice_field(seed, x0, y0, w, h, device=device)

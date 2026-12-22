@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from texsynth import checkpoint  # noqa: E402
 from texsynth.device import pick_device, use_exact_gpu_math  # noqa: E402
 from texsynth.region import generate_region  # noqa: E402
+from texsynth.flow import flow_params_for  # noqa: E402
 
 SEVEN = "osb,pine,dark_rock,marble,desert_sand,soil,carved_layer_stack"
 
@@ -79,7 +80,8 @@ def render(path, name, dev, size=1024):
     ck = torch.load(path, map_location="cpu", weights_only=False)
     lp = (ck.get("lattice_params") or {}).get(name) if model.cfg.plattice else None
     with torch.no_grad():
-        g = generate_region(model, seed, 10**6, 3 * 10**6, size, size, code=codes[name].to(dev), lattice_params=lp, device=dev)
+        g = generate_region(model, seed, 10**6, 3 * 10**6, size, size, code=codes[name].to(dev), lattice_params=lp, device=dev,
+                            flow_params=flow_params_for(model, ck.get("flow_params"), name))
     return torch.from_numpy(np.ascontiguousarray(g[..., :3])).permute(2, 0, 1).float() / 255
 
 

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, asdict
 from typing import Tuple
 
 from .noise import N_CELL_FULL, N_CELL_STAGE, N_LATTICE, N_PL, N_STREAK
+from .flow import N_FLOW
 
 import torch
 import torch.nn as nn
@@ -59,6 +60,10 @@ class GenConfig:
     # Streaks (`noise.streak_field`): values constant along 8 directions, at every later stage.  For grain, twill,
     # brushed surfaces, seams and lines.
     streaks: bool = False
+    # Per-texture shape inputs (`flow.py`), set by each texture's flow params: `flow_dir` stretches the coarse noise
+    # along the texture's direction; `flow` adds smooth line and contour-band channels at stage 0 and every later stage.
+    flow_dir: bool = False
+    flow: bool = False
     layout_noise: int = 8
     layout_width: int = 64
     layout_dil: Tuple[int, ...] = (1, 2, 4, 8, 4, 2, 1)
@@ -66,13 +71,13 @@ class GenConfig:
     @property
     def in_ch(self):
         return (self.noise_ch + sum(ch for _, ch in self.coarse) + (N_LATTICE if self.lattice else 0) + (N_PL if self.plattice else 0)
-                + N_CELL_FULL * len(self.cells) + self.layout_ch)
+                + N_CELL_FULL * len(self.cells) + self.layout_ch + (N_FLOW if self.flow else 0))
 
     @property
     def stage_ch(self):
         """Extra channels appended at every later stage."""
         return ((N_PL if self.plattice_stages else 0) + self.noise_stages + N_CELL_STAGE * len(self.cells)
-                + (N_STREAK if self.streaks else 0))
+                + (N_STREAK if self.streaks else 0) + (N_FLOW if self.flow else 0))
 
     @property
     def layout_margin(self):
