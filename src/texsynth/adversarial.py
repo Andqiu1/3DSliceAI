@@ -50,7 +50,7 @@ def d_loss(disc, real, fake, code, r1=0.0):
     sr, sf = disc(real, code), disc(fake.detach(), code)
     loss = sum(F.softplus(-a).mean() + F.softplus(b).mean() for a, b in zip(sr, sf)) / len(sr)
     if r1 > 0:
-        g, = torch.autograd.grad(sum(a.sum() for a in sr), real, create_graph=True)
+        g, = torch.autograd.grad(sum(a.mean((1, 2, 3)).sum() for a in sr), real, create_graph=True)   # per-crop score
         loss = loss + r1 / 2 * g.pow(2).sum((1, 2, 3)).mean()
     acc = [0.5 * ((a.mean((1, 2, 3)) > 0).float().mean() + (b.mean((1, 2, 3)) < 0).float().mean()).item() for a, b in zip(sr, sf)]
     return loss, acc
