@@ -10,8 +10,9 @@
  * turn and rise: where the sun stands, in degrees. Answers from before 22 December 2026, 13:00 (Pacific), have no zoom and no way: 100 and 0,
  * and their photographs are called photo instead of scan. */
 "use strict";
-importScripts("universal.js?v=20261222");
+importScripts("universal.js?v=20261223");
 const SIZE = 480, RIM = 48, N = SIZE + 2 * RIM;      // the rim lets shadows fall in from outside the picture
+const PART = 288;                                    // the network always makes parts of this size, so that the card needs one set of buffers
 let list = null, queue = Promise.resolve();
 const scans = new Map(), models = new Map();
 
@@ -54,21 +55,20 @@ async function photograph(name, x, y, zoom, way) {
 function network(version) {
   if (!list.models[version]) throw new Error("another version of the network made this: " + version);
   if (!models.has(version)) {
-    const m = UniversalModel.load(list.models[version], { canvas: new OffscreenCanvas(16, 16) });
+    const m = UniversalModel.load(list.models[version], { canvas: new OffscreenCanvas(16, 16) }).then(async (got) => { await got.compile(); return got; });
     m.catch(() => models.delete(version));
     models.set(version, m);
   }
   return models.get(version);
 }
-/** The same from a network, in parts, so that the graphics card has time for the page between them. */
+/** The same from a network, in parts and slowly, so that the graphics card always has time for the page. */
 async function generated(model, name, seed, x0, y0, zoom) {
-  const P = Math.round((N * zoom) / 200), M = 2 * P, c = canvas(M), h = canvas(M);
+  const M = 2 * Math.round((N * zoom) / 200), c = canvas(M), h = canvas(M);
   model.setCode(name);
-  for (let b = 0; b < 2; b++) for (let a = 0; a < 2; a++) {
-    const m = model.maps(x0 + a * P, y0 + b * P, P, P, seed);
-    c.putImageData(new ImageData(m.color, P, P), a * P, b * P);
-    h.putImageData(new ImageData(m.height, P, P), a * P, b * P);
-    await new Promise((go) => setTimeout(go, 0));
+  for (let b = 0; b < M; b += PART) for (let a = 0; a < M; a += PART) {
+    const m = await model.mapsAside(x0 + a, y0 + b, PART, PART, seed, 8);
+    c.putImageData(new ImageData(m.color, PART, PART), a, b);
+    h.putImageData(new ImageData(m.height, PART, PART), a, b);
   }
   return { color: fit(c), height: fit(h) };
 }
@@ -150,7 +150,7 @@ async function picture(recipe) {
 
 async function start() {
   list = await (await get("real/materials.json")).json();
-  await picture("net." + list.materials[0].model + "~" + list.materials[0].net + "~1~0~0~100~0~40");      // the shaders are compiled at the first use
+  await network(list.materials[0].model);
   return list;
 }
 onmessage = (e) => {

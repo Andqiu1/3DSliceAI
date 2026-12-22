@@ -416,6 +416,22 @@ void main(){
     }
 
     // --- GL helpers
+    /** Compile everything a region needs without holding up the page: the browser does it aside and is asked now and then. */
+    async compile() {
+      const gl = this.gl, aside = gl.getExtension("KHR_parallel_shader_compile"), wanted = new Map(), started = [];
+      for (const c of this.convs) if (c) wanted.set("conv" + c.cinL, conv(c.cinL));
+      wanted.set("upblur", FS_UPBLUR);
+      wanted.set("outf" + this.outConv.cinL, FS_OUTF(this.outConv.cinL));
+      if (!aside) return;                                  // then they are compiled at their first use
+      for (const [key, fs] of wanted) {
+        if (this.progs.has(key)) continue;
+        const prog = gl.createProgram();
+        for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(prog, sh); }
+        gl.linkProgram(prog);
+        started.push(prog);
+      }
+      for (const prog of started) while (!gl.getProgramParameter(prog, aside.COMPLETION_STATUS_KHR)) await new Promise((go) => setTimeout(go, 10));
+    }
     _prog(key, fs) {
       let p = this.progs.get(key);
       if (p) return p;
@@ -463,6 +479,11 @@ void main(){
 
     /** Run the network up to its last layer for pixels [x0,x0+w) x [y0,y0+h). */
     _forward(x0, y0, w, h, seed) {
+      const steps = this._steps(x0, y0, w, h, seed);
+      for (;;) { const s = steps.next(); if (s.done) return s.value; }
+    }
+    /** The same one draw at a time. Each step tells how much it asked of the graphics card (texels read). */
+    *_steps(x0, y0, w, h, seed) {
       const gl = this.gl, man = this.man;
       seed = seed == null ? this.seed : seed;
       const [ax0, ax1] = this.inRange(x0, x0 + w), [ay0, ay1] = this.inRange(y0, y0 + h);
@@ -486,6 +507,7 @@ void main(){
               g.uniform4f(u.uA, ab.A[4 * l], ab.A[4 * l + 1], ab.A[4 * l + 2], ab.A[4 * l + 3]);
               g.uniform4f(u.uB, ab.B[4 * l], ab.B[4 * l + 1], ab.B[4 * l + 2], ab.B[4 * l + 3]);
             });
+            yield ow * oh * 9 * c.cinL;
           }
           this._free(cur); cur = out; cw = ow; ch = oh;
         } else if (op.t === "up") {
@@ -504,7 +526,7 @@ void main(){
             gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, out.t);
             gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, cur.layers, ow, oh, extra.layers, gl.RGBA, gl.FLOAT, extra.data);
           }
-          for (let l = 0; l < cur.layers; l++) this._run(p, cur, out, ow, oh, l, (g, u) => g.uniform1i(u.uLayer, l));
+          for (let l = 0; l < cur.layers; l++) { this._run(p, cur, out, ow, oh, l, (g, u) => g.uniform1i(u.uLayer, l)); yield ow * oh * 9; }
           this._free(cur); cur = out; cw = ow; ch = oh;
           if (blur) k++; // the binomial blur was fused into this pass
         } else {
@@ -538,11 +560,38 @@ void main(){
     /** Colour, height and normal maps of a region (height models). Each is RGBA, w*h*4, row 0 = y0.
      *  Normals are the slope of the generated height, so the region is made one pixel larger on every side. */
     maps(x0, y0, w, h, seed) {
-      const gl = this.gl, t = this.tex;
-      if (!t) throw new Error("this model has no height");
-      seed = seed == null ? this.seed : seed;
-      const W = w + 2, Hh = h + 2;
-      const { cur, cropX, cropY } = this._forward(x0 - 1, y0 - 1, W, Hh, seed);
+      if (!this.tex) throw new Error("this model has no height");
+      return this._maps(this._forward(x0 - 1, y0 - 1, w + 2, h + 2, seed == null ? this.seed : seed), w, h);
+    }
+    /** The same maps, asked of the graphics card in slices of about `ms` milliseconds, never more than two at a time. The card draws the page
+     *  as well, and it finishes what it was given first: a whole region in one go holds up every click for as long as it takes. */
+    async mapsAside(x0, y0, w, h, seed, ms = 6) {
+      if (!this.tex) throw new Error("this model has no height");
+      const gl = this.gl, asked = [], steps = this._steps(x0 - 1, y0 - 1, w + 2, h + 2, seed == null ? this.seed : seed);
+      let given = 0, last = performance.now();
+      const slice = () => { asked.push({ given, fence: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) }); gl.flush(); given = 0; };
+      const wait = async (left) => {                       // until no more than `left` slices are still to be drawn
+        while (asked.length > left) {
+          if (gl.getSyncParameter(asked[0].fence, gl.SYNC_STATUS) !== gl.SIGNALED) { await new Promise((go) => setTimeout(go, 1)); continue; }
+          const one = asked.shift(), now = performance.now();
+          gl.deleteSync(one.fence);
+          this.read = 0.95 * (this.read || 0) + one.given;  // texels, and the milliseconds they took: a running mean
+          this.took = 0.95 * (this.took || 0) + now - last;
+          last = now;
+        }
+      };
+      for (;;) {
+        const s = steps.next();
+        if (s.done) { slice(); await wait(0); return this._maps(s.value, w, h); }
+        given += s.value;
+        if (this.took && given < (this.read / this.took) * ms) continue;
+        slice();
+        await wait(1);
+      }
+    }
+    /** Last layer, colours and normals from what `_forward` left. */
+    _maps({ cur, cropX, cropY }, w, h) {
+      const gl = this.gl, t = this.tex, W = w + 2, Hh = h + 2;
       const fb = this._floatTarget(W, Hh), p = this._prog("outf" + this.outConv.cinL, FS_OUTF(this.outConv.cinL));
       this._run(p, cur, fb, W, Hh, 0, (g, u) => {
         g.uniform1i(u.uWBase, this.outConv.wBase); g.uniform2i(u.uCrop, cropX, cropY);

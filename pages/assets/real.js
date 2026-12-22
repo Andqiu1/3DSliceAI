@@ -6,8 +6,8 @@
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id), FOLDER = "assets/real/", KEEP = "real-or-game-answers";
-  const SHOW = 500;                 // ms the answer is shown before the next pair
-  const STOCK = 6, SEND = 45;       // pairs kept ready; answers that fit into one link to GitHub
+  const SHOW = 500;                 // ms the answer is on the screen before the next pair
+  const STOCK = 8, SEND = 45;       // pairs kept ready; answers that fit into one link to GitHub
   const ISSUE = "https://github.com/Andqiu1/3DSliceAI/issues/new";
   let pairs = [], live = null, stock = [], now = null, phase = "load", since = 0, memory = null, stored = true, turns = 0, nothing = false, failed = 0;
   const seen = {};                  // how often a material or a picture was shown
@@ -35,7 +35,7 @@
   function work(recipes) {
     return new Promise((ok, no) => {
       if (!worker) {
-        worker = new Worker("assets/real-worker.js?v=3");
+        worker = new Worker("assets/real-worker.js?v=4");
         worker.onmessage = (e) => { const w = waiting.get(e.data.id); waiting.delete(e.data.id); if (e.data.error) w.no(new Error(e.data.error)); else w.ok(e.data.result); };
         worker.onerror = (e) => { for (const w of waiting.values()) w.no(new Error(e.message || "the worker did not start")); waiting.clear(); };
       }
@@ -43,7 +43,9 @@
       worker.postMessage({ id: calls, recipes });
     });
   }
-  const make = async (recipes) => (await work(recipes)).map((blob) => URL.createObjectURL(blob));
+  const make = async (recipes) => Promise.all((await work(recipes)).map(async (blob) => { const im = new Image(); im.src = URL.createObjectURL(blob); await im.decode(); return im.src; }));
+  /* Done once the browser has drawn what was just changed. */
+  const drawn = () => new Promise((ok) => { setTimeout(ok, 1000); requestAnimationFrame(() => setTimeout(ok, 0)); });
 
   function note(r) {
     seen[r.made.startsWith("net") ? "net " + name(r.material) : r.made] = count(r.made.startsWith("net") ? "net " + name(r.material) : r.made) + 1;
@@ -64,7 +66,7 @@
   }
   /* A new pair: another place in the photograph, a random seed and place for the network, one zoom and one sun for both. */
   function fresh(m) {
-    const sun = "~" + (any(131) - 65) + "~" + (30 + any(26)), zoom = 75 + any(56);
+    const sun = "~" + (any(131) - 65) + "~" + (30 + any(26)), zoom = 75 + any(26);
     return { material: m.name, live: true, real: cut(m.scan, zoom, m.free) + sun, made: "net." + m.model + "~" + m.net + "~" + (1 + any(9999)) + "~" + 4 * any(25000) + "~" + 4 * any(25000) + "~" + zoom + sun };
   }
   /* A wall of the game that was not shown yet; sun: whether the photograph beside it is a new piece, lit here, or one that lies ready.
@@ -90,7 +92,9 @@
     while (live && stock.length < STOCK) {
       const last = stock.length ? stock[stock.length - 1].material : now ? now.material : "", cost = (x) => count("net " + x.name) + (x.name === last ? 1000 : 0);
       let r = ++turns % 4 === 0 ? wall(true) : null;
-      if (!r) { r = fresh(shuffle(live.materials.slice()).reduce((a, b) => (cost(b) < cost(a) ? b : a))); r.ready = make([r.real, r.made]); }
+      // The larger network takes four times as long, so its turn comes only while enough pairs are waiting.
+      const able = stock.filter((x) => x.done).length > 3 ? live.materials : live.materials.filter((x) => x.model === live.materials[0].model);
+      if (!r) { r = fresh(shuffle(able.slice()).reduce((a, b) => (cost(b) < cost(a) ? b : a))); r.ready = make([r.real, r.made]); }
       note(r);
       r.done = false;
       r.ready.then(() => { r.done = true; }, () => { /* told when it is that pair's turn */ });
@@ -154,12 +158,11 @@
       t.textContent = s === real ? "photograph" : r.live ? "made by the network" : "from the game"; t.className = "tag " + (s === real ? "photo" : "gen"); t.style.display = "";
     }
     $("rVerdict").textContent = ok ? "Right." : r.live ? "No, the network made that one." : "No, that one is from the game."; $("rVerdict").className = "verdict " + (ok ? "ok" : "no");
-    stats("");
-    setTimeout(() => {
+    drawn().then(() => { stats(""); setTimeout(() => {
       const old = ["L", "R"].map((s) => $("r" + s + "img").src).filter((u) => u.startsWith("blob:"));
       setTimeout(() => old.forEach((u) => URL.revokeObjectURL(u)), 5000);
       show();
-    }, SHOW);
+    }, SHOW); });
   }
 
   /* ---- the numbers beside it */

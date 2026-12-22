@@ -29,4 +29,12 @@
 .meter i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
 .meter::after { content: ""; position: absolute; left: calc(50% - 1px); top: -2px; width: 2px; height: 10px; background: var(--mute); }
 
-@media (max-width: 900px) { .play { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 960px) {
+  .quiz { padding-left: 14px; padding-right: 14px; }
+  .play { grid-template-columns: minmax(0, 1fr) 210px; gap: 12px; }
+  .play .panel { padding: 14px; }
+  .play h2 { font-size: 20px; }
+  .stats li { grid-template-columns: 1fr 30px 52px; gap: 0 7px; font-size: 13px; }
+  .stats dl { font-size: 14px; }
+}
+@media (max-width: 580px) { .play { grid-template-columns: minmax(0, 1fr); } }
