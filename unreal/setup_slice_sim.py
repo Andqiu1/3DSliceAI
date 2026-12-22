@@ -29,8 +29,11 @@ def log(msg):
 
 
 # N is the mesh normal in the block's axes; UVW the place in the volume; Dim its voxels along the block's x, y, z;
-# Deep the voxels of depth a stored height of 1 stands for.  On an outer face (normal along an axis, on the box's
-# side) the slope over two voxels gives the normal, as cut.js does; anywhere else N comes back as it was.
+# Deep the voxels of depth a stored height of 1 stands for; Broken is 1 on a face a break made.  On an outer face
+# (normal along an axis, on the box's side) the slope over two voxels gives the normal, as cut.js does.  A broken
+# face gets the same from the stone it cuts through, along two directions that lie in the face: its large shape is
+# in the mesh, but the mesh's cells are two voxels, and without the grain a break looked polished.  Anywhere else
+# (the skin of a statue) N comes back as it was.
 # The fourth number shades the face by its height: a place lower than the stone three voxels around it is darker,
 # a higher one a little lighter (1 on any other face).  A normal alone shows only where the light strikes the face
 # at a low angle: lit from straight on, or in shadow, the face looked flat.  The slope is drawn 1.6 times as steep
@@ -51,17 +54,23 @@ float3 tb = float3(0.0, onZ, 1.0 - onZ);
 float3 side = min(UVW, 1.0 - UVW) * Dim.xyz;
 float edge = onX * side.x + onZ * side.y + onY * side.z;
 bool outer = Deep > 0.0 && max(a.x, max(a.y, a.z)) >= 0.97 && edge <= 1.5;
-float3 sa = float3(ta.x / Dim.x, -ta.z / Dim.y, ta.y / Dim.z);
-float3 sb = float3(tb.x / Dim.x, -tb.z / Dim.y, tb.y / Dim.z);
+float3 nb = N / max(length(N), 0.001);
+float3 fa = ta - nb * dot(ta, nb);
+fa = fa / max(length(fa), 0.001);
+float3 fb = cross(nb, fa);
+float3 nn = outer ? n0 : nb;
+float3 ua = outer ? ta : fa;
+float3 ub = outer ? tb : fb;
+float amount = outer ? 1.0 : ((Broken > 0.5 && Deep > 0.0) ? 1.0 : 0.0);
+float3 sa = float3(ua.x / Dim.x, -ua.z / Dim.y, ua.y / Dim.z);
+float3 sb = float3(ub.x / Dim.x, -ub.z / Dim.y, ub.y / Dim.z);
 float ga = 0.5 * Deep * (Tex.SampleLevel(TexSampler, UVW + sa, 0).a - Tex.SampleLevel(TexSampler, UVW - sa, 0).a);
 float gb = 0.5 * Deep * (Tex.SampleLevel(TexSampler, UVW + sb, 0).a - Tex.SampleLevel(TexSampler, UVW - sb, 0).a);
 float around = 0.25 * (Tex.SampleLevel(TexSampler, UVW + 3.0 * sa, 0).a + Tex.SampleLevel(TexSampler, UVW - 3.0 * sa, 0).a
     + Tex.SampleLevel(TexSampler, UVW + 3.0 * sb, 0).a + Tex.SampleLevel(TexSampler, UVW - 3.0 * sb, 0).a);
 float hollow = Deep * (Tex.SampleLevel(TexSampler, UVW, 0).a - around);
-float3 tilted = n0 - 1.6 * (ga * ta + gb * tb);
-float4 relief = float4(tilted / max(length(tilted), 0.001), clamp(1.0 + 0.3 * hollow, 0.55, 1.15));
-float4 plain = float4(N, 1.0);
-return outer ? relief : plain;
+float3 tilted = nn - amount * 1.6 * (ga * ua + gb * ub);
+return float4(tilted / max(length(tilted), 0.001), clamp(1.0 + amount * 0.3 * hollow, 0.55, 1.15));
 """
 
 
@@ -91,6 +100,9 @@ uv1.set_editor_property("coordinate_index", 1)
 mask = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -800, 150)
 mask.set_editor_property("r", True)
 mask.set_editor_property("g", False)
+broken = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -800, 300)   # 1 on a break
+broken.set_editor_property("r", False)
+broken.set_editor_property("g", True)
 uvw = mel.create_material_expression(mat, unreal.MaterialExpressionAppendVector, -600, 50)
 sample = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSampleParameterVolume, -400, 0)
 sample.set_editor_property("parameter_name", "Volume")
@@ -105,6 +117,7 @@ share.set_editor_property("const_b", 0.45)
 lerp = mel.create_material_expression(mat, unreal.MaterialExpressionLinearInterpolate, -100, 100)
 shaded = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply, -250, 0)
 connect(uv1, "", mask, ["Input", ""])
+connect(uv1, "", broken, ["Input", ""])
 connect(uv0, "", uvw, ["A"])
 connect(mask, "", uvw, ["B"])
 connect(uvw, "", sample, ["Coordinates", "UVs", ""])
@@ -117,7 +130,7 @@ mel.connect_material_property(lerp, "", unreal.MaterialProperty.MP_BASE_COLOR)
 
 # The outer faces: a slice of the solid like any cut, so they take the height stored there, standing out of the face.
 # The normal is worked out in the block's own axes (Unreal X, Y, Z = the block's x, z, y) and handed over in world
-# space.  Broken faces keep their mesh normal: their relief is in the mesh.
+# space.  A broken face takes its mesh normal, tilted by the grain of the stone it cuts through.
 heights = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, -1000, 600)
 heights.set_editor_property("parameter_name", "Heights")
 heights.set_editor_property("texture", default)
@@ -140,7 +153,7 @@ def custom_input(name):
     return i
 
 
-outer.set_editor_property("inputs", [custom_input(n) for n in ("UVW", "N", "Dim", "Deep", "Tex")])
+outer.set_editor_property("inputs", [custom_input(n) for n in ("UVW", "N", "Dim", "Deep", "Tex", "Broken")])
 outer.set_editor_property("code", OUTER_CODE)
 facing = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -380, 700)   # the normal
 shade = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -380, 450)    # the shade
@@ -157,6 +170,7 @@ connect(to_local, "", outer, ["N"])
 connect(dim, "", outer, ["Dim"])
 connect(relief, "", outer, ["Deep"])
 connect(heights, "", outer, ["Tex"])
+connect(broken, "", outer, ["Broken"])
 connect(outer, "", facing, ["Input", ""])
 connect(outer, "", shade, ["Input", ""])
 connect(shade, "", shaded, ["B"])

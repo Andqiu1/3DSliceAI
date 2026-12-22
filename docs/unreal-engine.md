@@ -93,7 +93,8 @@ triangles, so each piece is meshed with surface nets from the same inside test. 
 coordinates hold each point's place in the block, so one material colors every piece from the block's volume
 texture. The volume texture's alpha holds the stored height, and on the block's outer faces the material tilts the
 normal by its slope, so the outside shows the height map as the browser does (the "Relief" parameter, set from the
-block's stored depth). The same node shades those faces by the height itself: a place lower than the stone three
+block's stored depth; a break gets the same from the stone it cuts through, see "The meshes of the pieces"
+below). The same node shades those faces by the height itself: a place lower than the stone three
 voxels around it is drawn darker, down to 55%, and a higher one a little lighter. A tilted normal shows only where
 the light meets a face at a low angle. This laptop runs DirectX 11 and has no bounced light, so the block's sunlit
 ends and top looked flat, and so did every face in shadow; the long side, which the sun grazes, was the only one
@@ -332,6 +333,65 @@ Strength 1 is a tap (0.5). Straight down on the marble block, 10 taps on plain s
 a scored line split it along the line. That is not a rule: one slanted tap on plain stone, with a line elsewhere
 on the block, split it. Scoring a line 165 to 300 voxels long took 9 to 30 ms, and only the changed box of the
 volume texture is sent to the GPU again.
+
+## The meshes of the pieces: closed, sharp at the edges, rough on a break
+
+Four things were wrong with the meshes in the first packaged game: holes in a piece that one could see the ground
+through, rims of thin shards in teeth and diamonds, every edge and corner rounded, and breaks as smooth as if
+polished. All four are in `SliceMesher::BuildPiece`, the sim's heights and the stone's material.
+
+**Holes.** Two causes, both found by counting them in a run of 33 blows on three blocks (159 pieces meshed):
+
+- The grid a piece is meshed on was the box round the piece's sample points, and for a big piece those points are a
+  twelfth of the block apart. A thin part of the piece could reach past the box, and the mesh ended there in a
+  straight edge. Now, when a node on a side of the grid is inside the piece, the box grows that way and the test is
+  made again. It grew 16 times in that run.
+- The mesh library takes no third triangle on an edge. Where stone is about a cell thick, the two sheets of its
+  surface share a cell's vertex and ask for one, and the triangle was left out. It now goes in on three vertices of
+  its own at the same places: 858 triangles in that run.
+
+With `slice.CheckMeshes 1` the mesher counts, for each mesh, the edges that an odd number of triangles meet at; a
+closed surface has none, and the count is on the `Meshes:` line of the log. Over the same 33 blows after the
+changes: 0 open edges in 157 pieces.
+
+**Teeth on thin rims.** Stone thinner than a mesh cell shows on the grid only where a node happens to fall inside
+it, so a feathered rim came out in the grid's own pattern. Three steps deal with it. Stone thinner than 1.25 cells
+between two faces that run nearly parallel (under 18 degrees fully, not at all from 32) counts as outside; how
+thick the stone is does not depend on the grid, so the rim is a clean line, blunt, 2.5 voxels high
+(`slice.BluntThin`, 0 for off). A node inside with at most one of its six neighbours inside counts as outside too,
+and so does a clump of fewer than 12 nodes apart from the rest. A piece that would lose all of its stone, a thin
+chip, keeps it.
+
+**Sharp edges and corners.** Surface nets put a cell's vertex at the mean of the points where the surface crosses
+the cell's edges. In a cell that holds an edge of the piece that mean lies inside the corner, so every edge was
+cut off by up to a cell (2 voxels, about 2 cm on the 1.8 m block), and the normals, taken from the slope of the
+inside test across the cell, bent the light round it. A piece is what lies inside all of its surfaces, its breaks
+and the block's faces. So a vertex with two or three of them within three quarters of a cell is moved to where
+they meet (a few Newton steps), if that point is in the vertex's own cell. Such a vertex then gets one normal for
+each face that meets there, and one set of texture coordinates with each, so the light breaks at the edge and a
+break next to an outer face reads the volume at its own place. Faces under 26 degrees apart are left to the rule
+for thin rims. `slice.SharpEdges 0` gives the old meshes to compare. Meshing the 33 blows took as long with it as
+without (median 193 ms a batch of pieces against 201 ms).
+
+**Rough breaks.** The fracture network's surface is all gentle waves, and split stone comes apart in flat chips
+with sharp borders. So a stone's break gets facets on top of the crack's path and the network's heights
+(`BreakFacets` in `SliceSimCore.cpp`): the break's plane is divided among scattered points, one to a cell, and each
+point's part is flat with a height and a tilt of its own; over a border a fifth of a cell wide one height passes
+into the next, which makes a step. Two layers, 14 and 6 voxels across, up to about 3 and 1.5 voxels high. The
+heights depend only on the place on the plane and the break's seed, so both sides of a break get the same ones and
+still fit, and the full break that replaces the preview keeps the preview's facets. Wood gets none. `slice.BreakRough`
+scales them (1 is the usual, 0 none). Written the plain way they cost about 0.1 s a blow; with each break's points
+worked out once and the rows in parallel a blow's networks take as long as before (2 breaks at once in 127 ms,
+of which the slab 55 ms and the network 100 ms).
+
+The mesh's cells are 2 voxels, too coarse for the grain of the stone. So the material tilts the normal on a break
+as it does on an outer face, by the slope of the stored height along two directions that lie in the face, and
+shades it by the height in the same way. The mesher marks the vertices of a break for this (the second number of
+the second texture coordinate), so the skin of a statue stays smooth. It reads the volume nine times a pixel, as
+before.
+
+Not measured: what the rim and facet steps cost in meshing time on their own (the runs that had them also had the
+open-edge count on), and how a rim looks on a shard thinner than the ones these runs made.
 
 ## On foot
 

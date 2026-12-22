@@ -2,6 +2,7 @@
 #include "SliceSimCore.h"
 #include "Async/ParallelFor.h"
 #include "CompGeom/ConvexHull3.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "DynamicMesh/MeshNormals.h"
@@ -9,8 +10,38 @@
 
 using namespace UE::Geometry;
 
+static TAutoConsoleVariable<int32> CVarSliceSharpEdges(TEXT("slice.SharpEdges"), 1,
+	TEXT("1: a vertex on an edge or corner of a piece is put on it, and the light breaks there. 0: plain surface nets, to compare. For meshes made from then on."));
+
+static TAutoConsoleVariable<int32> CVarSliceCheckMeshes(TEXT("slice.CheckMeshes"), 0,
+	TEXT("1: count, for each mesh made, the edges of its surface that an odd number of triangles meet at. A closed surface has none. For tests."));
+
+static TAutoConsoleVariable<float> CVarSliceBluntThin(TEXT("slice.BluntThin"), 1.25f,
+	TEXT("Stone thinner than this many mesh cells between two nearly parallel faces is left out, so a feathered rim ends in a clean blunt edge. 0: off. For meshes made from then on."));
+
 namespace
 {
+	// A vertex on an edge or a corner of the piece: the faces that meet there, by their outward normals (in the
+	// block's frame), and whether each is a break (the others are outer faces of the block).
+	struct FCrease
+	{
+		int32 Num = 0;
+		FVector3f Out[3] = { FVector3f::ZeroVector, FVector3f::ZeroVector, FVector3f::ZeroVector };
+		bool bBreak[3] = { false, false, false };
+	};
+
+	// L with M L = D, for a symmetric 3 x 3 M; false when M is close to singular.
+	bool Solve3(const double M[3][3], const double D[3], double L[3])
+	{
+		const double Det = M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0])
+			+ M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+		if (FMath::Abs(Det) < 1e-4) return false;
+		L[0] = (D[0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (D[1] * M[2][2] - M[1][2] * D[2]) + M[0][2] * (D[1] * M[2][1] - M[1][1] * D[2])) / Det;
+		L[1] = (M[0][0] * (D[1] * M[2][2] - M[1][2] * D[2]) - D[0] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * D[2] - D[1] * M[2][0])) / Det;
+		L[2] = (M[0][0] * (M[1][1] * D[2] - D[1] * M[2][1]) - M[0][1] * (M[1][0] * D[2] - D[1] * M[2][0]) + D[0] * (M[1][0] * M[2][1] - M[1][1] * M[2][0])) / Det;
+		return true;
+	}
+
 	// Directions spread evenly over the sphere (a Fibonacci spiral).
 	const TArray<FVector3d>& HullDirections()
 	{
@@ -109,18 +140,254 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 		const double Box = FMath::Min3(Half.X - FMath::Abs(B.X), Half.Y - FMath::Abs(B.Y), Half.Z - FMath::Abs(B.Z));
 		return (float)-FMath::Min(Sim.Within(Piece, B), Box);
 	};
-	const int32 Nx = FMath::Max(2, (int32)FMath::CeilToDouble((Hi.X - Lo.X) / Cell)), Ny = FMath::Max(2, (int32)FMath::CeilToDouble((Hi.Y - Lo.Y) / Cell)),
+	// The points the box came from are far apart, a twelfth of the block for a big piece, so a thin part of the
+	// piece can reach well past them.  Where a node on a side of the grid is inside, the piece goes on beyond that
+	// side: the box grows that way and the test is made again, until the outer nodes are all outside or the block
+	// ends.  Without this the mesh ended at the box in a straight edge, and one saw through the hole.
+	int32 Nx = 0, Ny = 0, Nz = 0, Mx = 0, My = 0, Mz = 0;
+	TArray<float> Value;
+	for (int32 Pass = 0; ; ++Pass)
+	{
+		Nx = FMath::Max(2, (int32)FMath::CeilToDouble((Hi.X - Lo.X) / Cell));
+		Ny = FMath::Max(2, (int32)FMath::CeilToDouble((Hi.Y - Lo.Y) / Cell));
 		Nz = FMath::Max(2, (int32)FMath::CeilToDouble((Hi.Z - Lo.Z) / Cell));   // cells; nodes are one more each way
-	const int32 Mx = Nx + 1, My = Ny + 1, Mz = Nz + 1;
+		Mx = Nx + 1;
+		My = Ny + 1;
+		Mz = Nz + 1;
+		Value.SetNumUninitialized((int64)Mx * My * Mz);
+		ParallelFor(Mz, [&](int32 K)
+		{
+			for (int32 J = 0; J < My; ++J)
+				for (int32 I = 0; I < Mx; ++I) Value[((int64)K * My + J) * Mx + I] = Field(Lo + FVector3d(I, J, K) * Cell);
+		});
+		bool bLow[3] = { false, false, false }, bHigh[3] = { false, false, false };
+		for (int32 K = 0; K < Mz; ++K)
+			for (int32 J = 0; J < My; ++J)
+			{
+				const float* Row = &Value[((int64)K * My + J) * Mx];
+				const bool bSide = K == 0 || K == Mz - 1 || J == 0 || J == My - 1;
+				for (int32 I = 0; I < Mx; I += (bSide ? 1 : Mx - 1))
+				{
+					if (Row[I] >= 0.0f) continue;
+					bLow[0] |= I == 0;
+					bHigh[0] |= I == Mx - 1;
+					bLow[1] |= J == 0;
+					bHigh[1] |= J == My - 1;
+					bLow[2] |= K == 0;
+					bHigh[2] |= K == Mz - 1;
+				}
+			}
+		bool bGrow = false;
+		for (int32 A = 0; A < 3; ++A)
+		{
+			const double More = FMath::Max(8.0 * Cell, 0.5 * (Hi[A] - Lo[A])), Ends = Half[A] + 1.5 * Cell;
+			if (bLow[A] && Lo[A] > -Ends + 1e-9) { Lo[A] = FMath::Max(Lo[A] - More, -Ends); bGrow = true; }
+			if (bHigh[A] && Hi[A] < Ends - 1e-9) { Hi[A] = FMath::Min(Hi[A] + More, Ends); bGrow = true; }
+		}
+		if (!bGrow || Pass >= 8) break;
+		++Out.Grown;
+	}
 	auto NodeAt = [&](int32 I, int32 J, int32 K) { return Lo + FVector3d(I, J, K) * Cell; };
 	auto NodeIndex = [Mx, My](int32 I, int32 J, int32 K) { return ((int64)K * My + J) * Mx + I; };
-	TArray<float> Value;
-	Value.SetNumUninitialized((int64)Mx * My * Mz);
-	ParallelFor(Mz, [&](int32 K)
+
+	// The feathered rim of a shard.  Where two faces of the piece run nearly parallel and close in on each other,
+	// the stone between them gets thinner than a cell, and the grid shows it only where a node happens to fall
+	// inside: the rim came out in teeth and diamonds, the grid's own pattern.  So stone thinner than Blunt between
+	// two such faces counts as outside.  How thick the stone is does not depend on the grid, so the rim is now a
+	// clean line, blunt, a cell and a quarter high.  Faces at a wider angle are not touched: their edge is made
+	// sharp further down.  A piece that would lose all of its stone this way, a thin chip, keeps it.
+	const double Blunt = FMath::Max(0.0, (double)CVarSliceBluntThin.GetValueOnAnyThread()) * Cell;
+	if (Blunt > 0.0)
 	{
-		for (int32 J = 0; J < My; ++J)
-			for (int32 I = 0; I < Mx; ++I) Value[NodeIndex(I, J, K)] = Field(NodeAt(I, J, K));
-	});
+		TArray<TArray<TPair<int64, float>>> Was;
+		Was.SetNum(Mz);
+		int32 InsideBefore = 0;
+		for (const float V : Value) InsideBefore += V < 0.0f;
+		ParallelFor(Mz, [&](int32 K)
+		{
+			TArray<double, TInlineAllocator<16>> Depth;
+			TArray<FVector3d, TInlineAllocator<16>> Inward;
+			for (int32 J = 0; J < My; ++J)
+				for (int32 I = 0; I < Mx; ++I)
+				{
+					const int64 At = NodeIndex(I, J, K);
+					if (Value[At] >= 0.0f || Value[At] < -Blunt) continue;   // only stone this near a face can be this thin
+					const FVector3d B = NodeAt(I, J, K);
+					Sim.SideDepths(Piece, B, Depth, Inward);
+					for (int32 A = 0; A < 3; ++A)   // and the nearer outer face of the block each way
+					{
+						FVector3d N = FVector3d::ZeroVector;
+						N[A] = B[A] >= 0.0 ? -1.0 : 1.0;
+						Depth.Add(Half[A] - FMath::Abs(B[A]));
+						Inward.Add(N);
+					}
+					double Least = -Value[At];
+					for (int32 P = 0; P < Depth.Num(); ++P)
+						for (int32 Q = P + 1; Q < Depth.Num(); ++Q)
+						{
+							// Faces that look at each other: fully at 18 degrees between them and under, not at all from 32.
+							const double Facing = FMath::Clamp((-Inward[P].Dot(Inward[Q]) - 0.85) / 0.1, 0.0, 1.0);
+							if (Facing > 0.0) Least = FMath::Min(Least, 0.5 * (Depth[P] + Depth[Q] - Facing * Blunt));
+						}
+					if (Least < -Value[At]) { Was[K].Add(TPair<int64, float>(At, Value[At])); Value[At] = (float)-Least; }
+				}
+		});
+		int32 InsideAfter = 0;
+		for (const float V : Value) InsideAfter += V < 0.0f;
+		if (InsideAfter == 0 && InsideBefore > 0)
+		{
+			for (const TArray<TPair<int64, float>>& Slab : Was)
+				for (const TPair<int64, float>& Node : Slab) Value[Node.Key] = Node.Value;
+		}
+		else Out.Blunted = InsideBefore - InsideAfter;
+	}
+
+	// Stone too thin for the grid to show.  Where a piece thins out to less than a cell, at the feathered rim of
+	// a shard, single nodes fall inside it here and there, and each made a little diamond of its own or a tooth on
+	// the rim.  A node inside with at most one of its six neighbours inside is such a one and counts as outside
+	// (three rounds, so a row of them goes), and so does a clump of fewer than 12 nodes apart from the rest.
+	// A piece of only a few nodes, a chip, is left as it is: it could go altogether.
+	const float Gone = (float)(0.1 * Cell);
+	int32 NodesInside = 0;
+	for (const float V : Value) NodesInside += V < 0.0f;
+	const bool bTrim = NodesInside >= 60;
+	for (int32 Round = 0; bTrim && Round < 3; ++Round)
+	{
+		TArray<TArray<int64>> Thin;
+		Thin.SetNum(Mz);
+		ParallelFor(Mz, [&](int32 K)
+		{
+			for (int32 J = 0; J < My; ++J)
+				for (int32 I = 0; I < Mx; ++I)
+				{
+					const int64 At = NodeIndex(I, J, K);
+					if (Value[At] >= 0.0f) continue;
+					const int32 Beside = (I > 0 && Value[At - 1] < 0.0f) + (I + 1 < Mx && Value[At + 1] < 0.0f)
+						+ (J > 0 && Value[At - Mx] < 0.0f) + (J + 1 < My && Value[At + Mx] < 0.0f)
+						+ (K > 0 && Value[At - (int64)Mx * My] < 0.0f) + (K + 1 < Mz && Value[At + (int64)Mx * My] < 0.0f);
+					if (Beside <= 1) Thin[K].Add(At);
+				}
+		});
+		int32 Dropped = 0;
+		for (const TArray<int64>& Slab : Thin)
+		{
+			for (const int64 At : Slab) Value[At] = Gone;
+			Dropped += Slab.Num();
+		}
+		Out.Trimmed += Dropped;
+		if (!Dropped) break;
+	}
+	if (bTrim)
+	{
+		TArray<int32> Clump;   // which clump of inside nodes a node belongs to, 0 for none yet
+		Clump.SetNumZeroed((int64)Mx * My * Mz);
+		TArray<TArray<int64>> Clumps;
+		TArray<int64> Open;
+		int32 Largest = 0;
+		for (int64 Seed = 0; Seed < Clump.Num(); ++Seed)
+		{
+			if (Value[Seed] >= 0.0f || Clump[Seed]) continue;
+			TArray<int64>& Nodes = Clumps.AddDefaulted_GetRef();
+			const int32 Name = Clumps.Num();
+			Open.Reset();
+			Open.Add(Seed);
+			Clump[Seed] = Name;
+			while (Open.Num())
+			{
+				const int64 At = Open.Pop(EAllowShrinking::No);
+				Nodes.Add(At);
+				const int32 I = (int32)(At % Mx), J = (int32)((At / Mx) % My), K = (int32)(At / ((int64)Mx * My));
+				const int64 Next[6] = { I > 0 ? At - 1 : -1, I + 1 < Mx ? At + 1 : -1, J > 0 ? At - Mx : -1, J + 1 < My ? At + Mx : -1,
+					K > 0 ? At - (int64)Mx * My : -1, K + 1 < Mz ? At + (int64)Mx * My : -1 };
+				for (const int64 To : Next)
+					if (To >= 0 && Value[To] < 0.0f && !Clump[To]) { Clump[To] = Name; Open.Add(To); }
+			}
+			Largest = FMath::Max(Largest, Nodes.Num());
+		}
+		for (const TArray<int64>& Nodes : Clumps)
+		{
+			if (Nodes.Num() >= 12 || Nodes.Num() == Largest) continue;   // the piece itself stays, however small
+			for (const int64 At : Nodes) Value[At] = Gone;
+			Out.Trimmed += Nodes.Num();
+		}
+	}
+
+	// Surface nets (below) put a cell's vertex at the mean of where the surface crosses the cell's edges.  In a
+	// cell that holds an edge or a corner of the piece that mean lies inside the corner, so every edge came out
+	// cut off by up to a cell, and looked rounded.  The piece is what lies inside all of its surfaces, its breaks
+	// and the block's faces, so an edge is where two of them are met at once and a corner where three are.  A
+	// vertex with two or three surfaces within three quarters of a cell is moved to where they meet (Newton
+	// steps, each surface's own normal for its slope), if that is in the vertex's own cell and on the piece, and
+	// the surfaces are not nearly parallel there: the feathered rim of a thin shard is left as it is.
+	const bool bSharp = CVarSliceSharpEdges.GetValueOnAnyThread() != 0;
+	const double CreaseReach = 0.75 * Cell;
+	const auto DepthsAt = [&Sim, &Piece, Half](const FVector3d& X, const int32 Face[3], TArray<double, TInlineAllocator<16>>& Depth, TArray<FVector3d, TInlineAllocator<16>>& Inward)
+	{
+		Sim.SideDepths(Piece, X, Depth, Inward);
+		for (int32 A = 0; A < 3; ++A)   // then the nearer outer face of the block each way
+		{
+			FVector3d N = FVector3d::ZeroVector;
+			N[A] = -Face[A];
+			Depth.Add(Half[A] - Face[A] * X[A]);
+			Inward.Add(N);
+		}
+	};
+	const auto Sharpen = [&DepthsAt, Cell, CreaseReach](FVector3d& P, const FVector3d& CellLo, FCrease& Crease)
+	{
+		const int32 Face[3] = { P.X >= 0.0 ? 1 : -1, P.Y >= 0.0 ? 1 : -1, P.Z >= 0.0 ? 1 : -1 };
+		TArray<double, TInlineAllocator<16>> Depth;
+		TArray<FVector3d, TInlineAllocator<16>> Inward;
+		DepthsAt(P, Face, Depth, Inward);
+		const int32 Breaks = Depth.Num() - 3;
+		int32 Pick[3] = { -1, -1, -1 }, Num = 0;
+		while (Num < 3)   // the nearest surfaces first
+		{
+			int32 Best = -1;
+			for (int32 S = 0; S < Depth.Num(); ++S)
+			{
+				if (FMath::Abs(Depth[S]) > CreaseReach || (Best >= 0 && FMath::Abs(Depth[S]) >= FMath::Abs(Depth[Best]))) continue;
+				bool bFree = true;
+				for (int32 Q = 0; Q < Num; ++Q) bFree = bFree && Pick[Q] != S && FMath::Abs(Inward[S].Dot(Inward[Pick[Q]])) < 0.9;
+				if (bFree) Best = S;
+			}
+			if (Best < 0) break;
+			Pick[Num++] = Best;
+		}
+		for (; Num >= 2; --Num)   // the corner of all three, or else the edge of the nearest two
+		{
+			FVector3d X = P;
+			bool bOk = true;
+			for (int32 Round = 0; Round < 4 && bOk; ++Round)
+			{
+				DepthsAt(X, Face, Depth, Inward);
+				// The least move that puts X on all of them: minus G^T (G G^T)^-1 d, G the normals and d the depths.
+				double M[3][3] = { { 1.0, 0.0, 0.0 }, { 0.0, 1.0, 0.0 }, { 0.0, 0.0, 1.0 } }, D[3] = { 0.0, 0.0, 0.0 }, L[3] = { 0.0, 0.0, 0.0 };
+				for (int32 A = 0; A < Num; ++A)
+				{
+					D[A] = Depth[Pick[A]];
+					for (int32 B = 0; B < Num; ++B) M[A][B] = Inward[Pick[A]].Dot(Inward[Pick[B]]);
+				}
+				bOk = Solve3(M, D, L);
+				for (int32 A = 0; bOk && A < Num; ++A) X -= Inward[Pick[A]] * L[A];
+			}
+			if (bOk)
+			{
+				DepthsAt(X, Face, Depth, Inward);
+				for (int32 A = 0; A < Num; ++A) bOk = bOk && FMath::Abs(Depth[Pick[A]]) < 0.2 * Cell;
+				for (const double Other : Depth) bOk = bOk && Other > -0.3 * Cell;
+				for (int32 A = 0; A < 3; ++A) bOk = bOk && X[A] > CellLo[A] - 0.25 * Cell && X[A] < CellLo[A] + 1.25 * Cell;
+			}
+			if (!bOk) continue;
+			P = X;
+			Crease.Num = Num;
+			for (int32 A = 0; A < Num; ++A)
+			{
+				Crease.Out[A] = FVector3f(-Inward[Pick[A]]);
+				Crease.bBreak[A] = Pick[A] < Breaks;
+			}
+			return;
+		}
+	};
 
 	// Surface nets: a vertex in every cell the surface passes through, at the mean of the points where the
 	// surface crosses the cell's edges (the test is close to a distance, so linear in between); its normal is
@@ -130,8 +397,10 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	TArray<int32> VertexOf;
 	VertexOf.Init(-1, Nx * Ny * Nz);
 	TArray<TArray<FVector3d>> SlabPoints, SlabNormals;
+	TArray<TArray<FCrease>> SlabCreases;
 	SlabPoints.SetNum(Nz);
 	SlabNormals.SetNum(Nz);
+	SlabCreases.SetNum(Nz);
 	ParallelFor(Nz, [&](int32 K)
 	{
 		for (int32 J = 0; J < Ny; ++J)
@@ -161,16 +430,23 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 					(V[2] + V[3] + V[6] + V[7]) - (V[0] + V[1] + V[4] + V[5]),
 					(V[4] + V[5] + V[6] + V[7]) - (V[0] + V[1] + V[2] + V[3]));
 				VertexOf[((int64)K * Ny + J) * Nx + I] = SlabPoints[K].Num();
-				SlabPoints[K].Add(Lo + (FVector3d(I, J, K) + Sum / Count) * Cell);
+				FVector3d Point = Lo + (FVector3d(I, J, K) + Sum / Count) * Cell;
+				FCrease Crease;
+				if (bSharp) Sharpen(Point, Lo + FVector3d(I, J, K) * Cell, Crease);
+				SlabPoints[K].Add(Point);
 				SlabNormals[K].Add(Gradient.GetSafeNormal());
+				SlabCreases[K].Add(Crease);
 			}
 	});
 	TArray<int32> First;
 	First.SetNumZeroed(Nz + 1);
 	for (int32 K = 0; K < Nz; ++K) First[K + 1] = First[K] + SlabPoints[K].Num();
+	TArray<FCrease> Creases;
+	Creases.SetNum(First[Nz]);
 	ParallelFor(Nz, [&](int32 K)
 	{
 		for (int32 C = K * Nx * Ny; C < (K + 1) * Nx * Ny; ++C) if (VertexOf[C] >= 0) VertexOf[C] += First[K];
+		for (int32 V = 0; V < SlabCreases[K].Num(); ++V) Creases[First[K] + V] = SlabCreases[K][V];
 	});
 	auto CellVertex = [&](int32 I, int32 J, int32 K) { return VertexOf[((int64)K * Ny + J) * Nx + I]; };
 	TArray<TArray<FIndex3i>> SlabTriangles;
@@ -182,6 +458,13 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 		{
 			if (A < 0 || B < 0 || C < 0 || D < 0) return;
 			if (bFlip) Swap(B, D);
+			// A quad folded over an edge of the piece is cut along the edge, not across it.
+			if (Creases[B].Num >= 2 && Creases[D].Num >= 2 && !(Creases[A].Num >= 2 && Creases[C].Num >= 2))
+			{
+				Tris.Add(FIndex3i(A, B, D));
+				Tris.Add(FIndex3i(B, C, D));
+				return;
+			}
 			Tris.Add(FIndex3i(A, B, C));
 			Tris.Add(FIndex3i(A, C, D));
 		};
@@ -210,11 +493,40 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 			Mesh.AppendVertex(ToUnreal(SlabPoints[K][V], Scale));
 			Normals.Add(FVector3f(ToUnreal(SlabNormals[K][V], 1.0)));
 		}
+	if (CVarSliceCheckMeshes.GetValueOnAnyThread() != 0)
+	{
+		// A surface is closed when every edge has an even number of triangles: two, or four where two sheets touch.
+		TMap<uint64, int32> Uses;
+		for (const TArray<FIndex3i>& Tris : SlabTriangles)
+			for (const FIndex3i& T : Tris)
+			{
+				if (T.A == T.B || T.B == T.C || T.A == T.C) continue;
+				for (int32 C = 0; C < 3; ++C)
+				{
+					const uint32 A = (uint32)FMath::Min(T[C], T[(C + 1) % 3]), B = (uint32)FMath::Max(T[C], T[(C + 1) % 3]);
+					++Uses.FindOrAdd(((uint64)A << 32) | B);
+				}
+			}
+		Out.Open = 0;
+		for (const TPair<uint64, int32>& Use : Uses) Out.Open += Use.Value & 1;
+	}
 	double Volume = 0.0;
 	for (const TArray<FIndex3i>& Tris : SlabTriangles)
 		for (const FIndex3i& T : Tris)
-			if (Mesh.AppendTriangle(T) >= 0)
-				Volume += Mesh.GetVertex(T.A).Dot(Mesh.GetVertex(T.B).Cross(Mesh.GetVertex(T.C)));
+		{
+			if (T.A == T.B || T.B == T.C || T.A == T.C) continue;
+			if (Mesh.AppendTriangle(T) < 0)
+			{
+				// The mesh takes no third triangle on an edge.  Where stone is about a cell thick the two sheets of
+				// its surface share the cell's vertex, and that asks for one: left out, it was a hole in the piece.
+				// It goes in on vertices of its own, at the same places.
+				const FIndex3i Own(Mesh.AppendVertex(Mesh.GetVertex(T.A)), Mesh.AppendVertex(Mesh.GetVertex(T.B)), Mesh.AppendVertex(Mesh.GetVertex(T.C)));
+				for (const int32 V : { T.A, T.B, T.C }) { Normals.Add(FVector3f(Normals[V])); Creases.Add(FCrease(Creases[V])); }
+				if (Mesh.AppendTriangle(Own) < 0) continue;
+				++Out.Patched;
+			}
+			Volume += Mesh.GetVertex(T.A).Dot(Mesh.GetVertex(T.B).Cross(Mesh.GetVertex(T.C)));
+		}
 	if (Mesh.TriangleCount() == 0) return;
 	// Unreal draws the side a triangle winds clockwise to (left-handed): with Cross(B - A, C - A) pointing out the
 	// signed volume is positive, and that is the inside.
@@ -241,22 +553,77 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	UV0->ClearElements();
 	UV1->ClearElements();
 	NormalLayer->ClearElements();
-	TArray<int32> E0, E1, En;
-	E0.Init(-1, Mesh.MaxVertexID());
-	E1.Init(-1, Mesh.MaxVertexID());
+	// A vertex has one normal, the slope of the test there, except on an edge of the piece: there each face that
+	// meets at the vertex gets a normal of its own (an outer face its own, a break the mean of its triangles at
+	// the vertex), so the light breaks at the edge instead of bending round it.  The texture coordinates go by
+	// the same elements, since a break and an outer face that meet at a vertex read the volume at different
+	// places (below).
+	struct FElement { int32 Vertex; int32 Slot; };   // Slot: which face of an edge vertex, or -1
+	TArray<FElement> Elements;
+	TArray<FVector3d> Gathered;
+	TArray<int32> En, Slots;
 	En.Init(-1, Mesh.MaxVertexID());
 	for (const int32 V : Mesh.VertexIndicesItr())
 	{
-		E0[V] = UV0->AppendElement(FVector2f::ZeroVector);
-		E1[V] = UV1->AppendElement(FVector2f::ZeroVector);
 		En[V] = NormalLayer->AppendElement(bSimplified ? FVector3f::UpVector : Normals[V]);
+		Elements.Add(FElement{ V, -1 });
 	}
+	Gathered.SetNumZeroed(Elements.Num());
+	const bool bEdges = bSharp && !bSimplified && Creases.Num() >= Mesh.MaxVertexID();   // simplifying renumbers the vertices
+	if (bEdges) Slots.Init(-1, 3 * Mesh.MaxVertexID());
 	for (const int32 T : Mesh.TriangleIndicesItr())
 	{
 		const FIndex3i Tri = Mesh.GetTriangle(T);
-		UV0->SetTriangle(T, FIndex3i(E0[Tri.A], E0[Tri.B], E0[Tri.C]));
-		UV1->SetTriangle(T, FIndex3i(E1[Tri.A], E1[Tri.B], E1[Tri.C]));
-		NormalLayer->SetTriangle(T, FIndex3i(En[Tri.A], En[Tri.B], En[Tri.C]));
+		FIndex3i El(En[Tri.A], En[Tri.B], En[Tri.C]);
+		if (bEdges && (Creases[Tri.A].Num >= 2 || Creases[Tri.B].Num >= 2 || Creases[Tri.C].Num >= 2))
+		{
+			// The way the triangle faces, out of the piece, as long as its area.
+			FVector3d Face = (Mesh.GetVertex(Tri.B) - Mesh.GetVertex(Tri.A)).Cross(Mesh.GetVertex(Tri.C) - Mesh.GetVertex(Tri.A));
+			if (Face.Dot(FVector3d(Normals[Tri.A] + Normals[Tri.B] + Normals[Tri.C])) < 0.0) Face = -Face;
+			for (int32 C = 0; C < 3; ++C)
+			{
+				const int32 V = Tri[C];
+				const FCrease& Crease = Creases[V];
+				if (Crease.Num < 2) continue;
+				int32 Slot = 0;
+				double Best = -1e18;
+				for (int32 S = 0; S < Crease.Num; ++S)
+				{
+					const double Along = Face.Dot(ToUnreal(FVector3d(Crease.Out[S]), 1.0));
+					if (Along > Best) { Best = Along; Slot = S; }
+				}
+				int32 Id = Slots[3 * V + Slot];
+				if (Id < 0)
+				{
+					Id = NormalLayer->AppendElement(Normals[V]);
+					Slots[3 * V + Slot] = Id;
+					Elements.Add(FElement{ V, Slot });
+					Gathered.Add(FVector3d::ZeroVector);
+				}
+				Gathered[Id] += Face;
+				El[C] = Id;
+			}
+		}
+		NormalLayer->SetTriangle(T, El);
+	}
+	for (int32 E = 0; E < Elements.Num(); ++E)
+	{
+		const FElement& Of = Elements[E];
+		if (Of.Slot < 0) continue;
+		const FCrease& Crease = Creases[Of.Vertex];
+		if (!Crease.bBreak[Of.Slot]) NormalLayer->SetElement(E, FVector3f(ToUnreal(FVector3d(Crease.Out[Of.Slot]), 1.0)));
+		else if (Gathered[E].SquaredLength() > 0.0) NormalLayer->SetElement(E, FVector3f(Gathered[E].GetSafeNormal()));
+	}
+	for (int32 E = 0; E < Elements.Num(); ++E)
+	{
+		UV0->AppendElement(FVector2f::ZeroVector);
+		UV1->AppendElement(FVector2f::ZeroVector);
+	}
+	for (const int32 T : Mesh.TriangleIndicesItr())
+	{
+		const FIndex3i El = NormalLayer->GetTriangle(T);
+		UV0->SetTriangle(T, El);
+		UV1->SetTriangle(T, El);
 	}
 	if (bSimplified) FMeshNormals::QuickRecomputeOverlayNormals(Mesh);
 	// An outer face of the block reads the volume where it is.  A broken face reads it a voxel and a half inside
@@ -264,18 +631,25 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	// its own stone.  That is what keeps a line scored into one of them off the other.
 	const double TextureInset = 1.5 * Sim.Vox();
 	const auto InBox = [Half](const FVector3d& B) { return FMath::Min3(Half.X - FMath::Abs(B.X), Half.Y - FMath::Abs(B.Y), Half.Z - FMath::Abs(B.Z)); };
-	ParallelFor(Mesh.MaxVertexID(), [&](int32 V)
+	ParallelFor(Elements.Num(), [&](int32 E)
 	{
-		if (!Mesh.IsVertex(V)) return;
+		const int32 V = Elements[E].Vertex, Slot = Elements[E].Slot;
 		FVector3d B = ToBlock(Mesh.GetVertex(V), Scale);
-		if (Sim.Within(Piece, B) < InBox(B))   // a break, or the form the block started as, is nearer than the box
+		// A break, or the form the block started as, is nearer than the box; on an edge the face says which it is.
+		const double Inside = Sim.Within(Piece, B);
+		const bool bBroken = Slot >= 0 ? Creases[V].bBreak[Slot] : Inside < InBox(B);
+		// The second number of the second pair tells the material a break from the faces the object began with (its
+		// outer faces and its form): the stone's grain stands out on a break, and a statue's skin stays smooth.
+		const bool bBreak = bBroken && (Slot >= 0 || !Sim.HasForm() || Sim.FormDepth(B) > Inside + 1e-9);
+		if (bBroken)
 		{
-			const FVector3d Outward = ToBlock(FVector3d(NormalLayer->GetElement(En[V])), 1.0);
+			const FVector3d Outward = ToBlock(FVector3d(NormalLayer->GetElement(E)), 1.0);
 			const FVector3d In = B - Outward.GetSafeNormal() * TextureInset;
-			if (FMath::Min(Sim.Within(Piece, In), InBox(In)) > 0.0) B = In;   // a sliver too thin for that keeps its own place
+			// A sliver too thin for that keeps its own place.  On an edge with an outer face the point lies in that face.
+			if (Sim.Within(Piece, In) > 0.0 && InBox(In) > -0.25 * Sim.Vox()) B = In;
 		}
-		UV0->SetElement(E0[V], FVector2f((float)(B.X / Half.X * 0.5 + 0.5), (float)(-B.Y / Half.Y * 0.5 + 0.5)));
-		UV1->SetElement(E1[V], FVector2f((float)(B.Z / Half.Z * 0.5 + 0.5), 0.0f));
+		UV0->SetElement(E, FVector2f((float)(B.X / Half.X * 0.5 + 0.5), (float)(-B.Y / Half.Y * 0.5 + 0.5)));
+		UV1->SetElement(E, FVector2f((float)(B.Z / Half.Z * 0.5 + 0.5), bBreak ? 1.0f : 0.0f));
 	});
 	const double Simplified = FPlatformTime::Seconds();
 	Out.SimplifyMs = (Simplified - Marched) * 1000.0;

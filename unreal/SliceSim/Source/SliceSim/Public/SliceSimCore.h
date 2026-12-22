@@ -278,6 +278,10 @@ public:
 	/** The shader's within(): how far P is inside the piece across its nearest bounding surface, negative outside.
 	 * The outer faces of the block are not counted. */
 	double Within(const FSlicePiece& Piece, const FVector3d& P) const;
+	/** What Within takes the least of: for each surface that bounds the piece, how far inside it P is, and the way
+	 * that grows (the surface's own normal, turned into the piece).  The block's outer faces and the form are not
+	 * among them.  An edge of the piece is where two of these are zero at once. */
+	void SideDepths(const FSlicePiece& Piece, const FVector3d& P, TArray<double, TInlineAllocator<16>>& Depths, TArray<FVector3d, TInlineAllocator<16>>& Inward) const;
 	/** The shader's trace(): the first point of the piece along a ray (block units, the piece's own frame). */
 	bool Trace(const FSlicePiece& Piece, const FVector3d& Ro, const FVector3d& Rd, FSliceHit& Out) const;
 	/** Points of the piece: those of the coarse grid, or of a fine one where the piece is too small for that. */

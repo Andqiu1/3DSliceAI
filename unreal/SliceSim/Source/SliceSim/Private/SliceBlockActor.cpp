@@ -342,6 +342,7 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 {
 	const double Arrived = FPlatformTime::Seconds();
 	double March = 0.0, Simplify = 0.0, Collide = 0.0, SetMs = 0.0, BodyMs = 0.0;
+	int32 Grown = 0, Patched = 0, Trimmed = 0, Blunted = 0, OpenEdges = -1;
 	int32 Triangles = 0, Hulls = 0, HullPoints = 0;
 	TMap<int32, int32> CameFrom;   // pieces set where another is: they also take its motion, below
 	for (int32 I = 0; I < Built.Num(); ++I)
@@ -352,6 +353,11 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 		March = FMath::Max(March, Piece.MarchMs);
 		Simplify = FMath::Max(Simplify, Piece.SimplifyMs);
 		Collide = FMath::Max(Collide, Piece.CollisionMs);
+		Grown += Piece.Grown;
+		Patched += Piece.Patched;
+		Trimmed += Piece.Trimmed;
+		Blunted += Piece.Blunted;
+		if (Piece.Open >= 0) OpenEdges = FMath::Max(OpenEdges, 0) + Piece.Open;
 		Triangles += Piece.Triangles;
 		Hulls += Piece.Hulls.Num();
 		for (const TArray<FVector>& H : Piece.Hulls) HullPoints = FMath::Max(HullPoints, H.Num());
@@ -430,8 +436,9 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 		Push.Remove(Piece.PieceId);
 	}
 	const double Now = FPlatformTime::Seconds();
-	UE_LOG(LogSliceSim, Log, TEXT("Meshes: %d pieces in %.0f ms (slowest piece: grid and surface %.0f ms, simplify and normals %.0f ms, collision %.0f ms), %d triangles, %d convex parts of up to %d points; placing them %.0f ms (meshes %.0f, collision %.0f, bodies and materials %.0f)"),
-		Built.Num(), (Arrived - MeshStart) * 1000.0, March, Simplify, Collide, Triangles, Hulls, HullPoints, (Now - Arrived) * 1000.0, SetMs, BodyMs, PlacedMs);
+	UE_LOG(LogSliceSim, Log, TEXT("Meshes: %d pieces in %.0f ms (slowest piece: grid and surface %.0f ms, simplify and normals %.0f ms, collision %.0f ms), %d triangles, %d convex parts of up to %d points; placing them %.0f ms (meshes %.0f, collision %.0f, bodies and materials %.0f); to close the surfaces: grids grown %d times, %d triangles on their own vertices, %d thin nodes dropped, %d nodes of feathered rim%s"),
+		Built.Num(), (Arrived - MeshStart) * 1000.0, March, Simplify, Collide, Triangles, Hulls, HullPoints, (Now - Arrived) * 1000.0, SetMs, BodyMs, PlacedMs, Grown, Patched, Trimmed, Blunted,
+		OpenEdges >= 0 ? *FString::Printf(TEXT(", %d open edges"), OpenEdges) : TEXT(""));
 	if (bRefining)
 	{
 		bRefining = false;
