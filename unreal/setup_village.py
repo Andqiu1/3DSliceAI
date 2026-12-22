@@ -118,6 +118,7 @@ float fresh = smoothstep(0.75, 1.0, Vc.b);
 // Timber that has stood in the rain for years is grey; where it breaks, its own colour shows.
 float grey = dot(c, float3(0.3, 0.55, 0.15));
 if (id == 10.0 || id == 11.0) c = lerp(grey.xxx * float3(1.16, 1.0, 0.86), c, lerp(0.22, 0.62, fresh)) * (id == 10.0 ? lerp(0.8, 1.5, fresh) : 1.25);
+if (id == 10.0) c = lerp(c, float3(0.51, 0.345, 0.18) * (0.5 + 2.0 * grey), 0.85 * fresh);      // freshly split pine is pale
 if (id == 11.0)
 {
     // Boards of a hand's breadth, no two weathered alike, with gaps between them.  Far off they melt into one tone.

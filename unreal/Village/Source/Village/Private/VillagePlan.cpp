@@ -610,7 +610,7 @@ namespace village
 		if (timber) wall = decay > 0.5 || r.chance(0.5) ? RottenWood : PaintedPlanks;
 		const bool plaster = wall == ClayPlaster || wall == GreyPlaster;
 		const Material core = plaster ? OldBrick : wall == Ashlar ? Rock : wall == PaintedPlanks ? Pine : wall;
-		const Material inside = timber ? wall : wall == Ashlar ? Ashlar : r.chance(0.6) ? GreyPlaster : ClayPlaster;
+		const Material inside = timber ? wall : wall == Ashlar && (b.type == BuildingType::Hall || r.chance(0.3)) ? Ashlar : r.chance(0.6) ? GreyPlaster : ClayPlaster;
 		const Material roof = timber && r.chance(0.55) ? RottenWood : r.chance(0.85) ? usualRoof : ClayTile;
 		const double T = timber ? 8 : wall == Ashlar ? 44 : r.chance(0.5) ? 32 : 36;
 		const double storey = b.type == BuildingType::Barn ? 340 : b.type == BuildingType::Hall ? 320 : b.type == BuildingType::Shed ? 220 : 268;
@@ -761,7 +761,7 @@ namespace village
 		}
 
 		// The roof: two slopes that meet at the ridge, on rafters and a ridge beam.
-		const double eave = timber ? 28 : 36, verge = 26, thick = roof == RottenWood ? 8 : 16;
+		const double eave = timber ? 28 : 36, verge = 26, thick = roof == RottenWood ? 8 : roof == SlateTile ? 7 : 10;      // tiles on boards
 		const Material beam = wood(decay);
 		const bool roofed = !ruin;
 		const double ridge = H + D / 2 * tanP;
