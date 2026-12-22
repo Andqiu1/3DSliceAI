@@ -96,6 +96,7 @@ private:
 	// The tour of a test.
 	struct FTour { bool bOn = false; int32 Step = 0, House = 0, Blow = 0, Shots = 0; double Next = 0.0, Began = 0.0, ShotAt = -9.0; FVector4 Parts = FVector4(0, 0, 0, 0); TArray<float> Frames, Busy; FString Folder; FVector Eye = FVector::ZeroVector; FRotator Look = FRotator::ZeroRotator; } Tour;
 	void TourTick(float DeltaTime);
+	void FeetTick(double Now);
 	void Shot(const FString& Name);
 };
 

@@ -1099,6 +1099,54 @@ bool AVillageActor::FindPart(int32 KindOf, int32 Front, double Distance, FTransf
 	return Best > 0.0;
 }
 
+FString AVillageActor::Describe(const UPrimitiveComponent* Part) const
+{
+	static const TCHAR* Kinds[] = { TEXT("wall"), TEXT("roof"), TEXT("floor"), TEXT("beam"), TEXT("door"), TEXT("step"), TEXT("chimney"), TEXT("garden wall"), TEXT("fence"), TEXT("furniture"), TEXT("trim") };
+	if (!Part) return TEXT("nothing");
+	if (const UVillageBody* B = Cast<UVillageBody>(Part); B && B->Panel != INDEX_NONE && World3.IsValid())
+	{
+		const Panel& P = World3->ThePlan.panels[B->Panel];
+		return FString::Printf(TEXT("%s %d of house %d, %.0f by %.0f by %.0f cm, %.0f%% left"), Kinds[(int32)P.kind], B->Panel, P.building, P.width, P.height, P.thick, 100.0 * World3->Parts.slabs[B->Panel].solids / FMath::Max(1, World3->Parts.slabs[B->Panel].w * World3->Parts.slabs[B->Panel].h));
+	}
+	if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Part); C && C->Debris != INDEX_NONE) return FString::Printf(TEXT("a loose piece of %.0f kg"), C->GetMass());
+	return Part->GetName();
+}
+
+TArray<AVillageActor::FWay> AVillageActor::GetWays() const
+{
+	TArray<FWay> Out;
+	if (!World3.IsValid()) return Out;
+	const Plan& P = World3->ThePlan;
+	const auto On = [&](V2 At) { return FVector(At.x, At.y, P.groundAt(At)); };
+	for (int32 I = 0; I < NumBuildings(); ++I)
+	{
+		const Building& B = P.buildings[I];
+		const V2 In = B.right.side();
+		const double Front = (B.middle - B.door).dot(In) - 0.5 * B.depth;          // from the spot before the door to the wall
+		const V2 Room = B.door + In * (Front + 150.0);
+		FWay& Door = Out.AddDefaulted_GetRef();
+		Door.Name = FString::Printf(TEXT("door %d"), I);
+		Door.Points = { On(B.door - In * 60.0), On(B.door), FVector(Room.x, Room.y, B.floor) };
+		TArray<const Panel*> Treads;
+		for (int32 K = 0; K < B.numPanels; ++K)
+			if (const Panel& Q = P.panels[B.firstPanel + K]; Q.kind == Kind::Step && Q.origin.z > B.floor + 5.0) Treads.Add(&Q);
+		if (Treads.Num() < 6) continue;
+		Treads.Sort([](const Panel& X, const Panel& Y) { return X.origin.z < Y.origin.z; });
+		const V3 Low = Treads[0]->at(0.5 * Treads[0]->width, 0.5 * Treads[0]->height), High = Treads.Last()->at(0.5 * Treads.Last()->width, 0.5 * Treads.Last()->height), Way = Treads[0]->V, Aside = Treads.Last()->U * -1;      // at the head of the stair one turns into the room
+		FWay& Stair = Out.AddDefaulted_GetRef();
+		Stair.Name = FString::Printf(TEXT("stair %d"), I);
+		Stair.Points = { FVector(Low.x - 70.0 * Way.x, Low.y - 70.0 * Way.y, B.floor), Vec(Low), Vec(High), Vec(High) + Vec(Way) * 12.0, Vec(High) + Vec(Way) * 12.0 + Vec(Aside) * 110.0 };
+	}
+	for (size_t L = 0; L < P.lanes.size(); ++L)
+	{
+		FWay& Lane = Out.AddDefaulted_GetRef();
+		Lane.Name = FString::Printf(TEXT("lane %d"), (int32)L);
+		for (size_t K = 0; K < P.lanes[L].points.size(); K += 3)
+			if (const V2 At = P.lanes[L].points[K].p; At.length() < 12300.0) Lane.Points.Add(On(At));
+	}
+	return Out;
+}
+
 FTransform AVillageActor::GetInside(int32 BuildingIndex, int32 Storey) const
 {
 	if (!World3.IsValid() || BuildingIndex < 0 || BuildingIndex >= NumBuildings()) return Start;

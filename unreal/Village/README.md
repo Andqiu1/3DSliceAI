@@ -23,7 +23,7 @@ Build the project, open it, run `unreal/setup_village.py` with File > Execute Py
 
 ## How a village comes about
 
-`VillagePlan.cpp` has no Unreal in it, so `Tests/plan_test.cpp` can check hundreds of villages in a minute.
+`VillagePlan.cpp` has no Unreal in it, so `Tests/plan_test.cpp` can check hundreds of villages in a few minutes.
 
 1. **Land.** Hills from the same hashed lattice noise the textures use.
 2. **Square and roads.** Two to four main lanes run from the square to the edge of the map. Each is the cheapest path over the land. Steep stretches cost more, so lanes wind, and where winding costs too much they turn into stairs.
@@ -68,6 +68,8 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public break_test.cpp ..\Source\Vill
 ```
 
 With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` asks for another village after 14 seconds, while the first one's textures are still being made, and `-VillageWait=60` starts the tour after a minute without waiting for the textures. `-VillageRounds=5` tours five villages in a row and logs the memory in use. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
+
+With `-VillageTour -VillageFeet` the player's own body goes in at every door, up every stair and along every lane, about five minutes a village, and the log says where it was stopped and by what. A door that was left shut it breaks open with the axe. `-VillageFeetOnly=door+stai` leaves out the lanes.
 
 ## Speed
 

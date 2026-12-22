@@ -107,6 +107,8 @@ namespace village
 		int solids = 0;
 		bool touched = false;                            // anything missing or cracked
 		bool loose = false;                              // a piece that lies about: nothing holds it
+		double shaken = 0;                               // the blows a door has had: they work its hinges loose
+		bool hung(int left) const { return left >= (0.62 + 0.045 * shaken) * w * h; }      // whether the hinges still hold what is left of it
 
 		bool solid(int i, int j) const { return i >= 0 && j >= 0 && i < w && j < h && (cell[(size_t)j * w + i] & Solid); }
 		bool shape(int i, int j) const { return i >= 0 && j >= 0 && i < w && j < h && (cell[(size_t)j * w + i] & Shape); }

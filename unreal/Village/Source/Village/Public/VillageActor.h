@@ -73,6 +73,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Village") FTransform GetViewOf(int32 Building, int32 Wall, double Distance) const;
 	/** A place to stand before some part of a kind and a front material (any if below 0); and one inside a house. */
 	bool FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View) const;
+	/** Ways a player should be able to walk, for testing: in at every door, up every stair, along every lane.  Points on the ground. */
+	struct FWay { FString Name; TArray<FVector> Points; };
+	TArray<FWay> GetWays() const;
+	FString Describe(const UPrimitiveComponent* Part) const;
 	FTransform GetInside(int32 BuildingIndex, int32 Storey = 0) const;
 	UFUNCTION(BlueprintPure, Category = "Village") int32 NumBuildings() const;
 

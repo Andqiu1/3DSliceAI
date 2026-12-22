@@ -175,6 +175,7 @@ namespace village
 		bool bars(V2 a, V2 b) const;
 		void seat(Building& b);
 		void raise(int index);
+		void easeLanes();
 		void addStairs();
 		void addGardens();
 		void addWell();

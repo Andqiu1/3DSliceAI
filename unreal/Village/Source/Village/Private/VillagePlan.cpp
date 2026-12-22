@@ -625,7 +625,12 @@ namespace village
 			for (const V2 p : { corner + right * (W * k / 24), corner + right * (W * k / 24) + in * D, corner + in * (D * k / 24), corner + in * (D * k / 24) + right * W })
 				base = std::min(base, groundAt(p));
 		buildings[index].base = base;
-		const double deep = b.floor - base + 40, F = T + 10;
+		// The ground beside it may still give way to a lane (easeLanes), so they reach as deep as the land a few steps out.
+		double low = base;
+		for (int k = 0; k <= 12; ++k)
+			for (const V2 p : { corner + right * (W * k / 12) - in * 150, corner + right * (W * k / 12) + in * (D + 150), corner + in * (D * k / 12) - right * 150, corner + in * (D * k / 12) + right * (W + 150) })
+				low = std::min(low, groundAt(p));
+		const double deep = b.floor - low + 40, F = T + 10;
 		const auto footing = [&](V3 o, V3 u, V3 n, double width)
 		{
 			Panel p; p.kind = Kind::Wall; p.building = index; p.origin = o; p.U = u; p.V = Up; p.N = n;
@@ -1082,6 +1087,54 @@ namespace village
 		}
 	}
 
+	/** A lane may pass ground that a house had taken first, at another height: there a wedge of earth stood in the lane.
+	 *  The land around such a place relaxes into a gentle ramp; the ground at walls, doors and stairs stays. */
+	void Plan::easeLanes()
+	{
+		std::vector<uint8_t> kind((size_t)Nodes * Nodes, 0);                     // 1 may move, 2 stays
+		const auto mark = [&](V2 p, double reach, const auto& what)
+		{
+			for (int j = std::max(1, (int)((p.y - reach + Half) / Spacing)); j <= std::min(Nodes - 2, (int)((p.y + reach + Half) / Spacing) + 1); ++j)
+				for (int i = std::max(1, (int)((p.x - reach + Half) / Spacing)); i <= std::min(Nodes - 2, (int)((p.x + reach + Half) / Spacing) + 1); ++i)
+					what(kind[(size_t)j * Nodes + i], V2{ i * Spacing - Half, j * Spacing - Half });
+		};
+		std::vector<LanePoint*> off;
+		for (Lane& l : lanes)
+			for (LanePoint& q : l.points)
+				if (!q.stairs && std::max(std::fabs(q.p.x), std::fabs(q.p.y)) < Half - 300 && std::fabs(groundAt(q.p) - q.z) > 15)
+				{
+					off.push_back(&q);
+					mark(q.p, 600, [&](uint8_t& k, V2 at) { if ((at - q.p).length() < 600) k = 1; });
+				}
+		if (off.empty()) return;
+		for (const Lane& l : lanes)
+			for (const LanePoint& q : l.points)
+				if (q.stairs) mark(q.p, q.half + 110, [&](uint8_t& k, V2 at) { if ((at - q.p).length() < q.half + 110) k = 2; });
+		for (const Building& b : buildings)
+		{
+			const Box walls = boxOf(b, 0);
+			const V2 in = b.right.side();
+			mark(b.middle, 0.5 * std::hypot(b.width, b.depth) + 300, [&](uint8_t& k, V2 at)
+			{
+				const V2 from = at - b.door;
+				if (distanceToBox(walls, at) < 60 || (std::fabs(from.dot(b.right)) < 130 && std::fabs(from.dot(in)) < 100)) k = 2;
+			});
+		}
+		for (int turn = 0; turn < 150; ++turn)
+			for (int j = 1; j + 1 < Nodes; ++j)
+				for (int i = 1; i + 1 < Nodes; ++i)
+				{
+					const size_t c = (size_t)j * Nodes + i;
+					if (kind[c] == 1) height[c] = 0.25f * (height[c - 1] + height[c + 1] + height[c - Nodes] + height[c + Nodes]);
+				}
+		for (Lane& l : lanes)
+			for (LanePoint& q : l.points)
+			{
+				const int i = (int)std::lround((q.p.x + Half) / Spacing), j = (int)std::lround((q.p.y + Half) / Spacing);
+				if (!q.stairs && i >= 0 && j >= 0 && i < Nodes && j < Nodes && kind[(size_t)j * Nodes + i]) q.z = groundAt(q.p);
+			}
+	}
+
 	void Plan::addStairs()
 	{
 		Random r(hashOf(seed, 60));
@@ -1339,7 +1392,9 @@ namespace village
 				const size_t c = (size_t)j * Nodes + i;
 				const double wear = 0.5 + 0.5 * fractal(seed + 61, p.x / 900, p.y / 900, 2);
 				const double plaza = (p - square).length() - squareRadius, paved = std::min<double>(mainAway[c], plaza);
-				const double cobble = (1 - smoothstep(-40, 90, paved)) * (paved < -200 ? 1 : 0.55 + 0.45 * smoothstep(0.2, 0.55, wear));
+				// Out of the village the stones are lost under dirt, before the map ends.
+				const double kept = 1 - smoothstep(Half - 3000, Half - 700, std::max(std::fabs(p.x), std::fabs(p.y)) + 500 * noise(seed + 64, p.x / 500, p.y / 500));
+				const double cobble = kept * (1 - smoothstep(-40, 90, paved)) * (paved < -200 ? 1 : 0.55 + 0.45 * smoothstep(0.2, 0.55, wear));
 				const double trail = (1 - smoothstep(-20, 160, std::min<double>(away[c], paved))) * (1 - cobble);
 				double yard = 1e9;
 				for (const Building& b : buildings)
@@ -1488,6 +1543,7 @@ namespace village
 				}
 		}
 		for (int k = 0; k < (int)buildings.size(); ++k) raise(k);
+		easeLanes();
 		addStairs();
 		addGardens();
 		addWell();

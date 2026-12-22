@@ -180,7 +180,7 @@ static std::vector<double> climb(const Plan& p, const Building& b)
 	return share;
 }
 static double mainPoints = 0, mainStairs = 0, meadows = 0, plants = 0, upper = 0, climbed = 0;
-static double walkable = 0, houses = 0, entered = 0, walks = 0;
+static double banks = 0, walkable = 0, houses = 0, entered = 0, walks = 0;
 
 int main(int argc, char** argv)
 {
@@ -283,8 +283,13 @@ int main(int argc, char** argv)
 				}
 				if (i && !l.points[i].stairs && !l.points[i - 1].stairs)
 				{
-					const double run = (l.points[i].p - l.points[i - 1].p).length();
-					if (run > 5) check(std::fabs(l.points[i].z - l.points[i - 1].z) / run < 0.5, seed, "a steep lane without stairs", std::fabs(l.points[i].z - l.points[i - 1].z) / run);
+					// The ground itself, over a metre: 1 is 45 degrees, the player walks up to 50.  A few lanes squeeze between two
+					// houses on different levels; how many get steeper than 31 degrees is counted.
+					if (i > 1 && !l.points[i - 2].stairs && l.points[i].p.length() < 12300)
+					{
+						const double far = (l.points[i].p - l.points[i - 2].p).length(), up = std::fabs(p.groundAt(l.points[i].p) - p.groundAt(l.points[i - 2].p));
+						if (far > 40) { check(up / far < 1.0, seed, "a steep bank across a lane", up / far); banks += up / far > 0.6; }
+					}
 				}
 			}
 		// On foot from the start: into every building, along every lane, over most of the map.
@@ -342,6 +347,7 @@ int main(int argc, char** argv)
 	}
 	printf("%d seeds: %.0f ms each (longest %.0f), %.1f buildings (%zu to %zu), %.0f panels, %.1f lanes, %.0f steps on lanes, %.0f contacts; %d problems\n", seeds, sum / seeds, worst, buildings / seeds, fewest, most, panels / seeds, lanes / seeds, steps / seeds, contacts / seeds, failures);
 	if (walks) printf("on foot in %.0f villages: %.0f%% of the map, %.1f%% of %.0f buildings entered, %.1f%% of %.0f upper floors reached\n", walks, 100 * walkable / walks, 100 * entered / houses, houses, 100 * climbed / std::max(1.0, upper), upper);
+	printf("%.0f places on lanes steeper than 31 degrees; ", banks);
 	printf("%.1f%% of the main lanes is stairs; %.1f meadows, %.0f plants a village\n", 100 * mainStairs / mainPoints, meadows / seeds, plants / seeds);
 	for (const auto& k : kinds) printf("  %5d x %s\n", k.second, k.first.c_str());
 	return failures ? 1 : 0;

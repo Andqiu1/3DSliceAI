@@ -572,6 +572,113 @@ void AVillageController::Shot(const FString& Name)
 	FScreenshotRequest::RequestScreenshot(Tour.Folder / FString::Printf(TEXT("%02d_%s.png"), Tour.Shots++, *Name), false, false);
 }
 
+// -VillageFeet: the player's own body goes in at every door, up every stair and along every lane, and says where it is stopped.
+void AVillageController::FeetTick(double Now)
+{
+	static TArray<AVillageActor::FWay> Ways;
+	static int32 Way = -1, At = 0, Tries = 0, Blows = 0, Stopped = 0, Helped = 0, Broken = 0;
+	static double Best = 0.0, Since = 0.0, Aside = 0.0;
+	static bool bLeave = false;
+	ACharacter* Me = GetCharacter();
+	UCharacterMovementComponent* Move = Me->GetCharacterMovement();
+	const double Half = Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const auto Next = [&]
+	{
+		if (++Way >= Ways.Num())
+		{
+			UE_LOG(LogVillage, Log, TEXT("[Feet] %d ways in village %lld: %d stopped, %d by stepping aside, %d by breaking a shut door."), Ways.Num(), Village->Seed, Stopped, Helped, Broken);
+			Way = -1; Stopped = Helped = Broken = 0;
+			Ways.Reset();
+			Tour.Step = 6;
+			Tour.Next = Now;
+			return;
+		}
+		if (Ways[Way].Points.Num() < 2) return;
+		const FVector A = Ways[Way].Points[0], To = Ways[Way].Points[1] - A;
+		Move->StopMovementImmediately();
+		Move->SetMovementMode(MOVE_Walking);
+		Move->MaxWalkSpeed = Ways[Way].Name.StartsWith(TEXT("lane")) ? 520.0f : 300.0f;
+		const FRotator Look(0.0, To.Rotation().Yaw, 0.0);
+		Me->TeleportTo(A + FVector(0, 0, Half + 12.0), Look, false, true);
+		SetControlRotation(Look);
+		At = 1; Tries = Blows = 0; Best = 1e9; Since = Now; Aside = 0.0;
+	};
+	const auto Picture = [&] { Shot(TEXT("feet_") + Ways[Way].Name.Replace(TEXT(" "), TEXT("_"))); Tour.Next = Now + 0.4; bLeave = true; };
+	if (Way < 0)
+	{
+		Ways = Village->GetWays();
+		if (FString Only; FParse::Value(FCommandLine::Get(), TEXT("VillageFeetOnly="), Only)) Ways.RemoveAll([&](const AVillageActor::FWay& W) { return !Only.Contains(W.Name.Left(4)); });      // "door+stai"
+		Next();
+		return;
+	}
+	if (bLeave) { bLeave = false; Next(); return; }
+	const TArray<FVector>& Points = Ways[Way].Points;
+	if (At >= Points.Num()) { Next(); return; }
+	const FVector Feet = Me->GetActorLocation() - FVector(0, 0, Half), To = Points[At] - Feet;
+	const double Left = To.Size2D();
+	if (Left < 28.0)
+	{
+		if (++At < Points.Num()) { Best = 1e9; Since = Now; return; }
+		if (FMath::Abs(To.Z) > 45.0) { ++Stopped; UE_LOG(LogVillage, Warning, TEXT("[Feet] %s: came out %.0f cm off in height."), *Ways[Way].Name, -To.Z); Picture(); return; }
+		if (Blows) { ++Broken; UE_LOG(LogVillage, Log, TEXT("[Feet] %s: was shut, open after %d blows with the axe."), *Ways[Way].Name, Blows); }
+		else if (Tries) { ++Helped; UE_LOG(LogVillage, Log, TEXT("[Feet] %s: got through by stepping aside %d times."), *Ways[Way].Name, Tries); }
+		Next();
+		return;
+	}
+	if (Left < Best - 8.0) { Best = Left; Since = Now; }
+	const FVector Ahead = To.GetSafeNormal2D();
+	const auto InTheWay = [&]
+	{
+		FCollisionQueryParams Q;
+		Q.AddIgnoredActor(Me);
+		FString Out;
+		for (const double Up : { 6.0, 45.0, 90.0, 150.0 })
+		{
+			FHitResult Hit;
+			const FVector A = Feet + FVector(0, 0, Up);
+			if (GetWorld()->SweepSingleByChannel(Hit, A, A + Ahead * 70.0, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeSphere(5.0), Q)) Out += FString::Printf(TEXT("[%.0f cm up, %.0f cm away: %s] "), Up, Hit.Distance, *Village->Describe(Hit.GetComponent()));
+		}
+		return Out.IsEmpty() ? FString(TEXT("nothing straight ahead")) : Out;
+	};
+	if (Now - Since > 1.2 && Blows < 24 && Ways[Way].Name.StartsWith(TEXT("door")))
+	{
+		FVector Eyes;
+		FRotator Look;
+		GetPlayerViewPoint(Eyes, Look);
+		Look = FRotator(-6.0 - 17.0 * (Blows % 4), Ahead.Rotation().Yaw + 9.0 * ((Blows / 4) % 3 - 1), 0.0);
+		FCollisionQueryParams Q;                             // at the wood, not through the hole that is already there
+		Q.AddIgnoredActor(Me);
+		for (int32 K = 0; K < 15; ++K)
+		{
+			const int32 Turn = K + 4 * Blows;
+			const FVector A = Feet + FVector(0, 0, 50.0 + 45.0 * (Turn % 3)) + FVector(-Ahead.Y, Ahead.X, 0.0) * (13.0 * ((Turn / 3) % 5 - 2));
+			if (FHitResult Hit; GetWorld()->LineTraceSingleByChannel(Hit, A, A + Ahead * 90.0, ECC_Pawn, Q)) { Look = (Hit.ImpactPoint - Eyes).Rotation(); break; }
+		}
+		Village->Strike(Eyes, Look.Vector(), FRotationMatrix(Look).GetUnitAxis(EAxis::Z), EVillageTool::Axe, 1.9, 260.0);
+		++Blows;
+		if (Blows == 12) UE_LOG(LogVillage, Log, TEXT("[Feet] %s: still shut after 12 blows, feet at %s, %.0f cm to go, %.0f in height; in the way: %s"), *Ways[Way].Name, *Feet.ToCompactString(), Left, To.Z, *InTheWay());
+		if (Blows == 12) Shot(TEXT("feet_hard_") + Ways[Way].Name.Replace(TEXT(" "), TEXT("_")));
+		Since = Now - 0.5; Best = Left;
+		return;
+	}
+	if (Now - Since > 1.2)
+	{
+		if (++Tries > 6)
+		{
+			++Stopped;
+			UE_LOG(LogVillage, Warning, TEXT("[Feet] %s: stopped before point %d of %d at %s, %.0f cm to go, %.0f in height; in the way: %s."), *Ways[Way].Name, At, Points.Num(), *Feet.ToCompactString(), Left, To.Z, *InTheWay());
+			Picture();
+			return;
+		}
+		Aside = Tries % 2 ? 1.0 : -1.0;
+		Since = Now; Best = 1e9;
+		if (Tries > 2) Me->Jump();
+	}
+	if (Aside != 0.0 && Now - Since > 0.55) Aside = 0.0;
+	SetControlRotation(FMath::RInterpTo(GetControlRotation(), FRotator(-6.0, Ahead.Rotation().Yaw, 0.0), GetWorld()->GetDeltaSeconds(), 9.0f));
+	Me->AddMovementInput((Ahead * (Aside == 0.0 ? 1.0 : 0.25) + FVector(-Ahead.Y, Ahead.X, 0.0) * Aside).GetSafeNormal(), 1.0f);
+}
+
 void AVillageController::TourTick(float DeltaTime)
 {
 	const double Now = GetWorld()->GetTimeSeconds();
@@ -682,9 +789,11 @@ void AVillageController::TourTick(float DeltaTime)
 			if (Now > Tour.Began + 82.0) { Tour.Step = 5; Tour.Next = Now; }
 			return;
 		}
-		if (Now > Tour.Next) { Tour.Blow = 0; Shot(TEXT("start")); Tour.Step = 2; Tour.Next = Now + 0.6; }
+		static const bool bFeet = FParse::Param(FCommandLine::Get(), TEXT("VillageFeet"));
+		if (Now > Tour.Next) { Tour.Blow = 0; Shot(TEXT("start")); Tour.Step = bFeet ? 8 : 2; Tour.Next = Now + 0.6; }
 		return;
 	}
+	if (Tour.Step == 8) { if (Now > Tour.Next) FeetTick(Now); return; }
 	if (Tour.Step == 2)                                  // along the lane, turning the head
 	{
 		static const bool bLook = FParse::Param(FCommandLine::Get(), TEXT("VillageLook"));       // only the walk and the view from above

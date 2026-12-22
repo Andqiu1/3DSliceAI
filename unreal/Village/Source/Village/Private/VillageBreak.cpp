@@ -1216,6 +1216,7 @@ namespace village
 			}
 		};
 		if (P.fixed || !s.solids) { dust(4, P.front, 1.6); return; }
+		if (P.kind == Kind::Door) { s.shaken += power; if (!s.hung(s.solids)) out.changed.push_back(panel); }      // see settle
 
 		// The face first: plaster lets go of the wall, tiles slide off their boards.
 		const int hi = (int)std::floor(u / Cell), hj = (int)std::floor(v / Cell);
@@ -1602,6 +1603,9 @@ namespace village
 				const double mu = 0.14 * (q.u1 - q.u0) + 3, mv = 0.14 * (q.v1 - q.v0) + 3;
 				return q.u > u0 - mu && q.u < u1 + mu && q.v > v0 - mv && q.v < v1 + mv;
 			}
+			case Kind::Door:
+				// Two hinges carry it: they tear out when a third of it is gone, or after a few hard blows.
+				return slabs[q.panel].hung(q.cells) && (n > 0 || q.ground > 0);
 			case Kind::Prop:
 				// A board that lies on others needs them on both sides of its middle.
 				if (P.N.z > 0.9 && !q.ground) return n > 0 && q.u > u0 - 0.1 * P.width - 3 && q.u < u1 + 0.1 * P.width + 3 && q.v > v0 - 0.1 * P.height - 3 && q.v < v1 + 0.1 * P.height + 3;
