@@ -585,3 +585,43 @@ For the patches:
   where two copies of it meet, its two ends can be a few px apart.
 - **Half-light pavers.** Where two aligned copies cross-fade, a light paver and a dark one at the same spot average
   out (`brick_pavement_03`). Switching copies per lattice cell, at the joints, would need the lattice's phase.
+
+
+### Round V and W: the combined recipe, the long schedule, and the specialized model's noise (2026-12-22)
+
+V1 and V2 are T1 with the fine stage noise switched off for pine only (`--no-fine pine`, new), V1 also with the
+detector at 0.03, each on the long schedule (3,000, then 9,000 steps, then 1,200 steps at 384 px). W1 and W2 test
+whether the universal inputs cause the clumped look: the specialized model's noise only (coarse noise at 16, 64 and
+256 px, no repeat grid, no fine stage noise), 3,000 steps from scratch on the seven; W2 keeps the fine stage noise.
+
+| Model | osb | pine | dark rock | marble | sand | soil | carved | mean |
+|---|---|---|---|---|---|---|---|---|
+| specialized | **0.87** | 0.54 | 0.70 | **0.89** | **0.81** | **0.76** | 0.86 | **0.78** |
+| V1, 3,000 | 0.95 | 0.50 | 0.48 | 1.00 | 0.89 | 0.95 | 0.78 | 0.79 |
+| V1, 9,000 | 0.93 | 0.63 | 0.92 | 0.99 | 0.82 | 0.89 | 0.80 | 0.85 |
+| V1x, + 384 px | 0.87 | 0.49 | 0.59 | 0.99 | 0.87 | 0.95 | 0.84 | 0.80 |
+| V2, 3,000 | 0.94 | **0.43** | 0.64 | 1.00 | 0.93 | 0.83 | 0.83 | 0.80 |
+| V2, 9,000 | 0.96 | 0.56 | 0.61 | 0.99 | 0.87 | 0.91 | 0.89 | 0.83 |
+| V2x, + 384 px | 0.93 | 0.51 | 0.65 | 1.00 | 0.91 | 0.95 | **0.61** | 0.79 |
+| W1: specialized noise | 1.00 | 0.70 | 0.69 | 0.99 | 0.90 | 0.96 | 0.87 | 0.87 |
+| W2: W1 + fine noise | 0.99 | 0.88 | 0.67 | 0.99 | 0.94 | 0.88 | 0.97 | 0.90 |
+
+**The realism scores mislead on the stones.** By eye (`runs/originals/dark_rock_cracks.jpg`) the photo's dark rock has
+long connected dark cracks and shadowed ledges, which the specialized model keeps; every universal model draws short
+light-tan smears and pale lines instead, yet scores 0.48-0.69 against 0.70. The check judges 64 px crops, most of which
+hold no crack, learns from the handful of cracks in one half-photo, and moves by about 0.1 between runs (the dark-rock
+control ranged 0.04-0.13). Two pixel measures (dark vs light fine-detail extremes, thin dark vs light line pixels with
+a Hessian) also put every model within about 15% of the photo: the difference is how the lines connect, not how many
+there are. Until a crack-length measure exists, the sheets decide.
+
+By eye (`runs/originals/V_final.jpg`, `runs/originals/W_test.jpg`):
+- **The long schedule did not remove the tight clumps or the two-layer look** on the stones. V1's pine became two-tone
+  camouflage patches and its marble white patches (the detector again); V2's pine has dark streaks with light outlines.
+- **The specialized model's noise inputs did not help either (W1, W2).** Same clumps, marble's white flecks back, pine
+  streaky. So the universal inputs (fine coarse levels, the repeat grid, which the stones get as all zeros anyway, and
+  the fine stage noise) are not the cause.
+- These runs see only the seven irregular textures, so the clumps do not come from learning the repeating textures.
+  What remains different from the specialized model is the training (batch 32 against 8, about twice the samples per
+  texture even against V2x, and its 384 and 512 px stages), the conditioning (a learned embedding per texture against
+  the exemplar encoder's code), and the height output. The specialized script's own run cut to 3,000 steps (Fref) had
+  the same dents, which points at the training.
