@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Real or game?</title>
-<meta name="description" content="Two walls: one is a photograph, one is from our village game. Click the real one.">
+<meta name="description" content="Two pictures of one material: one is a photograph, one was made by the network of our village game. Click the real one.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 <link rel="stylesheet" href="assets/quiz.css">
-<link rel="stylesheet" href="assets/real.css">
+<link rel="stylesheet" href="assets/real.css?v=2">
 </head>
 <body>
 
@@ -24,7 +24,7 @@
 
 <main class="wrap quiz">
   <h1>Real or game?</h1>
-  <p class="lede">One picture is a photograph of a real wall or roof. The other is from our village game. Click the real one, and then say what gave the game away. That tells us what to fix next.</p>
+  <p class="lede">One picture is a photograph. The other was made by the neural network of our village game, or shows a wall in it. Click the real one, and the next pair follows by itself. The pictures are new every time. Your answers are stored, and we will use them to make the game look more real.</p>
 
   <section id="rRound" class="panel" aria-labelledby="rTitle">
     <div class="top">
@@ -36,13 +36,7 @@
       <button type="button" class="pick shown" id="rR" aria-label="Right picture" disabled><img alt="" id="rRimg"><span class="tag" id="rRtag"></span></button>
     </div>
     <p class="verdict" id="rVerdict" aria-live="polite">&nbsp;</p>
-    <div id="rAfter" class="after">
-      <fieldset class="why" id="rWhy">
-        <legend>What looks fake in the game's picture? Pick any, or none.</legend>
-      </fieldset>
-      <p><button type="button" class="btn primary" id="rNext">Next</button></p>
-    </div>
-    <p class="small">Keys: left and right arrow to pick, Enter for the next pair.</p>
+    <p class="small">Keys: left and right arrow.</p>
   </section>
 
   <section id="rEnd" class="panel" hidden aria-labelledby="rScore">
@@ -50,13 +44,14 @@
     <p class="lede" id="rMeaning"></p>
     <div class="scroll">
       <table class="scores">
-        <thead><tr><th>Material</th><th>This time</th><th>All your rounds</th><th>What looked fake</th></tr></thead>
+        <thead><tr><th>Material</th><th>This time</th><th>All your answers</th><th>Typical time</th></tr></thead>
         <tbody id="rTable"></tbody>
       </table>
     </div>
-    <p class="btns"><button type="button" class="btn primary" id="rAgain">Play again</button> <button type="button" class="btn" id="rCopy">Copy my results</button> <button type="button" class="btn" id="rForget">Forget my rounds</button></p>
+    <p class="btns"><button type="button" class="btn primary" id="rAgain">Play again</button> <button type="button" class="btn" id="rSend">Send my answers</button> <button type="button" class="btn" id="rSave">Save as a file</button> <button type="button" class="btn" id="rForget">Delete my answers</button></p>
+    <p class="small" id="rStored"></p>
     <p class="small" id="rSaid" aria-live="polite"></p>
-    <p class="note">Your rounds are kept in this browser only and are not sent anywhere. The photographs are scans of real walls and roofs. They were taken in flat light, so we worked out a sun from the side for them, as the game's walls have one. The game's stone, slate and mossy brick are laid from single stones of such photographs, and the rest comes from our own network.</p>
+    <p class="note">Each answer is stored in this browser: which two pictures, which one you picked, when, and how long it took. Nothing leaves it by itself. "Send my answers" opens a public issue on GitHub with them filled in, for which you need an account there. Both pictures of a pair are made in your browser. The real one is a random piece of a scanned photograph with its measured height. The other one is the same material, made by the network at a random place, color and height. Both get the same sun, which stands somewhere else in every pair, with shade and shadows worked out from the height. Walls of the game itself come in between. They have the sun of the game, and the photographs beside them get one from the side.</p>
   </section>
 </main>
 
@@ -67,6 +62,6 @@
   </div>
 </footer>
 
-<script src="assets/real.js?v=1"></script>
+<script src="assets/real.js?v=3"></script>
 </body>
 </html>

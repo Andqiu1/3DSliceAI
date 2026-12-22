@@ -1,0 +1,47 @@
+{
+ "model": "a633ae",
+ "materials": [
+  {
+   "name": "brick",
+   "net": "random_bricks_thick",
+   "scan": "random_bricks_thick",
+   "relief": 17
+  },
+  {
+   "name": "clay roof tiles",
+   "net": "clay_roof_tiles_02",
+   "scan": "clay_roof_tiles_02",
+   "relief": 26
+  },
+  {
+   "name": "cobblestones",
+   "net": "cobblestone_floor_08",
+   "scan": "cobblestone_floor_08",
+   "relief": 22
+  },
+  {
+   "name": "rock",
+   "net": "dark_rock",
+   "scan": "dark_rock",
+   "relief": 30
+  },
+  {
+   "name": "soil",
+   "net": "soil",
+   "scan": "soil",
+   "relief": 18
+  },
+  {
+   "name": "trail",
+   "net": "trail",
+   "scan": "trail",
+   "relief": 16
+  },
+  {
+   "name": "pine",
+   "net": "pine",
+   "scan": "pine",
+   "relief": 6
+  }
+ ]
+}
