@@ -696,7 +696,8 @@ namespace village
 					p.holes.push_back({ u, v, r.range(least, most) });
 				}
 		};
-		const double rise = 0.55 * T * tanP;
+		const double thick = roof == RottenWood ? 8 : roof == SlateTile ? 7 : 10;      // of the roof: tiles on boards
+		const double rise = ruin ? 0.55 * T * tanP : std::min(0.55 * T * tanP, thick / cosP - 5);      // never out of it; a ruin has none, and its rafters lean on the wall alone
 		int walls[4];
 		for (int k = 0; k < 4; ++k)
 		{
@@ -761,7 +762,7 @@ namespace village
 		}
 
 		// The roof: two slopes that meet at the ridge, on rafters and a ridge beam.
-		const double eave = timber ? 28 : 36, verge = 26, thick = roof == RottenWood ? 8 : roof == SlateTile ? 7 : 10;      // tiles on boards
+		const double eave = timber ? 28 : 36, verge = 26;
 		const Material beam = wood(decay);
 		const bool roofed = !ruin;
 		const double ridge = H + D / 2 * tanP;

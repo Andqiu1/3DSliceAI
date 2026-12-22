@@ -319,7 +319,9 @@ namespace village
 					if (l.mainLane)
 					{
 						const V2 end = l.points.back().p, way = (end - l.points[l.points.size() - std::min<size_t>(l.points.size(), 20)].p).unit(), d = p - end;
-						if (d.dot(way) > -300) trail = std::max(trail, std::min(1.0, std::max(0.0, 1.5 - std::fabs(d.dot(way.side())) / (260.0 + 0.02 * d.length()))));
+						// Nobody has come this way for years: the track narrows and is lost in the grass.
+						const double lost = std::min(1.0, std::max(0.0, d.length() / 3000.0));
+						if (d.dot(way) > -300) trail = std::max(trail, (1 - lost) * std::min(1.0, std::max(0.0, 1.5 - std::fabs(d.dot(way.side())) / (230.0 - 90.0 * lost))));
 					}
 				put(out, { p.x, p.y, high(p, ring) }, n, tx, n.cross(tx), p.x / 100, p.y / 100, 0, byteOf(trail * (ring < 7 ? 1 : 0)), byteOf(grass * (1 - rock) * (1 - trail)), byteOf(rock * (1 - trail)));
 			}

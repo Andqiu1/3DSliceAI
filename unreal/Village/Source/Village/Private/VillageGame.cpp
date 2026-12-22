@@ -687,7 +687,8 @@ void AVillageController::TourTick(float DeltaTime)
 	}
 	if (Tour.Step == 2)                                  // along the lane, turning the head
 	{
-		if (Now > Tour.Next + 14.0) { Tour.Step = 3; Tour.Next = Now; Tour.Blow = 0; return; }
+		static const bool bLook = FParse::Param(FCommandLine::Get(), TEXT("VillageLook"));       // only the walk and the view from above
+		if (Now > Tour.Next + 14.0) { Tour.Step = bLook ? 4 : 3; Tour.Next = Now; Tour.Blow = bLook ? 1000 : 0; return; }
 		LookBy(18.0 * DeltaTime * FMath::Sin(0.9 * (Now - Tour.Next)), 0.0);
 		Me->AddMovementInput(FRotator(0.0, Village->GetStart().Rotator().Yaw, 0.0).Vector(), 1.0f);
 		if (Now > Tour.Next + 3.4 * (Tour.Blow + 1)) { ++Tour.Blow; Shot(TEXT("walk")); }
@@ -774,8 +775,10 @@ void AVillageController::TourTick(float DeltaTime)
 		if (--Rounds > 0)                                 // one village after another, as somebody trying seeds would
 		{
 			UE_LOG(LogVillage, Log, TEXT("[Tour] %d more to go; the game holds %.0f MB, at most %.0f."), Rounds, FPlatformMemory::GetStats().UsedPhysical / 1048576.0, FPlatformMemory::GetStats().PeakUsedPhysical / 1048576.0);
+			const int32 Shots = Tour.Shots;
 			Tour = FTour();
 			Tour.bOn = true;
+			Tour.Shots = Shots;
 			NewVillage(Village->Seed + 1);
 			return;
 		}
