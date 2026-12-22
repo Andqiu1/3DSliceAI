@@ -386,13 +386,95 @@ All tests are from scratch on the seven originals, 3,000 steps at batch 8 and 25
 
 The long run (`start_U.sh` on the H100) uses the G0 recipe with `--w-zoom 10`, the five labels cleared, and stages
 of 18,000 steps at batch 24 and 256 px, 4,000 at batch 16 and 384 px, and 2,500 at batch 12 and 512 px, about 7.4
-hours on an idle H100.
+hours on an idle H100. It was started on 2026-12-22, ran at 1.7 to 3.7 s per step on the shared GPU, and was cut to
+1,500 steps of the first stage to finish that evening (see below).
 
 False lattice labels on training textures, cleared with `--no-lattice` for the long run: `desert_sand` (265 x 256 px,
 the grid misses the ripples), `dirty_carpet` (264 x 254 px, half the real stripe period, two repeats in the photo),
 `denim_fabric` (one seam), `running_track` (one lane line), `bitumen` (irregular roller streaks). The other 12
 labels whose brightness barely repeats are real: plank and veneer strips, parquet, bricks, cobblestones, formwork,
 metal panels, a climbing wall's bolt grid and snow tracks.
+
+## Tests a to c: inputs and a loss for long, thin and directional shapes (2026-12-22)
+
+H7 still draws short flakes for osb's strands, wavy blotches for pine's grain, short broken ripples for sand and
+loose outlines for carved_layer_stack's nested layers. All four are long, thin or directional shapes, and the
+network had only noise that is the same in every direction, inside a 96 px view. Three fixes, each tested from
+scratch on the seven with the H7 recipe. All runs were cut short to finish by 21:30 Pacific: a and b got 2,000
+steps, c 1,400, against H7's 3,000.
+
+- **a. Directional noise** (`--flow-dir`, `texsynth/flow.py`). Each photo's main direction and stretch come from the
+  ellipse of its autocorrelation (pine 0 degrees, stretch 5; desert_sand 93 degrees, stretch 6; soil none; the
+  others 1.4 to 1.8). The coarse noise levels are stretched to match, on a lattice whose coordinates are integer
+  linear maps of the pixel position, so it stays exact at any distance; with no stretch it equals the old noise
+  bit for bit. The direction follows the training's 90 degree turns and flips.
+- **b. Smooth lines and contour bands** (`--flow`, switched on per texture with `--flow-lines`, `--flow-bands`). Lines
+  where a smooth noise crosses zero (distance to the line from the noise and its slope, two sizes), and bands from
+  the sine and cosine of a smooth noise, at stage 0 and at the 2 px and 1 px stages. Lines for marble and
+  dark_rock, bands for carved_layer_stack and pine. Tested without direction, to see their effect alone.
+- **c. Detector loss** (`--w-adv 0.1`, `texsynth/adversarial.py`). Patch discriminators at full, 1/2 and 1/4 size that
+  also see the texture code, trained alongside the generator with the logistic loss and an R1 penalty. The first
+  try (C1) had the penalty on the sum over the score map, about 1,000 times too strong: the detector stayed at 50%
+  accuracy for 900 steps and was discarded. With the penalty on each crop's mean score (C2) it tells photo from
+  generated 70-90% of the time throughout.
+
+New tests: `tests/test_flow.py` (crops of larger windows, seams and determinism at offsets up to 2^50, the identity
+case, the direction under turns and flips, the inputs reaching the output) and `tests/test_adversarial.py`.
+
+Detectability from `scripts/realism_check.py` (0 = the detector can't tell the photo from the render, 1 = always can;
+mean of scales 1 and 4 and two seeds), all on the H100. The specialized model scores 0.78 here against 0.71 on the
+Mac: the detector trains a little differently on each machine, so only numbers from one machine compare.
+
+| Texture | control | specialized (8,500 steps) | H7 (3,000) | a: direction (2,000) | b: lines, bands (2,000) | c: detector (1,400) | U: all textures (1,500) |
+|---|---|---|---|---|---|---|---|
+| osb | 0.30 | 0.87 | 0.97 | 0.97 | 0.96 | 0.98 | 0.93 |
+| pine | 0.07 | 0.54 | **0.28** | 0.57 | 0.55 | 0.50 | 0.84 |
+| dark_rock | 0.05 | 0.70 | 0.71 | 0.92 | **0.69** | 0.90 | 0.76 |
+| marble | 0.00 | **0.89** | 0.93 | 0.93 | 0.99 | 0.99 | 0.98 |
+| desert_sand | 0.16 | **0.81** | 0.99 | 0.96 | 1.00 | 1.00 | 1.00 |
+| soil | 0.45 | **0.76** | 0.95 | 0.92 | 0.95 | 0.91 | 0.96 |
+| carved_layer_stack | 0.14 | 0.86 | 0.94 | 0.91 | 0.95 | **0.79** | 0.97 |
+| mean | 0.17 | **0.78** | 0.82 | 0.88 | 0.87 | 0.87 | 0.92 |
+
+(control: the photo's left half against its right half.)
+
+![tests a to c](../runs/originals/flow_tests.jpg) (not committed: `runs/` is local; columns: photo, specialized,
+H7, a, b, c, U)
+
+What the sheet and the scores show:
+- **a helps sand clearly**: long, full-height vertical ripples, much closer to the photo than H7's short broken
+  ones. Pine keeps its horizontal grain, about as H7. At 2,000 steps its marble, dark rock and osb are no better
+  than H7, and dark rock is worse.
+- **b does not help at this length**: the bands make pine wavier and give carved_layer_stack no nested bands; the
+  lines give marble no more cracks.
+- **c brings white flecks back into marble and bright streaks into sand.** The detector is strong (70-90%) and at
+  weight 0.1 it pushes towards high-contrast detail rather than towards the right shapes.
+- **c is the only model to beat the specialized one on carved_layer_stack (0.79 against 0.86)**, and H7 beats it
+  on pine (0.28 against 0.54); everywhere else the specialized model is still the hardest to tell apart.
+- **The score and the eye disagree on sand**: a's ripples look much more like the photo, but every model scores
+  0.96 to 1.00 there. Judge sand by eye.
+- **None of the three reaches the specialized model's mean (0.78) yet**: a 0.88, b 0.87, c 0.87, H7 0.82, all from
+  shorter runs than H7's.
+
+Run U (all 135 textures, 16 held out) was also cut to 1,500 steps, so it is a first check, not the planned long
+run. Pitch check on the 16 held-out textures: 59 of 64 pitches found, 5 missing, none wrong, no structure
+invented on the 12 plain axes (run L under the same check: 58, 6, 0, 0), so the repeating textures lost nothing. Its renders of the seven look like the early H7 runs:
+white flecks in marble, bright streaks in sand.
+
+### Why the renders look bumpy: every height map is stretched to full range
+
+Seen on the sheets: the renders are too bumpy and noisy, cracks in the stones come out as raised bumps on the base
+stone, and pine, a smooth polished board, comes out bumpy. Measured: `train_universal.py` stretches each height
+map so its 1-99% band fills 0 to 1 (`data.stretch_to_unit`). Pine's band is 0.9% of the full height scale, so its
+height is magnified 117 times; osb's 34 times, marble's 5, the rest 1.2 to 2.2. The scanner noise of a flat board
+becomes deep relief, and the losses that tie colour to height (joint colour+height VGG, colour-height correlation)
+paint that relief into the colour. A crack in the stone photos is mainly a thin dark line in the colour, but the
+network is rewarded for relief, so it draws bumps. The strong zoom loss (weight 10) adds fine high-contrast detail
+on top.
+
+Next test: keep each texture's real relief (one height scale for all, or the stored band as a per-texture
+amplitude the generator is told), weight the colour-height coupling by that relief so flat textures get almost
+none, and lower the zoom weight; then direction (a) on top, the one fix that clearly helped a shape.
 
 ## Tried and reverted: dropping pitches with no visible repeat
 
