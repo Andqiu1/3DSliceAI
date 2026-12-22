@@ -461,20 +461,29 @@ run. Pitch check on the 16 held-out textures: 59 of 64 pitches found, 5 missing,
 invented on the 12 plain axes (run L under the same check: 58, 6, 0, 0), so the repeating textures lost nothing. Its renders of the seven look like the early H7 runs:
 white flecks in marble, bright streaks in sand.
 
-### Why the renders look bumpy: every height map is stretched to full range
+### Why the renders look bumpy
 
 Seen on the sheets: the renders are too bumpy and noisy, cracks in the stones come out as raised bumps on the base
-stone, and pine, a smooth polished board, comes out bumpy. Measured: `train_universal.py` stretches each height
-map so its 1-99% band fills 0 to 1 (`data.stretch_to_unit`). Pine's band is 0.9% of the full height scale, so its
-height is magnified 117 times; osb's 34 times, marble's 5, the rest 1.2 to 2.2. The scanner noise of a flat board
-becomes deep relief, and the losses that tie colour to height (joint colour+height VGG, colour-height correlation)
-paint that relief into the colour. A crack in the stone photos is mainly a thin dark line in the colour, but the
-network is rewarded for relief, so it draws bumps. The strong zoom loss (weight 10) adds fine high-contrast detail
-on top.
+stone, and pine, a smooth polished board, comes out bumpy. Close up (`runs/originals/bumps_closeup.jpg`), the
+universal models paint soft lit dents, a light streak beside a dark one as if a bumpy surface were lit from the
+side, where the pine photo has flat colour with fine straight grain lines, dark knots and board seams, and where the
+marble photo has thin dark crack lines they draw raised slabs with shaded edges. The specialized model draws
+neither.
 
-Next test: keep each texture's real relief (one height scale for all, or the stored band as a per-texture
-amplitude the generator is told), weight the colour-height coupling by that relief so flat textures get almost
-none, and lower the zoom weight; then direction (a) on top, the one fix that clearly helped a shape.
+First suspect, measured: `train_universal.py` stretches each height map so its 1-99% band fills 0 to 1
+(`data.stretch_to_unit`). Pine's band is 0.9% of the full height scale, so its height is magnified 117 times;
+osb's 34 times, marble's 5, the rest 1.2 to 2.2. The scanner noise of a flat board becomes deep relief, and the
+losses that tie colour to height could paint it into the colour. `--height-scale real` now keeps each map's true
+range (centred at 0.5), and `--couple-min-relief 0.1` applies the colour-height terms only to textures with real
+relief (not pine or osb).
+
+But the height is not the cause of the dents. The same dents appear with no height channel at all, in G1 (the
+universal recipe without height) and in Fref (the specialized model's own script, colour only), both at 3,000 steps
+(`runs/originals/bumps_cause.jpg`), and E2 (real relief, no coupling for flat textures) still has them at 1,000
+steps. They are what all these networks draw early in training. The specialized model lost them over a far longer
+schedule, about 9 times more training per texture: 5,000 steps at batch 32, then fine-tunes on 384 and 512 px
+crops. Simple statistics do not see the difference: `scripts/bump_check.py` measures the fine (1 px) and mid (2-8 px)
+detail and how line-like it is, and every model is within 0.8 to 1.1 of its photo on all three.
 
 ## Tried and reverted: dropping pitches with no visible repeat
 

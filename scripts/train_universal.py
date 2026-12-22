@@ -173,6 +173,13 @@ def main():
     ap.add_argument("--adv-lr", type=float, default=2e-4)
     ap.add_argument("--adv-r1", type=float, default=1.0, help="R1 gradient penalty weight on the photo crops")
     ap.add_argument("--adv-start", type=int, default=200, help="steps the discriminator trains before the generator feels it")
+    ap.add_argument("--height-scale", default="stretch", choices=["stretch", "real"],
+                    help="stretch: each height map's 1-99%% band fills 0..1 (pine's flat board becomes 117x deeper); "
+                    "real: centred at 0.5 with its stored range kept (times --height-gain), so flat textures stay flat")
+    ap.add_argument("--height-gain", type=float, default=1.0, help="with --height-scale real: one gain for every texture")
+    ap.add_argument("--couple-min-relief", type=float, default=0.0,
+                    help="apply the colour-height terms (joint VGG, correlation) only to textures whose height 1-99%% band "
+                    "(as trained) is at least this; flat textures then get no relief painted into their colour")
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--prefetch", type=int, default=3, help="steps of noise/crops prepared ahead in background threads")
@@ -217,7 +224,13 @@ def main():
     heights, stacks = {}, {}
     if a.height:
         for n, p in {**tex, **hold}.items():
-            heights[n] = stretch_to_unit(torch.from_numpy(load_height(str(p)[:-9] + "_disp.png")))[0][None]
+            raw = torch.from_numpy(load_height(str(p)[:-9] + "_disp.png"))
+            if a.height_scale == "real":
+                heights[n] = (0.5 + (raw - raw.median()) * a.height_gain).clamp(0, 1)[None]
+            else:
+                heights[n] = stretch_to_unit(raw)[0][None]
+        relief = {n: float(torch.quantile(h.flatten()[::7].float(), 0.99) - torch.quantile(h.flatten()[::7].float(), 0.01)) for n, h in heights.items()}
+        print("height 1-99% band as trained: " + ", ".join(f"{n} {relief[n]:.3f}" for n in sorted(relief) if n in tex or n in hold)[:2000], flush=True)
         # colour + height in one float16 tensor per texture, so one crop gives an aligned pair
         stacks = {n: torch.cat([exemplars[n].float() / 255.0, heights[n]]).half() for n in exemplars}
     # per-texture patch whitening, fitted on the colour photo as in train.py (weights fine detail over colour)
@@ -353,10 +366,14 @@ def main():
             fg, fr = vgg.feats(gen), vgg.feats(ref)
             fgh, frh = vgg.feats(gh), vgg.feats(rh)
             l_vgg = vgg.sw(fg, fr)
-            l_h = vgg.sw(fgh, frh) + (a.w_hjoint * vgg.sw(vgg.joint(fg, fgh), vgg.joint(fr, frh)) if a.w_hjoint else zero)
+            cpl = [k for k, n in enumerate(idx) if relief[n] >= a.couple_min_relief]     # samples that get the coupling
+            sub = lambda fs: [f[cpl] for f in fs]
+            l_h = vgg.sw(fgh, frh) + (a.w_hjoint * vgg.sw(vgg.joint(sub(fg), sub(fgh)), vgg.joint(sub(fr), sub(frh))) * len(cpl) / len(idx)
+                                      if a.w_hjoint and cpl else zero)
             l_h = l_h + (gh.mean((2, 3)) - rh.mean((2, 3))).abs().mean() + (gh.std((2, 3)) - rh.std((2, 3))).abs().mean()
             l_hac = autocorr_loss(gh, rh, a.ac_lag) if a.w_ac else zero
-            l_hcor = color_height_loss(torch.cat([gen, gh[:, :1]], 1), torch.cat([ref, rh[:, :1]], 1))
+            l_hcor = (color_height_loss(torch.cat([gen, gh[:, :1]], 1)[cpl], torch.cat([ref, rh[:, :1]], 1)[cpl]) * len(cpl) / len(idx)
+                      if cpl else zero)
             l_hfine = slope_loss(gh[:, :1], rh[:, :1]) * a.w_slope + spectrum_loss(gh, rh) * a.w_spec
         else:
             l_vgg = vgg(gen, ref); l_h = l_hac = l_hcor = l_hfine = zero
