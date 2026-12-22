@@ -243,7 +243,7 @@ def test_param_lattice_pitch_is_exact_after_a_billion_rows():
 
 
 # --- herringbone, basketweave and 45-degree layouts -----------------------------------------------------------
-LAYOUTS = [(96, 24, 0, 0, 1, 1, 1), (66, 28, 0, 0, 1, 1, 3), (66, 28, 0, 0, 1, 1, 11), (105, 36, 0, 0, 1, 1, 1), (301, 70, 0, 0, 1, 1, 13), (96, 48, 0, 0, 1, 1, 9), (90, 30, 0, 0, 1, 1, 5), (112, 28, 0, 0, 1, 1, 13),
+LAYOUTS = [(96, 24, 0, 0, 1, 1, 1), (96, 96, 0, 0, 1, 1, 8), (96, 48, 0.5, 1, 1, 1, 8), (66, 28, 0, 0, 1, 1, 3), (66, 28, 0, 0, 1, 1, 11), (105, 36, 0, 0, 1, 1, 1), (301, 70, 0, 0, 1, 1, 13), (96, 48, 0, 0, 1, 1, 9), (90, 30, 0, 0, 1, 1, 5), (112, 28, 0, 0, 1, 1, 13),
            (104, 52, 0, 0, 1, 1, 2), (102, 51, 0, 0, 1, 1, 6), (120, 60, 0.5, 0, 1, 1, 4), (80, 0, 0, 0, 1, 0, 4)]
 
 
@@ -346,3 +346,17 @@ def test_chevron_planks_meet_on_straight_seams(mirror):
     assert (slant[:, xs[0] + 5] * slant[:, xs[0] + 5 + 66] < 0).all()  # neighbouring columns slant opposite ways
     _, areas = _brick_areas((66, 28, 0, 0, 1, 1, 3 + mirror))
     assert areas and abs(np.median(areas) / (66 * 28 * np.sqrt(2)) - 1) < 0.02   # parallelogram 66 wide, 39.6 tall
+
+
+def test_chequerboard_alternates_from_tile_to_tile():
+    """Grid with the chequer bit: the row-value channel is +1 and -1 on alternate tiles, and nothing else changes."""
+    plain, cheq = _pl((96, 96, 0, 0, 1, 1), w=400, h=400, stride=1), _pl((96, 96, 0, 0, 1, 1, 8), w=400, h=400, stride=1)
+    assert torch.equal(plain[[0, *range(2, 10)]], cheq[[0, *range(2, 10)]])
+    assert set(torch.unique(cheq[1]).tolist()) == {-1.0, 1.0}
+    c = cheq[1]
+    y, x = 200, int(torch.argmin(cheq[4][200, :96]))            # a joint along x on this row
+    assert c[y, (x + 48) % 400] == -c[y, (x + 48 + 96) % 400]    # next tile along the row: the other colour
+    y2 = int(torch.argmin(cheq[5][:96, 200]))
+    assert c[(y2 + 48) % 400, 200] == -c[(y2 + 48 + 96) % 400, 200]   # next tile down: the other colour
+    from texsynth.noise import transform_params
+    assert transform_params((96, 96, 0, 0, 1, 1, 8), 1, 1.0, True)[6] == 8

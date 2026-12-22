@@ -162,8 +162,9 @@ def lattice_field(seed, x0, y0, w, h, stride=4, device=None):
 #            kind 3   chevron, columns px wide of planks py wide slanted at 45 degrees, whose joints meet on the
 #            straight seams between columns (planks cut at 45 degrees, as in chevron parquet)
 #   rot45    the layout turned 45 degrees (lengths measured along the turned axes)
-#   mirror   herringbone: its zigzag runs along the other diagonal of its axes; chevron: seams run along the first
-#            axis (horizontal) instead of the second
+#   mirror   grid: a chequerboard, whose row-value channel says which colour of tile the pixel is in (+1 or -1)
+#            instead of a random value per row; herringbone: its zigzag runs along the other diagonal of its axes;
+#            chevron: seams run along the first axis (horizontal) instead of the second
 # For kinds 1 and 2 the x and y channels are along the layout's own axes, and the row-value channel says which
 # way the brick under the pixel points (+1 along the first axis, -1 along the second).  For a chevron the x
 # channels are along the plank (distance to the seams) and the y channels across it, and the row-value channel
@@ -344,7 +345,9 @@ def param_lattice_field(seed, x0, y0, w, h, params, stride=4, device=None):
         fx, fy = (fu, fv) if vert == 0 else (fv, fu)
         sa = max(sx, sy)
         out[0] = val * np.float32(sa)
-        if rowval is not None:
+        if mirror and Pu and Pv:                 # chequerboard: +1 on one colour of tiles, -1 on the other
+            out[1] = np.where((r + c) % 2 == 0, np.float32(1.0), np.float32(-1.0)) * np.float32(sa)
+        elif rowval is not None:
             out[1] = rowval * np.float32(sa)
         for feats, s_, idx in ((fx, sx, (2, 4, 6, 7)), (fy, sy, (3, 5, 8, 9))):
             if feats is not None:

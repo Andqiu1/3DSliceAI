@@ -1,5 +1,5 @@
 {
- "_about": "Hand-set parametric lattices (texsynth.noise.param_lattice_field) for textures whose layout the photo estimator cannot describe: [px, py, bond, vert, sx, sy, layout], layout = kind + 4 * rot45 + 8 * mirror (kind 0 grid, 1 herringbone px long and py wide, any length over the width, 2 basketweave squares px wide of px/py bricks, 3 chevron columns px wide of 45-degree planks py wide). Sizes in px of the 1024 px photo, fitted to its edges. Used by train_universal.py --lattice-layouts.",
+ "_about": "Hand-set parametric lattices (texsynth.noise.param_lattice_field) for textures whose layout the photo estimator cannot describe: [px, py, bond, vert, sx, sy, layout], layout = kind + 4 * rot45 + 8 * mirror (kind 0 grid, with mirror a chequerboard, 1 herringbone px long and py wide, any length over the width, 2 basketweave squares px wide of px/py bricks, 3 chevron columns px wide of 45-degree planks py wide). Sizes in px of the 1024 px photo, fitted to its edges. Used by train_universal.py --lattice-layouts.",
  "brick_floor": [250, 68, 0, 0, 1, 1, 13],
  "double_brick_floor": [102, 51, 0, 0, 1, 1, 2],
  "herringbone_brick": [104, 31, 0, 0, 1, 1, 5],
@@ -7,5 +7,9 @@
  "herringbone_parquet": [64, 22, 0, 0, 1, 1, 3],
  "interior_tiles": [242, 242, 0, 0, 1, 1, 4],
  "patterned_brick_floor_02": [102, 51, 0, 0, 1, 1, 2],
- "patterned_paving": [104, 52, 0, 0, 1, 1, 2]
+ "patterned_paving": [104, 52, 0, 0, 1, 1, 2],
+ "floor_tiles_06": [255.5, 256, 0, 0, 1, 1, 8],
+ "cobblestone_floor_01": [126.5, 146.25, 0.5, 0, 1, 1, 0],
+ "cobblestone_floor_02": [134.5, 156.33, 0.5, 0, 1, 1, 0],
+ "cobblestone_floor_04": [102.67, 77.75, 0.5, 0, 1, 1, 0]
 }
