@@ -280,7 +280,7 @@ float2 n = Nor.SampleGrad(NorSampler, spot, float2(-dx.y, dx.x) * 3.7, float2(-d
 return near * float4(clamp(dot(c.rgb, float3(0.3, 0.55, 0.15)) / 0.035, 0.3, 2.2) - 1.0, photo && Vc.b < 0.9 ? 0.0 : smoothstep(0.30, 0.10, c.a), n.y, -n.x);      // stones in a photograph have cracks of their own
 """
 SKIN = """
-static const float Colourful[23] = { 0.80, 0.62, 0.55, 0.78, 0.90, 0.82, 0.45, 0.70, 1.0, 0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.85, 0.85, 0.80, 0.75, 0.75, 0.60, 0.60 };
+static const float Colourful[23] = { 0.80, 0.62, 0.55, 0.78, 0.90, 0.74, 0.45, 0.70, 1.0, 0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.85, 0.85, 0.80, 0.75, 0.75, 0.60, 0.60 };
 float id = round(Vc.r * 255.0);
 float real = id <= 2.0 || id == 6.0 || (id >= 16.0 && id <= 21.0) ? 1.0 : 0.0;      // from a photograph
 if (id == 30.0) id = 16.0; else if (id == 31.0) id = 24.0; else if (id == 32.0) id = 25.0; else if (id >= 16.0) id += 1.0;      // below, 16 is the inside of sandstone, 24 that of brick, 25 that of old walls
@@ -324,7 +324,7 @@ else if (Moss.x < 0.0 && (id < 8.0 || id > 16.0)) c = lerp(c, lerp(float3(0.034,
 bool wood = id >= 8.0 && id <= 11.0, plaster = id == 3.0 || id == 4.0;
 float g = dot(c, float3(0.3, 0.55, 0.15));
 c = lerp(g.xxx, c, lerp(lerp(Colourful[(int)min(id, 22.0)], 1.0, 0.5 * fresh), 1.0, real));
-if (id == 5.0) c *= float3(1.02, 0.86, 0.62);                                // fired clay is orange: with less colour alone it turned pink
+if (id == 5.0) c *= float3(1.0, 0.86, 0.66);                                // fired clay is orange: with less colour alone it turned pink
 if (id >= 24.0) real = 1.0;
 c *= 1.0 + (wood ? 0.18 : lerp(0.27, 0.12, real)) * Stone.x;
 c *= lerp(1.0, Stone.y > 0.0 ? float3(1.16, 1.0, 0.78) : float3(0.93, 1.0, 1.09), (wood ? 0.4 : lerp(0.9, 0.2, real)) * abs(Stone.y));

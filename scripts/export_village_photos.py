@@ -28,7 +28,7 @@ HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "unreal", 
 # of stuffOf in VillageBreak.cpp, since walls break along the joints.
 SLICES = {
     0: ("mossy_stone_wall", 200, 7, 14, 0.5, 200, 17, 0.92, 1.0, 1.0, 0.72, 0.24, 16, "bare"),
-    1: ("random_bricks_thick", 200, 13, 36, 0.5, 300, 9, 0.62, 0.6, 0.35, 1.15, 0.05, 1, "red"),
+    1: ("random_bricks_thick", 200, 13, 36, 0.5, 300, 9, 0.46, 0.45, 0.35, 1.2, 0.05, 1, "red"),
     2: ("mossy_sandstone", 190, 4, 8, 0.5, 230, 14, 0.95, 0.95, 0.8, 0.72, 0.22, 17, "bare"),
     6: ("grey_roof_tiles_02", 150, 12, 14, 0.5, 240, 9, 0.80, 0.80, 1.0, 1.0, 0.08, 6, ""),
     16: ("mossy_stone_wall", 200, 7, 14, 0.5, 200, 17, 0.92, 1.0, 1.0, 0.70, 0.24, 16, ""),
