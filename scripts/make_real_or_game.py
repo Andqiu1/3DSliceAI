@@ -115,6 +115,9 @@ def save(im, known, **about):
     return name
 
 
+SHUTTER = {(4, "white_brick_front", 0.56), (4, "cut_stone_front", 0.55)}             # seen by eye: village, view and piece with a shutter in it
+
+
 def unfit(piece):
     """Why a picture from the game says nothing about its wall, or None."""
     if float((piece[..., 0] - piece[..., 2]).std()) * 255 < 1.5:
@@ -189,7 +192,7 @@ def main():
             for cx, cy in centres:
                 x, y = int(cx * im.shape[1] - size / 2), int(cy * im.shape[0] - size / 2)
                 piece = im[y:y + size, x:x + size]
-                wrong = unfit(piece)
+                wrong = "a shutter in it" if seed and (int(seed[1]), view, cx) in SHUTTER else unfit(piece)
                 if wrong:
                     print(f"  left out, {wrong}: {os.path.basename(os.path.dirname(f))} {view} at {cx}")
                     continue
