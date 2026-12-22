@@ -111,6 +111,15 @@ TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> FVillageTextures::Load(FString
 	}
 	T->Stamp = FCrc::StrCrc32(*Text);
 	T->Model = LoadOnnx(DataFolder() / TEXT("textures.onnx"), OutError, &T->Stamp);
+	// With one pool for all, each run of a network takes the pool's cores, however few threads the village asks for.
+	const UObject* Settings = FindObject<UObject>(nullptr, TEXT("/Script/NNERuntimeORT.Default__NNERuntimeORTSettings"));
+	if (const FProperty* P = Settings ? Settings->GetClass()->FindPropertyByName(GIsEditor || !FPlatformProperties::RequiresCookedData() ? TEXT("EditorThreadingOptions") : TEXT("GameThreadingOptions")) : nullptr)
+	{
+		FString Threads;
+		P->ExportText_InContainer(0, Threads, Settings, nullptr, nullptr, PPF_None);
+		UE_LOG(LogVillage, Log, TEXT("The networks' threads: %s."), *Threads);
+		if (Threads.Contains(TEXT("bUseGlobalThreadPool=True"))) UE_LOG(LogVillage, Warning, TEXT("All networks share one pool of threads, so making textures will slow the game. The README says which setting to change."));
+	}
 	if (!T->Model.IsValid()) return nullptr;
 	return T;
 }
@@ -539,7 +548,6 @@ void FVillageTextures::Replace(UTexture2DArray* Array, int32 Slice, const FVilla
 	T->NeverStream = true;
 	T->UpdateResource();
 	FTextureResource *Source = T->GetResource(), *Target = Array->GetResource();
-	TStrongObjectPtr<UTexture2D> Hold(T);
 	ENQUEUE_RENDER_COMMAND(ReplaceVillageSlice)([Source, Target, Slice](FRHICommandListImmediate& RHICmdList)
 	{
 		FRHITexture *A = Source ? Source->GetTextureRHI() : nullptr, *B = Target ? Target->GetTextureRHI() : nullptr;
@@ -551,7 +559,7 @@ void FVillageTextures::Replace(UTexture2DArray* Array, int32 Slice, const FVilla
 		RHICmdList.CopyTexture(A, B, Info);
 		RHICmdList.Transition({ FRHITransitionInfo(A, ERHIAccess::CopySrc, ERHIAccess::SRVMask), FRHITransitionInfo(B, ERHIAccess::CopyDest, ERHIAccess::SRVMask) });
 	});
-	FlushRenderingCommands();                                                  // the small texture may go now
+	// Nothing waits for the copy: when the small texture is collected, its release is queued behind this command.
 }
 
 // ---- The network that breaks walls ------------------------------------------------------------------------------------

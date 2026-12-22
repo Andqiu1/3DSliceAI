@@ -137,7 +137,8 @@ namespace village
 		if ((s.across || s.down) && unitOf(i, j) != unitOf(up ? i : i + 1, up ? j + 1 : j)) k *= s.joint * std::exp(0.25 * noise(salt + 3, u / 16, v / 16));
 		if (grained(s.family)) k *= (panel->grainAlongU > 0.5) != up ? s.along : s.over;
 		const size_t c = (size_t)j * w + i;
-		if ((cell[c] | cell[c + (up ? w : 1)]) & (HalfFront | HalfBack)) k *= 0.4;
+		const size_t next = up ? (j + 1 < h ? c + w : c) : i + 1 < w ? c + 1 : c;      // a slab's last cells have no neighbour
+		if ((cell[c] | cell[next]) & (HalfFront | HalfBack)) k *= 0.4;
 		const uint8_t cracked = (up ? crackUp : crackRight)[c];
 		return cracked ? k * 0.15 : k;
 	}
@@ -929,6 +930,7 @@ namespace village
 					line.push_back(b);
 					for (const bool back : { false, true })
 					{
+						if (level(cell[c], back) == 2) continue;      // a rough break hides them
 						const double in = depth(level(cell[c], back)) - 0.2, t = back ? T - in : in;
 						const V3 nn = back ? P.N * -1 : P.N;
 						// In plaster a crack only follows the joints behind it roughly, and some do not show at all.

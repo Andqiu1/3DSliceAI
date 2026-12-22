@@ -45,8 +45,8 @@ namespace village
 				for (int e = 0; e < 2; ++e)
 				{
 					const V3 p = e ? b + n * rb : a + n * ra;
-					// The bark's furrows run along the branch: the texture's x does, as the grain of wood lies.
-					put(m, p, n, way, along, (e ? (b - a).length() : 0) / tile + turn, f * round + turn, (uint8_t)bark, 235, 0, 0);
+					// The bark's furrows run along the branch, as the grain does up this texture.  8: grown, not made of boards.
+					put(m, p, n, along, way, f * round + turn, (e ? (b - a).length() : 0) / tile + turn, (uint8_t)bark, 235, 8, 0);
 				}
 			}
 			for (int k = 0; k < sides; ++k)

@@ -43,7 +43,7 @@ public:
 	/** How many broken pieces may lie about; beyond it the oldest small ones go. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village", meta = (ClampMin = "10")) int32 MaxPieces = 140;
 	/** Threads that make a new seed's textures while one plays. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village", meta = (ClampMin = "0", ClampMax = "8")) int32 TextureThreads = 2;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village", meta = (ClampMin = "0", ClampMax = "8")) int32 TextureThreads = 4;
 
 	/** Makes the village of a seed, in place of the one that is there. */
 	UFUNCTION(BlueprintCallable, Category = "Village") void Build(int64 NewSeed);
@@ -154,6 +154,7 @@ private:
 
 	struct FTextureWork;
 	TSharedPtr<FTextureWork, ESPMode::ThreadSafe> TextureWork;
+	TArray<UE::Tasks::FTask> Stopping;          // threads of the seed before, which finish the part they are at
 	int32 TexturesDone = 0;
 	void StartTextures();
 	void MakeTextures();

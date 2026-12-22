@@ -54,7 +54,11 @@ The idea of cutting out only the part near the blow, and then looking for pieces
 
 ## Textures
 
-One generator makes 16 materials in tiles of 1024 x 1024 px that repeat without a seam (`texsynth/tile.py`). They are made while the game runs, on the processor, from the village's seed. Until they are ready the walls show the textures of another seed. Finished ones are kept in `Saved/Village`, so a seed is only computed once. `Village.SelfTest` in the console compares the game's result with PyTorch's.
+One generator makes 16 materials in tiles of 1024 x 1024 px that repeat without a seam (`texsynth/tile.py`). They are made while the game runs, on the processor, from the village's seed, on four threads that Windows keeps on the efficient cores. What covers most of the village is made first. Until they are ready the walls show the textures of another seed. Finished ones are kept in `Saved/Village`, so a seed is only computed once. `Village.SelfTest` in the console compares the game's result with PyTorch's.
+
+### One thread per network
+
+The runtime for the networks can give all of them one shared pool of threads. Each run then takes the whole pool, however few threads the village asks for, and about one frame in eight took longer than 50 ms while textures were being made. With one thread per network it is about one in two hundred. `Play village.bat` turns the pool off for the village. Unreal's own setting for a packaged game is one thread too; for Play in the editor it is a pool of all cores, which you can change under Project Settings > Plugins > NNERuntimeORT, "Use global thread pool". The game writes a warning to its log when the pool is on.
 
 ## Tests
 
@@ -63,7 +67,7 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public plan_test.cpp  ..\Source\Vill
 cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public break_test.cpp ..\Source\Village\Private\VillagePlan.cpp ..\Source\Village\Private\VillageBreak.cpp
 ```
 
-With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures.
+With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` asks for another village after 14 seconds, while the first one's textures are still being made, and `-VillageWait=60` starts the tour after a minute without waiting for the textures.
 
 ## Speed
 

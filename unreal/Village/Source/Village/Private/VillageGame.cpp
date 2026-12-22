@@ -594,7 +594,26 @@ void AVillageController::TourTick(float DeltaTime)
 	};
 	if (Tour.Step == 0)
 	{
-		if (Village->GetTexturesDone() < 16 && Now < 900.0) return;               // the pictures should show this seed's own textures
+		static FString Next;
+		if (static bool bAsked = false; !bAsked && Now > 14.0)                     // another village while this one's textures are being made
+		{
+			bAsked = true;
+			if (FParse::Value(FCommandLine::Get(), TEXT("VillageNext="), Next)) { UE_LOG(LogVillage, Log, TEXT("[Tour] asks for village %s."), *Next); NewVillage(FCString::Atoi64(*Next)); return; }
+		}
+		static const double Wait = [] { float W = 900.0f; FParse::Value(FCommandLine::Get(), TEXT("VillageWait="), W); return (double)W; }();
+		if (Village->GetTexturesDone() < 16 && Now < Wait)                       // the pictures should show this seed's own textures
+		{
+			if (Now > 8.0)
+			{
+				Tour.Frames.Add(1000.0f * DeltaTime);
+				if (DeltaTime > 0.05f) Tour.Parts += FVector4(FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), 1.0);
+			}
+			return;
+		}
+		Report(TEXT("while textures are made"), Tour.Frames);
+		if (Tour.Parts.W > 0.0) UE_LOG(LogVillage, Log, TEXT("[Tour] of those slow ones the game takes %.1f ms, its drawing %.1f, the graphics card %.1f; %d textures are done."), Tour.Parts.X / Tour.Parts.W, Tour.Parts.Y / Tour.Parts.W, Tour.Parts.Z / Tour.Parts.W, Village->GetTexturesDone());
+		Tour.Parts = FVector4(0, 0, 0, 0);
+		Tour.Frames.Reset();
 		Tour.Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("VillageTour"));
 		Tour.Step = 1;
 		Tour.Began = Now;

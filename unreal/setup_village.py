@@ -121,7 +121,7 @@ if (id == 10.0 || id == 11.0) c = lerp(grey.xxx * float3(1.16, 1.0, 0.86), c, le
 if (id == 11.0)
 {
     // Boards of a hand's breadth, no two weathered alike, with gaps between them.  Far off they melt into one tone.
-    float x = Uv.x * 11.0 + 0.12 * (Big - 0.5), e = min(frac(x), 1.0 - frac(x)), near = saturate(1.5 - 5.0 * fwidth(x));
+    float x = Uv.x * 11.0 + 0.12 * (Big - 0.5), e = min(frac(x), 1.0 - frac(x)), near = saturate(1.5 - 5.0 * fwidth(x)) * step(Vc.b, 0.02);
     float board = lerp(0.7, 1.35, frac(sin(floor(x) * 12.9898) * 43758.5453)) * lerp(0.22, 1.0, smoothstep(0.015, 0.06, e));
     c *= lerp(1.0, board, near * (1.0 - fresh));
 }

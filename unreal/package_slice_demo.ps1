@@ -78,12 +78,16 @@ foreach ($data in "SliceData", "VillageData") {
     robocopy "$folder\$data" "$game\$name\$data" /E /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { Write-Error "Copying $data into the game failed."; exit 1 }
 }
+# The block's networks share a pool of threads, if the project says so.  The village makes textures all the while, and
+# there each of its threads has to be just one, or the game stutters.
+$single = "-ini:Engine:[/Script/NNERuntimeORT.NNERuntimeORTSettings]:GameThreadingOptions=(bUseGlobalThreadPool=False,IntraOpNumThreads=1,InterOpNumThreads=1,ExecutionMode=SEQUENTIAL)"
 $starts = @{ "/Game/SliceSim/L_SliceDemo" = "Play breaking demo"; "/Game/Village/VillageMap" = "Play village" }
 foreach ($one in $Level) {
     $needs = if ($one -like "*Village*") { "VillageData" } else { "SliceData" }
     if (-not (Test-Path "$folder\$needs")) { Write-Warning "No $needs folder in the project: $one will start without its networks." }
     $title = if ($starts[$one]) { $starts[$one] } else { "Play " + ($one -split "/")[-1] }
-    $start = "@echo off`r`nrem Alt+F4 closes the game.`r`nstart `"`" `"%~dp0$name.exe`" $one -windowed -ResX=1280 -ResY=720`r`n"
+    $more = if ($one -like "*Village*") { " $single" } else { "" }
+    $start = "@echo off`r`nrem Alt+F4 closes the game.`r`nstart `"`" `"%~dp0$name.exe`" $one -windowed -ResX=1280 -ResY=720$more`r`n"
     [IO.File]::WriteAllText("$game\$title.bat", $start, [Text.Encoding]::ASCII)
 }
 "The game is in $game. Start it with one of the 'Play ...' files there."

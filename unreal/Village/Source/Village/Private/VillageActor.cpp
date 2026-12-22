@@ -15,6 +15,13 @@
 #include "PhysicsEngine/BodyInstance.h"
 #include "VillageScenery.h"
 
+#if PLATFORM_WINDOWS
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <windows.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+#endif
+
+
 using namespace village;
 
 namespace
@@ -296,10 +303,36 @@ namespace
 
 // ---- The actor --------------------------------------------------------------------------------------------------------
 
+namespace
+{
+	/**
+	 * While it lives, the thread it is on is background work to Windows, which runs it on the processor's efficient cores
+	 * and leaves the fast ones to the game.  Making textures is the only long work the village has.
+	 */
+	struct FQuietThread
+	{
+		FQuietThread() { Set(true); }
+		~FQuietThread() { Set(false); }
+		static void Set(bool bQuiet)
+		{
+#if PLATFORM_WINDOWS
+			static const bool bOff = FParse::Param(FCommandLine::Get(), TEXT("VillageLoudThreads"));
+			if (bOff) return;
+			THREAD_POWER_THROTTLING_STATE State = {};
+			State.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+			State.ControlMask = bQuiet ? THREAD_POWER_THROTTLING_EXECUTION_SPEED : 0;      // nothing controlled: Windows decides again
+			State.StateMask = State.ControlMask;
+			::SetThreadInformation(::GetCurrentThread(), ThreadPowerThrottling, &State, sizeof(State));
+#endif
+		}
+	};
+}
+
 struct AVillageActor::FTextureWork
 {
 	TAtomic<bool> bStop{ false };
 	TAtomic<int32> Next{ 0 };
+	TArray<int32> Order;                          // what covers most of the village comes first
 	uint64 Seed = 1;
 	FCriticalSection Lock;
 	TArray<FVillageSlice> Slices;
@@ -361,6 +394,7 @@ void AVillageActor::EndPlay(const EEndPlayReason::Type Reason)
 		TextureWork->bStop = true;
 		UE::Tasks::Wait(TextureWork->Threads);
 	}
+	UE::Tasks::Wait(Stopping);
 	if (Running.IsValid()) Running.Wait();
 	Super::EndPlay(Reason);
 }
@@ -372,7 +406,7 @@ void AVillageActor::Clear()
 	for (UVillageMeshComponent* C : Loose) if (C) C->DestroyComponent();
 	for (UVillageBody* C : Bodies) if (C) C->DestroyComponent();
 	Groups.Reset(); Grounds.Reset(); Loose.Reset(); Bodies.Reset();
-	Pieces.Reset(); Crumbs.Reset(); Waiting.Reset();
+	Pieces.Reset(); Crumbs.Reset(); Puffs.Reset(); Waiting.Reset();
 	NumLoose = 0; Held = INDEX_NONE;
 }
 
@@ -472,8 +506,8 @@ void AVillageActor::StartTextures()
 {
 	if (TextureWork.IsValid())
 	{
-		TextureWork->bStop = true;
-		UE::Tasks::Wait(TextureWork->Threads);
+		TextureWork->bStop = true;                         // the game goes on; the next seed's work waits for them
+		Stopping.Append(TextureWork->Threads);
 		TextureWork.Reset();
 	}
 	TexturesDone = 0;
@@ -503,19 +537,33 @@ void AVillageActor::MakeTextures()
 	TextureWork->Slices.SetNum(FVillageTextures::NumSlices);
 	TextureWork->Began = FPlatformTime::Seconds();
 	const int32 Total = FMath::Min(Textures->NumMaterials(), FVillageTextures::NumSlices);
+	TArray<double> Seen;
+	Seen.SetNumZeroed(Total);
+	const auto See = [&Seen, Total](int32 Of, double Area) { if (Of < Total) Seen[Of] += Area; };
+	for (const Panel& P : World3->ThePlan.panels) { See(P.front, P.width * P.height); See(P.back, 0.3 * P.width * P.height); }
+	for (const int32 Ground : { (int32)Cobble, (int32)DryGrass, (int32)Soil }) See(Ground, 1e9);      // always in view
+	for (int32 I = 0; I < Total; ++I) TextureWork->Order.Add(I);
+	TextureWork->Order.StableSort([&Seen](int32 A, int32 B) { return Seen[A] > Seen[B]; });
 	for (int32 T = 0; T < TextureThreads; ++T)
 		TextureWork->Threads.Add(UE::Tasks::Launch(UE_SOURCE_LOCATION, [W = TextureWork, Make = Textures, Total]
 		{
-			for (int32 I; !W->bStop && (I = W->Next++) < Total;)
+			const FQuietThread Quiet;
+			for (int32 K; !W->bStop && (K = W->Next++) < Total;)
 			{
+				const int32 I = W->Order[K];
 				FVillageSlice S;
 				if (!Make->Make(I, W->Seed, S, &W->bStop)) return;
-				FScopeLock Hold(&W->Lock);
-				W->Slices[I] = MoveTemp(S);
-				W->Fresh.Add(I);
-				if (++W->Finished == Total) Make->Keep(W->Seed, W->Slices);
+				bool bLast = false;
+				{
+					FScopeLock Hold(&W->Lock);
+					W->Slices[I] = MoveTemp(S);
+					W->Fresh.Add(I);
+					bLast = ++W->Finished == Total;
+				}
+				if (bLast) Make->Keep(W->Seed, W->Slices);               // outside the lock: the game must not wait for the disk
 			}
-		}, UE::Tasks::ETaskPriority::BackgroundLow));
+		}, Stopping, UE::Tasks::ETaskPriority::BackgroundLow));
+	Stopping.Reset();
 }
 
 void AVillageActor::TickTextures()
@@ -525,18 +573,25 @@ void AVillageActor::TickTextures()
 	FVillageSlice S;
 	{
 		FScopeLock Hold(&TextureWork->Lock);
-		if (!TextureWork->Fresh.Num()) return;
-		I = TextureWork->Fresh.Pop();
-		S = TextureWork->Slices[I];
+		if (TextureWork->Fresh.Num())
+		{
+			I = TextureWork->Fresh.Pop();
+			S = TextureWork->Slices[I];
+		}
+	}
+	if (I == INDEX_NONE)
+	{
+		if (TexturesDone < FVillageTextures::NumSlices) return;
+		for (const UE::Tasks::FTask& T : TextureWork->Threads) if (!T.IsCompleted()) return;
+		TextureWork.Reset();
+		Textures->Rest();
+		return;
 	}
 	FVillageTextures::Replace(Colors, I, S, false);
 	FVillageTextures::Replace(Normals, I, S, true);
 	if (++TexturesDone == FVillageTextures::NumSlices)
 	{
 		UE_LOG(LogVillage, Log, TEXT("The textures of village %lld took %.0f s on %d threads."), Seed, FPlatformTime::Seconds() - TextureWork->Began, TextureThreads);
-		UE::Tasks::Wait(TextureWork->Threads);
-		TextureWork.Reset();
-		Textures->Rest();
 	}
 }
 
