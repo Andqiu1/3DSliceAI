@@ -163,6 +163,44 @@
   ["rX", "rY", "rW", "rH"].forEach((id) => { const el = $("#" + id); if (el) el.addEventListener("input", haloNow); });
   haloNow();
 
+  // COMPACT:START  regular / compact view, and presenter notes
+  (function () {
+    const body = document.body;
+    const KEY = "arch-mode", NK = "arch-notes";
+    const get = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+    const put = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } };
+    const params = new URLSearchParams(location.search);
+    const setMode = (m, keep) => {
+      body.dataset.mode = m;
+      document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
+      if (!keep) {
+        put(KEY, m);
+        const u = new URL(location.href);
+        if (m === "compact") u.searchParams.set("mode", "compact"); else u.searchParams.delete("mode");
+        history.replaceState(null, "", u);
+        window.scrollTo(0, 0);
+      }
+    };
+    const setNotes = (on) => {
+      body.classList.toggle("notes-on", on);
+      const b = document.getElementById("notesBtn");
+      if (b) b.setAttribute("aria-pressed", String(on));
+      put(NK, on ? "1" : "0");
+    };
+    document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+    const nb = document.getElementById("notesBtn");
+    if (nb) nb.addEventListener("click", () => setNotes(!body.classList.contains("notes-on")));
+    document.addEventListener("keydown", (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.target.tagName || ""))) return;
+      if (e.key === "n" || e.key === "N") { if (body.dataset.mode === "compact") setNotes(!body.classList.contains("notes-on")); }
+      if (e.key === "c" || e.key === "C") setMode(body.dataset.mode === "compact" ? "regular" : "compact");
+    });
+    const first = params.get("mode") || get(KEY) || "regular";
+    setMode(first === "compact" ? "compact" : "regular", true);
+    setNotes(params.get("notes") === "1" || (params.get("notes") === null && get(NK) === "1"));
+  })();
+  // COMPACT:END
+
   // For tests: expose the windows so the page can be checked against Python.
   window.ArchCheck = { noise, inRange, outRange, stageWindows };
 })();
