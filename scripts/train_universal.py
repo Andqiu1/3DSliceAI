@@ -24,7 +24,7 @@ from texsynth import checkpoint
 from texsynth.data import map_path
 from texsynth.device import pick_device
 from texsynth.encoder import ExemplarEncoder
-from texsynth.loss import (VGGSlicedLoss, fit_whiteners, multiscale_swd, spectrum_loss, patchiness_loss, color_stats_loss, autocorr_loss,
+from texsynth.loss import (VGGSlicedLoss, fit_whiteners, multiscale_swd, spectrum_loss, patchiness_loss, color_stats_loss, coarse_color_loss, autocorr_loss,
                            color_height_loss, slope_loss)
 from texsynth.model import Generator, GenConfig
 from texsynth.noise import transform_params
@@ -124,6 +124,8 @@ def main():
     ap.add_argument("--coarse", default="4:8,16:8,64:8")
     ap.add_argument("--w-vgg", type=float, default=1.0)
     ap.add_argument("--w-color", type=float, default=1.0)
+    ap.add_argument("--w-coarse-color", type=float, default=0.0, help="weight of the colour spread at the size of a brick "
+                    "(loss.coarse_color_loss: colours averaged over 8, 16 and 32 px), so bricks keep their different colours")
     ap.add_argument("--w-zoom", type=float, default=0.0,
                     help="weight of a VGG loss on enlarged crops (--zoom-factor), so thin cracks and lines count more")
     ap.add_argument("--zoom-factor", type=int, default=2, help="enlargement of the --w-zoom crops (crop side 1/factor)")
@@ -424,6 +426,7 @@ def main():
         else:
             l_vgg = vgg(gen, ref); l_h = l_hac = l_hcor = l_hfine = zero
         l_col = color_stats_loss(gen, ref)
+        l_ccol = coarse_color_loss(gen, ref) if a.w_coarse_color else zero
         if a.w_zoom:                          # crops enlarged 2x: a 1-2 px crack becomes 2-4 px to VGG
             zf = a.zoom_factor
             hq, wq = gen.shape[-2] // zf, gen.shape[-1] // zf
@@ -442,7 +445,7 @@ def main():
             disc.requires_grad_(True)
         else:
             l_adv = zero
-        loss = (a.w_adv * l_adv + a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
+        loss = (a.w_coarse_color * l_ccol + a.w_adv * l_adv + a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
                 + a.w_height * l_h + a.w_ac * l_hac + a.w_hcorr * l_hcor + l_hfine)
         if micro == 0:
             opt.zero_grad(set_to_none=True)
@@ -462,7 +465,7 @@ def main():
             opt_d.zero_grad(set_to_none=True); l_d.backward(); opt_d.step()
         if step % 100 == 0 or step == 1:
             print(f"step {step:6d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} col {l_col.item():.4f} "
-                  f"patch {l_patch.item():.3f} zoom {l_zoom.item():.4f} spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
+                  f"patch {l_patch.item():.3f} zoom {l_zoom.item():.4f}" + (f" ccol {l_ccol.item():.4f}" if a.w_coarse_color else "") + f" spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
                   + (f" height {l_h.item():.4f} hac {l_hac.item():.3f} hcorr {l_hcor.item():.3f} hfine {l_hfine.item():.3f}" if a.height else "")
                   + (f" adv {l_adv.item():.3f} dacc {'/'.join(f'{v:.2f}' for v in dacc)}" if disc is not None else "") + f")  {time.time()-t0:6.0f}s", flush=True)
         if step % 500 == 0 or step == a.steps:

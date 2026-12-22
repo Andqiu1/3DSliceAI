@@ -202,6 +202,27 @@ def patchiness_loss(gen, ref, floor=0.02):
     return (torch.log(pg + floor) - torch.log(pr + floor)).abs().mean()
 
 
+def coarse_color_loss(gen, ref, scales=(8, 16, 32), n_proj=32):
+    """Sliced Wasserstein distance between the colours of `gen` and `ref` (N,3+,H,W) averaged over k x k px, for each
+    k in `scales`, sample by sample.  `color_stats_loss` matches only a crop's mean and covariance, which bricks of
+    one mixed colour with speckle inside satisfy as well as bricks of different colours; at the size of a brick the
+    colours have to be spread the way the photo's are (blue and brown pavers, not all grey ones)."""
+    out = gen.new_zeros(())
+    used = 0
+    for k in scales:
+        if min(gen.shape[-2:]) < 2 * k:
+            continue
+        g = F.avg_pool2d(gen[:, :3], k).flatten(2)                  # (N, 3, P)
+        r = F.avg_pool2d(ref[:, :3].detach(), k).flatten(2)
+        d = torch.randn(3, n_proj, device=gen.device, dtype=gen.dtype)
+        d = d / d.norm(dim=0, keepdim=True)
+        pg = torch.einsum("ncp,cd->ndp", g, d).sort(dim=2)[0]
+        pr = torch.einsum("ncp,cd->ndp", r, d).sort(dim=2)[0]
+        out = out + (pg - pr).abs().mean()
+        used += 1
+    return out / max(used, 1)
+
+
 def color_stats_loss(gen, ref):
     """Match the colour distribution's first two moments, sample by sample: per-channel mean and the 3x3
     channel covariance of (N,3,H,W) images.  Keeps colours right when the texture is chosen by a code
