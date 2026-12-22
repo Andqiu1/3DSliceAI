@@ -802,6 +802,11 @@ namespace village
 			if (decay < 0.75) add(p);
 		}
 
+		// Where nothing may stand, as boxes in (along the front, into the house): on which storey, or -1 for all of them.
+		struct Zone { double a0, d0, a1, d1; };
+		std::vector<Zone> zones{ { doorAt - doorWide / 2 - 34, 0, doorAt + doorWide / 2 + 34, T + doorWide + 96 } };
+		std::vector<int> freeOn{ 0 };
+		bool upstairs = false;
 		// Upper floors on beams, and stairs up to them along the back wall.
 		for (int s = 1; s < b.storeys && !(ruin && r.chance(0.7)); ++s)
 		{
@@ -836,6 +841,10 @@ namespace village
 			}
 			if (stairs)
 			{
+				upstairs = true;
+				const double e = a0 + way * length;
+				zones.push_back({ std::min(a0 - way * 110, e), D - T - rail - 14, std::max(a0 - way * 110, e), D }); freeOn.push_back(s - 1);
+				zones.push_back({ std::min(a0, e + way * 100), D - T - rail - 90, std::max(a0, e + way * 100), D }); freeOn.push_back(s);
 				const Material tread = wood(decay * 0.6);
 				for (int side = 0; side < 2; ++side)
 				{
@@ -868,6 +877,8 @@ namespace village
 				p.openings.push_back({ gap, 0, gap + 92, 204 });
 				decayed(p, 0.5 * decay, 30, 80, 2);
 				add(p);
+				zones.push_back({ a - 8, 0, a + 22, D }); freeOn.push_back(0);
+				zones.push_back({ a - 100, T + gap - 8, a + 114, T + gap + 100 }); freeOn.push_back(0);
 			}
 		}
 		// Posts of a timber building.
@@ -876,6 +887,7 @@ namespace village
 			{
 				const double a = k % 3 == 0 ? T : k % 3 == 1 ? W / 2 - 8 : W - T - 16, d = k < 3 ? T : D - T - 16;
 				if (k == 1) continue;                                                            // the door is there
+				zones.push_back({ a - 2, d - 2, a + 18, d + 18 }); freeOn.push_back(0);
 				Panel p; p.kind = Kind::Beam; p.building = index; p.front = p.back = p.core = wood(decay); p.origin = at(a, d, 0); p.U = R; p.V = Up; p.N = I * -1;
 				p.width = 16; p.height = H - 4; p.thick = 16; p.grounded = true; p.grainAlongU = 0; add(p);
 			}
@@ -904,15 +916,165 @@ namespace village
 				add(p);
 			}
 		}
-		// What was left behind: crates in a corner.
-		for (int k = 0, n = r.pick(b.type == BuildingType::Shed ? 2 : 4); k < n; ++k)
+		// What was left behind.  Everything is made of boards and stones that break like the house itself, and stands on
+		// the floor below it: with the floor it goes too.  Ways stay free, and Tests/plan_test.cpp walks them.
+		Random f(hashOf(seed, 52, (uint64_t)index));
+		using Spot = Zone;
+		const size_t ways = zones.size();
+		std::vector<Spot> taken = zones;
+		const auto place = [&](Spot q, int storeyNo, double gap)
 		{
-			const double s = 4 * std::round(r.range(44, 76) / 4);
-			const double a = r.chance(0.5) ? T + 12 + r.range(0, 60) : W - T - 12 - s - r.range(0, 60), d = T + 20 + r.range(0, std::max(1.0, D - 2 * T - 180 - s));
-			if (std::fabs(a + s / 2 - doorAt) < (doorWide + s) / 2 + 60 && d < T + 190) continue;          // not behind the door
-			Panel p; p.kind = Kind::Prop; p.building = index; p.U = R; p.V = Up; p.N = I * -1; p.origin = at(a, d, 0); p.width = s; p.height = s; p.thick = s;
-			p.front = p.back = p.core = wood(0.3 + decay * 0.4); p.grounded = true; p.grainAlongU = 1;
+			if (q.a0 < T + 5 || q.d0 < T + 5 || q.a1 > W - T - 5 || q.d1 > D - T - 5) return false;
+			for (size_t k = 0; k < taken.size(); ++k)
+			{
+				if (freeOn[k] != storeyNo && freeOn[k] >= 0) continue;
+				const Spot& o = taken[k];
+				const double g = k < ways ? 6 : gap;
+				if (q.a0 < o.a1 + g && o.a0 < q.a1 + g && q.d0 < o.d1 + g && o.d0 < q.d1 + g) return false;
+			}
+			taken.push_back(q); freeOn.push_back(storeyNo);
+			return true;
+		};
+		const auto part = [&](V3 origin, V3 U, V3 V, V3 N, double width, double height, double thick, Material m, double along, bool onGround)
+		{
+			Panel p; p.kind = Kind::Prop; p.building = index; p.origin = origin; p.U = U; p.V = V; p.N = N;
+			p.width = width; p.height = height; p.thick = thick; p.front = p.back = p.core = m; p.grainAlongU = along; p.grounded = onGround;
 			add(p);
+		};
+		const auto old = [&] { return f.chance(0.15 + 0.6 * decay) ? RottenWood : Pine; };
+		const auto lost = [&](double k = 1) { return f.chance(k * (0.03 + 0.30 * decay * decay)); };
+		// A thing `wide` along X and `deep` along Y, whose near left corner stands at (a, d) of a storey.
+		struct Frame { V3 o, X, Y; bool low; };
+		const auto from = [&](const Frame& q, double x, double y, double z) { return q.o + q.X * x + q.Y * y + Up * z; };
+		const auto flatBoard = [&](const Frame& q, double x, double y, double top, double wide, double deep, double thick, Material m) { part(from(q, x, y, top), q.X, q.Y, Up, wide, deep, thick, m, 1, false); };
+		const auto post = [&](const Frame& q, double x, double y, double tall, double size, Material m) { part(from(q, x, y, 0), q.X, Up, q.Y * -1, size, tall, size, m, 0, q.low); };
+		const auto endBoard = [&](const Frame& q, double x, double y, double deep, double tall, double thick, Material m) { part(from(q, x, y, 0), q.Y, Up, q.X * -1, deep, tall, thick, m, 0, q.low); };
+
+		const auto bench = [&](const Frame& q, double wide, bool withBack)
+		{
+			const Material m = old();
+			endBoard(q, 8, 0, 32, 40, 5, m); endBoard(q, wide - 13, 0, 32, 40, 5, m);
+			flatBoard(q, 0, 0, 45, wide, 32, 5, m);
+			if (withBack) { endBoard(q, 0, 32, 4, 88, 4, m); endBoard(q, wide - 4, 32, 4, 88, 4, m); part(from(q, 4, 32, 60), q.X, Up, q.Y * -1, wide - 8, 24, 4, m, 1, false); }
+		};
+		const auto table = [&](const Frame& q, double wide, double deep)
+		{
+			const Material m = old();
+			for (int k = 0; k < 4; ++k) if (!lost(0.5)) post(q, k & 1 ? wide - 16 : 8, k & 2 ? deep - 16 : 8, 72, 8, m);
+			flatBoard(q, 0, 0, 77, wide, deep, 5, m);
+		};
+		const auto bed = [&](const Frame& q)
+		{
+			const Material m = old();
+			endBoard(q, 0, 0, 92, 96, 5, m); endBoard(q, 195, 0, 92, 60, 5, m);
+			flatBoard(q, 5, 0, 40, 188, 92, 5, m);
+			if (!lost()) part(from(q, 6, 6, 52), q.X, q.Y, Up, 184, 80, 12, DryGrass, 1, false);         // a straw mattress
+		};
+		const auto shelf = [&](const Frame& q)
+		{
+			const Material m = old();
+			endBoard(q, 0, 0, 32, 184, 4, m); endBoard(q, 112, 0, 32, 184, 4, m);
+			for (int k = 0; k < 5; ++k) if (!lost(1.6)) flatBoard(q, 4, 0, 14 + 41 * k, 108, 32, 3, m);
+		};
+		const auto barrel = [&](const Frame& q)
+		{
+			const Material m = old();
+			const double radius = 26;
+			for (int k = 0; k < 8; ++k)
+			{
+				if (lost(0.7)) continue;
+				const double a = k * Pi / 4;
+				const V3 n = q.X * std::cos(a) + q.Y * std::sin(a), u = q.Y * std::cos(a) - q.X * std::sin(a);
+				part(from(q, radius, radius, 0) + n * radius - u * 10.4, u, Up, n, 20.8, 84, 3, m, 0, q.low);
+			}
+			if (!lost(1.5)) flatBoard(q, radius - 18, radius - 18, 76, 36, 36, 3, m);
+		};
+		const auto crate = [&](const Frame& q, double s) { part(q.o, q.X, Up, q.Y * -1, s, s, s, old(), 1, q.low); };
+		const auto bale = [&](const Frame& q, double z) { part(from(q, 0, 0, z), q.X, Up, q.Y * -1, 104, 44, 52, DryGrass, 1, z < 1); };
+
+		// Tries a spot along a wall (with its back to it) or free in the room.  Returns the frame it stands in.
+		const auto settleDown = [&](double wide, double deep, int storeyNo, bool atWall, double gap, Frame& out)
+		{
+			for (int k = 0; k < 14; ++k)
+			{
+				const int side = atWall ? f.pick(4) : 0;
+				const bool turned = atWall ? side > 1 : f.chance(0.35);
+				const double A = turned ? deep : wide, B = turned ? wide : deep;                       // along the front, into the house
+				double a = f.range(T + 8, std::max(T + 8, W - T - 8 - A)), d = f.range(T + 8, std::max(T + 8, D - T - 8 - B));
+				if (atWall) { if (side == 0) d = T + 7; if (side == 1) d = D - T - 7 - B; if (side == 2) a = T + 7; if (side == 3) a = W - T - 7 - A; }
+				if (!place({ a, d, a + A, d + B }, storeyNo, gap)) continue;
+				// its far side (Y) towards the wall
+				const V3 X = turned ? I : R, Y = turned ? (side == 2 ? R * -1 : R) : (atWall && side == 0 ? I * -1 : I);
+				out = { at(turned && side == 2 ? a + A : a, !turned && atWall && side == 0 ? d + B : d, storeyNo * storey), X, Y, storeyNo == 0 };
+				return true;
+			}
+			return false;
+		};
+
+		const double kept = ruin ? 0.35 : 1 - 0.45 * decay;                    // how much of it is still there
+		Frame q;
+		if (!timber && chimney && !ruin)
+		{
+			// The hearth, at the foot of the chimney.
+			const bool left = chimneySide == 2;
+			const double mid = D / 2, face = left ? T : W - T;
+			if (place(left ? Spot{ T + 5, mid - 72, T + 70, mid + 72 } : Spot{ W - T - 70, mid - 72, W - T - 5, mid + 72 }, 0, 40))
+			{
+				const V3 N = left ? R : R * -1;
+				const Material m = wall == RedBrick ? RedBrick : Ashlar;
+				const auto hearth = [&](double d, double z, double wide, double tall, double deep, Material what) { part(at(face, d, z) + N * deep, I, Up, N, wide, tall, deep, what, 1, z < 1); };
+				hearth(mid - 68, 0, 24, 108, 36, m); hearth(mid + 44, 0, 24, 108, 36, m);
+				hearth(mid - 72, 108, 144, 28, 42, Ashlar);
+			}
+		}
+		if (b.type == BuildingType::Hall)
+		{
+			// Benches in rows, and a long table at the far end.
+			const double middle = W / 2;
+			for (int row = 0; row < 7; ++row)
+				for (const int side : { -1, 1 })
+				{
+					const double wide = std::min(190.0, middle - T - 80), d = T + 250 + row * 104, a = side < 0 ? middle - 62 - wide : middle + 62;
+					if (wide < 90 || d + 36 > D - T - 190 || !f.chance(0.35 + 0.65 * kept)) continue;
+					if (place({ a, d, a + wide, d + 36 }, 0, 30)) bench({ at(a, d, 0) + R * wide + I * 36, R * -1, I * -1, true }, wide, true);
+				}
+			if (place({ middle - 110, D - T - 150, middle + 110, D - T - 70 }, 0, 30)) table({ at(middle - 110, D - T - 150, 0), R, I, true }, 220, 80);
+		}
+		else if (timber)
+		{
+			for (int k = 0, n = b.type == BuildingType::Barn ? 2 + f.pick(4) : f.pick(2); k < n; ++k)
+				if (settleDown(212, 54, 0, true, 34, q))
+				{
+					bale(q, 0);
+					Frame other = q; other.o = q.o + q.X * 106; bale(other, 0);
+					if (f.chance(0.6)) { Frame top = q; top.o = q.o + q.X * 50; bale(top, 44); }
+				}
+			if (f.chance(kept) && settleDown(120, 34, 0, true, 60, q)) shelf(q);
+		}
+		else
+		{
+			for (int s = 0; s < b.storeys && !(ruin && s); ++s)
+			{
+				if (s ? !upstairs : false) break;
+				const bool sleeps = s > 0 || b.storeys == 1;
+				if (s == 0 && f.chance(kept) && settleDown(160, 152, 0, false, 62, q))
+				{
+					Frame t = q; t.o = from(q, 0, 38, 0); table(t, 160, 76);
+					if (!lost(1.5)) bench({ from(q, 144, 34, 0), q.X * -1, q.Y * -1, true }, 128, false);
+					if (!lost(1.5)) bench({ from(q, 16, 118, 0), q.X, q.Y, true }, 128, false);
+				}
+				for (int k = 0, n = sleeps ? 1 + f.pick(b.storeys > 1 ? 3 : 2) : 0; k < n; ++k)
+					if (f.chance(kept) && settleDown(200, 94, s, true, 62, q)) bed(q);
+				for (int k = 0; k < 2; ++k)
+					if (f.chance(0.75 * kept) && settleDown(120, 34, s, true, 60, q)) shelf(q);
+			}
+		}
+		for (int k = 0, n = f.pick(b.type == BuildingType::Hall ? 2 : 4); k < n; ++k)
+			if (f.chance(0.5 + 0.5 * kept) && settleDown(54, 54, 0, true, k ? 8 : 40, q)) barrel(q);
+		for (int k = 0, n = f.pick(4); k < n; ++k)
+		{
+			const double s = 4 * std::round(f.range(44, 72) / 4);
+			if (settleDown(s, s, 0, true, 10, q)) crate(q, s);
 		}
 	}
 
@@ -1269,8 +1431,10 @@ namespace village
 						if (!touch) continue;
 						const V2 here{ e.u, e.v };
 						const int ip = b.firstPanel + k, iq = b.firstPanel + m;
-						if (rq <= rp && !(rq == 4 && rp == 4)) contacts.push_back({ ip, iq, here, on });
-						if (rp <= rq && !(rq == 4 && rp == 4)) contacts.push_back({ iq, ip, on, here });
+						// Steps, sills and doors do not carry each other; the boards of a table do.
+						const bool both = rq == 4 && rp == 4 && !(p.kind == Kind::Prop && q.kind == Kind::Prop);
+						if (rq <= rp && !both) contacts.push_back({ ip, iq, here, on });
+						if (rp <= rq && !both) contacts.push_back({ iq, ip, on, here });
 					}
 				}
 			}

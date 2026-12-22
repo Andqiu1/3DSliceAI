@@ -35,6 +35,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> Material;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> GroundMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> CrumbMaterial;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> DustMaterial;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UStaticMesh> DustMesh;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> PlantMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> ToolMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UStaticMesh> CrumbMesh;
@@ -69,6 +71,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Village") double GetPlaceMs() const { return PlaceMs; }
 	/** For tests and pictures: a place in front of the middle of a wall of a building, and the way to look at it. */
 	UFUNCTION(BlueprintCallable, Category = "Village") FTransform GetViewOf(int32 Building, int32 Wall, double Distance) const;
+	/** A place to stand before some part of a kind and a front material (any if below 0); and one inside a house. */
+	bool FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View) const;
+	FTransform GetInside(int32 BuildingIndex, int32 Storey = 0) const;
 	UFUNCTION(BlueprintPure, Category = "Village") int32 NumBuildings() const;
 
 	UMaterialInstanceDynamic* GetMaterial() const { return Skin; }
@@ -90,8 +95,9 @@ private:
 		TWeakObjectPtr<UVillageMeshComponent> Part;
 		std::shared_ptr<village::Slab> Slab;
 		FVector Origin = FVector::ZeroVector;      // where its zero lay when it was still in the wall
-		double Volume = 0.0, Still = 0.0, Born = 0.0;
-		bool bFrozen = false;
+		double Volume = 0.0, Still = 0.0, Born = 0.0, Knock = 0.0;
+		FVector Speed = FVector::ZeroVector;       // a frame ago: a sudden change is a knock against something
+		bool bFrozen = false, bThrough = false;
 	};
 	struct FCrumb
 	{
@@ -100,7 +106,10 @@ private:
 		FVector Size;
 		FLinearColor Color;
 		float Life = 0.0f;
+		double Floor = -1.0e9;                    // of the house it falls in
 	};
+	/** A puff of dust: a soft disc that faces the eyes, grows and fades. */
+	struct FPuff { FVector At, Way; FLinearColor Color; float Age = 0.0f, Life = 1.0f, Size = 20.0f, Grow = 60.0f, Turn = 0.0f, Salt = 0.0f, Thick = 0.5f; };
 	struct FWork
 	{
 		int32 Panel = INDEX_NONE, Piece = INDEX_NONE;       // a blow on a wall, on a loose piece, or neither: see what falls
@@ -125,6 +134,7 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageMeshComponent>> Grounds;
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageMeshComponent>> Loose;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> CrumbPart;
+	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> DustPart;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Skin;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> GroundSkin;
 	UPROPERTY(Transient) TObjectPtr<UTexture2DArray> Colors;
@@ -134,6 +144,8 @@ private:
 	int32 NumLoose = 0, Held = INDEX_NONE;
 	FQuat HeldTurn = FQuat::Identity;
 	TArray<FCrumb> Crumbs;
+	TArray<FPuff> Puffs;
+	double KnockClock = 0.0;
 	TArray<FWork> Waiting;
 	UE::Tasks::TTask<TSharedPtr<FVillageNews, ESPMode::ThreadSafe>> Running;
 	FWork RunningWork;
@@ -153,7 +165,11 @@ private:
 	int32 AddPiece(const struct FVillageNewPiece& New, const FTransform& From, const FVector& Speed);
 	void RemovePiece(int32 Index);
 	void Freeze(int32 Index, bool bOn);
+	void WakeOn(const FBox& Was);                 // what lay on something that has gone or changed moves again
 	void TickCrumbs(float DeltaTime);
+	void AddDust(const FVector& At, const FVector& Out, int32 Of, double Much);
+	void TickDust(float DeltaTime);
+	void TickKnocks(double Now);                 // what lands is heard, and raises dust
 	UVillageMeshComponent* NewPart(UMaterialInterface* With);
 	bool Trace(const FVector& Eyes, const FVector& Way, double Reach, FHitResult& Hit) const;
 };

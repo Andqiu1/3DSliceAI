@@ -42,6 +42,8 @@ namespace
 		{ TEXT("r.MotionBlurQuality"), TEXT("0") }, { TEXT("r.BloomQuality"), TEXT("2") }, { TEXT("r.LensFlareQuality"), TEXT("0") }, { TEXT("r.DepthOfFieldQuality"), TEXT("0") },
 		{ TEXT("r.Shadow.MaxCSMResolution"), TEXT("1024") }, { TEXT("r.Shadow.CSM.MaxCascades"), TEXT("2") }, { TEXT("r.VolumetricFog"), TEXT("0") },
 		{ TEXT("r.LightShaftQuality"), TEXT("0") }, { TEXT("r.MaxAnisotropy"), TEXT("4") },
+		// Distance fields: nothing in the village has one, yet the engine would keep its scene of them up to date every frame.
+		{ TEXT("r.DistanceFieldAO"), TEXT("0") }, { TEXT("r.DistanceFieldShadowing"), TEXT("0") }, { TEXT("r.DynamicGlobalIlluminationMethod"), TEXT("0") }, { TEXT("r.ReflectionMethod"), TEXT("0") },
 	};
 	FName FastTag() { static const FName Tag(TEXT("VillageFast")); return Tag; }
 }
@@ -587,7 +589,14 @@ void AVillageController::TourTick(float DeltaTime)
 	}
 	if (Tour.Step == 1)                                  // a look around from where one starts
 	{
-		if (Now > Tour.Next) { Shot(TEXT("start")); Tour.Step = 2; Tour.Next = Now + 0.6; }
+		static const bool bStill = FParse::Param(FCommandLine::Get(), TEXT("VillageStill")), bProfile = FParse::Param(FCommandLine::Get(), TEXT("VillageProfile"));
+		if (bProfile && Tour.Blow < 1 && Now > Tour.Began + 4.0) { ++Tour.Blow; ConsoleCommand(TEXT("r.ProfileGPU.ShowUI 0")); ConsoleCommand(TEXT("ProfileGPU")); }
+		if (bStill)                                       // stands still, to tell the engine's own pauses from the game's
+		{
+			if (Now > Tour.Began + 82.0) { Tour.Step = 5; Tour.Next = Now; }
+			return;
+		}
+		if (Now > Tour.Next) { Tour.Blow = 0; Shot(TEXT("start")); Tour.Step = 2; Tour.Next = Now + 0.6; }
 		return;
 	}
 	if (Tour.Step == 2)                                  // along the lane, turning the head
@@ -598,17 +607,28 @@ void AVillageController::TourTick(float DeltaTime)
 		if (Now > Tour.Next + 3.4 * (Tour.Blow + 1)) { ++Tour.Blow; Shot(TEXT("walk")); }
 		return;
 	}
-	if (Tour.Step == 3)                                  // from house to house, with each tool in turn
+	if (Tour.Step == 3)                                  // one part of every kind, with the tool one would take
 	{
+		using namespace village;
+		static const struct { const TCHAR* Name; Kind What; int32 Front; EVillageTool With; double Far; } Parts[] = {
+			{ TEXT("old_brick"), Kind::Wall, OldBrick, EVillageTool::Hammer, 260 }, { TEXT("red_brick"), Kind::Wall, RedBrick, EVillageTool::Hammer, 260 },
+			{ TEXT("cut_stone"), Kind::Wall, Ashlar, EVillageTool::Pickaxe, 260 }, { TEXT("plaster"), Kind::Wall, ClayPlaster, EVillageTool::Hammer, 260 },
+			{ TEXT("grey_plaster"), Kind::Wall, GreyPlaster, EVillageTool::Pickaxe, 230 }, { TEXT("rotten_wall"), Kind::Wall, RottenWood, EVillageTool::Axe, 240 },
+			{ TEXT("painted_planks"), Kind::Wall, PaintedPlanks, EVillageTool::Axe, 240 }, { TEXT("clay_tiles"), Kind::Roof, ClayTile, EVillageTool::Hammer, 280 },
+			{ TEXT("slate"), Kind::Roof, SlateTile, EVillageTool::Pickaxe, 280 }, { TEXT("floor"), Kind::Floor, FloorPlanks, EVillageTool::Axe, 170 },
+			{ TEXT("door"), Kind::Door, -1, EVillageTool::Axe, 200 }, { TEXT("chimney"), Kind::Chimney, -1, EVillageTool::Hammer, 250 }, { TEXT("garden_wall"), Kind::Garden, -1, EVillageTool::Hammer, 260 } };
+		constexpr int32 Blows = 7;
 		if (Now < Tour.Next) return;
-		constexpr int32 Blows = 7, Houses = 9;
-		if (Tour.House >= Houses) { Tour.Step = 4; Tour.Next = Now + 1.0; return; }
-		const int32 House = (Tour.House * 5 + 1) % FMath::Max(1, Village->NumBuildings());
+		if (Tour.House >= (int32)UE_ARRAY_COUNT(Parts)) { Tour.Step = 4; Tour.Blow = 0; Tour.Next = Now + 1.0; return; }
+		const auto& Part = Parts[Tour.House];
 		if (Tour.Blow == 0)
 		{
-			SetTool((EVillageTool)(Tour.House % 3));
+			FTransform At;
+			if (!Village->FindPart((int32)Part.What, Part.Front, Part.Far, At)) { ++Tour.House; return; }
+			SetTool(Part.With);
 			Move->SetMovementMode(MOVE_Flying);
-			Stand(Village->GetViewOf(House, Tour.House % 3, 260.0));
+			At.AddToTranslation(FVector(0, 0, -Cast<AVillageWalker>(Me)->Eyes->GetRelativeLocation().Z));     // the eyes there, not the middle of the body
+			Stand(At);
 			Move->StopMovementImmediately();
 		}
 		else if (Tour.Blow <= Blows)
@@ -616,11 +636,12 @@ void AVillageController::TourTick(float DeltaTime)
 			const FVector Eyes = Cast<AVillageWalker>(Me)->Eyes->GetComponentLocation();
 			const FRotator Look = GetControlRotation() + FRotator(4.0 * ((Tour.Blow % 3) - 1), 5.0 * ((Tour.Blow % 2) * 2 - 1), 0.0);
 			Village->Strike(Eyes, Look.Vector(), FRotationMatrix(Look).GetUnitAxis(EAxis::Z), Tool, Tour.Blow % 3 == 0 ? 1.9 : 0.85, 420.0);
+			if (Tour.Blow == 2) Shot(FString(Part.Name) + TEXT("_two_blows"));
 		}
 		else if (Tour.Blow == Blows + 1)
 		{
-			UE_LOG(LogVillage, Log, TEXT("[Tour] house %d, %d pieces, %d moving, the last blow took %.1f ms in the background and %.2f ms to place."), House, Village->NumPieces(), Village->NumMoving(), Village->GetWorkMs(), Village->GetPlaceMs());
-			Shot(FString::Printf(TEXT("house%d_%s"), House, Tool == EVillageTool::Hammer ? TEXT("hammer") : Tool == EVillageTool::Pickaxe ? TEXT("pickaxe") : TEXT("axe")));
+			UE_LOG(LogVillage, Log, TEXT("[Tour] %s, %d pieces, %d moving, the last blow took %.1f ms in the background and %.2f ms to place."), Part.Name, Village->NumPieces(), Village->NumMoving(), Village->GetWorkMs(), Village->GetPlaceMs());
+			Shot(FString(Part.Name) + TEXT("_seven"));
 		}
 		else { Tour.Blow = 0; ++Tour.House; Tour.Next = Now + 0.3; return; }
 		Tour.Next = Now + (Tour.Blow == 0 ? 0.8 : Tour.Blow == Blows ? 2.2 : 0.55);
@@ -629,6 +650,19 @@ void AVillageController::TourTick(float DeltaTime)
 	}
 	if (Tour.Step == 4 && Now > Tour.Next)
 	{
+		static const int32 Rooms[][2] = { { 0, 0 }, { 1, 0 }, { 3, 0 }, { 5, 0 }, { 6, 0 }, { 8, 0 }, { 6, 1 }, { 11, 0 } };
+		if (Tour.Blow < 2 * (int32)UE_ARRAY_COUNT(Rooms))         // indoors
+		{
+			if (Tour.Blow % 2 == 0)
+			{
+				Move->SetMovementMode(MOVE_Flying);
+				Stand(Village->GetInside(Rooms[Tour.Blow / 2][0], Rooms[Tour.Blow / 2][1]));
+			}
+			else Shot(TEXT("inside"));
+			++Tour.Blow;
+			Tour.Next = Now + 0.8;
+			return;
+		}
 		Move->SetMovementMode(MOVE_Flying);
 		FTransform At = Village->GetStart();
 		At.AddToTranslation(FVector(0, 0, 1500) - At.GetRotation().GetForwardVector() * 900.0);

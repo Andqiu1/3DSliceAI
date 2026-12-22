@@ -7,6 +7,7 @@ It makes, in /Game/Village:
                    whether it is a crack (alpha)
   M_VillageGround  the land: cobbles, trail, dry grass and bare rock by the vertex colour, soil where none of them lies
   M_VillagePlant, M_VillageTool, M_VillageCrumb   colours straight from the vertices, no textures
+  M_VillageDust    soft puffs of dust that a blow throws up
   M_VillageSky     a hazy afternoon sky with clouds, on a dome
   VillageMap       a level with a low sun, that sky, haze, and one VillageActor that builds the village when play starts
 
@@ -125,6 +126,8 @@ if (id == 15.0)
     float3 stone = lerp(float3(0.30, 0.29, 0.27), float3(0.42, 0.27, 0.13), smoothstep(0.35, 0.8, big + 0.35 * (h - 0.5)));
     c = stone * (0.35 + 6.0 * g) * lerp(0.55, 1.0, smoothstep(0.03, 0.16, abs(Big - 0.5) + 0.25 * h));
 }
+// Inside, brick is red, and patches of mortar stick to it.
+if (id <= 1.0) c = lerp(c, lerp(float3(0.27, 0.245, 0.21), float3(0.30, 0.125, 0.075), smoothstep(0.2, 0.55, h)) * (0.35 + 1.5 * grey), 0.88 * fresh);
 float dirt = lerp(0.72, 1.12, big);
 c *= lerp(dirt, 1.0, fresh);
 c = lerp(c, c * 1.35 + 0.012, fresh);
@@ -300,9 +303,28 @@ def make_crumb():
     return m
 
 
+def make_dust():
+    m = new_material("M_VillageDust", used_with_instanced_static_meshes=True, two_sided=True, blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
+    d = [(node(m, "PerInstanceCustomData", -900, 110 * i, data_index=i, const_default_value=0.3), "") for i in range(5)]
+    mel.connect_material_property(custom(m, "Color", -500, 0, 3, "return float3(R, G, B);", R=d[0], G=d[1], B=d[2]), "", P.MP_EMISSIVE_COLOR)
+    puff = custom(m, "Puff", -500, 250, 1, '''
+struct F { float h(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
+  float n(float2 p) { float2 i = floor(p), f = frac(p); f = f * f * (3 - 2 * f); return lerp(lerp(h(i), h(i + float2(1, 0)), f.x), lerp(h(i + float2(0, 1)), h(i + 1), f.x), f.y); } } z;
+float2 q = (Uv - 0.5) * 2;
+float body = 0.65 * z.n(q * 2.1 + Salt * 37.0) + 0.35 * z.n(q * 5.3 + Salt * 91.0);
+float edge = saturate(1 - length(q));
+return Thick * saturate(edge * 1.9 - 0.75 * body) * saturate((Far - 45) / 90);''',
+                  Uv=(node(m, "TextureCoordinate", -900, 600), ""), Thick=d[3], Salt=d[4], Far=(node(m, "PixelDepth", -900, 700), ""))
+    soft = node(m, "DepthFade", -250, 250, fade_distance_default=22.0)
+    connect(puff, "", soft, "Opacity", "InOpacity")
+    mel.connect_material_property(soft, "", P.MP_OPACITY)
+    finish(m)
+    return m
+
+
 # ---- the level -------------------------------------------------------------------------------------------------------
 
-def make_level(skin, ground, plant, tool, crumb, air):
+def make_level(skin, ground, plant, tool, crumb, dust, air):
     path = f"{FOLDER}/VillageMap"
     levels, actors = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem), unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     if assets.does_asset_exist(path):
@@ -351,7 +373,8 @@ def make_level(skin, ground, plant, tool, crumb, air):
         s.set_editor_property(k, v)
     look.set_editor_property("settings", s)
     village = spawn("VillageActor", "Itself")
-    put(village, material=skin, ground_material=ground, plant_material=plant, tool_material=tool, crumb_material=crumb, crumb_mesh=unreal.load_asset("/Engine/BasicShapes/Cube"))
+    put(village, material=skin, ground_material=ground, plant_material=plant, tool_material=tool, crumb_material=crumb, crumb_mesh=unreal.load_asset("/Engine/BasicShapes/Cube"),
+        dust_material=dust, dust_mesh=unreal.load_asset("/Engine/BasicShapes/Plane"))
     spawn("PlayerStart", "Start", (0, 0, 30000))
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     put(world.get_world_settings(), default_game_mode=unreal.VillageGameMode)
@@ -363,7 +386,7 @@ SUN = (-29.0, 38.0)                    # how far it looks down, and which way
 a, b = math.radians(SUN[0]), math.radians(SUN[1])
 towards = (-math.cos(a) * math.cos(b), -math.cos(a) * math.sin(b), -math.sin(a))
 colors_default, normals_default = default_array("T_DefaultColors", True), default_array("T_DefaultNormals", False)
-made = (make_skin(colors_default, normals_default), make_ground(colors_default, normals_default), make_plant(), make_tool(), make_crumb(), make_sky(towards))
+made = (make_skin(colors_default, normals_default), make_ground(colors_default, normals_default), make_plant(), make_tool(), make_crumb(), make_dust(), make_sky(towards))
 if not ONLY_MATERIALS:
     make_level(*made)
 assets.save_directory(FOLDER)

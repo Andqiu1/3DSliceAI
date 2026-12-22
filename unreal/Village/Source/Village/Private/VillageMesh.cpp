@@ -237,8 +237,8 @@ bool UVillageMeshComponent::GetPhysicsTriMeshData(FTriMeshCollisionData* Data, b
 	for (int32 I = 0; I + 2 < FloorIndices.Num(); I += 3)
 	{
 		FTriIndices T;
-		// The physics counts the other way round: its floor has to face up.
-		T.v0 = FloorIndices[I]; T.v1 = FloorIndices[I + (village::WindingOut ? 2 : 1)]; T.v2 = FloorIndices[I + (village::WindingOut ? 1 : 2)];
+		// As they are drawn: turned over, the land would still carry a walker, but every loose piece would fall through it.
+		T.v0 = FloorIndices[I]; T.v1 = FloorIndices[I + 1]; T.v2 = FloorIndices[I + 2];
 		Data->Indices.Add(T);
 		Data->MaterialIndices.Add(0);
 	}

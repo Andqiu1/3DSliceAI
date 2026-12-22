@@ -880,12 +880,19 @@ namespace village
 		// Cracks that did not cut anything loose yet: thin dark lines on both faces.
 		if (!touched || loose) return;
 		std::vector<V2> line;
+		const Stuff& bulk = stuffOf(bulkOf(P));
+		const bool whole = blocky(fam) && (bulk.across || bulk.down);
 		for (int j = 0; j < h; ++j)
 			for (int i = 0; i < w; ++i)
 				for (const bool up : { false, true })
 				{
 					const size_t c = (size_t)j * w + i;
 					if (!(up ? crackUp : crackRight)[c] || !solid(i, j) || !solid(up ? i : i + 1, up ? j + 1 : j)) continue;
+					if (whole)                              // cracks show in the joints, and across a brick only now and then
+						if (const int64_t unit = unitOf(i, j); unit == unitOf(up ? i : i + 1, up ? j + 1 : j) && (up || unitHash(hashOf(salt, 54, (uint64_t)unit)) > 0.2 || (i + unit) % 5)) continue;
+					// Along the grain a board opens in a few long splits, not beside every fibre.
+					if (fam == Family::Wood && (P.grainAlongU > 0.5) == up)
+						if (unitHash(hashOf(salt, 55, (uint64_t)((up ? j + oj : i + oi) + 4096))) > 0.3 && !(unitOf(i, j) != unitOf(up ? i : i + 1, up ? j + 1 : j))) continue;
 					const int ni = up ? i : i + 1, nj = up ? j + 1 : j;
 					bool free;
 					const V2 a = node(ni, nj, false, free), b = up ? node(ni + 1, nj, false, free) : node(ni, nj + 1, false, free);
@@ -897,10 +904,16 @@ namespace village
 					{
 						const double in = depth(level(cell[c], back)) - 0.2, t = back ? T - in : in;
 						const V3 nn = back ? P.N * -1 : P.N;
+						// In plaster a crack only follows the joints behind it roughly, and some do not show at all.
+						const bool skin = level(cell[c], back) == 0 && layered(back) && stuffOf(layer(back)).family == Family::Plaster;
+						if (skin && noise(salt + 57, i / 5.0, j / 5.0) > 0.1) continue;
+						const auto wander = [&](const V2& p) { return skin ? V2{ p.x + 2.6 * noise(salt + 58, p.x / 11, p.y / 11) + 0.9 * noise(salt + 59, p.x / 3, p.y / 3), p.y + 2.6 * noise(salt + 60, p.x / 11, p.y / 11) + 0.9 * noise(salt + 61, p.x / 3, p.y / 3) } : p; };
+						const double fine = skin ? 0.55 : 1.0;
 						for (size_t k = 0; k + 1 < line.size(); ++k)
 						{
-							const V2 d = (line[k + 1] - line[k]).unit(), s = d.side() * (0.18 + 0.22 * unitHash(quick(salt, i * 31 + (int)k, j * 17 + up)));
-							const V2 q[4] = { line[k] - s, line[k + 1] - s, line[k + 1] + s, line[k] + s };
+							const V2 p0 = wander(line[k]), p1 = wander(line[k + 1]);
+							const V2 d = (p1 - p0).unit(), s = d.side() * (fine * (0.18 + 0.22 * unitHash(quick(salt, i * 31 + (int)k, j * 17 + up))));
+							const V2 q[4] = { p0 - s, p1 - s, p1 + s, p0 + s };
 							const uint32_t first = (uint32_t)out.vertices.size();
 							for (const V2& p : q) put(p.x, p.y, t, nn, P.U, P.V * -1, { p.x / 200, p.y / 200 }, core, back ? backLight : frontLight, 0, 255);
 							for (const uint32_t o : { 0u, 1u, 2u, 0u, 2u, 3u }) out.indices.push_back(first + o);
@@ -1118,6 +1131,27 @@ namespace village
 		}
 		for (size_t c = 0; c < label.size(); ++c)
 			if (label[c] >= 0 && (s.cell[c] & Slab::Solid)) { if (leaf) s.cell[c] |= leaf; else { s.cell[c] &= ~Slab::Solid; --s.solids; } }
+		// Plaster does not end where the bricks do: around a hole it has let go in flakes.
+		for (const bool back : { false, true })
+		{
+			if ((leaf && (leaf == Slab::HalfBack) != back) || !s.layered(back) || stuffOf(s.layer(back)).family != Family::Plaster) continue;
+			const uint8_t bare = back ? Slab::BareBack : Slab::BareFront;
+			for (int c = 0; c < (int)label.size(); ++c)
+			{
+				if (label[c] < 0) continue;
+				const int i = c % s.w, j = c / s.w;
+				bool rim = false;
+				for (int k = 0; k < 4 && !rim; ++k) { const int a = i + (k == 0) - (k == 1), b = j + (k == 2) - (k == 3); rim = s.solid(a, b) && label[(size_t)b * s.w + a] < 0; }
+				if (!rim) continue;
+				for (int b = std::max(0, j - 4); b <= std::min(s.h - 1, j + 4); ++b)
+					for (int a = std::max(0, i - 4); a <= std::min(s.w - 1, i + 4); ++a)
+					{
+						uint8_t& q = s.cell[(size_t)b * s.w + a];
+						if (!(q & Slab::Solid) || (q & bare)) continue;
+						if (std::hypot((double)a - i, (double)b - j) < 2.3 + 2.1 * noise(s.salt + 53 + back, a / 3.1, b / 3.1)) q |= bare;
+					}
+			}
+		}
 		s.touched = true;
 		out.changed.push_back(panel);
 	}
@@ -1539,6 +1573,10 @@ namespace village
 				const double mu = 0.14 * (q.u1 - q.u0) + 3, mv = 0.14 * (q.v1 - q.v0) + 3;
 				return q.u > u0 - mu && q.u < u1 + mu && q.v > v0 - mv && q.v < v1 + mv;
 			}
+			case Kind::Prop:
+				// A board that lies on others needs them on both sides of its middle.
+				if (P.N.z > 0.9 && !q.ground) return n > 0 && q.u > u0 - 0.1 * P.width - 3 && q.u < u1 + 0.1 * P.width + 3 && q.v > v0 - 0.1 * P.height - 3 && q.v < v1 + 0.1 * P.height + 3;
+				return n > 0 || q.ground > 0;
 			default: return n > 0 || q.ground > 0;
 			}
 		};

@@ -33,6 +33,7 @@ struct FVillageNewPiece
 	FVector Origin = FVector::ZeroVector, Speed = FVector::ZeroVector;
 	double Volume = 0.0;
 	int32 Panel = INDEX_NONE;
+	bool bThrough = false;                        // knocked out of its wall, which must not hold it back
 };
 
 /** What a piece of work changed, for the game thread to put in place. */
@@ -140,7 +141,8 @@ struct FVillageWorld
 			N.Volume = Q.slab->volume() * (Leaf ? 0.5 : 1.0);
 			const FVector Loose3(R.range(-1, 1), R.range(-1, 1), R.range(-0.4, 1));
 			// What goes through the wall flies on; the near leaf falls back towards whoever struck it.
-			N.Speed = Q.speed > 0 ? (Leaf ? Way * (-0.35 * Q.speed) : Way * Q.speed) + Loose3 * (0.25 * Q.speed) : Loose3 * 14.0;
+			N.Speed = Q.speed > 0 ? (Leaf ? Way * -FMath::Max(110.0, 0.4 * Q.speed) : Way * FMath::Max(90.0, Q.speed)) + Loose3 * (0.22 * Q.speed) : Loose3 * 14.0;
+			N.bThrough = Q.speed > 0;
 			News.Pieces.Add(MoveTemp(N));
 		}
 	}
@@ -319,6 +321,12 @@ AVillageActor::AVillageActor()
 	CrumbPart->SetGenerateOverlapEvents(false);
 	CrumbPart->CastShadow = false;
 	CrumbPart->NumCustomDataFloats = 3;
+	DustPart = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Dust"));
+	DustPart->SetupAttachment(Root);
+	DustPart->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	DustPart->SetGenerateOverlapEvents(false);
+	DustPart->CastShadow = false;
+	DustPart->NumCustomDataFloats = 5;
 }
 AVillageActor::~AVillageActor() = default;
 
@@ -336,6 +344,8 @@ void AVillageActor::BeginPlay()
 	if (!Net.IsValid()) UE_LOG(LogVillage, Warning, TEXT("Breaking without its network: %s."), *Error);
 	if (CrumbMesh) CrumbPart->SetStaticMesh(CrumbMesh);
 	if (CrumbMaterial) CrumbPart->SetMaterial(0, CrumbMaterial);
+	if (DustMesh) DustPart->SetStaticMesh(DustMesh);
+	if (DustMaterial) DustPart->SetMaterial(0, DustMaterial);
 	if (Material) Skin = UMaterialInstanceDynamic::Create(Material, this);
 	if (GroundMaterial) GroundSkin = UMaterialInstanceDynamic::Create(GroundMaterial, this);
 	FString Asked;
@@ -409,6 +419,8 @@ void AVillageActor::PlaceVillage(FVillageNews& News)
 		C->Panel = B.Key;
 		C->SetupAttachment(Root);
 		C->SetBoxes(B.Value);
+		// What stands upright is of another kind than floors and the land, so that a piece can leave its wall.
+		if (const Panel& Q = P.panels[B.Key]; FMath::Abs(Q.N.z) < 0.5 && Q.kind != Kind::Step) C->SetCollisionObjectType(ECC_WorldDynamic);
 		C->RegisterComponent();
 		Bodies[B.Key] = C;
 	}
@@ -568,8 +580,16 @@ bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVecto
 		W.U = In.dot(P.U);
 		W.V = In.dot(P.V);
 		Made = P.core;
-		Freeze(C->Debris, false);
-		if (UVillageMeshComponent* Part = Q.Part.Get()) Part->AddImpulseAtLocation(Way * (Power * 90.0 * FMath::Min(Part->GetMass(), 30.0f)), Hit.ImpactPoint);
+		// It flies off, and what lies loose around it is shaken too.
+		for (int32 K = 0; K < Pieces.Num(); ++K)
+		{
+			UVillageMeshComponent* Part = Pieces[K].Part.Get();
+			if (!Part) continue;
+			const double D = K == C->Debris ? 0.0 : FVector::Dist(Part->GetCenterOfMass(), Hit.ImpactPoint);
+			if (D > 40.0) continue;
+			Freeze(K, false);
+			Part->AddImpulseAtLocation(Way * ((110.0 + 170.0 * Power) * (1.0 - D / 45.0) * FMath::Min(Part->GetMass(), 40.0f)), D > 0.0 ? Part->GetCenterOfMass() : Hit.ImpactPoint);
+		}
 	}
 	else
 	{
@@ -624,7 +644,13 @@ void AVillageActor::Apply(FVillageNews& News)
 {
 	const double Began = FPlatformTime::Seconds();
 	for (TPair<int32, FVillageMeshPtr>& G : News.Groups) if (Groups.IsValidIndex(G.Key)) Groups[G.Key]->SetMesh(G.Value);
-	for (TPair<int32, TArray<FVillageBox>>& B : News.Bodies) if (Bodies.IsValidIndex(B.Key) && Bodies[B.Key]) Bodies[B.Key]->SetBoxes(B.Value);
+	for (TPair<int32, TArray<FVillageBox>>& B : News.Bodies)
+		if (Bodies.IsValidIndex(B.Key) && Bodies[B.Key])
+		{
+			const FBox Was = Bodies[B.Key]->Bounds.GetBox();
+			Bodies[B.Key]->SetBoxes(B.Value);
+			WakeOn(Was);
+		}
 	const bool bSplit = RunningWork.Piece != INDEX_NONE && RunningWork.Slab && News.Pieces.Num() && Pieces.IsValidIndex(RunningWork.Piece) && Pieces[RunningWork.Piece].Slab == RunningWork.Slab;
 	if (bSplit)
 	{
@@ -644,11 +670,19 @@ void AVillageActor::Apply(FVillageNews& News)
 	}
 	else if (RunningWork.Piece == INDEX_NONE)
 		for (const FVillageNewPiece& N : News.Pieces) AddPiece(N, FTransform(N.Origin), N.Speed);
+	double Floor = -1.0e9;
+	if (RunningWork.Panel != INDEX_NONE || RunningWork.Slab)
+	{
+		const village::Material Of = RunningWork.Slab ? RunningWork.Slab->panel->core : RunningWork.bBack ? World3->ThePlan.panels[RunningWork.Panel].back : World3->ThePlan.panels[RunningWork.Panel].front;
+		AddDust(RunningWork.Hit - RunningWork.Way * 4.0, -RunningWork.Way, Of, RunningWork.Power * (News.Pieces.Num() ? 1.0 : 0.45));
+		FHitResult Below;
+		if (Trace(RunningWork.Hit - RunningWork.Way * 12.0, FVector::DownVector, 500.0, Below)) Floor = Below.ImpactPoint.Z;
+	}
 	for (const Crumb& C : News.Crumbs)
 	{
 		if (Crumbs.Num() >= 260) Crumbs.RemoveAt(0, 1, EAllowShrinking::No);
 		FCrumb& N = Crumbs.AddDefaulted_GetRef();
-		N.At = Vec(C.at); N.Way = Vec(C.way);
+		N.At = Vec(C.at); N.Way = Vec(C.way); N.Floor = Floor;
 		N.Turn = FRotator(FMath::FRandRange(0.f, 360.f), FMath::FRandRange(0.f, 360.f), FMath::FRandRange(0.f, 360.f));
 		N.Spin = FRotator(FMath::FRandRange(-500.f, 500.f), FMath::FRandRange(-500.f, 500.f), 0.0f);
 		const bool bWood = stuffOf((village::Material)C.material).family == Family::Wood || stuffOf((village::Material)C.material).family == Family::Rotten;
@@ -683,6 +717,7 @@ int32 AVillageActor::AddPiece(const FVillageNewPiece& New, const FTransform& Fro
 	C->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	// Small ones never stop a walker; one that lies still is walked over.
 	if (New.Volume < 9000.0) C->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	if (New.bThrough) C->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Ignore);
 	C->CastShadow = New.Volume > 2500.0;
 	const Panel& P = *New.Part->panel;
 	C->BodyInstance.SetMassOverride(FMath::Clamp(New.Volume * stuffOf(P.core).density / 1000.0, 0.4, 900.0));
@@ -702,6 +737,7 @@ int32 AVillageActor::AddPiece(const FVillageNewPiece& New, const FTransform& Fro
 	Q.Origin = New.Origin;
 	Q.Volume = New.Volume;
 	Q.Born = GetWorld()->GetTimeSeconds();
+	Q.bThrough = New.bThrough;
 	Loose[I] = C;
 	C->Debris = I;
 	++NumLoose;
@@ -711,11 +747,22 @@ int32 AVillageActor::AddPiece(const FVillageNewPiece& New, const FTransform& Fro
 void AVillageActor::RemovePiece(int32 I)
 {
 	if (!Pieces.IsValidIndex(I) || !Pieces[I].Part.IsValid()) return;
+	const FBox Was = Pieces[I].Part->Bounds.GetBox();
 	Pieces[I].Part->DestroyComponent();
 	Pieces[I] = FPiece();
+	WakeOn(Was);
 	Loose[I] = nullptr;
 	--NumLoose;
 	if (Held == I) Held = INDEX_NONE;
+}
+
+void AVillageActor::WakeOn(const FBox& Was)
+{
+	// What lies still is held in place, so it has to be told when the thing it lies on changes.
+	const FBox Near = Was.ExpandBy(FVector(4.0, 4.0, 8.0));
+	for (int32 I = 0; I < Pieces.Num(); ++I)
+		if (const UVillageMeshComponent* C = Pieces[I].Part.Get(); C && Pieces[I].bFrozen)
+			if (const FBox B = C->Bounds.GetBox(); Near.Intersect(B) && B.Min.Z > FMath::Min(Was.Min.Z + 8.0, Was.Max.Z - 4.0)) Freeze(I, false);
 }
 
 void AVillageActor::Freeze(int32 I, bool bOn)
@@ -743,6 +790,7 @@ bool AVillageActor::Grab(const FVector& Eyes, const FVector& Way, double Reach)
 	if (!C || C->Debris == INDEX_NONE || C->GetMass() > 120.0f) return false;
 	Held = C->Debris;
 	Freeze(Held, false);
+	WakeOn(C->Bounds.GetBox());
 	HeldTurn = Way.Rotation().Quaternion().Inverse() * C->GetComponentQuat();
 	return true;
 }
@@ -779,7 +827,7 @@ void AVillageActor::TickCrumbs(float DeltaTime)
 		C.Way.Z -= 980.0 * DeltaTime;
 		C.At += C.Way * DeltaTime;
 		C.Turn += C.Spin * DeltaTime;
-		const double Floor = GroundAt(C.At) + 0.6;
+		const double Floor = FMath::Max(GroundAt(C.At), C.Floor) + 0.6;
 		if (C.At.Z < Floor)
 		{
 			C.At.Z = Floor;
@@ -824,6 +872,23 @@ void AVillageActor::Tick(float DeltaTime)
 	}
 	if (!bReady) return;
 	const double Now = GetWorld()->GetTimeSeconds();
+	for (FPiece& Q : Pieces)
+		if (Q.bThrough && Now - Q.Born > 0.35)
+		{
+			Q.bThrough = false;
+			if (UVillageMeshComponent* C = Q.Part.Get()) C->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+		}
+	// The land is a sheet without thickness: what falls fast can be past it between two frames.  It is set back on top.
+	for (FPiece& Q : Pieces)
+	{
+		UVillageMeshComponent* C = Q.Part.Get();
+		if (!C || Q.bFrozen) continue;
+		const FVector At = C->GetCenterOfMass();
+		const double Ground = GroundAt(At);
+		if (At.Z > Ground - 1.0) continue;
+		C->SetWorldLocation(C->GetComponentLocation() + FVector(0, 0, Ground - At.Z + 4.0), false, nullptr, ETeleportType::TeleportPhysics);
+		C->SetPhysicsLinearVelocity(C->GetPhysicsLinearVelocity() * FVector(0.3, 0.3, 0.0));
+	}
 	if (!Running.IsValid())
 	{
 		// Blows first; then whatever may fall, all of it at once.
@@ -839,7 +904,9 @@ void AVillageActor::Tick(float DeltaTime)
 			Begin(MoveTemp(W));
 		}
 	}
+	TickKnocks(Now);
 	TickCrumbs(DeltaTime);
+	TickDust(DeltaTime);
 	SleepClock += DeltaTime;
 	if (SleepClock > 0.25)
 	{
@@ -851,10 +918,125 @@ void AVillageActor::Tick(float DeltaTime)
 			const double Speed = C->GetPhysicsLinearVelocity().Size(), Spin = C->GetPhysicsAngularVelocityInDegrees().Size();
 			Q.Still = Speed < 6.0 && Spin < 14.0 ? Q.Still + SleepClock : 0.0;
 			if (Q.Still > 1.2) Freeze(I, true);
-			else if (C->GetComponentLocation().Z < GroundAt(C->GetComponentLocation()) - 300.0) RemovePiece(I);      // fell out of the world
+			else if (C->GetComponentLocation().Z < GroundAt(C->GetComponentLocation()) - 300.0) { UE_LOG(LogVillage, Warning, TEXT("A piece fell out of the world.")); RemovePiece(I); }
 		}
 		SleepClock = 0.0;
 	}
+}
+
+void AVillageActor::AddDust(const FVector& At, const FVector& Out, int32 Of, double Much)
+{
+	const Family Fam = stuffOf((village::Material)Of).family;
+	Much *= Fam == Family::Wood ? 0.3 : Fam == Family::Tile || Fam == Family::Rotten ? 0.6 : 1.0;
+	const FLinearColor Mean = Textures.IsValid() ? Textures->MeanColor(Of) : FLinearColor(0.2f, 0.17f, 0.14f);
+	// Broken stuff is paler than its face.  Indoors there is less light on it.
+	const float Light = World3.IsValid() && World3->ThePlan.insideBuilding({ At.X, At.Y }, -20.0) ? 0.55f : 1.7f;
+	const FLinearColor Color = FMath::Lerp(Mean, FLinearColor(0.42f, 0.37f, 0.31f), 0.6f) * Light;
+	const int32 N = FMath::Clamp((int32)FMath::CeilToInt(3.2 * Much), 1, 6);
+	for (int32 K = 0; K < N; ++K)
+	{
+		if (Puffs.Num() >= 40) Puffs.RemoveAt(0, 1, EAllowShrinking::No);
+		FPuff& P = Puffs.AddDefaulted_GetRef();
+		const FVector Side = FMath::VRand();
+		P.At = At + Side * FMath::FRandRange(2.0, 14.0);
+		P.Way = Out * FMath::FRandRange(20.0, 110.0) * FMath::Min(1.2, 0.5 + Much) + Side * 34.0 + FVector(0, 0, 14.0);
+		P.Color = Color * FMath::FRandRange(0.85f, 1.12f);
+		P.Life = FMath::FRandRange(0.9f, 2.1f);
+		P.Size = FMath::FRandRange(12.0f, 24.0f);
+		P.Grow = (float)(FMath::FRandRange(38.0, 85.0) * FMath::Clamp(0.5 + 0.5 * Much, 0.5, 1.4));
+		P.Turn = FMath::FRandRange(0.0f, 360.0f);
+		P.Salt = FMath::FRand();
+		P.Thick = (float)FMath::Clamp(0.30 + 0.28 * Much, 0.25, 0.75);
+	}
+}
+
+void AVillageActor::TickDust(float DeltaTime)
+{
+	const int32 Had = DustPart->GetInstanceCount();
+	if (!Puffs.Num() && !Had) return;
+	FVector Eyes = FVector::ZeroVector;
+	FRotator Look = FRotator::ZeroRotator;
+	if (const APlayerController* C = GetWorld()->GetFirstPlayerController()) C->GetPlayerViewPoint(Eyes, Look);
+	for (int32 I = Puffs.Num() - 1; I >= 0; --I)
+	{
+		FPuff& P = Puffs[I];
+		if ((P.Age += DeltaTime) >= P.Life) { Puffs.RemoveAt(I, 1, EAllowShrinking::No); continue; }
+		P.Way *= FMath::Exp(-3.2 * DeltaTime);                               // the air stops it soon
+		P.At += (P.Way + FVector(9.0, 4.0, 3.0)) * DeltaTime;                 // and the wind carries it off
+	}
+	TArray<FTransform> Places;
+	for (const FPuff& P : Puffs)
+	{
+		const FVector To = (Eyes - P.At).GetSafeNormal();
+		const double Size = P.Size + P.Grow * (1.0 - FMath::Exp(-2.4 * P.Age));
+		Places.Emplace(FQuat(To, FMath::DegreesToRadians(P.Turn + 9.0 * P.Age)) * FRotationMatrix::MakeFromZX(To, FVector::UpVector).ToQuat(), P.At, FVector(2.0 * Size / 100.0));
+	}
+	if (Had != Places.Num())
+	{
+		DustPart->ClearInstances();
+		if (Places.Num()) DustPart->AddInstances(Places, false, true);
+	}
+	else DustPart->BatchUpdateInstancesTransforms(0, Places, true, false, true);
+	for (int32 I = 0; I < Puffs.Num(); ++I)
+	{
+		const FPuff& P = Puffs[I];
+		const float T = P.Age / P.Life;
+		DustPart->SetCustomData(I, { P.Color.R, P.Color.G, P.Color.B, P.Thick * FMath::Min(1.0f, 9.0f * T) * FMath::Square(1.0f - T), P.Salt }, false);
+	}
+	DustPart->MarkRenderStateDirty();
+}
+
+void AVillageActor::TickKnocks(double Now)
+{
+	int32 Heard = 0;
+	for (FPiece& Q : Pieces)
+	{
+		const UVillageMeshComponent* C = Q.Part.Get();
+		if (!C || Q.bFrozen) { Q.Speed = FVector::ZeroVector; continue; }
+		const FVector Was = Q.Speed, Is = Q.Speed = C->GetPhysicsLinearVelocity();
+		const double Hit = (Was - Is).Size();
+		if (Hit < 230.0 || Is.Size() > Was.Size() || Now - Q.Born < 0.12 || Now - Q.Knock < 0.35) continue;
+		Q.Knock = Now;
+		const double Weight = FMath::Clamp(Q.Volume / 9000.0, 0.05, 1.0) * FMath::Min(Hit / 500.0, 1.5);
+		const int32 Of = Q.Slab->panel->core == Rock ? Q.Slab->panel->front : Q.Slab->panel->core;
+		if (Weight > 0.08) AddDust(FVector(C->Bounds.Origin.X, C->Bounds.Origin.Y, C->Bounds.GetBox().Min.Z + 3.0), FVector::UpVector * 0.3, Of, 0.7 * Weight);
+		if (++Heard <= 2 && Now - KnockClock > 0.05) { KnockClock = Now; OnBlow.Broadcast(C->Bounds.Origin, Of, FMath::Clamp(Weight, 0.1, 1.0) - 1.05); }
+	}
+}
+
+bool AVillageActor::FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View) const
+{
+	if (!World3.IsValid()) return false;
+	const Plan& P = World3->ThePlan;
+	double Best = 0.0;
+	for (size_t K = 0; K < P.panels.size(); ++K)
+	{
+		const Panel& Q = P.panels[K];
+		if ((int32)Q.kind != KindOf || Q.fixed || (Front >= 0 && Q.front != Front) || Q.width < 60.0) continue;
+		// A place with much of the part around it and nothing in front of it.
+		const Slab& S = World3->Parts.slabs[K];
+		for (const double F : { 0.5, 0.3, 0.7 })
+		{
+			const double U = F * Q.width, V = Q.kind == Kind::Wall ? FMath::Min(140.0, 0.5 * Q.height) : 0.5 * Q.height;
+			int32 Around = 0;
+			for (int32 J = -14; J <= 14; J += 4) for (int32 I = -14; I <= 14; I += 4) Around += S.solid((int32)(U / Cell) + I, (int32)(V / Cell) + J);
+			const FVector Spot = Vec(Q.at(U, V)), Out = Vec(Q.N), Eye = Spot + Out * Distance;
+			if (Around <= Best || Eye.Z < GroundAt(Eye) + 40.0) continue;
+			FHitResult Hit;
+			if (!Trace(Eye, -Out, Distance + 40.0, Hit) || !Cast<UVillageBody>(Hit.GetComponent()) || Cast<UVillageBody>(Hit.GetComponent())->Panel != (int32)K) continue;
+			Best = Around;
+			View = FTransform((-Out).Rotation(), Eye);
+		}
+	}
+	return Best > 0.0;
+}
+
+FTransform AVillageActor::GetInside(int32 BuildingIndex, int32 Storey) const
+{
+	if (!World3.IsValid() || BuildingIndex < 0 || BuildingIndex >= NumBuildings()) return Start;
+	const Building& B = World3->ThePlan.buildings[BuildingIndex];
+	const V2 In = B.right.side(), At = B.middle - B.right * (0.32 * B.width) - In * (0.22 * B.depth), To = B.middle + B.right * (0.3 * B.width) + In * (0.4 * B.depth);
+	return FTransform(FRotator(-7.0, FMath::RadiansToDegrees(FMath::Atan2(To.y - At.y, To.x - At.x)), 0.0), FVector(At.x, At.y, B.floor + 95.0 + 268.0 * Storey));
 }
 
 FTransform AVillageActor::GetViewOf(int32 BuildingIndex, int32 Wall, double Distance) const
