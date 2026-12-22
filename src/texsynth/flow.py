@@ -4,7 +4,8 @@ Repeating textures get their layout from the parametric lattice (`noise.param_la
 (sand ripples, wood grain, cracks, carved layers) had only noise that is the same in every direction, and the
 network drew rounded blobs.  This module hands it three things, set per texture by
 
-    flow params = (theta, r, lines, bands, scale)
+    flow params = (theta, r, lines, bands, scale[, fine]); fine (default 1) scales the per-stage white noise
+    (region.stage_inputs): 0 switches it off for a smooth, polished texture
     theta   main direction of the texture, radians in [0, pi), in pixel coordinates (x right, y down)
     r       stretch along theta (1 = no direction; the noise cells get sqrt(r) longer along theta and
             sqrt(r) shorter across, keeping their area)
@@ -91,7 +92,7 @@ def coarse_levels(seed, coarse, x0, y0, w, h, theta, r):
 def flow_field(seed, x0, y0, w, h, params, step=4):
     """The N_FLOW line and band channels for the cells [x0, x0+w) x [y0, y0+h) of a stage whose cells are `step`
     px wide (4, 2, 1), sampled at each cell's corner pixel: (N_FLOW, h, w) float32."""
-    theta, r, lines, bands, scale = params
+    theta, r, lines, bands, scale = params[:5]
     out = torch.zeros(N_FLOW, h, w)
     if not (lines or bands):
         return out
@@ -115,12 +116,12 @@ def flow_field(seed, x0, y0, w, h, params, step=4):
 def transform_flow(params, k=0, flip=False, scale=1.0):
     """Flow params of the same texture after `torch.rot90(x, k, (H, W))`, then a left-right flip, then resizing by
     `scale` (as train_universal.Aug and crop_scaled do)."""
-    theta, r, lines, bands, s = params
+    theta, r, lines, bands, s = params[:5]
     if r > 1:
         theta = (theta - k * math.pi / 2) % math.pi
         if flip:
             theta = (math.pi - theta) % math.pi
-    return (theta, r, lines, bands, s * scale)
+    return (theta, r, lines, bands, s * scale, *params[5:])
 
 
 def measure_flow(img, radius=96, level=0.5):

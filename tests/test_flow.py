@@ -107,3 +107,28 @@ def test_flow_inputs_change_the_output():
     ax0, ax1 = m.in_range(0, 64)
     st = stage_inputs(m, 5, ax0, ax0, ax1, ax1, flow=(0.0, 1.0, 1, 1, 1.0))
     assert len(st) == 2 and st[0].shape[0] == 2 + N_FLOW
+
+
+def test_fine_noise_switch():
+    """The optional sixth flow param scales the per-stage white noise: 1 is the 5-param output bit for bit, 0 removes
+    it (stage noise channels all zero), and regions stay seamless and deterministic at far offsets with it off."""
+    with torch.random.fork_rng():                                     # leave the global random state as it was
+        _fine_noise_switch()
+
+
+def _fine_noise_switch():
+    m = _flow_model(flow_dir=True)
+    code = torch.randn(16)
+    p5, on, off = (0.3, 3.0, 0, 0, 1.0), (0.3, 3.0, 0, 0, 1.0, 1.0), (0.3, 3.0, 0, 0, 1.0, 0.0)
+    a = generate_region_float(m, 5, 7, -3, 64, 64, code=code, flow_params=p5)
+    assert torch.equal(a, generate_region_float(m, 5, 7, -3, 64, 64, code=code, flow_params=on))
+    assert (a - generate_region_float(m, 5, 7, -3, 64, 64, code=code, flow_params=off)).abs().max() > 1e-4
+    ax0, ax1 = m.in_range(0, 64)
+    assert all(t[:2].abs().max() == 0 for t in stage_inputs(m, 5, ax0, ax0, ax1, ax1, flow=off))
+    assert transform_flow(off, 1, True, 2.0)[5] == 0.0 and len(transform_flow(p5, 1, True, 2.0)) == 5
+    for o in (0, 10**6 + 7, 2**50 + 3, -2**48 + 5):
+        a = generate_region_float(m, 5, o + 3, o - 5, 150, 120, code=code, flow_params=off)
+        b = generate_region_float(m, 5, o + 60, o + 31, 160, 130, code=code, flow_params=off)
+        pa, pb = a[:, 36:115, 57:150], b[:, :79, :93]
+        assert (pa - pb).abs().max().item() < TOL, o
+        assert torch.equal(a, generate_region_float(m, 5, o + 3, o - 5, 150, 120, code=code, flow_params=off))

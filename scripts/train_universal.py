@@ -167,6 +167,8 @@ def main():
                     "switched on per texture by --flow-lines and --flow-bands")
     ap.add_argument("--flow-lines", default="", help="textures that get the line inputs (cracks, veins)")
     ap.add_argument("--flow-bands", default="", help="textures that get the contour-band inputs (layers, rings)")
+    ap.add_argument("--no-fine", default="", help="textures without the per-stage white noise (smooth, polished "
+                    "surfaces); needs --flow-dir or --flow")
     ap.add_argument("--no-dir", default="", help="textures whose measured direction is false: no stretch")
     ap.add_argument("--w-adv", type=float, default=0.0, help="weight of the detector loss: patch discriminators at full, "
                     "1/2 and 1/4 size that also see the texture code (texsynth.adversarial)")
@@ -253,13 +255,13 @@ def main():
               f"{sum(1 for p in tr if p[2] > 0)} with a bond", flush=True)
     flows = {}
     if a.flow or a.flow_dir:
-        lines, bands, nodir = (set(v for v in t.split(",") if v) for t in (a.flow_lines, a.flow_bands, a.no_dir))
+        lines, bands, nodir, nofine = (set(v for v in t.split(",") if v) for t in (a.flow_lines, a.flow_bands, a.no_dir, a.no_fine))
         for n, x in {**exemplars, **hold_ex}.items():
             th, r = (0.0, 1.0) if (n in nodir or not a.flow_dir) else measure_flow(x.permute(1, 2, 0).numpy().astype(np.float64) / 255.0)
-            flows[n] = (th, r, int(a.flow and n in lines), int(a.flow and n in bands), 1.0)
+            flows[n] = (th, r, int(a.flow and n in lines), int(a.flow and n in bands), 1.0) + ((0.0,) if n in nofine else ())
         json.dump(flows, open(os.path.join(a.out, "flow_params.json"), "w"), indent=1)
-        print("flow params: " + ", ".join(f"{n} {np.degrees(f[0]):.0f}deg r{f[1]:.1f}" + (" lines" if f[2] else "") + (" bands" if f[3] else "")
-                                          for n, f in flows.items() if f[1] > 1 or f[2] or f[3]), flush=True)
+        print("flow params: " + ", ".join(f"{n} {np.degrees(f[0]):.0f}deg r{f[1]:.1f}" + (" lines" if f[2] else "") + (" bands" if f[3] else "") + (" no-fine" if len(f) > 5 else "")
+                                          for n, f in flows.items() if f[1] > 1 or f[2] or f[3] or len(f) > 5), flush=True)
     cfg = GenConfig(n_textures=1, out_ch=4 if a.height else 3, coarse=tuple(tuple(int(v) for v in c.split(":")) for c in a.coarse.split(",")),
                     widths=tuple(int(w) for w in a.widths.split(",")), lattice=a.lattice, plattice=a.plattice, plattice_stages=a.plattice_stages, noise_stages=a.noise_stages,
                     layout_ch=a.layout_ch, layout_width=a.layout_width,

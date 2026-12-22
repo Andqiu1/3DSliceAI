@@ -22,7 +22,10 @@ def stage_inputs(model, seed, ax0, ay0, ax1, ay1, params=None, device=None, flow
         if cfg.plattice_stages:
             parts.append(param_lattice_field(seed, x0, y0, x1 - x0, y1 - y0, params, stride=model.stride >> s))
         if cfg.noise_stages:
-            parts.append(noise_field(seed, x0, y0, x1 - x0, y1 - y0, cfg.noise_stages, level=STAGE_NOISE_LEVEL + s))
+            nf = noise_field(seed, x0, y0, x1 - x0, y1 - y0, cfg.noise_stages, level=STAGE_NOISE_LEVEL + s)
+            if flow is not None and len(flow) > 5 and float(flow[5]) != 1.0:
+                nf = nf * float(flow[5])          # per-texture gain of the fine noise (flow.py)
+            parts.append(nf)
         if cfg.cells:
             parts.append(cell_field(seed, x0, y0, x1 - x0, y1 - y0, cfg.cells, stride=model.stride >> s, full=False))
         if cfg.streaks:
