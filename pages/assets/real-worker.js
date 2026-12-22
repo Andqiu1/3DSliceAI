@@ -1,54 +1,76 @@
-/* Makes the two pictures of a round, away from the page so that its buttons stay quick.
+/* Makes the pictures of a round, away from the page so that its buttons stay quick.
  * Real: a piece of a scanned photograph with its measured height, cut out at a random place.
- * Generated: colour and height from the village game's network (assets/model_village/, run by universal.js) at a random seed and place.
- * Both then go through the same steps: one sun from the round's direction, slopes, cast shadows, darker hollows, one exposure.
- * A picture is made from its recipe alone, a text like photo~soil~120~344~-35~40 (kind, name, place, sun), so stored answers can be turned back into pictures. */
+ * Generated: colour and height from a network, run by universal.js, at a random seed and place: the village game's (assets/model_village/),
+ * or for a few materials the shared one (assets/model_height/).
+ * Both then go through the same steps: the same zoom, one sun, slopes, cast shadows, darker hollows, one exposure.
+ *
+ * A picture is made from its recipe alone, so stored answers can be turned back into pictures:
+ *   scan~<photograph>~<x>~<y>~<zoom>~<way>~<turn>~<rise>            net.<version>~<material>~<seed>~<x>~<y>~<zoom>~<turn>~<rise>
+ * zoom: pixels of the scan or of the network per 100 pixels of the picture. way: 0 to 7, quarter turns, and 4 more if mirrored.
+ * turn and rise: where the sun stands, in degrees. Answers from before 22 December 2026, 13:00 (Pacific), have no zoom and no way: 100 and 0,
+ * and their photographs are called photo instead of scan. */
 "use strict";
 importScripts("universal.js?v=20261222");
-const SIZE = 480, RIM = 48, N = SIZE + 2 * RIM, SCAN = 1024;      // the rim lets shadows fall in from outside the picture
-let list = null, model = null, queue = Promise.resolve();
-const scans = new Map();
+const SIZE = 480, RIM = 48, N = SIZE + 2 * RIM;      // the rim lets shadows fall in from outside the picture
+let list = null, queue = Promise.resolve();
+const scans = new Map(), models = new Map();
 
 async function get(path) {
   const r = await fetch(path);
   if (!r.ok) throw new Error(path + ": " + r.status);
   return r;
 }
-async function pixels(path) {
-  const bitmap = await createImageBitmap(await (await get(path)).blob(), { colorSpaceConversion: "none" });
-  const x = new OffscreenCanvas(SCAN, SCAN).getContext("2d", { willReadFrequently: true });
-  x.drawImage(bitmap, 0, 0);
-  return x.getImageData(0, 0, SCAN, SCAN).data;
-}
+const canvas = (w) => new OffscreenCanvas(w, w).getContext("2d", { willReadFrequently: true });
+const bitmap = async (path) => createImageBitmap(await (await get(path)).blob(), { colorSpaceConversion: "none" });
 function scan(name) {
-  if (!scans.has(name)) scans.set(name, Promise.all([pixels("real/scans/" + name + ".jpg"), pixels("real/scans/" + name + "_height.png")]));
+  if (!scans.has(name)) {
+    const both = Promise.all([bitmap("real/scans/" + name + ".jpg"), bitmap("real/scans/" + name + "_height.png")]);
+    both.catch(() => scans.delete(name));
+    scans.set(name, both);
+  }
   return scans.get(name);
+}
+/** A square canvas at the size of the picture with its rim. */
+function fit(c) {
+  if (c.canvas.width === N) return c.getImageData(0, 0, N, N).data;
+  const to = canvas(N);
+  to.imageSmoothingQuality = "high";
+  to.drawImage(c.canvas, 0, 0, N, N);
+  return to.getImageData(0, 0, N, N).data;
 }
 
 /** A piece of a scan. The scans repeat without a seam, so the piece may run over the edge. */
-async function photograph(name, x0, y0) {
-  const [c, h] = await scan(name), color = new Uint8ClampedArray(N * N * 4), height = new Uint8ClampedArray(N * N * 4);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const s = (((y0 - RIM + j) & 1023) * SCAN + ((x0 - RIM + i) & 1023)) * 4, d = (j * N + i) * 4;
-    for (let k = 0; k < 3; k++) color[d + k] = c[s + k];
-    height[d] = h[s];
-  }
+async function photograph(name, x, y, zoom, way) {
+  const M = 2 * Math.round((N * zoom) / 200);
+  const [color, height] = (await scan(name)).map((im) => {
+    const c = canvas(M);
+    c.translate(M / 2, M / 2); c.rotate(((way & 3) * Math.PI) / 2); if (way & 4) c.scale(-1, 1); c.translate(-M / 2 - x, -M / 2 - y);
+    c.fillStyle = c.createPattern(im, "repeat");
+    c.fillRect(x - 1, y - 1, M + 2, M + 2);
+    return fit(c);
+  });
   return { color, height };
 }
-/** The same from the network, in four parts, so that the graphics card has time for the page between them. */
-async function generated(name, seed, x0, y0) {
-  const color = new Uint8ClampedArray(N * N * 4), height = new Uint8ClampedArray(N * N * 4), P = N / 2;
+function network(version) {
+  if (!list.models[version]) throw new Error("another version of the network made this: " + version);
+  if (!models.has(version)) {
+    const m = UniversalModel.load(list.models[version], { canvas: new OffscreenCanvas(16, 16) });
+    m.catch(() => models.delete(version));
+    models.set(version, m);
+  }
+  return models.get(version);
+}
+/** The same from a network, in parts, so that the graphics card has time for the page between them. */
+async function generated(model, name, seed, x0, y0, zoom) {
+  const P = Math.round((N * zoom) / 200), M = 2 * P, c = canvas(M), h = canvas(M);
   model.setCode(name);
   for (let b = 0; b < 2; b++) for (let a = 0; a < 2; a++) {
-    const m = model.maps(x0 - RIM + a * P, y0 - RIM + b * P, P, P, seed);
-    for (let j = 0; j < P; j++) {
-      const from = j * P * 4, to = ((b * P + j) * N + a * P) * 4;
-      color.set(m.color.subarray(from, from + P * 4), to);
-      height.set(m.height.subarray(from, from + P * 4), to);
-    }
+    const m = model.maps(x0 + a * P, y0 + b * P, P, P, seed);
+    c.putImageData(new ImageData(m.color, P, P), a * P, b * P);
+    h.putImageData(new ImageData(m.height, P, P), a * P, b * P);
     await new Promise((go) => setTimeout(go, 0));
   }
-  return { color, height };
+  return { color: fit(c), height: fit(h) };
 }
 
 const LINEAR = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
@@ -118,25 +140,28 @@ function light(color, height, relief, turn, rise) {
 }
 
 async function picture(recipe) {
-  const [kind, name, ...rest] = recipe.split("~"), n = rest.map(Number);
-  if (kind !== "photo" && kind !== "net." + list.model) throw new Error("another version of the network made this: " + kind);
-  const m = kind === "photo" ? await photograph(name, n[0], n[1]) : await generated(name, n[0], n[1], n[2]);
-  const [turn, rise] = n.slice(-2), relief = list.materials.find((x) => (kind === "photo" ? x.scan : x.net) === name).relief;
+  const [kind, name, ...rest] = recipe.split("~"), n = rest.map(Number), real = kind === "scan";
+  const m = real ? await photograph(name, n[0], n[1], n[2], n[3]) : await generated(await network(kind.slice(4)), name, n[0], n[1], n[2], n[3]);
+  const [zoom, turn, rise] = real ? [n[2], n[4], n[5]] : n.slice(-3), relief = ((real ? list.scans[name] : list.materials.find((x) => x.net === name && kind === "net." + x.model).relief) * 100) / zoom;
   const c = new OffscreenCanvas(SIZE, SIZE);
-  c.getContext("2d").putImageData(light(m.color, m.height, relief, turn, rise), 0, 0);
+  c.getContext("2d").putImageData(light(m.color, m.height, Math.min(relief, 36), turn, rise), 0, 0);
   return c.convertToBlob({ type: "image/jpeg", quality: 0.9 });
 }
 
 async function start() {
   list = await (await get("real/materials.json")).json();
-  model = await UniversalModel.load("model_village/", { canvas: new OffscreenCanvas(16, 16) });
-  await picture("net." + list.model + "~" + list.materials[0].net + "~1~0~0~0~40");                               // the shaders are compiled at the first use
+  await picture("net." + list.materials[0].model + "~" + list.materials[0].net + "~1~0~0~100~0~40");      // the shaders are compiled at the first use
   return list;
 }
 onmessage = (e) => {
   const { id, recipes } = e.data;
   queue = queue.then(async () => {
-    try { postMessage({ id, result: recipes ? [await picture(recipes[0]), await picture(recipes[1])] : await start() }); }
+    try {
+      let result;
+      if (!recipes) result = await start();
+      else { result = []; for (const r of recipes) result.push(await picture(r)); }
+      postMessage({ id, result });
+    }
     catch (err) { postMessage({ id, error: String(err.message || err) }); }
   });
 };

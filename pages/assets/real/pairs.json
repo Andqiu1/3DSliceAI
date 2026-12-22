@@ -10,7 +10,7 @@
    "99ffbce7db"
   ],
   "game": [
-   "1412060737"
+   "da5004274b"
   ]
  },
  {
@@ -24,7 +24,8 @@
    "dd0d98fe44"
   ],
   "game": [
-   "73d9be3f1f"
+   "64f6a59eac",
+   "aae307e2ba"
   ]
  },
  {
@@ -38,23 +39,41 @@
    "efe57c885d"
   ],
   "game": [
-   "9b2819b8dc",
-   "a7d3c29092"
+   "81e89f6201",
+   "a3e7d5dfac",
+   "ccaa634672"
   ]
  },
  {
-  "material": "roof tiles",
+  "material": "clay roof tiles",
   "real": [
-   "0494b4ef4f",
-   "05680a5e5e",
-   "404c214203",
-   "6f42b48780",
-   "7ec6c1e116",
-   "94915e7881"
+   "06400f58bf",
+   "40c34d2a09",
+   "47e77f9765",
+   "61ba88f9ff",
+   "90c9855899",
+   "aea978c286"
   ],
   "game": [
-   "18664d9652",
-   "fbb3dd3b63"
+   "1f5315841d",
+   "2af4450bcc",
+   "3eb1773057",
+   "558a792d37"
+  ]
+ },
+ {
+  "material": "slate roof",
+  "real": [
+   "8c802b84de",
+   "c175ec4bb7",
+   "dcf24ae47d",
+   "df87e6b00f",
+   "e247fa6ade",
+   "f4a8b51e44"
+  ],
+  "game": [
+   "79b96b292e",
+   "b44a907157"
   ]
  }
 ]
