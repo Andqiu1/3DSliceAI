@@ -238,6 +238,11 @@ void ASliceBlockActor::BeginPlay()
 		Fracture.IsValid() ? *FString::Printf(TEXT("%d parameters"), Fracture->NumParams()) : TEXT("not loaded"),
 		!Fracture.IsValid() || !Fracture->HasPreview() ? TEXT("none")
 			: Fracture->HasQuarterPreview() ? TEXT("loaded, with its own for big faces") : TEXT("loaded"));
+	if (bStartAsStatue && bStatueFound)
+	{
+		StartAgain(1, TEXT("A statue, of the same stone."));
+		return;
+	}
 	Remesh();
 	Say(FString::Printf(TEXT("%s, %d x %d x %d voxels. Crack network %d parameters%s."), *Sim.GetBlock().Label, Sim.GetBlock().Size.X,
 		Sim.GetBlock().Size.Y, Sim.GetBlock().Size.Z, Cracks.NumParams(),
@@ -694,6 +699,11 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 // strike or a mesh build reads it on another thread.
 bool ASliceBlockActor::IsBusy() const { return PendingStrike.IsValid() || PendingMeshes.IsValid() || Growing.IsValid(); }
 
+bool ASliceBlockActor::IsWorking() const
+{
+	return IsBusy() || PendingToughness.IsValid() || PendingRefine.IsValid() || ToRefine.Num() > 0;
+}
+
 // The ray in the frame of the piece's mesh, wherever the piece has moved or fallen to, is the ray in the sim's frame.
 bool ASliceBlockActor::PieceRay(const FSlicePiece& Piece, const FVector& Origin, const FVector& Direction, FSliceHit& Out) const
 {
@@ -728,6 +738,31 @@ int32 ASliceBlockActor::PickPiece(FVector Origin, FVector Direction)
 	PickMs += (FPlatformTime::Seconds() - Start) * 1000.0;
 	++Picks;
 	return Piece;
+}
+
+FVector ASliceBlockActor::ToWorld(int32 Piece, const FVector3d& InBlock) const
+{
+	const FVector Local(SliceMesher::ToUnreal(InBlock, Scale()));
+	const UDynamicMeshComponent* M = MeshOf(Piece);
+	return M ? M->GetComponentTransform().TransformPosition(Local) : GetActorTransform().TransformPosition(Local);
+}
+
+bool ASliceBlockActor::HitAt(FVector Origin, FVector Direction, FVector& OutPoint, double& OutDistance, int32& OutPiece)
+{
+	FSliceHit Hit;
+	if (!bReady || !BestHit(Origin, Direction, Hit)) return false;
+	OutPoint = ToWorld(Hit.Piece, Hit.Point);
+	OutDistance = FVector::Distance(Origin, OutPoint);
+	OutPiece = Hit.Piece;
+	return true;
+}
+
+bool ASliceBlockActor::GetTraceEnd(FVector& OutPoint, bool& bOutJoined) const
+{
+	if (!bTracing || !Tracing.Num()) return false;
+	OutPoint = ToWorld(TracePiece, Tracing.Last().Point);
+	bOutJoined = Tracing.Last().bJoined;
+	return true;
 }
 
 void ASliceBlockActor::SetHighlight(int32 Piece) { Highlight = Piece; }

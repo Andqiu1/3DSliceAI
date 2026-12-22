@@ -101,6 +101,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0")) double ScoreSeatVoxels = 7.0;
 	/** With physics, set the block down on whatever is under it when play starts. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bRestOnFloor = true;
+	/** Start as the statue in place of the whole block, when the data folder holds one (see SetStatue).  A level
+	 * can then have a block and a statue standing side by side. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bStartAsStatue = false;
 	/** Print the status on screen.  The demo's menu shows it instead. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") bool bPrintStatus = true;
 
@@ -138,6 +141,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Slice") float GetLastFollowed() const { return LastFollowed; }
 	/** The piece a ray meets first, or -1. */
 	UFUNCTION(BlueprintCallable, Category = "Slice") int32 PickPiece(FVector Origin, FVector Direction);
+	/** Where a ray meets the stone first: the place in the world, how far along the ray that is, and the piece.
+	 * False when it misses. */
+	UFUNCTION(BlueprintCallable, Category = "Slice") bool HitAt(FVector Origin, FVector Direction, FVector& OutPoint, double& OutDistance, int32& OutPiece);
+	/** The end of the line being traced, in the world, and whether it runs on from the point before. */
+	UFUNCTION(BlueprintCallable, Category = "Slice") bool GetTraceEnd(FVector& OutPoint, bool& bOutJoined) const;
 	UFUNCTION(BlueprintCallable, Category = "Slice") void SawBiggest();
 	UFUNCTION(BlueprintCallable, Category = "Slice") void UndoLast();
 	UFUNCTION(BlueprintCallable, Category = "Slice") void ResetBlock();
@@ -160,9 +168,14 @@ public:
 	/** About how much of the block a piece is, 0..1. */
 	UFUNCTION(BlueprintCallable, Category = "Slice") float PieceShare(int32 Piece);
 	UFUNCTION(BlueprintPure, Category = "Slice") bool IsBusy() const;
+	/** Whether anything of this stone is being worked out in the background: a tool, meshes, a full break, or its
+	 * toughness.  The demo holds other background work back for as long. */
+	UFUNCTION(BlueprintPure, Category = "Slice") bool IsWorking() const;
 	/** Whether the block's toughness has been worked out (bToughnessGrid), so breaks read their slabs from it. */
 	UFUNCTION(BlueprintPure, Category = "Slice") bool HasToughness() const { return Sim.HasToughness(); }
 	UFUNCTION(BlueprintPure, Category = "Slice") FString GetStatus() const { return Status; }
+	/** Say something in the status, as the tools do: news of the game's own, such as a tool out of reach. */
+	UFUNCTION(BlueprintCallable, Category = "Slice") void Tell(const FString& Message) { Say(Message); }
 	UFUNCTION(BlueprintPure, Category = "Slice") FString GetBlockLabel() const { return Sim.GetBlock().Label; }
 	UFUNCTION(BlueprintPure, Category = "Slice") FVector GetBlockExtent() const;
 	/** Half the size of the stone as it starts: the block's, or the box around the statue (as tall as the block). */
@@ -248,5 +261,6 @@ private:
 	FString KeyOf(const FSlicePiece& Piece) const;
 	double Scale() const;   // Unreal units per block unit
 	bool PieceRay(const FSlicePiece& Piece, const FVector& Origin, const FVector& Direction, FSliceHit& Out) const;
+	FVector ToWorld(int32 Piece, const FVector3d& InBlock) const;   // a point of a piece, where that piece is now
 	bool BestHit(const FVector& Origin, const FVector& Direction, FSliceHit& Out);
 };

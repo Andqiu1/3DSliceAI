@@ -127,7 +127,7 @@ level's game mode to `SliceDemoGameMode`. In Play:
 - G gravity on or off, O pieces apart or together (without gravity), K chisel chips delete themselves or stay,
   Z undo, R new block
 - B starts from a statue in place of the block, or from the block again (below)
-- Tab walks around the block on foot, or goes back to the view from outside (below)
+- Tab walks around the block on foot, with first-person controls, or goes back to the view from outside (below)
 
 The menu in the top right corner shows the tool, how hard, gravity, the picked piece and its share of the block,
 and the piece under the mouse; its buttons do the same as the keys. The last news is along the bottom. Over the
@@ -324,15 +324,34 @@ volume texture is sent to the GPU again.
 ## On foot
 
 Tab (or "On foot" in the menu) puts a person beside the block, seen through their own eyes; Tab again goes back
-to the view from outside and leaves them where they stand. W A S D walk, Space jumps, Shift runs. The mouse stays
-free for the tools and the menu, which work as they do from outside, so looking around is a drag with the right
-button held, or a left drag that starts beside the block. S walks backwards, so on foot the saw is on Q.
+to the view from outside and leaves them where they stand. On foot it plays as first-person block games do:
+
+- the mouse looks around, and a crosshair marks the middle of the view, which is where the tools work
+- W A S D walk, Space jumps (held, again on landing), Ctrl runs, Shift sneaks (slower, lower, not off an edge)
+- left click uses what the person holds; with the trace tool the line is drawn for as long as the button is held,
+  along where the crosshair goes. Right or middle click picks the piece under the crosshair
+- 1 to 9 or the mouse wheel choose what the person holds, shown in a row along the bottom: four hammers (tap,
+  light, medium, hard), chisel, saw, trace, pick, delete. The number keys are taken by this, so there is a
+  hammer for each strength
+- a tool reaches 450 units from the eyes (`Reach`; 0 is no limit). Further than that a click says so
+- E opens the menu with the mouse free; E again, or a click beside the menu, goes back. Z, R, B, G, K and X work
+  as from outside
+- the menu has two sliders for how fast the mouse turns the view, left and right and up and down, each from 25% to
+  400% of the usual in steps of 5%, with the usual in the middle. They also set how fast a drag turns the view from
+  outside. They are kept from one run to the next in `GameUserSettings.ini`, section `SliceSim.Demo`
+- under them the menu shows the frames a second and has the graphics, fast or full (see "How fast it runs" below).
+  On foot the corner box shows both
 
 The person (`ASliceDemoWalker`) is 175 units tall, with the eyes 11 below the top of the head. The block stands
 180 tall: `BlockHeight` sets `UnitsPerVoxel` when play starts (1.125 for the blocks here, which are 160 voxels
-tall, so 252 by 180 on the ground). Walking is 280 units a second, running 520, and a jump rises 82 (measured).
-The pieces block the person's way. Tested in Play through the real keys and mouse events: walking each way,
-jumping, looking around, tracing a line and splitting the block along it from where the person stood.
+tall, so 252 by 180 on the ground). Walking is 280 units a second, running 520, sneaking 110 with the eyes 17.5
+lower, and a jump rises 82 (measured). The pieces block the person's way. The head turns 0.1 degrees for each
+count of the mouse (`LookSpeed`).
+
+Tested in Play with real key and button events: the number keys and the wheel, a blow at the crosshair, the
+click that is too far, a line traced by turning the head, picking with the right button, the menu on E, sneaking
+and running. That test turned the head through `LookBy` with `bCaptureMouse` off, so that it would not take the
+real mouse; the mouse turning the head in a live window has not been tried yet.
 
 ## A statue in place of the block
 
@@ -392,6 +411,121 @@ Checked in the 5.9 engine source:
 
 In short: live breaking uses ordinary dynamic meshes; Nanite is for pieces broken ahead of time, with the break's
 heights as a displacement map.
+
+## A statue beside the block
+
+A level can hold several stones. `unreal/setup_slice_statue.py` (File > Execute Python Script, after
+`setup_slice_sim.py`, with the statue's shape in `SliceData/statue`) places a second `SliceBlockActor`,
+`SliceStatue`, 420 units beside the block, with `bStartAsStatue` on: the same stone as the block, cut to the
+statue's shape. The tools and the menu work on one stone at a time: on foot the one looked at, from outside the one
+a click lands on, and the menu's first line says which. Undo, a new block and B act on that stone; gravity and the
+chips setting go for all of them. Each stone works its toughness out as play starts.
+
+Tested in Play: both stones ready, a click from outside on the statue broke the statue and left the block whole,
+and on foot the stone faced was the one worked on. In one run, frames a second were 16 with both stones and 18 with
+the statue gone, so the second stone costs little.
+
+## Dirt under the block: the endless texture as the demo's ground
+
+`unreal/setup_slice_ground.py` (File > Execute Python Script, after both plugins are built in and
+`setup_slice_sim.py` and `setup_infinite_texture.py` have run) gives the breaking sim's level a ground made by the
+texture network, `soil` unless another name is passed:
+
+- an `InfiniteTextureGround` makes the dirt in 7 by 7 tiles of 400 units (256 pixels each) around the camera, and
+  follows it. The tiles are drawn level with the block's foot and do not collide.
+- the level's floor stays as what the block, its pieces and the person stand on, stretched to 1 km each way. Past the
+  tiles it shows a 1024 pixel region of the same texture that the generator made once, repeated in mirror image
+  every 1600 units.
+- the ground has the tag `SliceGivesWay` and makes one tile at a time. The demo's controller rests the tick of every
+  actor with that tag for as long as a stone is being worked on (its toughness as play starts, a blow, its meshes,
+  its full break), so no new tile starts then. A tile already under way still finishes.
+
+Measured in Play on the laptop (CPU only), whose speed drifts by a factor of two to three from run to run (see "How
+fast it runs" below), so the numbers are only comparable within a run:
+
+- tiles: one a second in the first run (two jobs, 49 tiles in about 48 s); 0.27 a second in a later run, the same
+  with one job as with two, and 0.16 a second in a run where the processor was held at half speed. The frames a second were 27 with tiles being made and 28 with the ground
+  resting.
+- as play starts: in a Play of the user's, before the ground gave way, the block's toughness took 8.1 s with the
+  tiles being made beside it (0.85 s alone). With the ground giving way, two stones had their toughness 2.2 to 3.7 s
+  after Play.
+- a blow on the whole block (3 cracks, in one run): the pieces 0.4 s after the click with the ground resting, 0.8 s
+  with tiles being made. The full break followed 6.9 s later with the ground resting (the first blow of the run),
+  2.6 s later with one tile under way, 8.4 s later with two. One job is what the setup script sets.
+
+Seen from outside and on foot the ground has no visible tile edges, and no visible edge where the tiles give way to
+the floor. A tile shows a stand-in patch of the same dirt until its own texture arrives. Not measured: walking far.
+Fewer tiles are a setting of the ground (View Radius 2 makes 25); deleting `InfiniteGround` from the level leaves the
+floor with its dirt and nothing made during play.
+
+## How fast it runs, and the fast graphics
+
+Measured on the laptop the demo is shown on: a Core i7-1360P with Iris Xe integrated graphics and no graphics card,
+where Unreal falls back to Direct3D 11. Its speed drifts with heat and power: the same test gave 20 frames a second
+in one run and 16 in another, and the texture network made a tile in 1 s in one run and 3.7 s in another. So each
+comparison below was made back and forth inside one run, four rounds, medians taken. The view was 1355 by 539.
+
+What a frame costs:
+
+- the graphics card is the limit. With the project's settings a frame took it 48 to 62 ms. Hiding the block, the
+  statue and the ground changed nothing: the time goes to effects over the whole screen. A profile of one frame
+  (30.8 ms on a cool machine): volumetric clouds 3.8 ms, the sky light's capture of the sky 2.5 ms, bloom 2.2 ms,
+  ambient occlusion 0.8 ms, the meshes about 1 ms for each pass over 200,000 triangles.
+- the game thread took 20 to 31 ms. In a profile of 20.4 ms, the editor's own windows (Slate) were 9.1 ms, two more
+  editor tasks 3.1 ms, the demo's menu 1.4 ms and the world's tick 1.7 ms. With the controller and the stones not
+  ticking at all the picture went from 32 frames a second to 33.
+- tiles being made cost 1 to 2 frames a second in the median (30 against 32, 27 against 28), and stalls: see below.
+
+**Fast graphics.** The menu has "Graphics: Fast / Full", with the frames a second beside it. Fast switches off
+volumetric clouds, ambient occlusion, screen-space reflections, motion blur, lens flares and depth of field, turns
+bloom down and keeps two shadow cascades of 1024 pixels. Full leaves the project's settings alone. Integrated
+graphics start with fast; the choice is kept in `GameUserSettings.ini`. When play ends the engine's settings are put
+back as they were (checked: each read as before).
+
+Measured back and forth: full 20 frames a second and fast 30 in one run (the graphics card's frame 48 ms and
+33 ms), full 16 and fast 29 in another (62 ms and 34 ms). The stones and the ground look the same; the sky loses
+its clouds. A larger view is measured as a game window below.
+
+**As a game window.** `unreal/play_slice_demo.ps1 -Project <the .uproject>` starts the demo with the editor's
+`-game` switch: the same project and plugins in one window, with no editor around it (`-Width`, `-Height` and
+`-Fullscreen` set the window; Alt+F4 closes it). Measured at 1280 by 720 with both stones and the ground, in the
+test project, played by a script:
+
+- ready 2 s after play began; the game thread took 9 to 11 ms a frame, against 20 to 31 in the editor
+- 29 to 38 frames a second with fast graphics, from outside and on foot; 16 to 21 with full
+- a blow on the block: 3 pieces 0.6 s after the click, the full break 4.3 s later
+- at 1600 by 900, the launcher's own size: 26 to 31 frames a second with fast graphics, 22 to 24 with full; a
+  blow gave 3 pieces after 0.6 s and the full break 3.7 s later. A full-screen view was not tried
+
+**Drawing fewer pixels was tried and taken out.** A first version of fast graphics also drew a large view at 80 to
+85% of its pixels each way (`r.ScreenPercentage`) and scaled it up. In both runs with it (views of 1423 by 889 and
+1600 by 900) the scripted click from outside did not reach the block; with full graphics at 1600 by 900 it did,
+and with the setting left alone it does with fast graphics too. The cause is not found, so fast graphics leave
+that setting alone.
+
+The launcher itself was run once on the test project: the demo was up 17 s after the command, with fast graphics.
+Not tried there: the real mouse and keyboard (the test clicks through code), and a packaged build.
+
+**The processor ran at half speed.** During that run Windows' own counter of processor performance read 115% of the
+nominal speed for the first seconds and 48 to 51% from then on, with a quarter of the processor in use. The laptop
+was on mains with Windows' power mode at "Best power efficiency". Everything that waits for the processor follows
+it: a tile took 4 to 6 s (1 s in the first run of the ground), 27 to 32 of the 49 tiles were in after 170 s, and the
+block's toughness took 1.3 to 3.1 s (0.85 s). A second run did the same, 12 s in. Setting the power mode to "Best
+performance" (Settings, System, Power and battery) is the first thing to try. Its effect is not measured yet.
+
+**Stalls while a tile is made.** In one run in the editor with fast graphics, 12 s with the ground resting and 12 s
+with tiles being made in turn, twice: with the ground resting none of 632 frames took over 80 ms (the slowest took
+48 ms); with tiles being made 45 of 458 did (9.8%), up to 225 ms, at the same median of 32 to 33 ms. The frames a
+tile arrived in were ordinary (27 to 44 ms in another run), so making its textures is not the cause: the stalls come
+while a tile's network runs. Four threads for the networks in place of six changed nothing (101 slow frames in 55 s
+against 111, and tiles no slower: 15 against 12). The integrated graphics share the processor's power and memory
+with the network, which is the likely reason; that is not measured. As a game, 17 frames in 130 s took 120 to
+210 ms. Switching from fast to full once took 1.8 s. So the live ground costs smoothness for as long as it is
+filling, which at half processor speed is several minutes; View Radius 2 halves that.
+
+**Earlier guess, withdrawn.** An earlier version of this page put slow runs down to the test window being behind
+other windows. The editor does slow itself down when it is not in front, but not in the unattended runs the tests
+use, so that was not the cause.
 
 ## Endless textures in Unreal (plugin `unreal/InfiniteTexture`)
 
