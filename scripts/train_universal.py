@@ -161,6 +161,11 @@ def main():
                     "or comma-separated names (train.py turns only the isotropic ones)")
     ap.add_argument("--focus", default="", help="training textures to draw more often (comma-separated names)")
     ap.add_argument("--focus-frac", type=float, default=0.5, help="share of each batch drawn from --focus")
+    ap.add_argument("--own-codes", action="store_true", help="give each training texture its own learned offset, "
+                    "added to the code the encoder makes from its photo (zero at first, so a resumed run starts unchanged); "
+                    "held-out textures and new photos keep the encoder's code alone")
+    ap.add_argument("--own-codes-lr", type=float, default=0.0, help="learning rate of those offsets (0 = 10 x --lr), "
+                    "following the main schedule")
     ap.add_argument("--lattice-layouts", default="", help="JSON file {texture: [px, py, bond, vert, sx, sy, layout]} of "
                     "hand-set parametric lattices (herringbone, basketweave, 45-degree grids) that replace the measured ones")
     ap.add_argument("--no-lattice", default="", help="textures whose measured lattice is false: train them with none "
@@ -287,6 +292,17 @@ def main():
         model.to(a.device); enc.to(a.device)
         print(f"started from {a.init_from}; new input channels with zero weights in {', '.join(grown) or 'none'}", flush=True)
     params = list(model.parameters()) + enc.parameters_()
+    own = opt_own = None
+    oi = {n: i for i, n in enumerate(names)}
+    if a.own_codes:                            # per-texture offsets on the encoder's code (`checkpoint.save` own_codes)
+        own = torch.zeros(len(names), cfg.embed_dim)
+        if a.init_from and not (a.resume and os.path.exists(os.path.join(a.out, "state.pt"))):
+            for n, v in torch.load(a.init_from, map_location="cpu").get("own_codes", {}).items():
+                if n in oi:
+                    own[oi[n]] = v
+        own = torch.nn.Parameter(own.to(a.device))
+        own_lr = a.own_codes_lr or 10 * a.lr
+        opt_own = torch.optim.Adam([own], lr=own_lr)
     print(f"generator {model.n_params():,} params, receptive field ~{model.receptive_field()} px; "
           f"encoder {sum(p.numel() for p in enc.parameters_()):,} params, {cfg.in_ch} input channels", flush=True)
     opt = torch.optim.Adam(params, lr=a.lr)
@@ -304,6 +320,16 @@ def main():
         if disc is not None and "disc" in st:
             disc.load_state_dict(st["disc"]); opt_d.load_state_dict(st["opt_d"])
         opt.load_state_dict(st["opt"]); start = st["step"]
+        if own is not None and "own" in st:
+            st_own = st["own"]
+            with torch.no_grad():
+                for n, v in st_own.items():
+                    if n in oi:
+                        own[oi[n]] = v.to(a.device)
+            if "opt_own" in st:
+                opt_own.load_state_dict(st["opt_own"])
+        elif own is not None:
+            print("own codes: none in the saved state, starting them at zero", flush=True)
         if a.reschedule:                      # cosine from the current step to the new --steps, in closed form
             eta = 0.05
             f = lambda t: eta + (1 - eta) * 0.5 * (1 + np.cos(np.pi * min(t, a.steps) / a.steps))
@@ -322,8 +348,11 @@ def main():
         enc.eval(); model.eval()
         with torch.no_grad():
             codes = {n: enc.encode(x.float() / 255.0).cpu() for n, x in {**exemplars, **hold_ex}.items()}
+            own_codes = {n: own[oi[n]].detach().cpu() for n in names} if own is not None else None
+            for n, v in (own_codes or {}).items():
+                codes[n] = codes[n] + v                # the code a training texture is drawn with
         checkpoint.save(os.path.join(a.out, "model.pt"), model.cpu(), ["_none"], a.seed, codes, enc,
-                        lattice_params=labels or None, flow_params=flows or None)
+                        lattice_params=labels or None, flow_params=flows or None, own_codes=own_codes)
         model.to(a.device).train(); enc.train()
 
     t0 = time.time()
@@ -371,6 +400,8 @@ def main():
         zl = None if zl is None else zl.to(a.device)
         stages = None if stages is None else [t.to(a.device, non_blocking=True) for t in stages]
         code = enc(xb)
+        if own is not None:
+            code = code + own[torch.tensor([oi[n] for n in idx], device=a.device)]
         gen = model(z, code, zl=zl, lay=lay, stages=stages)[..., c:c + a.patch, c:c + a.patch]
         gen = random_align(gen, rng)
         zero = torch.zeros((), device=a.device)
@@ -415,10 +446,16 @@ def main():
                 + a.w_height * l_h + a.w_ac * l_hac + a.w_hcorr * l_hcor + l_hfine)
         if micro == 0:
             opt.zero_grad(set_to_none=True)
+            if opt_own is not None:
+                opt_own.zero_grad(set_to_none=True)
         (loss / K).backward()
         if micro < K - 1:
             continue
         torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step(); sched.step()
+        if opt_own is not None:                # same schedule as the network, 10x the rate
+            for g in opt_own.param_groups:
+                g["lr"] = own_lr * opt.param_groups[0]["lr"] / a.lr
+            torch.nn.utils.clip_grad_norm_([own], 1.0); opt_own.step()
         dacc = []
         if disc is not None:                  # the detector learns on this step's crops; R1 every 4 steps, 4x weight
             l_d, dacc = d_loss(disc, ref_full, gen_full.detach(), code, r1=4 * a.adv_r1 if step % 4 == 0 else 0.0)
@@ -431,6 +468,8 @@ def main():
         if step % 500 == 0 or step == a.steps:
             torch.save({"model": model.state_dict(), "enc": enc.state_dict(), "opt": opt.state_dict(),
                         "sched": sched.state_dict(), "step": step,
+                        **({"own": {n: own[i].detach().cpu() for n, i in oi.items()}, "opt_own": opt_own.state_dict()}
+                           if own is not None else {}),
                         **({"disc": disc.state_dict(), "opt_d": opt_d.state_dict()} if disc is not None else {})}, state_path)
         if step % 1000 == 0 or step == a.steps:
             save_model()
