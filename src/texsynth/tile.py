@@ -28,6 +28,8 @@ UNITS = {
     "random_bricks_thick": (7, 14, 0.5, 0), "castle_brick_broken_06": (20, 36, 15 / 36, 0), "seaworn_sandstone_brick": (4, 8, 0.5, 0),
     "clay_roof_tiles_02": (13, 23, 11 / 23, 1), "red_slate_roof_tiles_01": (12, 24, 11 / 24, 0), "cobblestone_floor_08": (9, 10, 0.5, 0),
     "wooden_floor_01": (4, 28, 0.0, 0), "distressed_painted_planks": (14, 0, 0.0, 0), "pine": (0, 4, 0.0, 0),
+    "mossy_stone": (7, 14, 0.5, 0), "mossy_ashlar": (4, 8, 0.5, 0), "field_stone": (9, 10, 0.5, 0), "grey_stone": (7, 14, 0.5, 0),
+    "mossy_slate": (12, 24, 11 / 24, 0), "white_brick": (9, 28, 0.5, 0),
 }
 
 

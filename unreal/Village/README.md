@@ -38,7 +38,7 @@ The test walks each map on foot, as a person 56 cm wide who can climb a step of 
 
 ## How things break
 
-A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or boards. A blow asks a small network where cracks run. The network learned that from a simulation on the graphics card (`texsynth/panel.py`): a thin panel of points and beams that bends, cracks and throws pieces out. `VillageBreak.cpp` then cuts along those cracks. Afterwards every part that lost its support comes down too. What breaks off is a solid body that falls, lands with a sound and a puff of dust, and stays where it lies. The hands can pick it up and throw it.
+A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or boards. A blow asks a small network where cracks run. The network learned that from a simulation on the graphics card (`texsynth/panel.py`): a thin panel of points and beams that bends, cracks and throws pieces out. `VillageBreak.cpp` then cuts along those cracks. Afterwards every part that lost its support comes down too. Masonry reaches only a short way over nothing: 36 cm without mortar and 56 to 68 cm with it when one side holds it, and at most 0.9 m and 2.5 to 2.8 m between two sides that both stand, as an arch would (`overhang` in `VillageBreak.cpp`). What breaks off is a solid body that falls, lands with a sound and a puff of dust, and stays where it lies. The hands can pick it up and throw it.
 
 | Material | How it breaks |
 |---|---|
@@ -55,11 +55,36 @@ The idea of cutting out only the part near the blow, and then looking for pieces
 
 ## Textures
 
-One generator makes 16 materials in tiles of 1024 x 1024 px that repeat without a seam (`texsynth/tile.py`). They are made while the game runs, on the processor, from the village's seed, on four threads that Windows keeps on the efficient cores. What covers most of the village is made first. Until they are ready the walls show the textures of another seed. Finished ones are kept in `Saved/Village`, so a seed is only computed once. `Village.SelfTest` in the console compares the game's result with PyTorch's.
+One generator makes 22 materials in tiles of 1024 x 1024 px that repeat without a seam (`texsynth/tile.py`). They are made on the processor from the village's seed, behind a loading screen that says how long it will still take. Nobody plays meanwhile, so the village is not drawn and up to eight threads get the whole processor. The menu works there too, so one can go to another village without waiting. Should a texture fail, the log says so and the village opens all the same. Finished ones are kept in `Saved/Village`, so a seed is only computed once and opens at once the next time. `Village.SelfTest` in the console compares the game's result with PyTorch's.
+
+### Height and normals
+
+The generator makes a colour and a height for every point. Both are used:
+
+- **Normals** come from the height, so light falls on the side of a stone that faces the sun.
+- **Depth.** The material follows the line of sight into the height map until it meets the surface (parallax occlusion mapping). Seen aslant, stones cover the joints behind them. From the place it finds, a second line runs towards the sun, and a stone in its way throws a shadow there. How deep each material goes is `RELIEF` in `scripts/export_unreal_village.py`, the same number its normals are made with.
+- **Hollows** get less light from the sky than what stands out around them.
+
+This is done for each pixel, so walls need no more triangles. It fades out between 10 and 17 m, where nobody sees it. The fast graphics take 12 steps along the line of sight and the full ones 28. `-VillageDepth=0` turns depth and shadows off, to compare.
+
+### Colours and light
+
+A texture covers about two metres and repeats, which alone gives every wall the same stones in the same strong colours. The material (`SKIN` in `unreal/setup_village.py`) therefore changes it as weather would:
+
+- Colours are paler than in the photographs the model learned from, with stains of rust and ochre.
+- Every stone, brick, tile and board has its own brightness and warmth and leans a little its own way. The material knows where each one lies, since the joints are where the village breaks its walls.
+- Closer than 15 m, stone and brick get fine grain and small cracks, from the rock texture drawn small. Each stone takes them from another place in it.
+- Pale mortar fills part of the joints of brick and cut stone. Dry walls have none.
+
+The sun is much stronger than the sky, so walls have a bright and a dark side. Walls in the shade get some warm light from below, as if from sunlit ground (`BOUNCE`). It is a sum in the material, not a light, so it costs almost nothing. The eye adapts a little in dark rooms.
+
+### Moss
+
+Old brick, cut stone and slate each have a mossy double with its joints in the same places, so the material can go from one to the other in the middle of a wall. How damp a wall is depends on the village, the house, its decay and which way it faces: more on the side away from the sun, and at the foot. The mossy textures, the grey stone and the field stone were learned from textures of the shared model with two of its materials blended (`MIXES` in `scripts/train_village.py`), not from photographs.
 
 ### One thread per network
 
-The runtime for the networks can give all of them one shared pool of threads. Each run then takes the whole pool, however few threads the village asks for, and about one frame in nine took longer than 50 ms while textures were being made. With one thread per network it was 10 frames of 9,580. `Play village.bat` turns the pool off for the village. Unreal's own setting for a packaged game is one thread too; for Play in the editor it is a pool of all cores, which you can change under Project Settings > Plugins > NNERuntimeORT, "Use global thread pool". The game writes a warning to its log when the pool is on.
+The runtime for the networks can give all of them one shared pool of threads. The village makes its textures on eight threads at once, and with a pool each of them would want all of it. `Play village.bat` turns the pool off for the village. Unreal's own setting for a packaged game is one thread too; for Play in the editor it is a pool of all cores, which you can change under Project Settings > Plugins > NNERuntimeORT, "Use global thread pool". The game writes a warning to its log when the pool is on.
 
 ## Tests
 
@@ -68,7 +93,11 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public plan_test.cpp  ..\Source\Vill
 cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public break_test.cpp ..\Source\Village\Private\VillagePlan.cpp ..\Source\Village\Private\VillageBreak.cpp
 ```
 
-With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` asks for another village after 14 seconds, while the first one's textures are still being made, and `-VillageWait=60` starts the tour after a minute without waiting for the textures. `-VillageRounds=5` tours five villages in a row and logs the memory in use. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
+`plan_test 100 201` tests villages 201 to 300, so several can run side by side.
+
+With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` opens the menu while the first village loads, then asks for another village after 8 seconds, while the first one's textures are still being made. The loading screen is saved as `loading.png`. `-VillageRounds=5` tours five villages in a row and logs the memory in use. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
+
+With `-VillageTour -VillageFaces` it stands before one wall, roof and floor of each kind without striking and takes pictures head-on and aslant, in about a minute.
 
 With `-VillageTour -VillageFeet` the player's own body goes in at every door, up every stair and along every lane, about five minutes a village, and the log says where it was stopped and by what. A door that was left shut it breaks open with the axe. `-VillageFeetOnly=door+stai` leaves out the lanes.
 
@@ -78,13 +107,15 @@ Measured on a laptop without a graphics card (Core i7-1360P with its built-in Ir
 
 | | |
 |---|---|
-| From starting the game to standing in the village | 4 s |
-| Planning a village, building its walls, placing it | 120 ms, 400 ms, 170 ms |
-| Walking and looking around | 89 frames a second, slowest hundredth 14 ms |
-| While things break and up to 140 pieces lie about | 76 frames a second, slowest hundredth 19 ms |
-| One blow, worked out in the background | 0.3 ms on average in the test; 1 to 11 ms with its networks and meshes in the game |
-| Textures of a new seed, on four quiet threads | 194 s and 415 s in two runs, both with the processor slowed down (see below). One plays on meanwhile, at 46 frames a second in the slower run |
+| From starting the game to walking in its village, textures kept | 6 to 7 s |
+| Planning a village, building its walls, placing it | 500 ms, 350 ms, 380 ms |
+| Walking and looking around, on battery | 48 frames a second, slowest hundredth 29 to 35 ms |
+| While things break and up to 140 pieces lie about, on battery | 49 frames a second in two villages, slowest hundredth 27 and 29 ms, 1 frame of 8,393 over 50 ms |
+| The same tour of village 3 in the editor's game window, with the processor faster | 78 frames a second, slowest hundredth 20 ms, no frame over 50 ms |
+| Depth and its shadows | too little to tell: 46 and 48 frames a second with them, 47 without, one run after the other |
+| One blow, worked out in the background | 0.3 ms on average in the test; mostly 1 to 20 ms with its networks and meshes in the game |
+| Textures of a new seed, on eight threads behind the loading screen | 33 to 61 s on battery; 26 s plugged in, in the editor's game window |
 
-In play the fast graphics stop at 60 frames a second, which saves a laptop's power for the rest. The same laptop can also be two to four times slower. In four other runs we got 47 to 54 frames a second while things broke, with 1 to 17 frames over 50 ms in runs of about 3,000 to 5,000 frames; Windows was in its "Best power efficiency" mode then, and the processor stayed near 1 GHz under a long load. For a demo, set the power mode to "Best performance" (Settings > System > Power & battery) and plug the laptop in. Kept textures can be copied from `Saved/Village` to `VillageData`, and then those seeds start with their own textures at once.
+All but the plugged-in time were measured on battery, where Windows held the processor at about half its speed. In play the fast graphics stop at 60 frames a second, which saves a laptop's power for the rest. For a demo, set the power mode to "Best performance" (Settings > System > Power & battery) and plug the laptop in. Kept textures can be copied from `Saved/Village` to `VillageData`, and then those seeds start with their own textures at once.
 
 Do not measure behind a locked screen without setting the environment variable `UE-DisallowScreenSaverInhibitor` to 1. Unreal's screen saver blocker was on in ten runs of ours behind the lock screen, and they stuttered: 39 to 49 frames a second, with 39 to 168 frames over 50 ms. With it off, the same tour of village 4 ran at 54 frames a second, with 4 and 9 such frames. With the screen unlocked it does not matter: started as a player would, blocker on, the tour ran at 54 frames a second in two runs, with none of 9,492 frames over 50 ms while things broke, and that with the processor at half speed.

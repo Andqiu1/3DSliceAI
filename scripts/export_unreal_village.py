@@ -23,9 +23,10 @@ PART = 512
 
 # How far the surface stands out, in pixels of the tile for a height of 1: what its shading is worked out from.
 RELIEF = {
-    "random_bricks_thick": 20, "castle_brick_broken_06": 11, "seaworn_sandstone_brick": 18, "patterned_clay_plaster": 7, "plaster_grey_04": 5,
-    "clay_roof_tiles_02": 26, "red_slate_roof_tiles_01": 16, "cobblestone_floor_08": 26, "wooden_floor_01": 7, "distressed_painted_planks": 6,
-    "pine": 6, "rough_pine_door": 12, "trail": 16, "soil": 18, "withered_grass": 20, "dark_rock": 30,
+    "random_bricks_thick": 17, "castle_brick_broken_06": 11, "seaworn_sandstone_brick": 10, "patterned_clay_plaster": 7, "plaster_grey_04": 5,
+    "clay_roof_tiles_02": 26, "red_slate_roof_tiles_01": 13, "cobblestone_floor_08": 22, "wooden_floor_01": 7, "distressed_painted_planks": 6,
+    "pine": 6, "rough_pine_door": 12, "trail": 16, "soil": 18, "withered_grass": 16, "dark_rock": 30,
+    "mossy_stone": 17, "mossy_ashlar": 10, "field_stone": 20, "grey_stone": 17, "mossy_slate": 13, "white_brick": 10,
 }
 
 

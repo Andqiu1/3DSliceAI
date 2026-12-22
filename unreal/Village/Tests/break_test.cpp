@@ -27,7 +27,7 @@ static double area(const Mesh& m, const V3& n)
 	for (size_t k = 0; k + 2 < m.indices.size(); k += 3)
 	{
 		const Vertex &p = m.vertices[m.indices[k]], &q = m.vertices[m.indices[k + 1]], &r = m.vertices[m.indices[k + 2]];
-		if (p.nx * n.x + p.ny * n.y + p.nz * n.z < 0.999 || p.spare) continue;
+		if (p.nx * n.x + p.ny * n.y + p.nz * n.z < 0.999 || p.spare == 255) continue;
 		const V3 u{ q.x - p.x, q.y - p.y, q.z - p.z }, v{ r.x - p.x, r.y - p.y, r.z - p.z };
 		a += 0.5 * u.cross(v).dot(n) * (WindingOut ? -1 : 1);
 	}
@@ -97,6 +97,27 @@ int main(int argc, char** argv)
 		fclose(f); fclose(asked);
 		return 0;
 	}
+	// A wall over a gap: what is held on one side only falls, a narrow gap between two sides stays.
+	for (const Kind kind : { Kind::Garden, Kind::Wall })
+		for (const bool open : { true, false })
+		{
+			Plan plan; plan.seed = 5;
+			Panel p; p.kind = kind; p.U = { 1, 0, 0 }; p.V = { 0, 0, 1 }; p.N = { 0, -1, 0 }; p.width = 600; p.height = 160; p.thick = 40; p.front = p.back = p.core = OldBrick;
+			p.grainAlongU = 1; p.grounded = true; p.salt = 77;
+			plan.panels.push_back(p);
+			Structure s; s.make(plan);
+			Slab& b = s.slabs[0];
+			const int from = 30, to = open ? b.w : from + (kind == Kind::Garden ? 14 : 40);
+			for (int j = 0; j < 20; ++j) for (int i = from; i < to; ++i) { b.cell[(size_t)j * b.w + i] &= ~Slab::Solid; --b.solids; }
+			b.touched = true;
+			const int before = b.solids; int rounds = 0;
+			for (; rounds < 9; ++rounds) { Outcome o; s.settle({ 0 }, o); if (o.pieces.empty() && !o.gone) break; }
+			int far = 0; for (int j = 0; j < b.h; ++j) for (int i = 0; i < b.w; ++i) if (b.solid(i, j)) far = std::max(far, i - from);
+			printf("%s, gap %s: %d of %d cells stay, reaching %d cm out, %d rounds\n", kind == Kind::Garden ? "dry wall" : "brick wall", open ? "open" : "closed", b.solids, before, far * 4, rounds);
+			if (open) check(far * 4 < (kind == Kind::Garden ? 70 : 100) && b.solids > 30 * 35, "a wall that sticks out too far", far * 4, b.solids);
+			else check(b.solids == before, "a narrow gap that brings the wall down", b.solids, before);
+			check(rounds < 6, "a wall that does not stop falling", rounds, 0);
+		}
 	double strikeMs = 0, settleMs = 0, meshMs = 0, worstMesh = 0, makeMs = 0; int strikes = 0, pieces = 0, meshes = 0, collapsed = 0; size_t vertices = 0, whole = 0;
 	std::map<int, std::pair<int, int>> byFamily;
 	for (int seed = 1; seed <= 4; ++seed)

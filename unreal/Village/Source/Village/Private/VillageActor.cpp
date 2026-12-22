@@ -15,11 +15,6 @@
 #include "PhysicsEngine/BodyInstance.h"
 #include "VillageScenery.h"
 
-#if PLATFORM_WINDOWS
-#include "Windows/AllowWindowsPlatformTypes.h"
-#include <windows.h>
-#include "Windows/HideWindowsPlatformTypes.h"
-#endif
 
 
 using namespace village;
@@ -303,36 +298,12 @@ namespace
 
 // ---- The actor --------------------------------------------------------------------------------------------------------
 
-namespace
-{
-	/**
-	 * While it lives, the thread it is on is background work to Windows, which runs it on the processor's efficient cores
-	 * and leaves the fast ones to the game.  Making textures is the only long work the village has.
-	 */
-	struct FQuietThread
-	{
-		FQuietThread() { Set(true); }
-		~FQuietThread() { Set(false); }
-		static void Set(bool bQuiet)
-		{
-#if PLATFORM_WINDOWS
-			static const bool bOff = FParse::Param(FCommandLine::Get(), TEXT("VillageLoudThreads"));
-			if (bOff) return;
-			THREAD_POWER_THROTTLING_STATE State = {};
-			State.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
-			State.ControlMask = bQuiet ? THREAD_POWER_THROTTLING_EXECUTION_SPEED : 0;      // nothing controlled: Windows decides again
-			State.StateMask = State.ControlMask;
-			::SetThreadInformation(::GetCurrentThread(), ThreadPowerThrottling, &State, sizeof(State));
-#endif
-		}
-	};
-}
-
 struct AVillageActor::FTextureWork
 {
 	TAtomic<bool> bStop{ false };
 	TAtomic<int32> Next{ 0 };
-	TArray<int32> Order;                          // what covers most of the village comes first
+	TAtomic<int32> Parts{ 0 };                    // of PartsOfSlice each: for the bar on the loading screen
+	int32 AllParts = 1;
 	uint64 Seed = 1;
 	FCriticalSection Lock;
 	TArray<FVillageSlice> Slices;
@@ -381,6 +352,7 @@ void AVillageActor::BeginPlay()
 	if (DustMaterial) DustPart->SetMaterial(0, DustMaterial);
 	if (Material) Skin = UMaterialInstanceDynamic::Create(Material, this);
 	if (GroundMaterial) GroundSkin = UMaterialInstanceDynamic::Create(GroundMaterial, this);
+	SetDepthSteps(DepthSteps);
 	FString Asked;
 	if (FParse::Value(FCommandLine::Get(), TEXT("VillageSeed="), Asked)) Seed = FCString::Atoi64(*Asked);
 	FParse::Value(FCommandLine::Get(), TEXT("VillageTextureThreads="), TextureThreads);
@@ -494,13 +466,23 @@ void AVillageActor::PlaceVillage(FVillageNews& News)
 	Bodies.Add(Edge);
 	bReady = true;
 	WarmUp = 4;
-	MakeTextures();                                    // the village first: nobody waits for the textures
-	// The light of the sky, with the houses in it.
-	for (TActorIterator<ASkyLight> It(GetWorld()); It; ++It) It->GetLightComponent()->RecaptureSky();
+	bSkyDue = true;
+	MakeTextures();
 	UE_LOG(LogVillage, Log, TEXT("Village placed in %.0f ms: %.0f to draw, %.0f to touch, %.0f land."), Ms(Began), Drawn, Bodied - Drawn, Ms(Began) - Bodied);
 }
 
 // ---- Textures -----------------------------------------------------------------------------------------------------------
+
+void AVillageActor::SetDepthSteps(int32 Steps)
+{
+	DepthSteps = Steps;
+	for (UMaterialInstanceDynamic* M : { Skin.Get(), GroundSkin.Get() })
+		if (M)
+		{
+			M->SetScalarParameterValue(TEXT("Steps"), (float)FMath::Max(1, Steps));
+			M->SetScalarParameterValue(TEXT("Depth"), Steps > 0 ? 1.0f : 0.0f);
+		}
+}
 
 void AVillageActor::StartTextures()
 {
@@ -510,14 +492,14 @@ void AVillageActor::StartTextures()
 		Stopping.Append(TextureWork->Threads);
 		TextureWork.Reset();
 	}
-	TexturesDone = 0;
+	TexturesDone = TexturesDue = 0;
 	if (!Textures.IsValid()) return;
+	TexturesDue = FMath::Min(Textures->NumMaterials(), FVillageTextures::NumSlices);
 	TArray<FVillageSlice> Slices;
 	const bool bKept = Textures->ReadKept((uint64)Seed, Slices);
-	if (bKept) TexturesDone = FVillageTextures::NumSlices;
+	if (bKept) TexturesDone = TexturesDue;
 	if (bKept || !Colors)
 	{
-		if (!bKept) Textures->ReadKept(1, Slices, true);                              // another seed's, until its own are made
 		Colors = FVillageTextures::MakeArray(this, Slices, false);
 		Normals = FVillageTextures::MakeArray(this, Slices, true);
 		for (UMaterialInstanceDynamic* M : { Skin.Get(), GroundSkin.Get() })
@@ -531,28 +513,22 @@ void AVillageActor::StartTextures()
 
 void AVillageActor::MakeTextures()
 {
-	if (!Textures.IsValid() || TextureWork.IsValid() || TexturesDone >= FVillageTextures::NumSlices || TextureThreads <= 0) return;
+	if (!Textures.IsValid() || TextureWork.IsValid() || TexturesDone >= TexturesDue || TextureThreads <= 0) return;
 	TextureWork = MakeShared<FTextureWork, ESPMode::ThreadSafe>();
 	TextureWork->Seed = (uint64)Seed;
 	TextureWork->Slices.SetNum(FVillageTextures::NumSlices);
 	TextureWork->Began = FPlatformTime::Seconds();
-	const int32 Total = FMath::Min(Textures->NumMaterials(), FVillageTextures::NumSlices);
-	TArray<double> Seen;
-	Seen.SetNumZeroed(Total);
-	const auto See = [&Seen, Total](int32 Of, double Area) { if (Of < Total) Seen[Of] += Area; };
-	for (const Panel& P : World3->ThePlan.panels) { See(P.front, P.width * P.height); See(P.back, 0.3 * P.width * P.height); }
-	for (const int32 Ground : { (int32)Cobble, (int32)DryGrass, (int32)Soil }) See(Ground, 1e9);      // always in view
-	for (int32 I = 0; I < Total; ++I) TextureWork->Order.Add(I);
-	TextureWork->Order.StableSort([&Seen](int32 A, int32 B) { return Seen[A] > Seen[B]; });
-	for (int32 T = 0; T < TextureThreads; ++T)
+	const int32 Total = TexturesDue;
+	TextureWork->AllParts = Total * Textures->PartsOfSlice();
+	// Nobody plays meanwhile, so they may have the whole processor.  Each works in about half a gigabyte.
+	const int32 Room = (int32)(FPlatformMemory::GetStats().AvailablePhysical / (700ull << 20)), Threads = FMath::Clamp(FMath::Min(TextureThreads, FPlatformMisc::NumberOfCores()), 1, FMath::Max(1, Room));
+	for (int32 T = 0; T < Threads; ++T)
 		TextureWork->Threads.Add(UE::Tasks::Launch(UE_SOURCE_LOCATION, [W = TextureWork, Make = Textures, Total]
 		{
-			const FQuietThread Quiet;
-			for (int32 K; !W->bStop && (K = W->Next++) < Total;)
+			for (int32 I; !W->bStop && (I = W->Next++) < Total;)
 			{
-				const int32 I = W->Order[K];
 				FVillageSlice S;
-				if (!Make->Make(I, W->Seed, S, &W->bStop)) return;
+				if (!Make->Make(I, W->Seed, S, &W->bStop, &W->Parts)) return;
 				bool bLast = false;
 				{
 					FScopeLock Hold(&W->Lock);
@@ -569,6 +545,8 @@ void AVillageActor::MakeTextures()
 void AVillageActor::TickTextures()
 {
 	if (!TextureWork.IsValid()) return;
+	bool bOver = true;                                  // asked before looking for finished ones, so that none is overlooked
+	for (const UE::Tasks::FTask& T : TextureWork->Threads) bOver &= T.IsCompleted();
 	int32 I = INDEX_NONE;
 	FVillageSlice S;
 	{
@@ -581,18 +559,34 @@ void AVillageActor::TickTextures()
 	}
 	if (I == INDEX_NONE)
 	{
-		if (TexturesDone < FVillageTextures::NumSlices) return;
-		for (const UE::Tasks::FTask& T : TextureWork->Threads) if (!T.IsCompleted()) return;
+		if (!bOver) return;
+		if (TexturesDone < TexturesDue)                  // the village opens all the same
+		{
+			UE_LOG(LogVillage, Error, TEXT("%d textures of village %lld could not be made; their walls stay plain."), TexturesDue - TexturesDone, Seed);
+			TexturesDone = TexturesDue;
+		}
 		TextureWork.Reset();
 		Textures->Rest();
 		return;
 	}
 	FVillageTextures::Replace(Colors, I, S, false);
 	FVillageTextures::Replace(Normals, I, S, true);
-	if (++TexturesDone == FVillageTextures::NumSlices)
+	if (++TexturesDone == TexturesDue)
 	{
-		UE_LOG(LogVillage, Log, TEXT("The textures of village %lld took %.0f s on %d threads."), Seed, FPlatformTime::Seconds() - TextureWork->Began, TextureThreads);
+		UE_LOG(LogVillage, Log, TEXT("The textures of village %lld took %.0f s on %d threads."), Seed, FPlatformTime::Seconds() - TextureWork->Began, TextureWork->Threads.Num());
 	}
+}
+
+bool AVillageActor::IsLoading() const { return !bReady || (TextureWork.IsValid() && TexturesDone < TexturesDue); }
+
+double AVillageActor::GetTextureProgress(double& SecondsLeft) const
+{
+	SecondsLeft = -1.0;
+	if (bReady && TexturesDone >= TexturesDue) return 1.0;
+	if (!TextureWork.IsValid()) return 0.0;
+	const double Share = (double)TextureWork->Parts.Load() / TextureWork->AllParts, Took = FPlatformTime::Seconds() - TextureWork->Began;
+	if (Share > 0.1 && Took > 4.0) SecondsLeft = Took * (1.0 - Share) / Share;
+	return Share;
 }
 
 // ---- Blows --------------------------------------------------------------------------------------------------------------
@@ -927,7 +921,12 @@ void AVillageActor::Tick(float DeltaTime)
 		}
 		RunningWork = FWork();
 	}
-	if (!bReady) return;
+	if (IsLoading()) return;
+	if (bSkyDue)                                       // the light of the sky, with the finished houses in it
+	{
+		bSkyDue = false;
+		for (TActorIterator<ASkyLight> It(GetWorld()); It; ++It) It->GetLightComponent()->RecaptureSky();
+	}
 	const double Now = GetWorld()->GetTimeSeconds();
 	for (FPiece& Q : Pieces)
 		if (Q.bThrough && Now - Q.Born > 0.35)

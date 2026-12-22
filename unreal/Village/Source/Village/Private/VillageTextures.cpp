@@ -307,7 +307,7 @@ bool FVillageTextures::MakePart(int32 Material, uint64 Seed, int32 X, int32 Y, T
 	return bOk;
 }
 
-bool FVillageTextures::Make(int32 Material, uint64 Seed, FVillageSlice& Out, const TAtomic<bool>* Stop)
+bool FVillageTextures::Make(int32 Material, uint64 Seed, FVillageSlice& Out, const TAtomic<bool>* Stop, TAtomic<int32>* Parts)
 {
 	TArray<float> Maps, PartMaps;
 	Maps.SetNumUninitialized(4 * Size * Size);
@@ -318,6 +318,7 @@ bool FVillageTextures::Make(int32 Material, uint64 Seed, FVillageSlice& Out, con
 			for (int32 C = 0; C < 4; ++C)
 				for (int32 R = 0; R < Part; ++R)
 					FMemory::Memcpy(&Maps[(C * Size + Y + R) * Size + X], &PartMaps[(C * Part + R) * Part], sizeof(float) * Part);
+			if (Parts) ++*Parts;
 		}
 	Pack(Maps, Materials[Material].Relief, Out);
 	return true;
@@ -453,15 +454,14 @@ namespace
 	FString KeptName(uint64 Seed) { return FString::Printf(TEXT("textures_%llu.bin"), Seed); }
 }
 
-bool FVillageTextures::ReadKept(uint64 Seed, TArray<FVillageSlice>& Out, bool bAnyModel) const
+bool FVillageTextures::ReadKept(uint64 Seed, TArray<FVillageSlice>& Out) const
 {
 	for (const FString& Folder : { FPaths::ProjectSavedDir() / TEXT("Village"), DataFolder() })
 	{
 		TArray<uint8> Bytes;
 		if (!FFileHelper::LoadFileToArray(Bytes, *(Folder / KeptName(Seed)), FILEREAD_Silent)) continue;
 		const int32 One = BytesOfSlice();
-		if (Bytes.Num() != 8 + 2 * NumSlices * One || *(const uint32*)Bytes.GetData() != KeptMark) continue;
-		if (!bAnyModel && ((const uint32*)Bytes.GetData())[1] != Stamp) continue;
+		if (Bytes.Num() != 8 + 2 * NumSlices * One || *(const uint32*)Bytes.GetData() != KeptMark || ((const uint32*)Bytes.GetData())[1] != Stamp) continue;
 		Out.SetNum(NumSlices);
 		const uint8* P = Bytes.GetData() + 8;
 		for (FVillageSlice& S : Out)

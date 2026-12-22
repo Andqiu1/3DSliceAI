@@ -11,7 +11,8 @@ scripts/export_unreal_texture.py ships it unchanged.  It differs from scripts/tr
   * the hashed noise is made on the GPU (the same integers as texsynth.noise, checked at the start of every run).
 
 Materials with a photo in assets/ are learned from the photo.  The others are learned from what the shared model
-(models/universal_height) makes of them, since their photos are not in the repository.
+(models/universal_height) makes of them, since their photos are not in the repository.  Six kinds of old masonry come
+from blends of that model's codes: mossy rock and old brick give a mossy stone wall.
 """
 import argparse, json, math, os, random, sys, time
 import numpy as np
@@ -53,6 +54,24 @@ MATERIALS = {
     "soil": ("photo", (0, 0, 0, 0, 0, 0), True),
     "withered_grass": ("shared", None, True),
     "dark_rock": ("photo", (0, 0, 0, 0, 0, 0), True),
+    # Old masonry that no example shows: codes of the shared model blended (MIXES), its joints laid out like this.
+    "mossy_stone": ("mixed", (146.3, 73.14, 0.5, 0, 1.0, 1.0), False),
+    "mossy_ashlar": ("mixed", (256.0, 128.0, 0.5, 0, 1.0, 1.0), False),
+    "field_stone": ("mixed", (113.8, 102.4, 0.5, 0, 1.0, 1.0), False),
+    "grey_stone": ("mixed", (146.3, 73.14, 0.5, 0, 1.0, 1.0), False),
+    "mossy_slate": ("mixed", None, False),
+    "white_brick": ("mixed", None, False),
+}
+# name -> (codes and their shares for the colour, the same for the height or None for the colour's own, the material the
+# joints are taken from where MATERIALS gives none, the material whose code a further training starts from).
+# The noise is the same for both, so a height from another blend still lies under the same stones.
+MIXES = {
+    "mossy_stone": ({"mossy_rock": 0.5, "random_bricks_thick": 0.5}, None, "", "random_bricks_thick"),
+    "mossy_ashlar": ({"mossy_rock": 1.0}, {"mossy_rock": 0.4, "seaworn_sandstone_brick": 0.6}, "", "seaworn_sandstone_brick"),
+    "field_stone": ({"broken_wall": 0.5, "random_bricks_thick": 0.5}, None, "", "cobblestone_floor_08"),
+    "grey_stone": ({"stone_wall_04": 1.0}, None, "", "random_bricks_thick"),
+    "mossy_slate": ({"grey_roof_tiles": 0.5, "red_slate_roof_tiles_01": 0.5}, None, "red_slate_roof_tiles_01", "red_slate_roof_tiles_01"),
+    "white_brick": ({"whitewashed_brick": 1.0}, None, "whitewashed_brick", "castle_brick_broken_06"),
 }
 
 M64 = (1 << 64) - 1
@@ -128,14 +147,13 @@ def coarse_noise(seed, x0, y0, w, h, f, ch, level):
     return ((1 - sy) * top + sy * bot) / torch.sqrt(((1 - sx) ** 2 + sx ** 2) * ((1 - sy) ** 2 + sy ** 2))
 
 
-def lattice(seed, x0, y0, w, h, params, stride):
-    """texsynth.noise.param_lattice_field for one window, on the GPU: (N_PL, h, w)."""
-    dev = x0.device
+def lattice(seed, x0, y0, w, h, params, stride, dev):
+    """texsynth.noise.param_lattice_field for one window at whole numbers x0, y0, on the GPU: (N_PL, h, w)."""
     Px, Py, num, den, vert, sx, sy = canon_params(params)
     if not (Px or Py):
         return torch.zeros(N_PL, h, w, device=dev)
-    X = int(x0) * stride + torch.arange(w * stride, device=dev)
-    Y = int(y0) * stride + torch.arange(h * stride, device=dev)
+    X = x0 * stride + torch.arange(w * stride, device=dev)
+    Y = y0 * stride + torch.arange(h * stride, device=dev)
     Pu, Pv, U, V = (Px, Py, X[None, :], Y[:, None]) if vert == 0 else (Py, Px, Y[:, None], X[None, :])
     base = _base(seed, 900)
     ub = base & M64
@@ -183,18 +201,19 @@ def batch_inputs(model, seed, bs, patch, params, rng, device):
     cfg, S = model.cfg, model.stride
     a0, a1 = model.in_range(0, patch)
     crop, n = -model.out_range(a0, a1)[0], a1 - a0
-    x = torch.tensor([rng.randint(-2**38, 2**38) + a0 for _ in range(bs)], device=device)
-    y = torch.tensor([rng.randint(-2**38, 2**38) + a0 for _ in range(bs)], device=device)
+    # The places stay on the processor as well: asking the card for each of them would wait for it a hundred times a step.
+    px, py = ([rng.randint(-2**38, 2**38) + a0 for _ in range(bs)] for _ in range(2))
+    x, y = torch.tensor(px, device=device), torch.tensor(py, device=device)
     parts = [noise(seed, x, y, n, n, cfg.noise_ch, 0)]
     for lv, (f, ch) in enumerate(cfg.coarse, start=1):
         parts.append(coarse_noise(seed, x, y, n, n, f, ch, lv))
-    parts.append(torch.stack([lattice(seed, x[i], y[i], n, n, params[i], S) for i in range(bs)]))
+    parts.append(torch.stack([lattice(seed, px[i], py[i], n, n, params[i], S, device) for i in range(bs)]))
     z = torch.cat(parts, 1)
     stages = []
     for s, (lo, hi) in enumerate(model.stage_windows(0, n), start=1):     # the same offsets for every sample
         k = 2 ** s
         xs, ys, m = x * k + lo, y * k + lo, hi - lo
-        stages.append(torch.cat([torch.stack([lattice(seed, xs[i], ys[i], m, m, params[i], S >> s) for i in range(bs)]),
+        stages.append(torch.cat([torch.stack([lattice(seed, px[i] * k + lo, py[i] * k + lo, m, m, params[i], S >> s, device) for i in range(bs)]),
                                  noise(seed, xs, ys, m, m, cfg.noise_stages, STAGE_NOISE_LEVEL + s)], 1))
     return z, crop, stages
 
@@ -217,6 +236,21 @@ def check_inputs(model, seed, device):
     assert worst < 2e-3, "the GPU noise differs from texsynth.noise"
 
 
+def sliced(fg, fr, n_proj=128, most=16384):
+    """VGGSlicedLoss.sw for a whole batch at once: the same loss, with one set of directions per layer."""
+    total = 0.0
+    for a, b in zip(fg, fr):
+        a, b = a.flatten(2), b.detach().flatten(2)
+        if a.shape[2] > most:
+            i, j = (torch.randperm(a.shape[2], device=a.device)[:most] for _ in range(2))
+            a, b = a[..., i], b[..., j]
+        d = torch.randn(a.shape[1], n_proj, device=a.device)
+        d = d / d.norm(dim=0, keepdim=True)
+        gap = (torch.einsum("ncp,cd->ndp", a, d).sort(dim=2).values - torch.einsum("ncp,cd->ndp", b, d).sort(dim=2).values).pow(2).mean((1, 2))
+        total = total + (gap / b.pow(2).mean((1, 2)).clamp(min=1e-8)).mean()
+    return total / len(fg)
+
+
 def load_examples(names, shared, device):
     """{name: (4, H, W) float16 colour and height} and {name: lattice}."""
     model, codes, seed = checkpoint.load(shared, device)
@@ -224,14 +258,19 @@ def load_examples(names, shared, device):
     ex, params = {}, {}
     for n in names:
         kind, lattice_, _ = MATERIALS[n]
-        params[n] = tuple(lattice_ if lattice_ is not None else lat.get(n, (0,) * 6))
+        mix = MIXES.get(n)
+        params[n] = tuple(lattice_ if lattice_ is not None else lat.get(mix[2] if mix else n, (0,) * 6))
         if kind == "photo":
             d = os.path.join(ROOT, "assets", "polyhaven", n)
             d = d if os.path.exists(d + "_diff.png") else os.path.join(ROOT, "assets", n)
             rgb = torch.from_numpy(np.asarray(Image.open(d + "_diff.png").convert("RGB")).copy()).permute(2, 0, 1).float() / 255
             h = torch.from_numpy(load_height(d + "_disp.png"))
         else:
-            m = generate_maps(model, seed, 0, 0, 1024, 1024, device=device, code=codes[n], lattice_params=lat.get(n, (0,) * 6))
+            blend = lambda shares: sum(w * codes[k].reshape(-1).float() for k, w in shares.items())
+            made = lambda code, l: generate_maps(model, seed, 0, 0, 1024, 1024, device=device, code=code, lattice_params=l)
+            m = made(blend(mix[0]), params[n]) if mix else made(codes[n], lat.get(n, (0,) * 6))
+            if mix and mix[1]:
+                m = {**m, "height": made(blend(mix[1]), params[n])["height"]}
             rgb = torch.from_numpy(m["diffuse"]).permute(2, 0, 1).float() / 255
             h = torch.from_numpy(m["height"].astype(np.float32) / 65535)
         ex[n] = torch.cat([rgb, stretch_to_unit(h)[0][None]]).to(device).half()
@@ -278,6 +317,7 @@ def main():
     ap.add_argument("--ac-lag", type=int, default=120)
     ap.add_argument("--w-patchy", type=float, default=0.3)
     ap.add_argument("--hours", type=float, default=0.0, help="stop after this long (the learning rate follows the clock)")
+    ap.add_argument("--more", default="", help="materials that are shown three times as often as the others")
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--save-every", type=int, default=1000)
     ap.add_argument("--device", default="auto")
@@ -305,6 +345,8 @@ def main():
                     model.embed.weight[i] = ck["extra_codes"][n].reshape(-1).float()
                 elif n in ck["names"]:                 # one of this script's own models: train it further
                     model.embed.weight[i] = ck["state"]["embed.weight"][ck["names"].index(n)]
+                elif n in MIXES and MIXES[n][3] in ck["names"]:      # a new one starts as its nearest relative
+                    model.embed.weight[i] = ck["state"]["embed.weight"][ck["names"].index(MIXES[n][3])]
     else:
         cfg = GenConfig(noise_ch=16, coarse=((2, 6), (4, 6), (8, 6), (16, 6), (32, 6), (64, 6)), out_ch=4, n_textures=len(names),
                         widths=tuple(int(w) for w in a.widths.split(",")), plattice=True, plattice_stages=True, noise_stages=8)
@@ -328,6 +370,7 @@ def main():
                   open(os.path.join(a.out, "log.json"), "w"), indent=1)
         model.train()
 
+    turns = list(range(len(names))) + [names.index(n) for n in a.more.split(",") if n] * 2
     model.train(); step = 0
     while True:
         done = step / a.steps if not a.hours else (time.time() - t0) / (a.hours * 3600)
@@ -337,8 +380,8 @@ def main():
         warm = min(1.0, step / 500)
         for g, b in zip(opt.param_groups, base_lr):
             g["lr"] = b * warm * (0.03 + 0.97 * 0.5 * (1 + math.cos(math.pi * done)))
-        # every material equally often, in a new order each round
-        idx = [(k % len(names)) for k in range((step - 1) * a.batch, step * a.batch)]
+        # every material equally often (those of --more three times), in a new order each round
+        idx = [turns[k % len(turns)] for k in range((step - 1) * a.batch, step * a.batch)]
         pick = [names[i] for i in idx]
         with torch.no_grad():
             z, c, stages = batch_inputs(model, a.seed, a.batch, a.patch, [params[n] for n in pick], rng, dev)
@@ -349,11 +392,12 @@ def main():
         gen = gen[..., oy:oy + n_out, ox:ox + n_out]
         gh, rh = gen[:, 3:4].expand(-1, 3, -1, -1), ref[:, 3:4].expand(-1, 3, -1, -1)
         gc, rc = gen[:, :3], ref[:, :3]
-        fg, fgh = vgg.feats(gc), vgg.feats(gh)
-        with torch.no_grad():
-            fr, frh = vgg.feats(rc), vgg.feats(rh)
-        l_c = vgg.sw(fg, fr)
-        l_h = vgg.sw(fgh, frh) + vgg.sw(vgg.joint(fg, fgh), vgg.joint(fr, frh))
+        with torch.autocast(dev.type if hasattr(dev, "type") else str(dev).split(":")[0], torch.bfloat16):      # VGG alone: the generator keeps its precision
+            fg, fgh = ([t.float() for t in vgg.feats(v)] for v in (gc, gh))
+            with torch.no_grad():
+                fr, frh = ([t.float() for t in vgg.feats(v)] for v in (rc, rh))
+        l_c = sliced(fg, fr)
+        l_h = sliced(fgh, frh) + sliced(vgg.joint(fg, fgh), vgg.joint(fr, frh))
         l_hs = (gh.mean((2, 3)) - rh.mean((2, 3))).abs().mean() + (gh.std((2, 3)) - rh.std((2, 3))).abs().mean()
         l_ac = autocorr_loss(gc, rc, a.ac_lag) + autocorr_loss(gh, rh, a.ac_lag)
         l_o = (color_stats_loss(gc, rc) + 0.02 * (spectrum_loss(gc, rc) + spectrum_loss(gh, rh))
@@ -361,7 +405,7 @@ def main():
         loss = l_c + l_h + l_hs + a.w_ac * l_ac + l_o
         opt.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(rest + codes, 1.0); opt.step()
-        if step % 100 == 0 or step == 1:
+        if step % 50 == 0 or step == 1:
             print(f"step {step:6d} {100 * done:5.1f}%  loss {loss.item():.4f} (colour {l_c.item():.4f} height {l_h.item():.4f} ac {l_ac.item():.3f}) "
                   f"{time.time() - t0:6.0f}s", flush=True)
         if step % a.save_every == 0:

@@ -1,4 +1,4 @@
-// The village's sixteen materials, made from its seed by the texture network, and the network that breaks things.
+// The village's 22 materials, made from its seed by the texture network, and the network that breaks things.
 //
 // Every material is one tile of 1024 x 1024 pixels that repeats without a seam (src/texsynth/tile.py: the hashed noise
 // and the joints repeat after 1024 pixels).  All of them sit in two texture arrays, colour with height (DXT5) and
@@ -27,20 +27,22 @@ struct FVillageSlice
 class FVillageTextures : public TSharedFromThis<FVillageTextures, ESPMode::ThreadSafe>
 {
 public:
-	static constexpr int32 Size = 1024, NumMips = 9, NumSlices = 16;    // down to 4 x 4, one block
+	static constexpr int32 Size = 1024, NumMips = 9, NumSlices = 22;    // down to 4 x 4, one block
 	VILLAGE_API static int32 BytesOfSlice();
 	VILLAGE_API static FString DataFolder();
 
 	/** Reads the networks.  Null, with a reason, if they are not there. */
 	VILLAGE_API static TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> Load(FString& OutError);
 
-	/** Makes one material.  Any thread; several at once each take a runner of their own.  False if stopped or failed. */
-	VILLAGE_API bool Make(int32 Material, uint64 Seed, FVillageSlice& Out, const TAtomic<bool>* Stop = nullptr);
+	/** Makes one material.  Any thread; several at once each take a runner of their own.  False if stopped or failed.
+	 *  Parts, if given, counts up as each of its PartsOfSlice is made. */
+	VILLAGE_API bool Make(int32 Material, uint64 Seed, FVillageSlice& Out, const TAtomic<bool>* Stop = nullptr, TAtomic<int32>* Parts = nullptr);
+	int32 PartsOfSlice() const { return FMath::Square(Size / FMath::Max(1, Part)); }
 	/** The four numbers a pixel (colour and height) of one part, for the self-test. */
 	VILLAGE_API bool MakePart(int32 Material, uint64 Seed, int32 X, int32 Y, TArray<float>& Out);
 
-	/** Textures of this seed made earlier, by this model unless any will do. */
-	VILLAGE_API bool ReadKept(uint64 Seed, TArray<FVillageSlice>& Out, bool bAnyModel = false) const;
+	/** Textures of this seed that this model made earlier. */
+	VILLAGE_API bool ReadKept(uint64 Seed, TArray<FVillageSlice>& Out) const;
 	VILLAGE_API void Keep(uint64 Seed, const TArray<FVillageSlice>& Slices) const;
 	/** Lets go of the memory the networks work in (half a gigabyte a thread). */
 	VILLAGE_API void Rest();

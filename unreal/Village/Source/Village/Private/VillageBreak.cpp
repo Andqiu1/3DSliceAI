@@ -54,6 +54,13 @@ namespace village
 			/* Soil          */ { Family::Earth, 260, 0, 0, 0, false, true, 1, 1, 1, 1, 0.1, 1.6 },
 			/* DryGrass      */ { Family::Earth, 260, 0, 0, 0, false, true, 1, 1, 1, 1, 0.1, 1.6 },
 			/* Rock          */ { Family::Stone, 300, 0, 0, 0, false, true, 2.0, 1, 1, 1, 0.15, 2.6 },
+			// The mossy ones are old brick, cut stone and slate where it is damp (Panel::moss): the same joints, another skin.
+			/* MossyStone    */ { Family::Brick, 200, 7, 14, 0.5, false, true, 1.0, 0.22, 1, 1, 0.12, 1.8 },
+			/* MossyAshlar   */ { Family::Stone, 230, 4, 8, 0.5, false, true, 1.6, 0.20, 1, 1, 0.10, 2.4 },
+			/* FieldStone    */ { Family::Stone, 230, 9, 10, 0.5, false, true, 1.3, 0.13, 1, 1, 0.18, 2.4 },
+			/* GreyStone     */ { Family::Stone, 235, 7, 14, 0.5, false, true, 1.4, 0.18, 1, 1, 0.12, 2.5 },
+			/* MossySlate    */ { Family::Tile, 380, 12, 24, 11.0 / 24, false, true, 0.7, 0.12, 1, 1, 0.12, 2.6 },
+			/* WhiteBrick    */ { Family::Brick, 230, 9, 28, 0.5, false, true, 0.9, 0.20, 1, 1, 0.12, 1.8 },
 		};
 		return Table[m < NumMaterials ? m : 0];
 	}
@@ -733,8 +740,8 @@ namespace village
 			default: break;
 			}
 		const uint8_t sideLight = (uint8_t)((frontLight + backLight) / 2);
-		// Sandstone breaks to sand, not to grey rock: 16 is rock in its colour (SKIN in unreal/setup_village.py).
-		const auto shown = [&](Material m) { return (uint8_t)(m == Rock && P.front == Ashlar ? 16 : m); };
+		// Sandstone breaks to sand, not to grey rock: 30 is rock in its colour (SKIN in unreal/setup_village.py).
+		const auto shown = [&](Material m) { return (uint8_t)(m == Rock && P.front == Ashlar ? 30 : m); };
 		const bool mirrored = (P.U.cross(P.V).dot(P.N) < 0) != WindingOut;       // which way round the front's triangles go
 
 		const auto put = [&](double u, double v, double t, const V3& n, const V3& a, const V3& b, V2 tex, Material m, uint8_t light, uint8_t broken, uint8_t crack)
@@ -743,6 +750,8 @@ namespace village
 			out.vertices.push_back({ (float)p.x, (float)p.y, (float)p.z, (float)n.x, (float)n.y, (float)n.z, (float)a.x, (float)a.y, (float)a.z, (float)b.x, (float)b.y, (float)b.z,
 				(float)tex.x, (float)tex.y, shown(m), light, broken, crack });
 		};
+		// Moss: thick at the foot of a wall, thinner above; on a roof it is the eaves that stay wet.  255 is kept for cracks.
+		const auto damp = [&](double v) { return (uint8_t)(204 * clamp(P.moss * (1.12 - 0.5 * v / std::max(1.0, P.height)), 0.0, 1.0)); };
 		// Which way the texture grows on a face spanned by U and V.
 		const auto axes = [](const Frame& f, const V3& u, const V3& v, V3& a, V3& b) { if (f.turned) { a = v; b = u; } else { a = u; b = v * -1; } };
 
@@ -783,7 +792,7 @@ namespace village
 			{
 				triangulate(g, points, tris);
 				const uint32_t first = (uint32_t)out.vertices.size();
-				for (const V2& p : points) put(p.x, p.y, t, n, a, b, f.at(p.x, p.y), m, back ? backLight : frontLight, broken, 0);
+				for (const V2& p : points) put(p.x, p.y, t, n, a, b, f.at(p.x, p.y), m, back ? backLight : frontLight, broken, back && P.kind == Kind::Wall && P.building >= 0 ? (uint8_t)0 : damp(p.y));
 				for (size_t k = 0; k + 2 < tris.size(); k += 3)
 				{
 					out.indices.push_back(first + tris[k]);
@@ -1496,6 +1505,68 @@ namespace village
 		return all;
 	}
 
+	namespace
+	{
+		/** How far masonry reaches over nothing, in cells: to one side, and between two sides that both stand. */
+		struct Reach { int one, two; };
+		Reach reachOf(const Panel& p)
+		{
+			if (p.kind == Kind::Garden) return { 9, 22 };                        // dry: no mortar holds a stone
+			return stuffOf(bulkOf(p)).family == Family::Brick ? Reach{ 17, 70 } : Reach{ 14, 62 };
+		}
+
+		/**
+		 * The cells of one part of a wall that stick out too far.  From every cell that something carries, the load is followed
+		 * upwards for nothing, sideways for one a cell, and downwards, where only mortar holds, for two; once to the right and
+		 * once to the left.  Going back costs four, so that odd shapes are reached without counting as held from both sides.
+		 */
+		std::vector<int> overhang(const Slab& s, const std::vector<int>& label, int part, const std::vector<int>& carried, Reach reach)
+		{
+			constexpr int Far = 1 << 20;
+			std::vector<int> cost[2];
+			for (int side = 0; side < 2; ++side)
+			{
+				std::vector<int>& d = cost[side];
+				d.assign(s.cell.size(), Far);
+				std::vector<std::vector<int>> ring(reach.two + 5);
+				for (const int c : carried) { d[c] = 0; ring[0].push_back(c); }
+				for (int r = 0; r <= reach.two; ++r)
+					for (size_t n = 0; n < ring[r].size(); ++n)                      // it grows: upwards costs nothing
+					{
+						const int c = ring[r][n];
+						if (d[c] != r) continue;
+						const int i = c % s.w, j = c / s.w;
+						const int steps[4][3] = { { i, j + 1, 0 }, { i, j - 1, 2 }, { i + 1, j, side ? 4 : 1 }, { i - 1, j, side ? 1 : 4 } };
+						for (const auto& q : steps)
+						{
+							if (!s.solid(q[0], q[1])) continue;
+							const int o = q[1] * s.w + q[0], next = r + q[2];
+							if (label[o] != part || next >= d[o]) continue;
+							d[o] = next;
+							if (next <= reach.two) ring[next].push_back(o);
+						}
+					}
+			}
+			// Whole bricks and stones come, never half of one.
+			std::vector<std::pair<int64_t, int>> units;
+			for (int c = 0; c < s.w * s.h; ++c) if (label[c] == part && (s.cell[c] & Slab::Solid)) units.push_back({ s.unitOf(c % s.w, c / s.w), c });
+			std::sort(units.begin(), units.end());
+			std::vector<int> falls;
+			for (size_t a = 0; a < units.size();)
+			{
+				size_t b = a; int n = 0;
+				for (; b < units.size() && units[b].first == units[a].first; ++b)
+				{
+					const int l = cost[0][units[b].second], r = cost[1][units[b].second];
+					n += std::min(l, r) > reach.one && l + r > reach.two;
+				}
+				if (2 * n > (int)(b - a)) for (size_t k = a; k < b; ++k) falls.push_back(units[k].second);
+				a = b;
+			}
+			return falls;
+		}
+	}
+
 	void Structure::settle(const std::vector<int>& panels, Outcome& out)
 	{
 		// Whole buildings: a beam may lose its last support two rooms away.
@@ -1621,12 +1692,34 @@ namespace village
 		for (size_t k = 0; k < parts.size(); ++k)
 		{
 			const Part& q = parts[k];
-			if (q.stands) continue;
 			Slab& s = slabs[q.panel];
-			std::vector<int> label(s.cell.size(), -1);
-			for (size_t c = 0; c < label.size(); ++c) if ((s.cell[c] & Slab::Solid) && (!s.touched || labels[slot[q.panel]][c] == q.label)) label[c] = 0;
+			std::vector<int> label;
+			int cells = q.cells;
+			if (q.stands)
+			{                                                                 // it stands, but some of it may stick out too far
+				if (!s.touched || !s.leaves() || s.panel->fixed) continue;
+				const std::vector<int>& mine = labels[slot[q.panel]];
+				std::vector<int> carried;
+				if (s.panel->grounded) for (int c = 0; c < std::min(3, s.h) * s.w; ++c) if (mine[c] == q.label && (s.cell[c] & Slab::Solid)) carried.push_back(c);
+				for (const Hold& h : holds[k])
+				{
+					if (!parts[h.by].stands) continue;
+					const int ci = (int)std::floor(h.at.x / Cell), cj = (int)std::floor(h.at.y / Cell);
+					for (int j = cj - 1; j <= cj + 1; ++j) for (int i = ci - 1; i <= ci + 1; ++i) if (s.solid(i, j) && mine[(size_t)j * s.w + i] == q.label) carried.push_back(j * s.w + i);
+				}
+				const std::vector<int> falls = overhang(s, mine, q.label, carried, reachOf(*s.panel));
+				if (falls.size() < 12) continue;
+				label.assign(s.cell.size(), -1);
+				for (const int c : falls) label[c] = 0;
+				cells = (int)falls.size();
+			}
+			else
+			{
+				label.assign(s.cell.size(), -1);
+				for (size_t c = 0; c < label.size(); ++c) if ((s.cell[c] & Slab::Solid) && (!s.touched || labels[slot[q.panel]][c] == q.label)) label[c] = 0;
+			}
 			Random r(hashOf(s.salt, 15, (uint64_t)s.solids, (uint64_t)q.label));
-			const double area = q.cells * Cell * Cell / 10000;
+			const double area = cells * Cell * Cell / 10000;
 			int count = 1;
 			if (s.panel->kind == Kind::Wall || s.panel->kind == Kind::Chimney || s.panel->kind == Kind::Garden) count = (int)clamp(std::round(area / 0.35), 1, 9);
 			else if (s.panel->kind == Kind::Roof || s.panel->kind == Kind::Floor) count = (int)clamp(std::round(area / 1.1), 1, 10);

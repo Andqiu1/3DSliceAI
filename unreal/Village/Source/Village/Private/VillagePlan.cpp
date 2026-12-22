@@ -590,8 +590,8 @@ namespace village
 		Random r(hashOf(seed, 50, (uint64_t)index));
 		// The village has a taste of its own: one wall and one roof that most of its houses share.
 		Random taste(hashOf(seed, 51));
-		static const Material WallKinds[] = { OldBrick, RedBrick, ClayPlaster, GreyPlaster, Ashlar, OldBrick };
-		const Material usual = WallKinds[taste.pick(6)], second = WallKinds[taste.pick(6)];
+		static const Material WallKinds[] = { OldBrick, RedBrick, ClayPlaster, GreyPlaster, Ashlar, GreyStone, FieldStone, WhiteBrick, OldBrick };
+		const Material usual = WallKinds[taste.pick(9)], second = WallKinds[taste.pick(9)];
 		const Material usualRoof = taste.chance(0.65) ? ClayTile : SlateTile;
 
 		buildings[index].firstPanel = (int)panels.size();
@@ -605,14 +605,15 @@ namespace village
 		const bool timber = b.type == BuildingType::Barn || b.type == BuildingType::Shed;
 		const auto wood = [&](double p) { return r.chance(p) ? RottenWood : Pine; };
 
-		Material wall = r.chance(0.62) ? usual : r.chance(0.6) ? second : WallKinds[r.pick(6)];
+		Material wall = r.chance(0.62) ? usual : r.chance(0.6) ? second : WallKinds[r.pick(9)];
 		if (b.type == BuildingType::Hall) wall = Ashlar;
 		if (timber) wall = decay > 0.5 || r.chance(0.5) ? RottenWood : PaintedPlanks;
 		const bool plaster = wall == ClayPlaster || wall == GreyPlaster;
 		const Material core = plaster ? OldBrick : wall == Ashlar ? Rock : wall == PaintedPlanks ? Pine : wall;
 		const Material inside = timber ? wall : wall == Ashlar && (b.type == BuildingType::Hall || r.chance(0.3)) ? Ashlar : r.chance(0.6) ? GreyPlaster : ClayPlaster;
 		const Material roof = timber && r.chance(0.55) ? RottenWood : r.chance(0.85) ? usualRoof : ClayTile;
-		const double T = timber ? 8 : wall == Ashlar ? 44 : r.chance(0.5) ? 32 : 36;
+		const bool stony = wall == Ashlar || wall == GreyStone || wall == FieldStone;
+		const double T = timber ? 8 : stony ? 44 : r.chance(0.5) ? 32 : 36;
 		const double storey = b.type == BuildingType::Barn ? 340 : b.type == BuildingType::Hall ? 320 : b.type == BuildingType::Shed ? 220 : 268;
 		const double loft = b.storeys == 1 && !timber && !ruin && r.chance(0.3) ? 60 : 0;                 // a knee wall
 		const double H = storey * b.storeys + loft + (b.storeys == 2 ? 0 : 0);
@@ -634,7 +635,7 @@ namespace village
 		const auto footing = [&](V3 o, V3 u, V3 n, double width)
 		{
 			Panel p; p.kind = Kind::Wall; p.building = index; p.origin = o; p.U = u; p.V = Up; p.N = n;
-			p.width = width; p.height = deep; p.thick = F; p.front = p.back = p.core = wall == Ashlar ? Ashlar : Cobble; p.fixed = p.grounded = true;
+			p.width = width; p.height = deep; p.thick = F; p.front = p.back = p.core = stony ? wall : Cobble; p.fixed = p.grounded = true;
 			add(p);
 		};
 		footing(at(-6, -6, -deep), R, I * -1, W + 12);
@@ -734,7 +735,7 @@ namespace village
 			const V3 along = w.wall < 2 ? R : I;
 			const V3 o = w.wall == 0 ? at(0, 0, 0) : w.wall == 1 ? at(0, D, 0) : w.wall == 2 ? at(0, T, 0) : at(W, T, 0);
 			const double wide = w.at.u1 - w.at.u0, tall = w.at.v1 - w.at.v0;
-			const Material trim = wall == Ashlar || r.chance(0.25) ? Ashlar : wood(decay * 0.8);
+			const Material trim = stony || r.chance(0.25) ? Ashlar : wood(decay * 0.8);
 			if (!timber)
 			{
 				Panel p; p.kind = Kind::Trim; p.building = index; p.U = along; p.V = Up; p.N = out; p.front = p.back = p.core = trim;
@@ -1186,7 +1187,8 @@ namespace village
 			const double side = r.range(60, 420), back = r.range(420, 900);
 			const V2 in = b.right.side(), c = b.middle + in * (b.depth / 2);
 			const V2 corners[4] = { c - b.right * (b.width / 2 + side), c - b.right * (b.width / 2 + side) + in * back, c + b.right * (b.width / 2 + side) + in * back, c + b.right * (b.width / 2 + side) };
-			const Material stone = r.chance(0.6) ? Cobble : OldBrick;
+			static const Material Dry[] = { Cobble, FieldStone, OldBrick, FieldStone, GreyStone, GreyStone };
+			const Material stone = Dry[r.pick(6)];
 			for (int e = 0; e < 3; ++e)
 			{
 				const V2 a = corners[e], d = corners[e + 1] - a, way = d.unit();
@@ -1258,7 +1260,7 @@ namespace village
 	void Plan::addFields()
 	{
 		Random r(hashOf(seed, 85));
-		const Material stone = r.chance(0.7) ? Cobble : Ashlar;
+		const Material stone = r.chance(0.55) ? GreyStone : FieldStone;
 		for (int t = 0; t < 400 && fields.size() < 4; ++t)
 		{
 			const Lane& l = lanes[r.pick((int)lanes.size())];
@@ -1500,6 +1502,20 @@ namespace village
 		}
 	}
 
+	/** Moss likes damp and shade: the sides turned away from the sun, the foot of a wall, old slates. */
+	void Plan::growMoss()
+	{
+		static const V2 Sun{ -0.788, -0.616 };                                  // where it stands (SUN in unreal/setup_village.py)
+		const double damp = Random(hashOf(seed, 95)).range(0.45, 1.0);
+		for (size_t i = 0; i < panels.size(); ++i)
+		{
+			Panel& p = panels[i];
+			const double own = Random(hashOf(seed, 96, p.building >= 0 ? (uint64_t)p.building : 9000 + i / 9)).range(0, 1);
+			const double shade = 0.5 * (1 - (p.N.x * Sun.x + p.N.y * Sun.y)), old = p.building >= 0 ? buildings[p.building].decay : 0.7;
+			p.moss = clamp(damp * (0.05 + 0.5 * own + 0.42 * shade + 0.25 * old), 0, 1);
+		}
+	}
+
 	void Plan::make(uint64_t inSeed, const Settings& settings)
 	{
 		*this = Plan();
@@ -1548,6 +1564,7 @@ namespace village
 		addGardens();
 		addWell();
 		addFields();
+		growMoss();
 		addPlants();
 		paintGround();
 		findContacts();

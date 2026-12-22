@@ -78,8 +78,8 @@ foreach ($data in "SliceData", "VillageData") {
     robocopy "$folder\$data" "$game\$name\$data" /E /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { Write-Error "Copying $data into the game failed."; exit 1 }
 }
-# The block's networks share a pool of threads, if the project says so.  The village makes textures all the while, and
-# there each of its threads has to be just one, or the game stutters.
+# The block's networks share a pool of threads, if the project says so.  The village makes its textures on eight threads of
+# its own at once, so there each network gets one thread; with a pool they would all fight for it.
 $single = "-ini:Engine:[/Script/NNERuntimeORT.NNERuntimeORTSettings]:GameThreadingOptions=(bUseGlobalThreadPool=False,IntraOpNumThreads=1,InterOpNumThreads=1,ExecutionMode=SEQUENTIAL)"
 $starts = @{ "/Game/SliceSim/L_SliceDemo" = "Play breaking demo"; "/Game/Village/VillageMap" = "Play village" }
 foreach ($one in $Level) {

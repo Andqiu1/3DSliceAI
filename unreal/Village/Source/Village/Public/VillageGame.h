@@ -61,6 +61,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsFastGraphics() const { return bFastGraphics; }
 	UFUNCTION(BlueprintPure, Category = "Village") double GetFramesPerSecond() const { return FramesPerSecond; }
 	UFUNCTION(BlueprintPure, Category = "Village") AVillageActor* GetVillage() const { return Village.Get(); }
+	bool IsLoadingShown() const { return Loading.IsValid(); }
 	double SinceArrival() const { return ArrivedAt > 0.0 ? FPlatformTime::Seconds() - ArrivedAt : 0.0; }
 	void KeepSettings() const;
 
@@ -75,6 +76,14 @@ private:
 	bool bArrived = false, bHeavy = false, bLanded = true, bFastGraphics = false;
 	double ArrivedAt = 0.0, SwingAt = -1.0, SwingTook = 0.5, Bob = 0.0, Stride = 0.0;
 	TSharedPtr<SWidget> Menu;
+
+	// The loading screen: up until the village stands and its textures are made, and a few frames more, while the first ones are drawn behind it.
+	TSharedPtr<SWidget> Loading;
+	double LoadedAt = 0.0;
+	int32 FramesBehind = 0;
+	void TickLoading();
+	void EndLoading();
+	TSharedRef<SWidget> MakeLoading();
 
 	void Arrive();
 	void Walk(float DeltaTime);
@@ -96,6 +105,7 @@ private:
 	// The tour of a test.
 	struct FTour { bool bOn = false; int32 Step = 0, House = 0, Blow = 0, Shots = 0; double Next = 0.0, Began = 0.0, ShotAt = -9.0; FVector4 Parts = FVector4(0, 0, 0, 0); TArray<float> Frames, Busy; FString Folder; FVector Eye = FVector::ZeroVector; FRotator Look = FRotator::ZeroRotator; } Tour;
 	void TourTick(float DeltaTime);
+	void TourLoading();
 	void FeetTick(double Now);
 	void Shot(const FString& Name);
 };

@@ -42,17 +42,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UStaticMesh> CrumbMesh;
 	/** How many broken pieces may lie about; beyond it the oldest small ones go. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village", meta = (ClampMin = "10")) int32 MaxPieces = 140;
-	/** Threads that make a new seed's textures while one plays. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village", meta = (ClampMin = "0", ClampMax = "8")) int32 TextureThreads = 4;
+	/** Threads that make a new seed's textures, at most: never more than the processor has cores or the memory room for. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village", meta = (ClampMin = "0", ClampMax = "16")) int32 TextureThreads = 8;
 
 	/** Makes the village of a seed, in place of the one that is there. */
 	UFUNCTION(BlueprintCallable, Category = "Village") void Build(int64 NewSeed);
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsReady() const { return bReady; }
+	/** The village stands and all of its textures are there: until then one looks at a loading screen. */
+	UFUNCTION(BlueprintPure, Category = "Village") bool IsLoading() const;
 	UFUNCTION(BlueprintPure, Category = "Village") FString GetPlaceName() const { return PlaceName; }
 	/** Where a player begins: on the lane into the village, looking at it. */
 	UFUNCTION(BlueprintPure, Category = "Village") FTransform GetStart() const { return Start; }
-	/** How many of the sixteen textures of this seed are finished. */
+	/** How many of this seed's textures are finished, how far they are in all (0 to 1), and about how long is left in seconds (below 0: too early to say). */
 	UFUNCTION(BlueprintPure, Category = "Village") int32 GetTexturesDone() const { return TexturesDone; }
+	UFUNCTION(BlueprintPure, Category = "Village") int32 GetTexturesDue() const { return TexturesDue; }
+	double GetTextureProgress(double& SecondsLeft) const;
 
 	/** A blow from the eyes along a direction.  Power 1 is a firm blow.  True if it met something within reach. */
 	UFUNCTION(BlueprintCallable, Category = "Village") bool Strike(const FVector& Eyes, const FVector& Way, const FVector& Up, EVillageTool Tool, double Power, double Reach);
@@ -73,6 +77,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Village") FTransform GetViewOf(int32 Building, int32 Wall, double Distance) const;
 	/** A place to stand before some part of a kind and a front material (any if below 0); and one inside a house. */
 	bool FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View) const;
+	/** How finely the height maps are followed (the materials' "Steps"), and a number of the walls' material for tests. */
+	void SetDepthSteps(int32 Steps);
 	/** Ways a player should be able to walk, for testing: in at every door, up every stair, along every lane.  Points on the ground. */
 	struct FWay { FString Name; TArray<FVector> Points; };
 	TArray<FWay> GetWays() const;
@@ -139,6 +145,7 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageMeshComponent>> Loose;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> CrumbPart;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> DustPart;
+	int32 DepthSteps = 14;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Skin;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> GroundSkin;
 	UPROPERTY(Transient) TObjectPtr<UTexture2DArray> Colors;
@@ -150,6 +157,7 @@ private:
 	TArray<FCrumb> Crumbs;
 	TArray<FPuff> Puffs;
 	double KnockClock = 0.0;
+	bool bSkyDue = false;                       // the sky's light is taken anew once the village can be seen
 	int32 WarmUp = 0;                           // frames until dust and crumbs are drawn once, unseen, so that the first blow need not wait for it
 	TArray<FWork> Waiting;
 	UE::Tasks::TTask<TSharedPtr<FVillageNews, ESPMode::ThreadSafe>> Running;
@@ -159,7 +167,7 @@ private:
 	struct FTextureWork;
 	TSharedPtr<FTextureWork, ESPMode::ThreadSafe> TextureWork;
 	TArray<UE::Tasks::FTask> Stopping;          // threads of the seed before, which finish the part they are at
-	int32 TexturesDone = 0;
+	int32 TexturesDone = 0, TexturesDue = 0;    // both 0 without networks
 	void StartTextures();
 	void MakeTextures();
 	void TickTextures();

@@ -21,6 +21,7 @@
 #include "Styling/CoreStyle.h"
 #include "UnrealClient.h"
 #include "VillageScenery.h"
+#include "VillageTextures.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SSlider.h"
@@ -115,9 +116,9 @@ void AVillageController::BeginPlay()
 		if (GConfig->GetDouble(Section, TEXT("MouseSpeedY"), Number, GGameUserSettingsIni)) MouseSpeedY = FMath::Clamp(Number, 0.25, 4.0);
 	}
 	Tour.bOn = FParse::Param(FCommandLine::Get(), TEXT("VillageTour"));
-	ApplyGraphics();
 	if (Tour.bOn) bCaptureMouse = false;
 	for (TActorIterator<AVillageActor> It(GetWorld()); It; ++It) { Village = *It; break; }
+	ApplyGraphics();
 	if (Village.IsValid()) Village->OnBlow.AddUObject(this, &AVillageController::SoundOfBlow);
 	else UE_LOG(LogVillage, Error, TEXT("There is no VillageActor in this level: make it with unreal/setup_village.py."));
 	for (int32 I = 0; I < 3; ++I)
@@ -132,6 +133,7 @@ void AVillageController::BeginPlay()
 void AVillageController::EndPlay(const EEndPlayReason::Type Reason)
 {
 	SetMenuOpen(false);
+	EndLoading();
 	RestoreGraphics();
 	Super::EndPlay(Reason);
 }
@@ -164,7 +166,11 @@ void AVillageController::ApplyGraphics()
 		Show.SetCapsuleShadows(!bFastGraphics);
 		Show.SetLocalExposure(!bFastGraphics);
 	}
-	if (bFastGraphics && !Tour.bOn) Set(TEXT("t.MaxFPS"), TEXT("60"));            // more would only heat a laptop until it slows down
+	int32 Steps = bFastGraphics ? 12 : 28;
+	FParse::Value(FCommandLine::Get(), TEXT("VillageDepth="), Steps);                       // 0: no depth, only the normal maps
+	if (Village.IsValid()) Village->SetDepthSteps(Steps);
+	if (Loading.IsValid()) Set(TEXT("t.MaxFPS"), TEXT("30"));                                // the processor is for the textures
+	else if (bFastGraphics && !Tour.bOn) Set(TEXT("t.MaxFPS"), TEXT("60"));            // more would only heat a laptop until it slows down
 }
 void AVillageController::RestoreGraphics()
 {
@@ -264,14 +270,16 @@ void AVillageController::PlayerTick(float DeltaTime)
 	if (++FrameCount; Now - FrameClock > 0.5) { FramesPerSecond = FrameCount / (Now - FrameClock); FrameClock = Now; FrameCount = 0; }
 	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
 	if (!Me || !Village.IsValid()) return;
-	if (!Village->IsReady())
+	if (WasInputKeyJustPressed(EKeys::E) || WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::Tab)) SetMenuOpen(!IsMenuOpen());
+	TickLoading();
+	if (Village->IsLoading())
 	{
 		bArrived = false;
 		Me->GetCharacterMovement()->DisableMovement();
+		if (Tour.bOn) TourLoading();
 		return;
 	}
 	if (!bArrived) Arrive();
-	if (WasInputKeyJustPressed(EKeys::E) || WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::Tab)) SetMenuOpen(!IsMenuOpen());
 	// Should a falling wall have pushed the person under the land, they are set back on it.
 	const FVector At = Me->GetActorLocation();
 	const double Ground = Village->GroundAt(At);
@@ -497,6 +505,95 @@ TSharedRef<SWidget> AVillageController::MakeMenu()
 		];
 }
 
+// ---- The loading screen ------------------------------------------------------------------------------------------------------
+
+void AVillageController::TickLoading()
+{
+	UGameViewportClient* View = GetWorld()->GetGameViewport();
+	if (!View) return;
+	if (Village->IsLoading())
+	{
+		LoadedAt = 0.0;
+		if (Loading.IsValid()) { Loading->SetRenderOpacity(1.0f); View->bDisableWorldRendering = true; return; }
+		Loading = MakeLoading();
+		View->AddViewportWidgetContent(Loading.ToSharedRef(), 10);
+		View->bDisableWorldRendering = true;                       // nothing to see, and the processor has better things to do
+		ApplyGraphics();
+		return;
+	}
+	if (!Loading.IsValid()) return;
+	const double Now = FPlatformTime::Seconds();
+	if (LoadedAt <= 0.0)
+	{
+		LoadedAt = Now;
+		FramesBehind = 0;
+		View->bDisableWorldRendering = false;
+	}
+	// The first frames take long, and dust and crumbs are drawn once for the first time: all that behind the screen.
+	else if (++FramesBehind <= 12) LoadedAt = Now;
+	else if (const double Gone = (Now - LoadedAt) / 0.5; Gone < 1.0) Loading->SetRenderOpacity(1.0f - (float)Gone);
+	else EndLoading();
+}
+
+void AVillageController::EndLoading()
+{
+	if (!Loading.IsValid()) return;
+	if (UGameViewportClient* View = GetWorld() ? GetWorld()->GetGameViewport() : nullptr)
+	{
+		View->RemoveViewportWidgetContent(Loading.ToSharedRef());
+		View->bDisableWorldRendering = false;
+	}
+	Loading.Reset();
+	ArrivedAt = FPlatformTime::Seconds();                      // the name of the place and the keys show from now
+	ApplyGraphics();
+}
+
+TSharedRef<SWidget> AVillageController::MakeLoading()
+{
+	const FSlateFontInfo Big = FCoreStyle::GetDefaultFontStyle("Bold", 34), Font = FCoreStyle::GetDefaultFontStyle("Regular", 13);
+	const FLinearColor Ink(0.92f, 0.90f, 0.86f), Faint(0.62f, 0.60f, 0.56f);
+	TWeakObjectPtr<AVillageController> Me(this);
+	const auto Line = [&](TFunction<FString(const AVillageActor&)> Say, const FSlateFontInfo& F, const FLinearColor& Color)
+	{
+		return SNew(STextBlock).Font(F).ColorAndOpacity(Color).AutoWrapText(true)
+			.Text_Lambda([Me, Say] { const AVillageActor* V = Me.IsValid() ? Me->GetVillage() : nullptr; return FText::FromString(V ? Say(*V) : FString()); });
+	};
+	const auto Plain = [](const FLinearColor& Color) { return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(Color); };
+	const auto Done = [Me] { double Left; const AVillageActor* V = Me.IsValid() ? Me->GetVillage() : nullptr; return V ? (float)V->GetTextureProgress(Left) : 0.0f; };
+	const auto State = [](const AVillageActor& V)
+	{
+		double Left = 0.0;
+		const double Share = V.GetTextureProgress(Left);
+		if (!V.IsReady()) return FString(TEXT("Building the houses"));
+		if (V.GetTexturesDone() >= V.GetTexturesDue()) return FString(TEXT("Ready"));
+		FString Text = FString::Printf(TEXT("Making its textures: %.0f%%"), 100.0 * Share);
+		if (const int32 S = 5 * FMath::CeilToInt32(Left / 5.0); Left > 0.0) Text += S < 60 ? FString::Printf(TEXT(", about %d seconds left"), S) : FString::Printf(TEXT(", about %d min %d s left"), S / 60, S % 60);
+		return Text;
+	};
+	const FMargin Gap(0, 7);
+	return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0.012f, 0.011f, 0.010f, 1.0f)).HAlign(HAlign_Center).VAlign(VAlign_Center)
+	[
+		SNew(SBox).WidthOverride(560)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[Line([](const AVillageActor& V) { return V.IsReady() ? V.GetPlaceName() : FString(TEXT("Abandoned village")); }, Big, Ink)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 0, 0, 22))[Line([](const AVillageActor& V) { return FString::Printf(TEXT("Village %lld"), V.Seed); }, Font, Faint)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
+			[
+				SNew(SBox).HeightOverride(8)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda([Done] { return FMath::Max(0.001f, Done()); }))[Plain(FLinearColor(0.80f, 0.74f, 0.60f))]
+					+ SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda([Done] { return FMath::Max(0.001f, 1.0f - Done()); }))[Plain(FLinearColor(0.07f, 0.066f, 0.06f))]
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line(State, Font, Ink)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 26, 0, 7))[Line([](const AVillageActor&) { return FString(TEXT("The stones, bricks and boards of a new seed are made here, on this computer. They are kept, so the same seed opens at once next time.")); }, Font, Faint)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line([](const AVillageActor&) { return FString(TEXT("W A S D walk, Space jumps, left click strikes, right click strikes hard, 1 to 4 change tools. E opens the menu, also from here.")); }, Font, Faint)]
+		]
+	];
+}
+
 // ---- On the screen -----------------------------------------------------------------------------------------------------------
 
 void AVillageHUD::DrawHUD()
@@ -518,9 +615,10 @@ void AVillageHUD::DrawHUD()
 	if (!V || !V->IsReady())
 	{
 		DrawRect(FLinearColor(0.012f, 0.011f, 0.010f, 1.0f), 0, 0, W, H);
-		Middle(V ? FString::Printf(TEXT("Building village %lld"), V->Seed) : FString(TEXT("There is no village in this level")), 0.46f * H, 2.0f * S, Ink, Large);
+		if (!V) Middle(TEXT("There is no village in this level"), 0.46f * H, 2.0f * S, Ink, Large);
 		return;
 	}
+	if (C->IsLoadingShown()) return;
 	// The name of the place, for a few seconds.
 	const double Here = C->SinceArrival();
 	if (Here < 6.0)
@@ -558,8 +656,6 @@ void AVillageHUD::DrawHUD()
 		DrawRect(FLinearColor(0.03f, 0.03f, 0.03f, 0.62f * A), 0.5f * (W - Tw) - 14.0f * S, Y0 - 46.0f * S, Tw + 28.0f * S, 36.0f * S);
 		Middle(Keys, Y0 - 28.0f * S - 0.5f * Th, 1.3f * S, FLinearColor(Ink.R, Ink.G, Ink.B, A), Font);
 	}
-	if (V->GetTexturesDone() < 16)
-		DrawText(FString::Printf(TEXT("Making this village's textures: %d of 16"), V->GetTexturesDone()), FLinearColor(Ink.R, Ink.G, Ink.B, 0.75f), 18.0f * S, H - 40.0f * S, Font, 1.15f * S);
 }
 
 // ---- A tour that plays itself --------------------------------------------------------------------------------------------------
@@ -679,6 +775,29 @@ void AVillageController::FeetTick(double Now)
 	Me->AddMovementInput((Ahead * (Aside == 0.0 ? 1.0 : 0.25) + FVector(-Ahead.Y, Ahead.X, 0.0) * Aside).GetSafeNormal(), 1.0f);
 }
 
+void AVillageController::TourLoading()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	static FString Next;
+	// The menu, as E would open it.  After the picture: with a menu over this screen, taking one never comes back.
+	if (static bool bMenu = false; !bMenu && Now > 6.0)
+	{
+		bMenu = true;
+		if (FParse::Value(FCommandLine::Get(), TEXT("VillageNext="), Next)) { UE_LOG(LogVillage, Log, TEXT("[Tour] opens the menu while loading.")); SetMenuOpen(true); }
+	}
+	if (static bool bAsked = false; !bAsked && Now > 8.0)                      // another village while this one's textures are being made
+	{
+		bAsked = true;
+		if (FParse::Value(FCommandLine::Get(), TEXT("VillageNext="), Next)) { UE_LOG(LogVillage, Log, TEXT("[Tour] asks for village %s."), *Next); NewVillage(FCString::Atoi64(*Next)); return; }
+	}
+	if (static bool bShown = FParse::Param(FCommandLine::Get(), TEXT("VillageNoPictures")); !bShown && Now > 5.0)
+	{
+		bShown = true;
+		Tour.Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("VillageTour"));
+		FScreenshotRequest::RequestScreenshot(Tour.Folder / TEXT("loading.png"), true, false);
+	}
+}
+
 void AVillageController::TourTick(float DeltaTime)
 {
 	const double Now = GetWorld()->GetTimeSeconds();
@@ -701,26 +820,7 @@ void AVillageController::TourTick(float DeltaTime)
 	};
 	if (Tour.Step == 0)
 	{
-		static FString Next;
-		if (static bool bAsked = false; !bAsked && Now > 14.0)                     // another village while this one's textures are being made
-		{
-			bAsked = true;
-			if (FParse::Value(FCommandLine::Get(), TEXT("VillageNext="), Next)) { UE_LOG(LogVillage, Log, TEXT("[Tour] asks for village %s."), *Next); NewVillage(FCString::Atoi64(*Next)); return; }
-		}
-		static const double Wait = [] { float W = 900.0f; FParse::Value(FCommandLine::Get(), TEXT("VillageWait="), W); return (double)W; }();
-		if (Village->GetTexturesDone() < 16 && Now < Wait)                       // the pictures should show this seed's own textures
-		{
-			if (Now > 8.0)
-			{
-				Tour.Frames.Add(1000.0f * DeltaTime);
-				if (DeltaTime > 0.05f) Tour.Parts += FVector4(FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), 1.0);
-			}
-			return;
-		}
-		Report(TEXT("while textures are made"), Tour.Frames);
-		if (Tour.Parts.W > 0.0) UE_LOG(LogVillage, Log, TEXT("[Tour] of those slow ones the game takes %.1f ms, its drawing %.1f, the graphics card %.1f; %d textures are done."), Tour.Parts.X / Tour.Parts.W, Tour.Parts.Y / Tour.Parts.W, Tour.Parts.Z / Tour.Parts.W, Village->GetTexturesDone());
-		Tour.Parts = FVector4(0, 0, 0, 0);
-		Tour.Frames.Reset();
+		if (Loading.IsValid()) return;
 		Tour.Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("VillageTour"));
 		Tour.Step = 1;
 		Tour.Began = Now;
@@ -789,8 +889,8 @@ void AVillageController::TourTick(float DeltaTime)
 			if (Now > Tour.Began + 82.0) { Tour.Step = 5; Tour.Next = Now; }
 			return;
 		}
-		static const bool bFeet = FParse::Param(FCommandLine::Get(), TEXT("VillageFeet"));
-		if (Now > Tour.Next) { Tour.Blow = 0; Shot(TEXT("start")); Tour.Step = bFeet ? 8 : 2; Tour.Next = Now + 0.6; }
+		static const bool bFeet = FParse::Param(FCommandLine::Get(), TEXT("VillageFeet")), bFaces = FParse::Param(FCommandLine::Get(), TEXT("VillageFaces"));
+		if (Now > Tour.Next) { Tour.Blow = 0; Shot(TEXT("start")); Tour.Step = bFeet ? 8 : bFaces ? 3 : 2; Tour.Next = Now + 0.6; }
 		return;
 	}
 	if (Tour.Step == 8) { if (Now > Tour.Next) FeetTick(Now); return; }
@@ -808,15 +908,36 @@ void AVillageController::TourTick(float DeltaTime)
 		using namespace village;
 		static const struct { const TCHAR* Name; Kind What; int32 Front; EVillageTool With; double Far; } Parts[] = {
 			{ TEXT("old_brick"), Kind::Wall, OldBrick, EVillageTool::Hammer, 260 }, { TEXT("red_brick"), Kind::Wall, RedBrick, EVillageTool::Hammer, 260 },
+			{ TEXT("grey_stone"), Kind::Wall, GreyStone, EVillageTool::Pickaxe, 260 }, { TEXT("field_stone"), Kind::Wall, FieldStone, EVillageTool::Pickaxe, 260 },
+			{ TEXT("white_brick"), Kind::Wall, WhiteBrick, EVillageTool::Hammer, 260 },
 			{ TEXT("cut_stone"), Kind::Wall, Ashlar, EVillageTool::Pickaxe, 260 }, { TEXT("plaster"), Kind::Wall, ClayPlaster, EVillageTool::Hammer, 260 },
 			{ TEXT("grey_plaster"), Kind::Wall, GreyPlaster, EVillageTool::Pickaxe, 230 }, { TEXT("rotten_wall"), Kind::Wall, RottenWood, EVillageTool::Axe, 240 },
 			{ TEXT("painted_planks"), Kind::Wall, PaintedPlanks, EVillageTool::Axe, 240 }, { TEXT("clay_tiles"), Kind::Roof, ClayTile, EVillageTool::Hammer, 280 },
 			{ TEXT("slate"), Kind::Roof, SlateTile, EVillageTool::Pickaxe, 280 }, { TEXT("floor"), Kind::Floor, FloorPlanks, EVillageTool::Axe, 170 },
-			{ TEXT("door"), Kind::Door, -1, EVillageTool::Axe, 200 }, { TEXT("chimney"), Kind::Chimney, -1, EVillageTool::Hammer, 250 }, { TEXT("garden_wall"), Kind::Garden, -1, EVillageTool::Hammer, 260 } };
+			{ TEXT("door"), Kind::Door, -1, EVillageTool::Axe, 200 }, { TEXT("chimney"), Kind::Chimney, -1, EVillageTool::Hammer, 250 }, { TEXT("garden_wall"), Kind::Garden, -1, EVillageTool::Hammer, 260 },
+			{ TEXT("field_wall"), Kind::Garden, FieldStone, EVillageTool::Hammer, 260 } };
 		constexpr int32 Blows = 7;
 		if (Now < Tour.Next) return;
 		if (Tour.House >= (int32)UE_ARRAY_COUNT(Parts)) { Tour.Step = 4; Tour.Blow = 0; Tour.Next = Now + 1.0; return; }
 		const auto& Part = Parts[Tour.House];
+		static const bool bFaces = FParse::Param(FCommandLine::Get(), TEXT("VillageFaces"));      // every surface close by, from the front and aslant
+		if (bFaces)
+		{
+			static FTransform Face;
+			if (Tour.Blow == 0 && !Village->FindPart((int32)Part.What, Part.Front, 210.0, Face)) { ++Tour.House; return; }
+			if (Tour.Blow % 2 == 1) Shot(FString(Part.Name) + (Tour.Blow == 1 ? TEXT("_front") : TEXT("_aslant")));
+			else if (Tour.Blow < 4)
+			{
+				const FVector Spot = Face.GetLocation() + 210.0 * Face.GetRotation().GetForwardVector();
+				const FRotator Look = (Face.GetRotation() * FRotator(0.0, Tour.Blow == 0 ? 0.0 : 58.0, 0.0).Quaternion()).Rotator();
+				Move->SetMovementMode(MOVE_Flying);
+				Stand(FTransform(Look, Spot - (Tour.Blow == 0 ? 210.0 : 170.0) * Look.Vector() - FVector(0, 0, Cast<AVillageWalker>(Me)->Eyes->GetRelativeLocation().Z)));
+				Move->StopMovementImmediately();
+			}
+			Tour.Next = Now + (Tour.Blow % 2 ? 0.25 : 0.7);
+			if (++Tour.Blow > 4) { Tour.Blow = 0; ++Tour.House; }
+			return;
+		}
 		if (Tour.Blow == 0)
 		{
 			FTransform At;

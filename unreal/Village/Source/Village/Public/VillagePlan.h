@@ -65,7 +65,8 @@ namespace village
 	enum Material : uint8_t
 	{
 		OldBrick, RedBrick, Ashlar, ClayPlaster, GreyPlaster, ClayTile, SlateTile, Cobble,
-		FloorPlanks, PaintedPlanks, Pine, RottenWood, Trail, Soil, DryGrass, Rock, NumMaterials
+		FloorPlanks, PaintedPlanks, Pine, RottenWood, Trail, Soil, DryGrass, Rock,
+		MossyStone, MossyAshlar, FieldStone, GreyStone, MossySlate, WhiteBrick, NumMaterials
 	};
 
 	enum class Kind : uint8_t { Wall, Roof, Floor, Beam, Door, Step, Chimney, Garden, Fence, Prop, Trim };
@@ -87,6 +88,7 @@ namespace village
 		double grainAlongU = 1.0;              // wood: 1 if its fibres run along U, 0 along V
 		std::vector<Hole> holes;               // decay from before the player came
 		double raggedTop = 0;                  // how far the upper edge has crumbled down, at most
+		double moss = 0;                       // how damp it is at its foot, 0 to 1: moss grows there, less towards the top
 		bool grounded = false;                 // stands on the ground or on a foundation along v = 0
 		bool fixed = false;                    // cannot be broken (foundations)
 		uint32_t salt = 0;                     // its own random number, for the texture's offset and flaws
@@ -178,6 +180,7 @@ namespace village
 		void easeLanes();
 		void addStairs();
 		void addGardens();
+		void growMoss();
 		void addWell();
 		void addFields();
 		void addPlants();

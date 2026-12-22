@@ -224,11 +224,11 @@ int main(int argc, char** argv)
 		printf("floor %.0f, ground at its door %.0f, decay %.2f, %g x %g\n", b.floor, p.groundAt(b.door), b.decay, b.width, b.depth);
 		return 0;
 	}
-	const int seeds = argc > 1 ? atoi(argv[1]) : 50;
+	const int seeds = argc > 1 ? atoi(argv[1]) : 50, first = argc > 2 ? atoi(argv[2]) : 1;     // plan_test 100 201: villages 201 to 300
 	std::set<uint64_t> prints;
 	double worst = 0, sum = 0, panels = 0, buildings = 0, steps = 0, lanes = 0, contacts = 0;
 	size_t fewest = 1000, most = 0;
-	for (int s = 1; s <= seeds; ++s)
+	for (int s = first; s < first + seeds; ++s)
 	{
 		const uint64_t seed = s < 5 ? (uint64_t)s : mix((uint64_t)s);
 		Plan p;
