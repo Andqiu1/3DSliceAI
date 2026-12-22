@@ -44,6 +44,7 @@ namespace
 		{ TEXT("r.LightShaftQuality"), TEXT("0") }, { TEXT("r.MaxAnisotropy"), TEXT("4") },
 		// Distance fields: nothing in the village has one, yet the engine would keep its scene of them up to date every frame.
 		{ TEXT("r.DistanceFieldAO"), TEXT("0") }, { TEXT("r.DistanceFieldShadowing"), TEXT("0") }, { TEXT("r.DynamicGlobalIlluminationMethod"), TEXT("0") }, { TEXT("r.ReflectionMethod"), TEXT("0") },
+		{ TEXT("r.TemporalAA.Quality"), TEXT("0") }, { TEXT("r.TranslucencyLightingVolume"), TEXT("0") },
 	};
 	FName FastTag() { static const FName Tag(TEXT("VillageFast")); return Tag; }
 }
@@ -156,6 +157,13 @@ void AVillageController::ApplyGraphics()
 	};
 	Set(TEXT("r.SetNearClipPlane"), TEXT("4"));      // what is in the hand is near
 	if (bFastGraphics) for (const FSetting& S : FastSettings) Set(S.Name, S.Value);
+	// Shadows of capsules (there are none) make the engine keep a scene of distance fields for them, and nothing here needs local exposure.
+	if (GEngine && GEngine->GameViewport)
+	{
+		FEngineShowFlags& Show = GEngine->GameViewport->EngineShowFlags;
+		Show.SetCapsuleShadows(!bFastGraphics);
+		Show.SetLocalExposure(!bFastGraphics);
+	}
 	if (bFastGraphics && !Tour.bOn) Set(TEXT("t.MaxFPS"), TEXT("60"));            // more would only heat a laptop until it slows down
 }
 void AVillageController::RestoreGraphics()
@@ -558,7 +566,7 @@ void AVillageHUD::DrawHUD()
 
 void AVillageController::Shot(const FString& Name)
 {
-	static const bool bNone = FParse::Param(FCommandLine::Get(), TEXT("VillageNoPictures"));    // saving one makes frames slow for two seconds
+	static const bool bNone = FParse::Param(FCommandLine::Get(), TEXT("VillageNoPictures"));
 	if (bNone) return;
 	Tour.ShotAt = GetWorld()->GetTimeSeconds();
 	FScreenshotRequest::RequestScreenshot(Tour.Folder / FString::Printf(TEXT("%02d_%s.png"), Tour.Shots++, *Name), false, false);
@@ -604,6 +612,52 @@ void AVillageController::TourTick(float DeltaTime)
 	{
 		static const bool bStill = FParse::Param(FCommandLine::Get(), TEXT("VillageStill")), bProfile = FParse::Param(FCommandLine::Get(), TEXT("VillageProfile"));
 		if (bProfile && Tour.Blow < 1 && Now > Tour.Began + 4.0) { ++Tour.Blow; ConsoleCommand(TEXT("r.ProfileGPU.ShowUI 0")); ConsoleCommand(TEXT("ProfileGPU")); }
+		static const TArray<FString> Tries = []
+		{
+			FString Text;
+			TArray<FString> Out;
+			if (FParse::Value(FCommandLine::Get(), TEXT("VillageTry="), Text, false)) Text.ParseIntoArray(Out, TEXT("|"));
+			return Out;
+		}();
+		if (Tries.Num())                                  // what each setting costs: with it and without it by turns, in one run
+		{
+			constexpr double Each = 1.6, Settle = 0.45;
+			constexpr int32 Turns = 6;
+			static double Sums[2][4] = {};
+			static int32 At = -1;
+			static FString Was, Became;
+			const double T = Now - Tour.Began - 3.0;
+			if (T < 0.0) return;
+			const int32 Turn = (int32)(T / Each), Which = Turn / Turns;
+			FString Name, Value;
+			if (Turn != At)
+			{
+				if (At >= 0 && Turn / Turns != At / Turns)
+				{
+					if (Tries[At / Turns].Split(TEXT(" "), &Name, &Value))
+						if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(*Name)) V->Set(*Was, ECVF_SetByConsole);
+					const auto Mean = [](int32 S, int32 K) { return Sums[S][K] / FMath::Max(1.0, Sums[S][3]); };
+					UE_LOG(LogVillage, Log, TEXT("[Try] %-42s (%s to %s) frame %.2f to %.2f ms, drawing %.2f to %.2f, the graphics card %.2f to %.2f"), *Tries[At / Turns], *Was, *Became, Mean(0, 0), Mean(1, 0), Mean(0, 1), Mean(1, 1), Mean(0, 2), Mean(1, 2));
+					FMemory::Memzero(Sums);
+				}
+				At = Turn;
+				if (Turn % Turns == 0) Was = Became = TEXT("not found");
+				if (Which >= Tries.Num()) { Tour.Step = 5; Tour.Next = Now; return; }
+				if (Tries[Which].Split(TEXT(" "), &Name, &Value))
+					if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(*Name))
+					{
+						if (Turn % Turns == 0) Was = V->GetString();
+						V->Set(Turn % 2 ? *Value : *Was, ECVF_SetByConsole);
+						if (Turn % 2) Became = V->GetString();
+					}
+			}
+			if (T - Turn * Each > Settle)
+			{
+				double* S = Sums[Turn % 2];
+				S[0] += 1000.0 * DeltaTime; S[1] += FPlatformTime::ToMilliseconds(GRenderThreadTime); S[2] += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()); S[3] += 1.0;
+			}
+			return;
+		}
 		if (bStill)                                       // stands still, to tell the engine's own pauses from the game's
 		{
 			if (Now > Tour.Began + 82.0) { Tour.Step = 5; Tour.Next = Now; }
