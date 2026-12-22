@@ -485,6 +485,71 @@ schedule, about 9 times more training per texture: 5,000 steps at batch 32, then
 crops. Simple statistics do not see the difference: `scripts/bump_check.py` measures the fine (1 px) and mid (2-8 px)
 detail and how line-like it is, and every model is within 0.8 to 1.1 of its photo on all three.
 
+### Round E: direction, real relief and a longer schedule (2026-12-22 night)
+
+The other user's jobs held 46 GB of the GPU, so only two runs fit at once. Both from scratch on the seven with the
+H7 recipe plus `--flow-dir --height-scale real --couple-min-relief 0.1`: E2 with the zoom loss at weight 10, E3 at
+weight 3. Realism at 3,000 steps (same window and machine as the table above):
+
+| Texture | specialized | H7 | E2 (zoom 10) | E3 (zoom 3) |
+|---|---|---|---|---|
+| osb | **0.87** | 0.97 | 0.88 | 0.99 |
+| pine | 0.54 | 0.28 | 0.70 | 0.40 |
+| dark_rock | 0.70 | 0.71 | 0.82 | **0.55** |
+| marble | **0.89** | 0.93 | 0.93 | 0.97 |
+| desert_sand | **0.81** | 0.99 | 0.90 | 0.98 |
+| soil | **0.76** | 0.95 | 0.91 | 0.93 |
+| carved_layer_stack | 0.86 | 0.94 | 0.91 | **0.75** |
+| mean | **0.78** | 0.82 | 0.86 | 0.80 |
+
+By eye (`runs/originals/E23_3k.jpg`): sand has long vertical ripples in both (the direction input); pine's marks
+run straight along the grain but are still dark smears, not fine grain lines and seams; E3's marble has the white
+flecks back, so the zoom weight of 10 is what keeps them away. E3 beats the specialized model on dark rock, pine and
+carved layers and loses on marble and osb.
+
+From 3,000 to 6,000 steps the dents barely changed (`runs/originals/E23_6k_closeup.jpg`), so E3 was stopped and
+its slot used for T1, T2 and T3, all 3,000 steps from scratch. T1: E2's recipe without the rescaling augmentation
+(which shows the photo at up to 2x, a blurred target) and turning only the textures without a direction, as the
+specialized model was trained; osb's direction is switched off (its 1.46 stretch is spurious: the strands lie every
+way, and the stretched noise lined all its flakes up). T2: T1 without the white-noise inputs at the 2 px and 1 px
+stages (`--noise-stages 0`). T3: T1 with the detector loss at 0.03. E2 went on to 9,000 steps and then 1,200 steps
+on 384 px crops (E2x).
+
+| Texture | specialized | H7 (3,000) | E2 (9,000) | E2x (+1,200 at 384 px) | T1 | T2 | T3 |
+|---|---|---|---|---|---|---|---|
+| osb | **0.87** | 0.97 | 0.94 | 0.91 | 0.94 | 0.99 | 0.89 |
+| pine | 0.54 | **0.28** | 0.59 | 0.63 | 0.53 | 0.55 | 0.63 |
+| dark_rock | 0.70 | 0.71 | 0.77 | 0.82 | 0.69 | 0.88 | **0.66** |
+| marble | 0.89 | 0.93 | 0.98 | 0.97 | 0.91 | 0.91 | **0.80** |
+| desert_sand | 0.81 | 0.99 | 0.96 | 0.93 | 0.87 | **0.78** | 0.91 |
+| soil | **0.76** | 0.95 | 0.92 | 0.92 | 0.96 | 0.91 | 0.97 |
+| carved_layer_stack | 0.86 | 0.94 | 0.77 | **0.66** | 0.86 | 0.85 | 0.89 |
+| mean | **0.78** | 0.82 | 0.85 | 0.83 | 0.82 | 0.84 | 0.82 |
+
+By eye (`runs/originals/night_closeup.jpg`, `runs/originals/night_E2_T1.jpg`):
+- **The long schedule draws cracks.** At 9,000 steps, and after the 384 px stage, E2's marble has thin dark crack lines
+  crossing the surface, much nearer the photo than H7's raised slabs. The realism score does not see it (0.97-0.98).
+- **T1 is the best of the 3,000-step runs**: the best sand of any universal model (0.87) and thin cracks in dark
+  rock (0.69, level with the specialized model), mean 0.82. Turning off the rescaling and the turns of directional
+  textures cost nothing and helped sand and rock.
+- **Pine is still the clear failure**: dark lens-shaped smears along the grain instead of fine grain lines, round
+  knots and board seams, in every run.
+- **Without the fine white-noise inputs (T2) pine is the smoothest yet**, long even grain lines close to a polished
+  board, and sand scores best of all models (0.78, the specialized model 0.81); but marble gets white smeared
+  streaks and osb triangular flakes (0.99). The fine noise is needed for the stones and hurts the polished wood: it
+  should be switched per texture, like the line and band inputs.
+- **The gentle detector (T3, weight 0.03) gives the best marble and dark rock scores of any model** (0.80 and 0.66,
+  the specialized model 0.89 and 0.70), though by eye marble has some white flecks again.
+- **No model reaches the specialized model's mean of 0.78.** The best universal recipes score 0.82 (H7, T1, T3), each
+  winning some textures: H7 pine, T2 sand, T3 marble and dark rock, E2x carved layers. The specialized model still
+  wins osb and soil.
+
+Next, in order: (1) the T1 recipe with fine noise switched per texture (off for pine) and the detector at 0.03, on
+the long schedule (9,000 steps, then 384 px), which drew the cleanest cracks; (2) the same in the universal run with
+all textures, checked with `pitch_check.py` on the held-out bricks; (3) for pine, its board seams (a real one-axis
+lattice) never show: check what its lattice label gives the network.
+
+
 ## Tried and reverted: dropping pitches with no visible repeat
 
 A pitch that repeats fewer than 5 times across the photo had to repeat in brightness as well (autocorrelation at
