@@ -347,6 +347,42 @@ On the 16 held-out textures (`pitch_check.py`), nothing got worse:
 The models are in `runs/proto_O/model.pt` and `runs/proto_O2/model.pt` (not committed), and on the H100 in
 `~/checkpoints/proto_O` and `proto_O2` until 2026-12-24.
 
+## Short tests for the long run: white spots and cracks
+
+Every model from the universal recipe has light patches ("white spots") in marble and dark rock, and no thin
+cracks. Measured as the share of pixels brighter than the photo's top 1%, and how many of them fall in 9 x 9 clumps:
+
+| Marble | Bright pixels | In clumps |
+|---|---|---|
+| Photo | 0.99% | 0.03% |
+| Specialized (8,500 steps) | 0.77% | 0.00% |
+| O2 (run L + fine-tunes) | 7.74% | 3.78% |
+| G0: long-run recipe, from scratch on the seven, 3,000 steps | 5.19% | 0.96% |
+| G1: G0 without height losses | 4.14% | 0.09% |
+| G2: G0 without rescaling and colour changes | 8.83% | 2.79% |
+| H5: G0 + VGG loss on 2x enlarged crops, weight 3 | 5.26% | 1.34% |
+| H6: same at 4x, weight 3 | 5.84% | 2.33% |
+| **H7: same at 2x, weight 10** | **1.25%** | **0.00%** |
+
+All tests are from scratch on the seven originals, 3,000 steps at batch 8 and 256 px. What they showed:
+- **More training alone does not remove the spots.** O2 had about 15,000 steps and is the worst.
+- **The colour-height coupling adds clumps** (G1 against G0). Marble's height map is big bright facets, and the
+  correlation and joint colour+height losses paint them into the colour. Dropping the height losses would leave the
+  height channel, and so the normal maps, untrained; `--w-hjoint` and `--w-hcorr` can loosen the coupling instead.
+- **The zoom loss (`--w-zoom`, `--zoom-factor`) fixes both.** It runs the VGG loss again on crops enlarged 2x, so a
+  1-2 px crack is 2-4 px wide to VGG and counts in the loss. At weight 10 (H7), marble has dark crack lines and
+  broken facets with no white spots, dark rock has curving cracks and shadowed ledges, and sand has dark ripple
+  shadows. At weight 1 or 3 it helps less; 4x is worse than 2x. It costs about 1.3 times the time per step.
+- **Larger crops add little.** H5 continued for 1,000 steps at 512 px (H5L) looks the same.
+- **Cell and streak inputs (`--cells`, `--streaks`) hurt.** They give flat polygon mosaics and a knit-like grid.
+- **The specialized model's own script, `train.py`, at 3,000 steps** (Fref) looks like G0: spots, no cracks.
+
+False lattice labels on training textures, cleared with `--no-lattice` for the long run: `desert_sand` (265 x 256 px,
+the grid misses the ripples), `dirty_carpet` (264 x 254 px, half the real stripe period, two repeats in the photo),
+`denim_fabric` (one seam), `running_track` (one lane line), `bitumen` (irregular roller streaks). The other 12
+labels whose brightness barely repeats are real: plank and veneer strips, parquet, bricks, cobblestones, formwork,
+metal panels, a climbing wall's bolt grid and snow tracks.
+
 ## Tried and reverted: dropping pitches with no visible repeat
 
 A pitch that repeats fewer than 5 times across the photo had to repeat in brightness as well (autocorrelation at

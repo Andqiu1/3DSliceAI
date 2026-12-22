@@ -122,6 +122,9 @@ def main():
     ap.add_argument("--coarse", default="4:8,16:8,64:8")
     ap.add_argument("--w-vgg", type=float, default=1.0)
     ap.add_argument("--w-color", type=float, default=1.0)
+    ap.add_argument("--w-zoom", type=float, default=0.0,
+                    help="weight of a VGG loss on enlarged crops (--zoom-factor), so thin cracks and lines count more")
+    ap.add_argument("--zoom-factor", type=int, default=2, help="enlargement of the --w-zoom crops (crop side 1/factor)")
     ap.add_argument("--w-patch", type=float, default=0.0,
                     help="weight of the whitened pixel-patch loss of train.py (fine detail: thin cracks, sharp edges)")
     ap.add_argument("--w-spec", type=float, default=0.02)
@@ -141,6 +144,8 @@ def main():
     ap.add_argument("--height", action="store_true", help="also generate height, from <name>_disp.png")
     ap.add_argument("--w-height", type=float, default=1.0, help="weight of the height and colour+height VGG losses")
     ap.add_argument("--w-hcorr", type=float, default=1.0, help="weight of the colour-height correlation loss")
+    ap.add_argument("--w-hjoint", type=float, default=1.0,
+                    help="weight of the joint colour+height VGG term inside the height loss (it ties colour to height)")
     ap.add_argument("--w-slope", type=float, default=0.5, help="weight of the height slope loss (normal steepness)")
     ap.add_argument("--noise-stages", type=int, default=0,
                     help="channels of white noise fed to every later stage at its own resolution (fine dots, grains)")
@@ -315,7 +320,7 @@ def main():
             fg, fr = vgg.feats(gen), vgg.feats(ref)
             fgh, frh = vgg.feats(gh), vgg.feats(rh)
             l_vgg = vgg.sw(fg, fr)
-            l_h = vgg.sw(fgh, frh) + vgg.sw(vgg.joint(fg, fgh), vgg.joint(fr, frh))
+            l_h = vgg.sw(fgh, frh) + (a.w_hjoint * vgg.sw(vgg.joint(fg, fgh), vgg.joint(fr, frh)) if a.w_hjoint else zero)
             l_h = l_h + (gh.mean((2, 3)) - rh.mean((2, 3))).abs().mean() + (gh.std((2, 3)) - rh.std((2, 3))).abs().mean()
             l_hac = autocorr_loss(gh, rh, a.ac_lag) if a.w_ac else zero
             l_hcor = color_height_loss(torch.cat([gen, gh[:, :1]], 1), torch.cat([ref, rh[:, :1]], 1))
@@ -323,18 +328,25 @@ def main():
         else:
             l_vgg = vgg(gen, ref); l_h = l_hac = l_hcor = l_hfine = zero
         l_col = color_stats_loss(gen, ref)
+        if a.w_zoom:                          # crops enlarged 2x: a 1-2 px crack becomes 2-4 px to VGG
+            zf = a.zoom_factor
+            hq, wq = gen.shape[-2] // zf, gen.shape[-1] // zf
+            zoom = lambda t: F.interpolate(t[..., :hq, :wq], scale_factor=zf, mode="bilinear", align_corners=False)
+            l_zoom = vgg.sw(vgg.feats(zoom(gen)), vgg.feats(zoom(ref)))
+        else:
+            l_zoom = zero
         l_spec = spectrum_loss(gen, ref)
         l_pat = patchiness_loss(gen, ref)
         l_ac = autocorr_loss(gen, ref, a.ac_lag) if a.w_ac else zero
         l_patch = (sum(multiscale_swd(gen[k:k + 1], ref[k:k + 1, :3], whiten[n]) for k, n in enumerate(idx)) / len(idx)
                    if a.w_patch else zero)
-        loss = (a.w_vgg * l_vgg + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
+        loss = (a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
                 + a.w_height * l_h + a.w_ac * l_hac + a.w_hcorr * l_hcor + l_hfine)
         opt.zero_grad(set_to_none=True); loss.backward()
         torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step(); sched.step()
         if step % 100 == 0 or step == 1:
             print(f"step {step:6d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} col {l_col.item():.4f} "
-                  f"patch {l_patch.item():.3f} spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
+                  f"patch {l_patch.item():.3f} zoom {l_zoom.item():.4f} spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
                   + (f" height {l_h.item():.4f} hac {l_hac.item():.3f} hcorr {l_hcor.item():.3f} hfine {l_hfine.item():.3f}" if a.height else "") + f")  {time.time()-t0:6.0f}s", flush=True)
         if step % 500 == 0 or step == a.steps:
             torch.save({"model": model.state_dict(), "enc": enc.state_dict(), "opt": opt.state_dict(),
