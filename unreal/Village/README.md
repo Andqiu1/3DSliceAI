@@ -28,7 +28,7 @@ Build the project, open it, run `unreal/setup_village.py` with File > Execute Py
 1. **Land.** Hills from the same hashed lattice noise the textures use.
 2. **Square and roads.** Two to four main lanes run from the square to the edge of the map. Each is the cheapest path over the land. Steep stretches cost more, so lanes wind, and where winding costs too much they turn into stairs.
 3. **Houses.** Each house tries places at random and takes a good one: near a lane, near other houses but not too near, on ground that is not steep. A house that is not on a lane gets a path of its own at once, and the next house sees that path.
-4. **Building.** Walls, windows, floors on beams, stairs, roofs on rafters, chimneys, crates. How decayed a house is changes slowly over the map, so ruins stand together.
+4. **Building.** Walls, windows, floors on beams, stairs, roofs on rafters, chimneys. Rooms get what fits them: a hearth at the chimney, tables with benches, beds, shelves, barrels, hay in the barns, rows of benches in the hall. Furniture keeps clear of doors and stairs, and it is made of boards and stones like the rest, so it breaks and falls too. How decayed a house is changes slowly over the map, so ruins stand together.
 5. **What touches what.** Every part knows which parts carry it. What decay left hanging has fallen before the player arrives.
 6. **Around it.** Garden walls, stairs, a well, meadows with old field walls, orchards in rows, woods at the edge.
 
@@ -38,12 +38,12 @@ The test walks each map on foot, as a person 56 cm wide who can climb a step of 
 
 ## How things break
 
-A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or boards. A blow asks a small network where cracks run. The network learned that from a simulation on the graphics card (`texsynth/panel.py`): a thin panel of points and beams that bends, cracks and throws pieces out. `VillageBreak.cpp` then cuts along those cracks. Afterwards every part that lost its support comes down too.
+A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or boards. A blow asks a small network where cracks run. The network learned that from a simulation on the graphics card (`texsynth/panel.py`): a thin panel of points and beams that bends, cracks and throws pieces out. `VillageBreak.cpp` then cuts along those cracks. Afterwards every part that lost its support comes down too. What breaks off is a solid body that falls, lands with a sound and a puff of dust, and stays where it lies. The hands can pick it up and throw it.
 
 | Material | How it breaks |
 |---|---|
 | Brick, cut stone | along the mortar in steps, so whole bricks and clumps of bricks come out; now and then one breaks across |
-| Plaster | comes off in flakes and shows the bricks behind it |
+| Plaster | comes off in ragged flakes around the hole and shows the bricks behind it |
 | Roof tiles, slate | shatter into small pieces |
 | Planks, beams | split along the grain with long splinters; an axe works best |
 | Rotten wood | crumbles into blocks; brown rot cracks wood across the grain as well as along it |
@@ -63,4 +63,19 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public plan_test.cpp  ..\Source\Vill
 cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public break_test.cpp ..\Source\Village\Private\VillagePlan.cpp ..\Source\Village\Private\VillageBreak.cpp
 ```
 
-With `-VillageTour` the game plays itself: it walks, breaks nine houses with all three tools, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits.
+With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. Saving a picture slows a few frames, so measure with `-VillageNoPictures`.
+
+## Speed
+
+Measured on a laptop without a graphics card (Core i7-1360P with its built-in Iris Xe graphics), in the packaged game at 1280 x 720 with the fast graphics and no frame cap:
+
+| | |
+|---|---|
+| From starting the game to standing in the village | 4 s |
+| Planning a village, building its walls, placing it | 120 ms, 400 ms, 170 ms |
+| Walking and looking around | 89 frames a second, slowest hundredth 14 ms |
+| While things break and up to 140 pieces lie about | 76 frames a second, slowest hundredth 19 ms |
+| One blow, worked out in the background | 0.3 ms on average in the test; 1 to 11 ms with its networks and meshes in the game |
+| Textures of a new seed, on two background threads | 36 s |
+
+In play the fast graphics stop at 60 frames a second, which saves a laptop's power for the rest. The same laptop can also be two to four times slower. In other runs we got 40 to 45 frames a second, and a new seed's textures took two to three minutes; Windows was in its "Best power efficiency" mode then, and the processor stayed near 1 GHz under a long load. For a demo, set the power mode to "Best performance" (Settings > System > Power & battery) and plug the laptop in. Kept textures can be copied from `Saved/Village` to `VillageData`, and then those seeds start with their own textures at once.

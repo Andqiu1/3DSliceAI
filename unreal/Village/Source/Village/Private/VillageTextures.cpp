@@ -35,7 +35,7 @@ namespace
 	FORCEINLINE int32 Wrap(int32 A, int32 N) { const int32 R = A % N; return R < 0 ? R + N : R; }
 	FORCEINLINE int32 FloorDiv(int32 A, int32 N) { return A >= 0 ? A / N : -((-A + N - 1) / N); }
 
-	TSharedPtr<UE::NNE::IModelCPU> LoadOnnx(const FString& Path, FString& OutError)
+	TSharedPtr<UE::NNE::IModelCPU> LoadOnnx(const FString& Path, FString& OutError, uint32* Stamp = nullptr)
 	{
 		TArray<uint8> Bytes;
 		if (!FFileHelper::LoadFileToArray(Bytes, *Path, FILEREAD_Silent))
@@ -43,6 +43,7 @@ namespace
 			OutError = FString::Printf(TEXT("cannot read %s: write it with scripts/export_unreal_village.py"), *Path);
 			return nullptr;
 		}
+		if (Stamp) *Stamp = FCrc::MemCrc32(Bytes.GetData(), Bytes.Num(), *Stamp);
 		TStrongObjectPtr<UNNEModelData> Data(NewObject<UNNEModelData>());
 		Data->Init(TEXT("onnx"), TConstArrayView64<uint8>(Bytes.GetData(), Bytes.Num()));
 		TWeakInterfacePtr<INNERuntimeCPU> Cpu = UE::NNE::GetRuntime<INNERuntimeCPU>(TEXT("NNERuntimeORTCpu"));
@@ -108,9 +109,16 @@ TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> FVillageTextures::Load(FString
 		T->EmbedDim = M.Code.Num();
 		T->Materials.Add(MoveTemp(M));
 	}
-	T->Model = LoadOnnx(DataFolder() / TEXT("textures.onnx"), OutError);
+	T->Stamp = FCrc::StrCrc32(*Text);
+	T->Model = LoadOnnx(DataFolder() / TEXT("textures.onnx"), OutError, &T->Stamp);
 	if (!T->Model.IsValid()) return nullptr;
 	return T;
+}
+
+void FVillageTextures::Rest()
+{
+	FScopeLock Hold(&Lock);
+	Idle.Empty();
 }
 
 TSharedPtr<UE::NNE::IModelInstanceCPU> FVillageTextures::Take()
@@ -436,7 +444,7 @@ namespace
 	FString KeptName(uint64 Seed) { return FString::Printf(TEXT("textures_%llu.bin"), Seed); }
 }
 
-bool FVillageTextures::ReadKept(uint64 Seed, TArray<FVillageSlice>& Out) const
+bool FVillageTextures::ReadKept(uint64 Seed, TArray<FVillageSlice>& Out, bool bAnyModel) const
 {
 	for (const FString& Folder : { FPaths::ProjectSavedDir() / TEXT("Village"), DataFolder() })
 	{
@@ -444,6 +452,7 @@ bool FVillageTextures::ReadKept(uint64 Seed, TArray<FVillageSlice>& Out) const
 		if (!FFileHelper::LoadFileToArray(Bytes, *(Folder / KeptName(Seed)), FILEREAD_Silent)) continue;
 		const int32 One = BytesOfSlice();
 		if (Bytes.Num() != 8 + 2 * NumSlices * One || *(const uint32*)Bytes.GetData() != KeptMark) continue;
+		if (!bAnyModel && ((const uint32*)Bytes.GetData())[1] != Stamp) continue;
 		Out.SetNum(NumSlices);
 		const uint8* P = Bytes.GetData() + 8;
 		for (FVillageSlice& S : Out)
@@ -461,7 +470,7 @@ void FVillageTextures::Keep(uint64 Seed, const TArray<FVillageSlice>& Slices) co
 	if (Slices.Num() != NumSlices) return;
 	TArray<uint8> Bytes;
 	Bytes.Reserve(8 + 2 * NumSlices * BytesOfSlice());
-	const uint32 Head[2] = { KeptMark, (uint32)NumSlices };
+	const uint32 Head[2] = { KeptMark, Stamp };
 	Bytes.Append((const uint8*)Head, 8);
 	for (const FVillageSlice& S : Slices)
 	{

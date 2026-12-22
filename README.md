@@ -173,6 +173,10 @@ Limits: wood keeps the relief learned by the solid. The blow simulation is flat:
 
 The exponent says how fast the bumps shrink with their size, and ours is inside the range of the real ones. The simulation and the network that learned from it make the bumps about three times too steep, so stone keeps a third of their height (`RELIEF` in `fracnet.py`). That factor is measured, not learned, and it is the same for every stone, while real ones differ: fine sandstone is much smoother than limestone. There was no scan of marble, so limestone is the closest. `--relief 1` measures the faces without the factor. In the page's demo the bends of a crack come on top, so its faces are a little steeper along the crack.
 
+## The village game
+
+`unreal/Village` is a small Unreal 5.9 game: an abandoned village to walk through and break with a hammer, a pickaxe or an axe. One seed decides the land, the lanes, the houses, their furniture and every texture. Brick, plaster, roof tiles, sound wood and rotten wood each break in their own way, with a network that learned from a simulation where a blow makes cracks. The textures come from the generator above, computed on the processor while the game runs. It runs on a laptop without a graphics card; [its README](unreal/Village/README.md) says how to set it up, how it works and how fast it is.
+
 ## Layout
 
 - `src/texsynth/` — the Python package

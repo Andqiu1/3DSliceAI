@@ -882,6 +882,15 @@ namespace village
 		std::vector<V2> line;
 		const Stuff& bulk = stuffOf(bulkOf(P));
 		const bool whole = blocky(fam) && (bulk.across || bulk.down);
+		// A crack gapes where it runs into a hole and closes to nothing at its tip.
+		const auto gape = [&](int ni, int nj)
+		{
+			for (const int k : { 0, 1, 2, 3 })
+				if (const int i = ni - k % 2, j = nj - k / 2; i >= 0 && j >= 0 && i < w && j < h && !solid(i, j)) return 1.7;
+			const auto runs = [&](const std::vector<uint8_t>& way, int i, int j) { return i >= 0 && j >= 0 && i < w && j < h && way[(size_t)j * w + i] ? 1 : 0; };
+			const int n = runs(crackRight, ni - 1, nj) + runs(crackRight, ni - 1, nj - 1) + runs(crackUp, ni, nj - 1) + runs(crackUp, ni - 1, nj - 1);
+			return n < 2 ? 0.12 : std::max(0.35, 0.8 + 0.9 * noise(salt + 62, (ni + oi) / 4.0, (nj + oj) / 4.0));
+		};
 		for (int j = 0; j < h; ++j)
 			for (int i = 0; i < w; ++i)
 				for (const bool up : { false, true })
@@ -893,6 +902,14 @@ namespace village
 					// Along the grain a board opens in a few long splits, not beside every fibre.
 					if (fam == Family::Wood && (P.grainAlongU > 0.5) == up)
 						if (unitHash(hashOf(salt, 55, (uint64_t)((up ? j + oj : i + oi) + 4096))) > 0.3 && !(unitOf(i, j) != unitOf(up ? i : i + 1, up ? j + 1 : j))) continue;
+					// Across the grain it snaps in one place: of a stack of short cracks only the first shows.
+					if (fam == Family::Wood && (P.grainAlongU > 0.5) != up)
+					{
+						bool stacked = false;
+						for (int back = 1; back <= 6 && !stacked; ++back)
+							stacked = up ? j >= back && crackUp[c - (size_t)back * w] : i >= back && crackRight[c - back];
+						if (stacked) continue;
+					}
 					const int ni = up ? i : i + 1, nj = up ? j + 1 : j;
 					bool free;
 					const V2 a = node(ni, nj, false, free), b = up ? node(ni + 1, nj, false, free) : node(ni, nj + 1, false, free);
@@ -908,12 +925,12 @@ namespace village
 						const bool skin = level(cell[c], back) == 0 && layered(back) && stuffOf(layer(back)).family == Family::Plaster;
 						if (skin && noise(salt + 57, i / 5.0, j / 5.0) > 0.1) continue;
 						const auto wander = [&](const V2& p) { return skin ? V2{ p.x + 2.6 * noise(salt + 58, p.x / 11, p.y / 11) + 0.9 * noise(salt + 59, p.x / 3, p.y / 3), p.y + 2.6 * noise(salt + 60, p.x / 11, p.y / 11) + 0.9 * noise(salt + 61, p.x / 3, p.y / 3) } : p; };
-						const double fine = skin ? 0.55 : 1.0;
+						const double fine = skin ? 0.13 : fam == Family::Wood && (P.grainAlongU > 0.5) != up ? 0.09 : 0.24, wa = gape(ni, nj), wb = up ? gape(ni + 1, nj) : gape(ni, nj + 1), pieces = (double)line.size() - 1;
 						for (size_t k = 0; k + 1 < line.size(); ++k)
 						{
 							const V2 p0 = wander(line[k]), p1 = wander(line[k + 1]);
-							const V2 d = (p1 - p0).unit(), s = d.side() * (fine * (0.18 + 0.22 * unitHash(quick(salt, i * 31 + (int)k, j * 17 + up))));
-							const V2 q[4] = { p0 - s, p1 - s, p1 + s, p0 + s };
+							const V2 side = (p1 - p0).unit().side(), s0 = side * (fine * (wa + (wb - wa) * k / pieces)), s1 = side * (fine * (wa + (wb - wa) * (k + 1) / pieces));
+							const V2 q[4] = { p0 - s0, p1 - s1, p1 + s1, p0 + s0 };
 							const uint32_t first = (uint32_t)out.vertices.size();
 							for (const V2& p : q) put(p.x, p.y, t, nn, P.U, P.V * -1, { p.x / 200, p.y / 200 }, core, back ? backLight : frontLight, 0, 255);
 							for (const uint32_t o : { 0u, 1u, 2u, 0u, 2u, 3u }) out.indices.push_back(first + o);

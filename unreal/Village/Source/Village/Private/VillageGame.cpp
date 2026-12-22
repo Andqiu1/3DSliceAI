@@ -113,8 +113,8 @@ void AVillageController::BeginPlay()
 		if (GConfig->GetDouble(Section, TEXT("MouseSpeedX"), Number, GGameUserSettingsIni)) MouseSpeedX = FMath::Clamp(Number, 0.25, 4.0);
 		if (GConfig->GetDouble(Section, TEXT("MouseSpeedY"), Number, GGameUserSettingsIni)) MouseSpeedY = FMath::Clamp(Number, 0.25, 4.0);
 	}
-	ApplyGraphics();
 	Tour.bOn = FParse::Param(FCommandLine::Get(), TEXT("VillageTour"));
+	ApplyGraphics();
 	if (Tour.bOn) bCaptureMouse = false;
 	for (TActorIterator<AVillageActor> It(GetWorld()); It; ++It) { Village = *It; break; }
 	if (Village.IsValid()) Village->OnBlow.AddUObject(this, &AVillageController::SoundOfBlow);
@@ -156,6 +156,7 @@ void AVillageController::ApplyGraphics()
 	};
 	Set(TEXT("r.SetNearClipPlane"), TEXT("4"));      // what is in the hand is near
 	if (bFastGraphics) for (const FSetting& S : FastSettings) Set(S.Name, S.Value);
+	if (bFastGraphics && !Tour.bOn) Set(TEXT("t.MaxFPS"), TEXT("60"));            // more would only heat a laptop until it slows down
 }
 void AVillageController::RestoreGraphics()
 {
@@ -539,6 +540,16 @@ void AVillageHUD::DrawHUD()
 		GetTextSize(Text, Tw, Th, Font, 1.25f * S);
 		DrawText(Text, bOn ? FLinearColor(0.05f, 0.04f, 0.03f) : Ink, X + 0.5f * (Bw - Tw), Y0 + 0.5f * (Bh - Th), Font, 1.25f * S);
 	}
+	// The keys, until one has had time to read them.
+	if (Here < 14.0)
+	{
+		const FString Keys = TEXT("W A S D walk     Space jump     Left click strike     Right click strike hard     1 to 4 or wheel: tools     E menu");
+		const float A = (float)FMath::Clamp(0.5 * (14.0 - Here), 0.0, 1.0);
+		float Tw = 0.0f, Th = 0.0f;
+		GetTextSize(Keys, Tw, Th, Font, 1.3f * S);
+		DrawRect(FLinearColor(0.03f, 0.03f, 0.03f, 0.62f * A), 0.5f * (W - Tw) - 14.0f * S, Y0 - 46.0f * S, Tw + 28.0f * S, 36.0f * S);
+		Middle(Keys, Y0 - 28.0f * S - 0.5f * Th, 1.3f * S, FLinearColor(Ink.R, Ink.G, Ink.B, A), Font);
+	}
 	if (V->GetTexturesDone() < 16)
 		DrawText(FString::Printf(TEXT("Making this village's textures: %d of 16"), V->GetTexturesDone()), FLinearColor(Ink.R, Ink.G, Ink.B, 0.75f), 18.0f * S, H - 40.0f * S, Font, 1.15f * S);
 }
@@ -547,6 +558,8 @@ void AVillageHUD::DrawHUD()
 
 void AVillageController::Shot(const FString& Name)
 {
+	static const bool bNone = FParse::Param(FCommandLine::Get(), TEXT("VillageNoPictures"));    // saving one makes frames slow for two seconds
+	if (bNone) return;
 	Tour.ShotAt = GetWorld()->GetTimeSeconds();
 	FScreenshotRequest::RequestScreenshot(Tour.Folder / FString::Printf(TEXT("%02d_%s.png"), Tour.Shots++, *Name), false, false);
 }
@@ -585,7 +598,7 @@ void AVillageController::TourTick(float DeltaTime)
 	{
 		(Village->IsBusy() || Village->NumMoving() > 0 ? Tour.Busy : Tour.Frames).Add(1000.0f * DeltaTime);
 		Tour.Parts += FVector4(FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), 1.0);
-		if (DeltaTime > 0.06f) UE_LOG(LogVillage, Log, TEXT("[Tour] a slow frame of %.0f ms at step %d, house %d, blow %d; the game %.1f, drawing %.1f, the graphics card %.1f."), 1000.0f * DeltaTime, Tour.Step, Tour.House, Tour.Blow, FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
+		if (DeltaTime > 0.06f) UE_LOG(LogVillage, Log, TEXT("[Tour] a slow frame of %.0f ms at step %d, house %d, blow %d; the game %.1f, drawing %.1f, the graphics card %.1f; %.1f s after the last picture."), 1000.0f * DeltaTime, Tour.Step, Tour.House, Tour.Blow, FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), Now - Tour.ShotAt);
 	}
 	if (Tour.Step == 1)                                  // a look around from where one starts
 	{

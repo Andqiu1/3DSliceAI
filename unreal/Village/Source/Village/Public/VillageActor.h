@@ -146,6 +146,7 @@ private:
 	TArray<FCrumb> Crumbs;
 	TArray<FPuff> Puffs;
 	double KnockClock = 0.0;
+	int32 WarmUp = 0;                           // frames until dust and crumbs are drawn once, unseen, so that the first blow need not wait for it
 	TArray<FWork> Waiting;
 	UE::Tasks::TTask<TSharedPtr<FVillageNews, ESPMode::ThreadSafe>> Running;
 	FWork RunningWork;

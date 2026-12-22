@@ -459,6 +459,7 @@ void AVillageActor::PlaceVillage(FVillageNews& News)
 	Edge->RegisterComponent();
 	Bodies.Add(Edge);
 	bReady = true;
+	WarmUp = 4;
 	MakeTextures();                                    // the village first: nobody waits for the textures
 	// The light of the sky, with the houses in it.
 	for (TActorIterator<ASkyLight> It(GetWorld()); It; ++It) It->GetLightComponent()->RecaptureSky();
@@ -482,7 +483,7 @@ void AVillageActor::StartTextures()
 	if (bKept) TexturesDone = FVillageTextures::NumSlices;
 	if (bKept || !Colors)
 	{
-		if (!bKept) Textures->ReadKept(1, Slices);                              // another seed's, until its own are made
+		if (!bKept) Textures->ReadKept(1, Slices, true);                              // another seed's, until its own are made
 		Colors = FVillageTextures::MakeArray(this, Slices, false);
 		Normals = FVillageTextures::MakeArray(this, Slices, true);
 		for (UMaterialInstanceDynamic* M : { Skin.Get(), GroundSkin.Get() })
@@ -535,6 +536,7 @@ void AVillageActor::TickTextures()
 		UE_LOG(LogVillage, Log, TEXT("The textures of village %lld took %.0f s on %d threads."), Seed, FPlatformTime::Seconds() - TextureWork->Began, TextureThreads);
 		UE::Tasks::Wait(TextureWork->Threads);
 		TextureWork.Reset();
+		Textures->Rest();
 	}
 }
 
@@ -904,6 +906,17 @@ void AVillageActor::Tick(float DeltaTime)
 			Begin(MoveTemp(W));
 		}
 	}
+	if (WarmUp > 0 && --WarmUp == 0)
+		if (const APlayerController* C = GetWorld()->GetFirstPlayerController())
+		{
+			FVector Eyes;
+			FRotator Look;
+			C->GetPlayerViewPoint(Eyes, Look);
+			FPuff& P = Puffs.AddDefaulted_GetRef();
+			P.At = Eyes + Look.Vector() * 160.0; P.Way = FVector::ZeroVector; P.Color = FLinearColor::Black; P.Thick = 0.0f; P.Life = 0.4f;
+			FCrumb& B = Crumbs.AddDefaulted_GetRef();
+			B.At = P.At; B.Way = FVector::ZeroVector; B.Turn = B.Spin = FRotator::ZeroRotator; B.Size = FVector(0.0005); B.Color = FLinearColor::Black; B.Life = 0.4f;
+		}
 	TickKnocks(Now);
 	TickCrumbs(DeltaTime);
 	TickDust(DeltaTime);
@@ -1036,7 +1049,7 @@ FTransform AVillageActor::GetInside(int32 BuildingIndex, int32 Storey) const
 	if (!World3.IsValid() || BuildingIndex < 0 || BuildingIndex >= NumBuildings()) return Start;
 	const Building& B = World3->ThePlan.buildings[BuildingIndex];
 	const V2 In = B.right.side(), At = B.middle - B.right * (0.32 * B.width) - In * (0.22 * B.depth), To = B.middle + B.right * (0.3 * B.width) + In * (0.4 * B.depth);
-	return FTransform(FRotator(-7.0, FMath::RadiansToDegrees(FMath::Atan2(To.y - At.y, To.x - At.x)), 0.0), FVector(At.x, At.y, B.floor + 95.0 + 268.0 * Storey));
+	return FTransform(FRotator(-7.0, FMath::RadiansToDegrees(FMath::Atan2(To.y - At.y, To.x - At.x)), 0.0), FVector(At.x, At.y, B.floor + 95.0 + 268.0 * FMath::Clamp(Storey, 0, B.storeys - 1)));
 }
 
 FTransform AVillageActor::GetViewOf(int32 BuildingIndex, int32 Wall, double Distance) const

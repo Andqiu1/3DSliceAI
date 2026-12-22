@@ -118,46 +118,99 @@ namespace village
 			}
 		}
 
-		void box(Mesh& m, V3 low, V3 high, Color c, double metal, double taperX = 1, double taperY = 1)
+		/** One cross-section of a tool: its middle, its half width and half height, how far it bulges forward, its colour. */
+		struct Ring { V3 at; double w, h; Color color; double metal = 0, bow = 0; };
+
+		/** A tool's part through its cross-sections: oval like a handle, or with flat sides and cut corners like a forged head. */
+		void forge(Mesh& m, const std::vector<Ring>& given, V3 side, bool oval, uint64_t salt)
 		{
-			// The upper end (Z) may be smaller than the lower one.
-			const V3 mid = (low + high) * 0.5, half = (high - low) * 0.5;
-			const auto corner = [&](int i) { const double tx = i & 4 ? taperX : 1, ty = i & 4 ? taperY : 1; return V3{ mid.x + (i & 1 ? 1 : -1) * half.x * tx, mid.y + (i & 2 ? 1 : -1) * half.y * ty, i & 4 ? high.z : low.z }; };
-			static const int sides[6][4] = { { 0, 2, 4, 6 }, { 1, 3, 5, 7 }, { 0, 1, 4, 5 }, { 2, 3, 6, 7 }, { 0, 1, 2, 3 }, { 4, 5, 6, 7 } };
-			for (const int* s : sides)
+			constexpr int N = 16;
+			std::vector<Ring> rings;
+			for (size_t r = 0; r + 1 < given.size(); ++r)
 			{
-				const V3 a = corner(s[0]), b = corner(s[1]), d = corner(s[2]), e = corner(s[3]);
-				V3 n = (b - a).cross(d - a).unit();
-				if (n.dot((a + b + d + e) * 0.25 - mid) < 0) n = n * -1;
-				uint32_t i[4];
-				const V3 p[4] = { a, b, d, e };
-				for (int k = 0; k < 4; ++k) i[k] = put(m, p[k], n, (b - a).unit(), (d - a).unit(), 0, 0, byteOf(c.r), byteOf(c.g), byteOf(c.b), byteOf(metal));
-				face(m, i[0], i[1], i[2], n);
-				face(m, i[2], i[1], i[3], n);
+				const Ring &a = given[r], &b = given[r + 1];
+				const int parts = std::max(1, (int)std::ceil((b.at - a.at).length() / 2.5));
+				for (int k = 0; k < parts; ++k)
+				{
+					const double f = (double)k / parts, g = 1 - f;
+					rings.push_back({ a.at * g + b.at * f, a.w * g + b.w * f, a.h * g + b.h * f, { a.color.r * g + b.color.r * f, a.color.g * g + b.color.g * f, a.color.b * g + b.color.b * f }, a.metal * g + b.metal * f, a.bow * g + b.bow * f });
+				}
 			}
-		}
-		/** A bar from a to b with a rectangular section that changes from one end to the other. */
-		void bar(Mesh& m, V3 a, V3 b, V3 side, double wa, double ha, double wb, double hb, Color c, double metal)
-		{
-			const V3 way = (b - a).unit(), s = (side - way * side.dot(way)).unit(), u = way.cross(s);
-			V3 p[8];
-			for (int k = 0; k < 8; ++k)
+			rings.push_back(given.back());
+			const int R = (int)rings.size();
+			std::vector<V3> at((size_t)R * N), flat((size_t)(R - 1) * N), ways(R);
+			std::vector<double> along(R, 0);
+			for (int r = 0; r < R; ++r)
 			{
-				const bool end = k & 4;
-				p[k] = (end ? b : a) + s * ((k & 1 ? 1 : -1) * (end ? wb : wa)) + u * ((k & 2 ? 1 : -1) * (end ? hb : ha));
+				const Ring& q = rings[r];
+				if (r) along[r] = along[r - 1] + (q.at - rings[r - 1].at).length();
+				const V3 way = ways[r] = (rings[std::min(r + 1, R - 1)].at - rings[std::max(r - 1, 0)].at).unit(), s = (side - way * side.dot(way)).unit(), u = way.cross(s);
+				const double cut = 0.3 * std::min(q.w, q.h);
+				for (int k = 0; k < N; ++k)
+				{
+					double x, y;
+					if (oval) { x = q.w * std::cos(2 * Pi * k / N); y = q.h * std::sin(2 * Pi * k / N); }
+					else
+					{
+						const int e = k % 8;                                    // six points up one side, two across the top, and the same back
+						const double way2 = k < 8 ? 1 : -1;
+						x = way2 * (e < 6 ? q.w : e == 6 ? q.w - cut : cut - q.w);
+						y = way2 * (e < 6 ? (q.h - cut) * (e / 2.5 - 1) : q.h);
+					}
+					at[(size_t)r * N + k] = q.at + s * x + u * y + way * (q.bow * (1 - (y / q.h) * (y / q.h)));
+				}
 			}
-			const V3 mid = (a + b) * 0.5;
-			static const int sides[6][4] = { { 0, 2, 4, 6 }, { 1, 3, 5, 7 }, { 0, 1, 4, 5 }, { 2, 3, 6, 7 }, { 0, 1, 2, 3 }, { 4, 5, 6, 7 } };
-			for (const int* q : sides)
+			for (int r = 0; r + 1 < R; ++r)
+				for (int k = 0; k < N; ++k)
+				{
+					const V3 a = at[(size_t)r * N + k], b = at[(size_t)r * N + (k + 1) % N], c = at[(size_t)(r + 1) * N + k], d = at[(size_t)(r + 1) * N + (k + 1) % N];
+					V3 n = (d - a).cross(c - b).unit();
+					if (n.dot((a + b + c + d) * 0.25 - (rings[r].at + rings[r + 1].at) * 0.5) < 0) n = n * -1;
+					flat[(size_t)r * N + k] = n;
+				}
+			const auto corner = [&](int r, int k, const V3& n)
 			{
-				V3 n = (p[q[1]] - p[q[0]]).cross(p[q[2]] - p[q[0]]);
-				if (n.length() < 1e-6) n = (p[q[3]] - p[q[1]]).cross(p[q[3]] - p[q[2]]);
-				n = n.unit();
-				if (n.dot((p[q[0]] + p[q[3]]) * 0.5 - mid) < 0) n = n * -1;
-				uint32_t i[4];
-				for (int k = 0; k < 4; ++k) i[k] = put(m, p[q[k]], n, way, s, 0, 0, byteOf(c.r), byteOf(c.g), byteOf(c.b), byteOf(metal));
-				face(m, i[0], i[1], i[2], n);
-				face(m, i[2], i[1], i[3], n);
+				const Ring& q = rings[r];
+				Color c = q.color;
+				double metal = q.metal;
+				k %= N;
+				if (metal > 0)                                                  // rust in patches, scratches where it is bare
+				{
+					const double rust = std::min(1.0, std::max(0.0, 0.42 + 1.1 * noise(salt, along[r] / 4.5, k / 2.7))) * std::min(1.0, std::max(0.0, 1.4 - 3.2 * c.r)), shade = 0.9 + 0.3 * noise(salt + 1, along[r] / 1.7, k / 1.3);
+					c = { (c.r + (0.115 - c.r) * rust) * shade, (c.g + (0.058 - c.g) * rust) * shade, (c.b + (0.030 - c.b) * rust) * shade };
+					metal *= 1 - 0.7 * rust;
+				}
+				else                                                            // fibres along the handle
+				{
+					const double shade = 0.92 + 0.34 * noise(salt + 2, along[r] / 17.0, k * 0.9) + 0.12 * noise(salt + 3, along[r] / 5.0, k / 3.0);
+					c = { c.r * shade, c.g * shade, c.b * shade };
+				}
+				return put(m, at[(size_t)r * N + k], n, ways[r], n.cross(ways[r]), 0, 0, byteOf(c.r), byteOf(c.g), byteOf(c.b), byteOf(metal));
+			};
+			// Faces that meet at a shallow angle are shaded as one round one, the others keep a sharp edge.
+			const auto smooth = [&](int r, int k, const V3& own)
+			{
+				V3 sum = own * 1e-3;
+				for (const int a : { r - 1, r })
+					for (const int b : { k - 1, k })
+						if (a >= 0 && a < R - 1)
+							if (const V3& n = flat[(size_t)a * N + (b + N) % N]; n.dot(own) > 0.78) sum = sum + n;
+				return sum.unit();
+			};
+			for (int r = 0; r + 1 < R; ++r)
+				for (int k = 0; k < N; ++k)
+				{
+					const V3 n = flat[(size_t)r * N + k];
+					const uint32_t a = corner(r, k, smooth(r, k, n)), b = corner(r, k + 1, smooth(r, k + 1, n)), c = corner(r + 1, k, smooth(r + 1, k, n)), d = corner(r + 1, k + 1, smooth(r + 1, k + 1, n));
+					face(m, a, b, c, n);
+					face(m, c, b, d, n);
+				}
+			for (const int r : { 0, R - 1 })
+			{
+				const V3 n = ways[r] * (r ? 1 : -1);
+				const uint32_t first = corner(r, 0, n);
+				for (int k = 1; k < N; ++k) corner(r, k, n);
+				for (int k = 1; k + 1 < N; ++k) face(m, first, first + k, first + k + 1, n);
 			}
 		}
 	}
@@ -281,33 +334,28 @@ namespace village
 
 	void makeTool(Tool tool, Mesh& m)
 	{
-		const Color wood{ 0.22, 0.135, 0.07 }, worn{ 0.29, 0.195, 0.11 }, iron{ 0.105, 0.10, 0.095 }, edge{ 0.42, 0.41, 0.39 };
+		const Color wood{ 0.235, 0.145, 0.075 }, worn{ 0.33, 0.225, 0.13 }, dirty{ 0.13, 0.085, 0.05 }, iron{ 0.105, 0.10, 0.095 }, bright{ 0.40, 0.39, 0.37 };
 		const V3 y{ 0, 1, 0 };
 		if (tool == Tool::Hammer)
 		{
-			bar(m, { 0, 0, -16 }, { 0, 0, 22 }, y, 1.5, 1.9, 1.35, 1.7, worn, 0);
-			bar(m, { 0, 0, 22 }, { 0, 0, 52 }, y, 1.35, 1.7, 1.2, 1.5, wood, 0);
-			bar(m, { -6.5, 0, 49 }, { 5.5, 0, 49 }, y, 3.1, 3.1, 3.1, 3.1, iron, 0.8);
-			bar(m, { 5.5, 0, 49 }, { 8.2, 0, 49 }, y, 3.1, 3.1, 2.6, 2.6, edge, 0.9);
-			bar(m, { -6.5, 0, 49 }, { -9.2, 0, 49 }, y, 3.1, 3.1, 2.6, 2.6, edge, 0.9);
+			forge(m, { { { 0, 0, -17 }, 1.45, 1.9, dirty }, { { 0, 0, -16 }, 1.7, 2.15, worn }, { { 0, 0, -10 }, 1.45, 1.85, worn }, { { 0, 0, 12 }, 1.35, 1.7, worn }, { { 0, 0, 24 }, 1.25, 1.6, wood }, { { 0, 0, 42 }, 1.3, 1.6, dirty }, { { 0, 0, 52.7 }, 1.35, 1.7, dirty } }, y, true, 11);
+			std::vector<Ring> head;
+			static const double shape[][3] = { { -9.0, 2.35, 1 }, { -8.5, 2.75, 1 }, { -6.3, 2.95, 0.5 }, { -5.2, 2.7, 0 }, { -2.6, 2.6, 0 }, { -2.0, 2.95, 0 }, { 2.0, 2.95, 0 }, { 2.6, 2.6, 0 }, { 5.2, 2.7, 0 }, { 6.3, 2.95, 0.5 }, { 8.5, 2.75, 1 }, { 9.0, 2.35, 1 } };
+			for (const auto& q : shape) head.push_back({ { q[0], 0, 48.5 }, q[1], q[1], { iron.r + (bright.r - iron.r) * q[2], iron.g + (bright.g - iron.g) * q[2], iron.b + (bright.b - iron.b) * q[2] }, 0.8 + 0.1 * q[2] });
+			forge(m, head, y, false, 12);
 		}
 		else if (tool == Tool::Pickaxe)
 		{
-			bar(m, { 0, 0, -18 }, { 0, 0, 20 }, y, 1.6, 2.1, 1.4, 1.8, worn, 0);
-			bar(m, { 0, 0, 20 }, { 0, 0, 62 }, y, 1.4, 1.8, 1.6, 2.1, wood, 0);
-			bar(m, { -4, 0, 59.5 }, { 4, 0, 59.5 }, y, 2.5, 2.6, 2.5, 2.6, iron, 0.8);
-			bar(m, { 4, 0, 59.5 }, { 15, 0, 57.5 }, y, 2.0, 2.0, 1.5, 1.6, iron, 0.8);           // the point curves down
-			bar(m, { 15, 0, 57.5 }, { 27, 0, 52 }, y, 1.5, 1.6, 0.25, 0.3, edge, 0.85);
-			bar(m, { -4, 0, 59.5 }, { -14, 0, 58 }, y, 2.0, 2.0, 2.4, 1.2, iron, 0.8);           // and the flat end
-			bar(m, { -14, 0, 58 }, { -24, 0, 53.5 }, y, 2.4, 1.2, 3.2, 0.3, edge, 0.85);
+			forge(m, { { { 0, 0, -19 }, 1.5, 2.0, dirty }, { { 0, 0, -18 }, 1.75, 2.3, worn }, { { 0, 0, -11 }, 1.5, 2.0, worn }, { { 0, 0, 16 }, 1.35, 1.75, worn }, { { 0, 0, 30 }, 1.4, 1.8, wood }, { { 0, 0, 50 }, 1.7, 2.3, wood }, { { 0, 0, 63 }, 1.95, 2.6, dirty } }, y, true, 21);
+			const auto arm = [&](double x) { return V3{ x, 0, 59.5 - 0.0112 * x * x }; };
+			forge(m, { { arm(0), 2.7, 2.6, iron, 0.8 }, { arm(3.2), 2.6, 2.4, iron, 0.8 }, { arm(4.4), 1.7, 1.8, iron, 0.8 }, { arm(10), 1.55, 1.65, iron, 0.8 }, { arm(16), 1.3, 1.4, iron, 0.8 }, { arm(21), 0.95, 1.05, bright, 0.85 }, { arm(25.5), 0.5, 0.55, bright, 0.9 }, { arm(28), 0.12, 0.14, bright, 0.9 } }, y, false, 22);
+			forge(m, { { arm(0), 2.7, 2.6, iron, 0.8 }, { arm(-3.2), 2.6, 2.4, iron, 0.8 }, { arm(-4.4), 1.8, 1.6, iron, 0.8 }, { arm(-11), 2.1, 1.2, iron, 0.8 }, { arm(-17), 2.7, 0.8, iron, 0.8 }, { arm(-21.5), 3.3, 0.45, bright, 0.85 }, { arm(-24), 3.6, 0.1, bright, 0.9 } }, y, false, 23);
 		}
 		else
 		{
-			bar(m, { 0, 0, -18 }, { 1, 0, 18 }, y, 1.4, 2.1, 1.2, 1.7, worn, 0);
-			bar(m, { 1, 0, 18 }, { 0, 0, 58 }, y, 1.2, 1.7, 1.3, 1.9, wood, 0);
-			bar(m, { -4.5, 0, 53 }, { 3, 0, 53 }, y, 1.9, 3.6, 1.7, 3.6, iron, 0.8);
-			bar(m, { 3, 0, 53 }, { 11, 0, 52 }, y, 1.6, 3.6, 0.9, 6.0, iron, 0.8);               // the blade widens towards its edge
-			bar(m, { 11, 0, 52 }, { 15.5, 0, 51.5 }, y, 0.9, 6.0, 0.08, 8.2, edge, 0.9);
+			// The handle bends a little and ends in a knob, so that it does not slip out of the hand.
+			forge(m, { { { -3.2, 0, -19 }, 1.2, 2.2, dirty }, { { -2.6, 0, -17.8 }, 1.45, 2.7, worn }, { { -1.2, 0, -13 }, 1.3, 2.0, worn }, { { 0.4, 0, -4 }, 1.2, 1.75, worn }, { { 1.3, 0, 10 }, 1.15, 1.7, worn }, { { 1.3, 0, 26 }, 1.15, 1.75, wood }, { { 0.5, 0, 42 }, 1.25, 1.95, wood }, { { 0, 0, 57.5 }, 1.3, 2.1, dirty } }, y, true, 31);
+			forge(m, { { { -5.0, 0, 53 }, 1.75, 2.9, iron, 0.8 }, { { -4.4, 0, 53 }, 2.0, 3.2, iron, 0.8 }, { { 2.4, 0, 53 }, 1.95, 3.1, iron, 0.8 }, { { 5.0, 0, 52.9 }, 1.25, 3.2, iron, 0.8, 0.1 }, { { 9.0, 0, 52.4 }, 0.85, 4.4, iron, 0.8, 0.5 }, { { 12.4, 0, 51.7 }, 0.55, 6.1, iron, 0.85, 1.1 }, { { 13.4, 0, 51.5 }, 0.42, 6.7, bright, 0.9, 1.4 }, { { 15.2, 0, 51.1 }, 0.05, 7.5, bright, 0.9, 1.8 } }, y, false, 32);
 		}
 	}
 }

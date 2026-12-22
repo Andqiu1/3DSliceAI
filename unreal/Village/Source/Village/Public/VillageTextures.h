@@ -39,8 +39,11 @@ public:
 	/** The four numbers a pixel (colour and height) of one part, for the self-test. */
 	VILLAGE_API bool MakePart(int32 Material, uint64 Seed, int32 X, int32 Y, TArray<float>& Out);
 
-	VILLAGE_API bool ReadKept(uint64 Seed, TArray<FVillageSlice>& Out) const;
+	/** Textures of this seed made earlier, by this model unless any will do. */
+	VILLAGE_API bool ReadKept(uint64 Seed, TArray<FVillageSlice>& Out, bool bAnyModel = false) const;
 	VILLAGE_API void Keep(uint64 Seed, const TArray<FVillageSlice>& Slices) const;
+	/** Lets go of the memory the networks work in (half a gigabyte a thread). */
+	VILLAGE_API void Rest();
 
 	int32 NumMaterials() const { return Materials.Num(); }
 	FLinearColor MeanColor(int32 Material) const { return Materials.IsValidIndex(Material) ? Materials[Material].Mean : FLinearColor::Gray; }
@@ -64,6 +67,7 @@ private:
 	TArray<FMaterialDef> Materials;
 	int32 Part = 512, Period = 1024, Stride = 4, NoiseCh = 16, NoiseStages = 8, Start = 0, Count = 0, EmbedDim = 0;
 	double ShiftU = 0.37, ShiftV = 0.61;
+	uint32 Stamp = 0;                          // tells which model made kept textures
 	TArray<FIntPoint> Coarse, Stages;
 	TSharedPtr<UE::NNE::IModelCPU> Model;
 	FCriticalSection Lock;
