@@ -47,6 +47,7 @@ A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or 
 | Roof tiles, slate | shatter into small pieces |
 | Planks, beams | split along the grain with long splinters; an axe works best |
 | Rotten wood | crumbles into blocks; brown rot cracks wood across the grain as well as along it |
+| Doors, shutters | split like planks; when a third is gone, or after a few hard blows, the hinges give and the rest falls. About one door in seven was left shut |
 
 We compared the results with descriptions and photos of real breaks: [masonry cracks that follow the joints](https://www.nps.gov/articles/common-problems-with-brick-masonry.htm) and [the blocks of brown-rotted wood](https://extension.psu.edu/brown-rot-in-wood).
 
