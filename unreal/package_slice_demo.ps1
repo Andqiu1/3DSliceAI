@@ -87,7 +87,7 @@ foreach ($one in $Level) {
     if (-not (Test-Path "$folder\$needs")) { Write-Warning "No $needs folder in the project: $one will start without its networks." }
     $title = if ($starts[$one]) { $starts[$one] } else { "Play " + ($one -split "/")[-1] }
     $more = if ($one -like "*Village*") { " $single" } else { "" }
-    $start = "@echo off`r`nrem Alt+F4 closes the game.`r`nstart `"`" `"%~dp0$name.exe`" $one -windowed -ResX=1280 -ResY=720$more`r`n"
+    $start = "@echo off`r`nrem Alt+F4 closes the game.`r`nstart `"`" `"%~dp0$name.exe`" $one -windowed -ResX=1280 -ResY=720$more %*`r`n"
     [IO.File]::WriteAllText("$game\$title.bat", $start, [Text.Encoding]::ASCII)
 }
 "The game is in $game. Start it with one of the 'Play ...' files there."

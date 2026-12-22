@@ -58,7 +58,7 @@ One generator makes 16 materials in tiles of 1024 x 1024 px that repeat without 
 
 ### One thread per network
 
-The runtime for the networks can give all of them one shared pool of threads. Each run then takes the whole pool, however few threads the village asks for, and about one frame in eight took longer than 50 ms while textures were being made. With one thread per network it is about one in two hundred. `Play village.bat` turns the pool off for the village. Unreal's own setting for a packaged game is one thread too; for Play in the editor it is a pool of all cores, which you can change under Project Settings > Plugins > NNERuntimeORT, "Use global thread pool". The game writes a warning to its log when the pool is on.
+The runtime for the networks can give all of them one shared pool of threads. Each run then takes the whole pool, however few threads the village asks for, and about one frame in nine took longer than 50 ms while textures were being made. With one thread per network it was 10 frames of 9,580. `Play village.bat` turns the pool off for the village. Unreal's own setting for a packaged game is one thread too; for Play in the editor it is a pool of all cores, which you can change under Project Settings > Plugins > NNERuntimeORT, "Use global thread pool". The game writes a warning to its log when the pool is on.
 
 ## Tests
 
@@ -80,6 +80,6 @@ Measured on a laptop without a graphics card (Core i7-1360P with its built-in Ir
 | Walking and looking around | 89 frames a second, slowest hundredth 14 ms |
 | While things break and up to 140 pieces lie about | 76 frames a second, slowest hundredth 19 ms |
 | One blow, worked out in the background | 0.3 ms on average in the test; 1 to 11 ms with its networks and meshes in the game |
-| Textures of a new seed, on two background threads | 36 s |
+| Textures of a new seed, on four quiet threads | 194 s with the processor near 1 GHz (see below); the frame rate stays the same |
 
-In play the fast graphics stop at 60 frames a second, which saves a laptop's power for the rest. The same laptop can also be two to four times slower. In other runs we got 40 to 45 frames a second, and a new seed's textures took two to three minutes; Windows was in its "Best power efficiency" mode then, and the processor stayed near 1 GHz under a long load. For a demo, set the power mode to "Best performance" (Settings > System > Power & battery) and plug the laptop in. Kept textures can be copied from `Saved/Village` to `VillageData`, and then those seeds start with their own textures at once.
+In play the fast graphics stop at 60 frames a second, which saves a laptop's power for the rest. The same laptop can also be two to four times slower. In other runs we got 47 to 51 frames a second, with 17 of 3,187 frames over 50 ms while things broke; Windows was in its "Best power efficiency" mode then, and the processor stayed near 1 GHz under a long load. For a demo, set the power mode to "Best performance" (Settings > System > Power & battery) and plug the laptop in. Kept textures can be copied from `Saved/Village` to `VillageData`, and then those seeds start with their own textures at once.

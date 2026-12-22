@@ -303,6 +303,8 @@ def main():
             for i, n in enumerate(names):
                 if n in ck["extra_codes"]:
                     model.embed.weight[i] = ck["extra_codes"][n].reshape(-1).float()
+                elif n in ck["names"]:                 # one of this script's own models: train it further
+                    model.embed.weight[i] = ck["state"]["embed.weight"][ck["names"].index(n)]
     else:
         cfg = GenConfig(noise_ch=16, coarse=((2, 6), (4, 6), (8, 6), (16, 6), (32, 6), (64, 6)), out_ch=4, n_textures=len(names),
                         widths=tuple(int(w) for w in a.widths.split(",")), plattice=True, plattice_stages=True, noise_stages=8)
