@@ -1,0 +1,116 @@
+"""Write what the village (unreal/Village) reads at run time: its textures' generator and the network that breaks walls.
+
+    python scripts/export_unreal_village.py --textures runs/village_s/model.pt --panel runs/panel/model.pt \
+        --out C:/path/to/MyProject/VillageData
+
+  textures.onnx  the generator for one part of 512 x 512 px of a repeating 1024 px tile (texsynth.tile): inputs z, code, s1, s2
+  textures.json  the sizes and offsets of those inputs, and per material its code, its lattice and its mean colour
+  panel.onnx     x (1, 7, 64, 64) -> y (1, 3, 64, 64): cracks along right and lower borders, and speeds (texsynth.panelnet)
+  selftest.bin   one part of one material as PyTorch makes it, 8 bit, for the console command Village.SelfTest
+  textures_<seed>.bin  written by the game: the finished textures of a seed, so they are made only once
+"""
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, os.path.join(ROOT, "src"))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+PART = 512
+
+# How far the surface stands out, in pixels of the tile for a height of 1: what its shading is worked out from.
+RELIEF = {
+    "random_bricks_thick": 20, "castle_brick_broken_06": 11, "seaworn_sandstone_brick": 18, "patterned_clay_plaster": 7, "plaster_grey_04": 5,
+    "clay_roof_tiles_02": 26, "red_slate_roof_tiles_01": 16, "cobblestone_floor_08": 26, "wooden_floor_01": 7, "distressed_painted_planks": 6,
+    "pine": 6, "rough_pine_door": 12, "trail": 16, "soil": 18, "withered_grass": 20, "dark_rock": 30,
+}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--textures", default="")
+    ap.add_argument("--panel", default="")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--seed", type=int, default=1, help="the seed of the self-test")
+    a = ap.parse_args()
+    import torch
+    from texsynth import checkpoint, panelnet, tile
+    os.makedirs(a.out, exist_ok=True)
+
+    if a.panel:
+        net, path = panelnet.load(a.panel), os.path.join(a.out, "panel.onnx")
+        x = torch.randn(1, panelnet.N_IN, panelnet.PATCH, panelnet.PATCH)
+        with torch.no_grad():
+            torch.onnx.export(net, (x,), path, input_names=["x"], output_names=["y"], opset_version=17, dynamo=False)
+        print(f"{path}: {os.path.getsize(path) / 1e6:.2f} MB")
+
+    if a.textures:
+        import export_unreal_texture as shared
+        model, codes, _ = checkpoint.load(a.textures)
+        lattices = checkpoint.load_lattice_params(a.textures)
+        cfg = model.cfg
+        z, stages, crop = tile.inputs(model, a.seed, None, (0, 0), 0, 0, PART)
+
+        class Fixed(torch.nn.Module):
+            def __init__(self, g):
+                super().__init__()
+                self.g = g
+
+            def forward(self, z, code, *stages):
+                return self.g(z, code, stages=list(stages))[:, :, crop[1]:crop[1] + PART, crop[0]:crop[0] + PART]
+        import copy
+        import torch.nn as nn
+        import torch.nn.functional as F
+
+        class Blur(nn.Module):                       # as in export_unreal_texture: the exporter needs the channel count
+            def __init__(self, k, ch):
+                super().__init__()
+                self.ch = ch
+                self.register_buffer("w", k.expand(ch, 1, 3, 3).contiguous().clone())
+
+            def forward(self, x):
+                return F.conv2d(x, self.w, groups=self.ch)
+        g, ch = copy.deepcopy(model), None
+        for i, m in enumerate(g.body):
+            if isinstance(m, nn.Conv2d):
+                ch = m.out_channels
+            elif type(m).__name__ == "Binomial":
+                g.body[i] = Blur(m.k, ch)
+        names = ["z", "code"] + [f"s{i + 1}" for i in range(len(stages))]
+        path = os.path.join(a.out, "textures.onnx")
+        with torch.no_grad():
+            torch.onnx.export(Fixed(g).eval(), (z[None], torch.randn(1, cfg.embed_dim), *[s[None] for s in stages]), path, input_names=names,
+                              output_names=["maps"], opset_version=17, dynamo=False)
+        a0, a1 = model.in_range(0, PART)
+        manifest = {"format": "Village/1", "part": PART, "period": tile.PERIOD, "stride": model.stride, "shift": tile.SHIFT, "noiseCh": cfg.noise_ch,
+                    "coarse": [list(c) for c in cfg.coarse], "noiseStages": cfg.noise_stages, "start": a0, "size": a1 - a0,
+                    "stages": [[lo, hi - lo] for lo, hi in model.stage_windows(a0, a1)], "materials": []}
+        for name, code in codes.items():
+            u, lat = tile.UNITS.get(name), lattices.get(name, (0,) * 6)
+            strength = (lat[4], lat[5]) if u else (0.0, 0.0)
+            some = tile.make(model, code, a.seed, u, strength, 0, 0, 256)
+            manifest["materials"].append({"name": name, "code": [float(c) for c in code], "units": list(u) if u else [0, 0, 0, 0], "strength": [float(s) for s in strength],
+                                          "relief": RELIEF.get(name, 12), "mean": [round(float(c), 4) for c in some[:3].mean((1, 2))]})
+        json.dump(manifest, open(os.path.join(a.out, "textures.json"), "w"))
+        first = next(iter(codes))
+        u, lat = tile.UNITS[first], lattices[first]
+        want = tile.make(model, codes[first], a.seed, u, (lat[4], lat[5]), PART, 0, PART)
+        with open(os.path.join(a.out, "selftest.bin"), "wb") as f:
+            f.write(np.array([a.seed, 0, PART, 0], np.int64).tobytes())
+            f.write((want.permute(1, 2, 0).numpy() * 255 + 0.5).astype(np.uint8).tobytes())
+        try:
+            import onnxruntime
+            z, stages, _ = tile.inputs(model, a.seed, u, (lat[4], lat[5]), PART, 0, PART)
+            feeds = {"z": z[None].numpy(), "code": codes[first].reshape(1, -1).numpy(), **{f"s{i + 1}": s[None].numpy() for i, s in enumerate(stages)}}
+            got = onnxruntime.InferenceSession(path, providers=["CPUExecutionProvider"]).run(None, feeds)[0][0]
+            print(f"ONNX against PyTorch: largest difference {np.abs(np.clip(got, 0, 1) - want.numpy()).max():.1e}")
+        except ImportError:
+            print("onnxruntime is not installed: the export was not compared")
+        print(f"{path}: {os.path.getsize(path) / 1e6:.2f} MB, {len(manifest['materials'])} materials, {model.n_params():,} parameters, input {a1 - a0} cells for {PART} px")
+
+
+if __name__ == "__main__":
+    main()
