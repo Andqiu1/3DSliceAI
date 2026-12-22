@@ -376,6 +376,17 @@ All tests are from scratch on the seven originals, 3,000 steps at batch 8 and 25
 - **Larger crops add little.** H5 continued for 1,000 steps at 512 px (H5L) looks the same.
 - **Cell and streak inputs (`--cells`, `--streaks`) hurt.** They give flat polygon mosaics and a knit-like grid.
 - **The specialized model's own script, `train.py`, at 3,000 steps** (Fref) looks like G0: spots, no cracks.
+- **Repeating textures don't suffer.** On the 42 brick, plank and tile textures of `run_proto.sh`, 1,000 steps
+  from scratch: pitch reproduced on 40 of 40 axes with the zoom loss at weight 10, 38 of 40 without, none invented
+  on plain textures. Roof tiles and paving look alike in both, a little crisper with it.
+- **Loosening the colour-height coupling did not help with the zoom loss** (H8: `--w-hcorr 0 --w-hjoint 0` with
+  zoom weight 3): 2.75% of marble's pixels in bright clumps against 1.34% coupled. The coupling stays.
+- **Height is still blobbier than the photos'**, which are large smooth facets with crack lines; with the zoom loss
+  the facet edges are sharper.
+
+The long run (`start_U.sh` on the H100) uses the G0 recipe with `--w-zoom 10`, the five labels cleared, and stages
+of 18,000 steps at batch 24 and 256 px, 4,000 at batch 16 and 384 px, and 2,500 at batch 12 and 512 px, about 7.4
+hours on an idle H100.
 
 False lattice labels on training textures, cleared with `--no-lattice` for the long run: `desert_sand` (265 x 256 px,
 the grid misses the ripples), `dirty_carpet` (264 x 254 px, half the real stripe period, two repeats in the photo),
