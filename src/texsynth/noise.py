@@ -154,6 +154,21 @@ def lattice_field(seed, x0, y0, w, h, stride=4, device=None):
 # Exactness at any distance: pitches are integers in units of 1/64 px (multiples of 12, so that bonds 1/4, 1/3
 # and 1/2 are exact integers too), and cell, row and shift come from int64 floor division of absolute
 # coordinates; floats only ever hold the small remainder inside a cell.
+# An optional 7th element, `layout` = kind + 4 * rot45 + 8 * mirror, draws other ways of laying bricks with the
+# same channels (a 6-tuple is kind 0, unchanged bit for bit):
+#   kind 0   the grid above;  kind 1   herringbone, bricks px long and py wide (any length over the width);
+#            kind 2   basketweave, squares px wide, each holding px/py bricks (rounded to a whole number) that
+#            alternate direction like a chequerboard
+#            kind 3   chevron, columns px wide of planks py wide slanted at 45 degrees, whose joints meet on the
+#            straight seams between columns (planks cut at 45 degrees, as in chevron parquet)
+#   rot45    the layout turned 45 degrees (lengths measured along the turned axes)
+#   mirror   herringbone: its zigzag runs along the other diagonal of its axes; chevron: seams run along the first
+#            axis (horizontal) instead of the second
+# For kinds 1 and 2 the x and y channels are along the layout's own axes, and the row-value channel says which
+# way the brick under the pixel points (+1 along the first axis, -1 along the second).  For a chevron the x
+# channels are along the plank (distance to the seams) and the y channels across it, and the row-value channel
+# says which way the column slants.  Turned 45 degrees, the
+# axes are the integer diagonals x + y and y - x, so the layout stays exact at any distance.
 N_PL = 10
 PL_UNIT = 64                                         # pitch resolution: 1/64 px
 PL_STEP = 12                                         # pitches are multiples of 12 units
@@ -163,8 +178,9 @@ NO_STRUCTURE = (0.0, 0.0, 0.0, 0, 0.0, 0.0)
 
 
 def canon_params(params):
-    """(Px, Py, bond_num, bond_den, vert, sx, sy): pitches as integer units, bond snapped to 0, 1/4, 1/3, 1/2."""
-    px, py, bond, vert, sx, sy = params
+    """(Px, Py, bond_num, bond_den, vert, sx, sy): pitches as integer units, bond snapped to 0, 1/4, 1/3, 1/2.
+    A layout (7th element) is ignored here: see `layout_of`."""
+    px, py, bond, vert, sx, sy = params[:6]
 
     def q(p, s):
         if not p or p < PL_MIN_PITCH or s <= 0:
@@ -176,26 +192,129 @@ def canon_params(params):
     return Px, Py, num, den, int(bool(vert)), sx, sy
 
 
-def transform_params(params, k=0, scale=1.0):
-    """Parameters of the same texture turned by k * 90 degrees (flips change nothing) and resized by `scale`."""
-    px, py, bond, vert, sx, sy = params
+def layout_of(params):
+    """(kind, rot45, mirror) of a parametric lattice's params (see `param_lattice_field`)."""
+    lay = int(round(float(params[6]))) if len(params) > 6 else 0
+    return lay & 3, (lay >> 2) & 1, (lay >> 3) & 1
+
+
+def transform_params(params, k=0, scale=1.0, flip=False):
+    """Parameters of the same texture turned by k * 90 degrees, then mirrored left to right if `flip`, and resized
+    by `scale`.  A plain grid does not change when mirrored; a 45-degree grid swaps its axes; a herringbone swaps
+    the diagonal its zigzag runs along; a basketweave stays as it is."""
+    px, py, bond, vert, sx, sy = params[:6]
     px, py = px * scale, py * scale
-    if k % 2:
+    kind, rot, mirror = layout_of(params)
+    if kind == 0 and (k + (flip if rot else 0)) % 2:
         px, py, sx, sy, vert = py, px, sy, sx, 1 - int(bool(vert))
-    return (px, py, bond, vert, sx, sy)
+    if kind == 1:
+        mirror ^= (k + (0 if rot else flip)) % 2
+    if kind == 3:
+        mirror ^= k % 2                                  # a chevron mirrored is the same chevron, shifted
+    out = (px, py, bond, vert, sx, sy)
+    return out + (kind + 4 * rot + 8 * mirror,) if len(params) > 6 else out
+
+
+def _axis_feats(rem, P, k2=1.0):
+    """Border distance (relative, and in px capped at 12) and sin/cos of the position inside a cell of length P
+    (scalar or per pixel), from the remainder `rem` (integer units)."""
+    frac = rem.astype(np.float64) / P
+    ang = frac * (2 * np.pi)
+    dpx = np.minimum(rem, P - rem).astype(np.float64) / (PL_UNIT * k2)
+    return [(2 * np.minimum(frac, 1 - frac)).astype(np.float32), (np.minimum(dpx, 12.0) / 12.0).astype(np.float32),
+            np.sin(ang).astype(np.float32), np.cos(ang).astype(np.float32)]
+
+
+def _pattern(out, seed, FA, FB, Pl, Pw, kind, mirror, sa, sb, k2, shape):
+    """Herringbone (kind 1) or basketweave (kind 2) bricks Pl long and Pw wide (integer units) on the frame
+    coordinates FA, FB (px, int64), written into `out` (N_PL, *shape).  Brick, band and square indices come from
+    int64 floor division of absolute coordinates, as for the grid."""
+    W = Pw
+    L = max(Pl, Pw + PL_STEP) if kind == 1 else max(2, int(round(Pl / Pw))) * Pw   # basketweave: whole bricks per square
+    base = _base(seed, 910 + kind)
+    A = np.broadcast_to(PL_UNIT * FA, shape) * (-1 if (mirror and kind == 1) else 1)
+    B = np.broadcast_to(PL_UNIT * FB, shape)
+    if kind == 3:
+        # Chevron: columns Pl wide; in each, planks slanted at 45 degrees, Pw wide across the grain, run from seam
+        # to seam, and their joints meet the next column's on the seam (a zigzag v = b + triangle wave of a).
+        if mirror:
+            A, B = B, A                                  # seams along the first axis instead
+        C = Pl
+        P = PL_STEP * max(1, int(round(Pw * np.sqrt(2.0) / PL_STEP)))      # joint spacing along the seam
+        A = A + int(_hash_vals(base, 1) % _U(2 * C)); B = B + int(_hash_vals(base, 2) % _U(P))
+        col, ra = _floordiv_rem(A, C)
+        up = col % 2 == 0
+        v = B + np.where(up, ra, C - ra)
+        row, rv = _floordiv_rem(v, P)
+        val = _to_unit(_hash_vals(base, 3, col, row))
+        s = max(sa, sb)
+        out[0] = val * np.float32(s)
+        out[1] = np.where(up, np.float32(1.0), np.float32(-1.0)) * np.float32(s)
+        for rem, Pc, kk, s_, idx in ((ra, C, k2 / np.sqrt(2.0), sa, (2, 4, 6, 7)), (rv, P, k2 * np.sqrt(2.0), sb, (3, 5, 8, 9))):
+            for ch, f in zip(idx, _axis_feats(rem, Pc, kk)):
+                out[ch] = f * np.float32(s_)
+        return
+    if kind == 1:
+        # Herringbone of any length-to-width ratio: one horizontal brick [0, L) x [0, W) and one vertical brick
+        # [L, L+W) x [W-L, W) repeat on the lattice (W, W), (L, -L), which is rectangular in s = a + b, t = a - b
+        # with periods 2W and 2L.  Work in doubled units (2a, 2b) so every test is on integers.
+        S_ = A + B + int(_hash_vals(base, 1) % _U(2 * W)); T_ = A - B + int(_hash_vals(base, 2) % _U(2 * L))
+        cs, s1 = _floordiv_rem(S_, 2 * W); ct, t1 = _floordiv_rem(T_, 2 * L)
+        X2, Y2 = s1 + t1, s1 - t1                       # twice the position inside the cell's own frame
+        along_a = np.zeros(shape, bool); found = np.zeros(shape, bool)
+        along = np.zeros(shape, np.int64); across = np.zeros(shape, np.int64)
+        bm = np.zeros(shape, np.int64); bk = np.zeros(shape, np.int64)
+        for m in range(-(L // W) - 1, 1):              # the only translates that reach a cell
+            for k in (0, 1):
+                ox, oy = X2 - (2 * W * m + 2 * L * k), Y2 - (2 * W * m - 2 * L * k)
+                h_ = (ox >= 0) & (ox < 2 * L) & (oy >= 0) & (oy < 2 * W)
+                v_ = (ox >= 2 * L) & (ox < 2 * L + 2 * W) & (oy >= 2 * W - 2 * L) & (oy < 2 * W)
+                for hit, is_a, al, ac in ((h_, True, ox, oy), (v_, False, oy - (2 * W - 2 * L), ox - 2 * L)):
+                    along_a[hit] = is_a; found |= hit
+                    along[hit] = al[hit]; across[hit] = ac[hit]; bm[hit] = m; bk[hit] = k
+        assert found.all(), "herringbone cells must cover the plane"
+        val = _to_unit(_hash_vals(base, 3, cs + bm, ct + bk, along_a))
+        L, W, k2 = 2 * L, 2 * W, 2 * k2                 # remainders above are in doubled units
+    else:
+        # Basketweave: squares of n bricks, horizontal in the squares of one colour of a chequerboard
+        S = L
+        A = A + int(_hash_vals(base, 1) % _U(2 * S)); B = B + int(_hash_vals(base, 2) % _U(2 * S))
+        p, ra = _floordiv_rem(A, S); q, rb = _floordiv_rem(B, S)
+        along_a = (p + q) % 2 == 0
+        cross = np.where(along_a, rb, ra)
+        kk, across = _floordiv_rem(cross, W)
+        along = np.where(along_a, ra, rb)
+        val = _to_unit(_hash_vals(base, 3, p, q, kk))
+    rem_a, P_a = np.where(along_a, along, across), np.where(along_a, L, W)
+    rem_b, P_b = np.where(along_a, across, along), np.where(along_a, W, L)
+    s = max(sa, sb)
+    out[0] = val * np.float32(s)
+    out[1] = np.where(along_a, np.float32(1.0), np.float32(-1.0)) * np.float32(s)
+    for rem, P, s_, idx in ((rem_a, P_a, sa, (2, 4, 6, 7)), (rem_b, P_b, sb, (3, 5, 8, 9))):
+        for ch, f in zip(idx, _axis_feats(rem, P, k2)):
+            out[ch] = f * np.float32(s_)
 
 
 def param_lattice_field(seed, x0, y0, w, h, params, stride=4, device=None):
     """The N_PL parametric-lattice channels for the stage-0 cells [x0, x0+w) x [y0, y0+h): (N_PL, h, w)."""
-    Px, Py, num, den, vert, sx, sy = canon_params(params)
+    kind, rot, mirror = layout_of(params)
+    k2 = np.sqrt(2.0) if rot else 1.0                     # 45 degrees: a frame unit is 1/(64 sqrt 2) px
+    cp = (params[0] * k2, params[1] * k2) + tuple(params[2:6])
+    Px, Py, num, den, vert, sx, sy = canon_params(cp)
     out = np.zeros((N_PL, h * stride, w * stride), np.float32)
-    if Px or Py:
-        X = np.arange(x0 * stride, (x0 + w) * stride, dtype=np.int64)
-        Y = np.arange(y0 * stride, (y0 + h) * stride, dtype=np.int64)
+    X = np.arange(x0 * stride, (x0 + w) * stride, dtype=np.int64)
+    Y = np.arange(y0 * stride, (y0 + h) * stride, dtype=np.int64)
+    if rot:
+        FA, FB = X[None, :] + Y[:, None], Y[:, None] - X[None, :]     # the integer diagonals
+    else:
+        FA, FB = X[None, :], Y[:, None]
+    if kind and Px and Py:
+        _pattern(out, seed, FA, FB, Px, Py, kind, mirror, sx, sy, k2, (h * stride, w * stride))
+    elif kind == 0 and (Px or Py):
         if vert == 0:
-            Pu, Pv, U, V = Px, Py, X[None, :], Y[:, None]       # u along the rows, v across them
+            Pu, Pv, U, V = Px, Py, FA, FB                       # u along the rows, v across them
         else:
-            Pu, Pv, U, V = Py, Px, Y[:, None], X[None, :]
+            Pu, Pv, U, V = Py, Px, FB, FA
         base = _base(seed, 900)
         off_u = int(_hash_vals(base, 1) % _U(Pu)) if Pu else 0
         off_v = int(_hash_vals(base, 2) % _U(Pv)) if Pv else 0
@@ -221,13 +340,7 @@ def param_lattice_field(seed, x0, y0, w, h, params, stride=4, device=None):
         rowval = _to_unit(_hash_vals(base, 4, np.arange(int(r.min()), int(r.max()) + 1, dtype=np.int64)))[r - int(r.min())] if Pv else None
 
         def axis_feats(rem, P):
-            if rem is None:
-                return None
-            frac = (rem.astype(np.float64) / P)
-            ang = frac * (2 * np.pi)
-            dpx = np.minimum(rem, P - rem).astype(np.float64) / PL_UNIT
-            return [(2 * np.minimum(frac, 1 - frac)).astype(np.float32), (np.minimum(dpx, 12.0) / 12.0).astype(np.float32),
-                    np.sin(ang).astype(np.float32), np.cos(ang).astype(np.float32)]
+            return None if rem is None else _axis_feats(rem, P, k2)
         fu, fv = axis_feats(remu, Pu), axis_feats(remv, Pv)
         fx, fy = (fu, fv) if vert == 0 else (fv, fu)
         sa = max(sx, sy)

@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 from texsynth.noise import build_input, noise_field
 
@@ -239,3 +240,109 @@ def test_param_lattice_pitch_is_exact_after_a_billion_rows():
         pos = {_joint(f[2, y], 96) for y in range(96)}
         d = {_circ(x, min(pos), 96) for x in pos}
         assert len(pos) <= 4 and max(d) in (47, 48, 49), (y0, pos)
+
+
+# --- herringbone, basketweave and 45-degree layouts -----------------------------------------------------------
+LAYOUTS = [(96, 24, 0, 0, 1, 1, 1), (66, 28, 0, 0, 1, 1, 3), (66, 28, 0, 0, 1, 1, 11), (105, 36, 0, 0, 1, 1, 1), (301, 70, 0, 0, 1, 1, 13), (96, 48, 0, 0, 1, 1, 9), (90, 30, 0, 0, 1, 1, 5), (112, 28, 0, 0, 1, 1, 13),
+           (104, 52, 0, 0, 1, 1, 2), (102, 51, 0, 0, 1, 1, 6), (120, 60, 0.5, 0, 1, 1, 4), (80, 0, 0, 0, 1, 0, 4)]
+
+
+@pytest.mark.parametrize("params", LAYOUTS)
+def test_layout_window_is_the_crop_of_a_larger_window_at_far_offsets(params):
+    """Seams and determinism: any window is exactly the crop of a larger one, near the origin and 2^48 away."""
+    for o in (0, 10**6 + 7, 2**48 + 3, -2**47 + 5):
+        for stride in (4, 2, 1):
+            big = _pl(params, o - 40, o - 30, 150, 130, stride=stride)
+            small = _pl(params, o - 1, o + 6, 40, 25, stride=stride)
+            assert torch.equal(big[:, 36:61, 39:79], small), (params, o, stride)
+            assert torch.equal(small, _pl(params, o - 1, o + 6, 40, 25, stride=stride))
+    assert not torch.equal(_pl(params, seed=1), _pl(params, seed=2))
+
+
+def _brick_areas(params, n=400):
+    f = _pl(params, w=n, h=n, stride=1)
+    v = f[0].numpy()
+    edge = set(np.unique(np.concatenate([v[0], v[-1], v[:, 0], v[:, -1]])).tolist())
+    u, cnt = np.unique(v, return_counts=True)
+    return f, [int(c) for x, c in zip(u.tolist(), cnt) if x not in edge]
+
+
+@pytest.mark.parametrize("params,area", [((96, 24, 0, 0, 1, 1, 1), 96 * 24), ((96, 48, 0, 0, 1, 1, 9), 96 * 48),
+                                         ((105, 24, 0, 0, 1, 1, 1), 105 * 24), ((36, 24, 0, 0, 1, 1, 1), 36 * 24), ((60, 40, 0, 0, 1, 1, 9), 60 * 40), ((131.25, 30, 0, 0, 1, 1, 9), 131.25 * 30),
+                                         ((104, 52, 0, 0, 1, 1, 2), 104 * 52), ((150, 50, 0, 0, 1, 1, 2), 150 * 50)])
+def test_herringbone_and_basketweave_bricks_tile_the_plane(params, area):
+    """Every whole brick covers exactly length x width pixels, and half of the bricks point each way."""
+    f, areas = _brick_areas(params)
+    # borders fall between pixels, so a brick may gain or lose one row or column of pixels
+    assert len(areas) >= 10 and all(abs(a - area) <= params[0] for a in areas), (params, sorted(set(areas))[:5])
+    assert abs(np.mean(areas) / area - 1) < 0.01
+    share = float((f[1] > 0).float().mean())
+    assert 0.35 < share < 0.65
+
+
+@pytest.mark.parametrize("params", [(112, 28, 0, 0, 1, 1, 5), (240, 120, 0, 0, 1, 1, 13), (242, 242, 0, 0, 1, 1, 4),
+                                    (301, 70, 0, 0, 1, 1, 13)])
+def test_45_degree_layouts_keep_their_size(params):
+    """Turned 45 degrees, bricks keep their area in px (the turned axes are scaled back by sqrt 2)."""
+    f, areas = _brick_areas(params, n=900)
+    expect = params[0] * params[1]
+    assert areas and abs(np.median(areas) / expect - 1) < 0.03, (np.median(areas), expect)
+
+
+def _spectrum(f):
+    b = (torch.minimum(f[4], f[5]) * 12 < 1.5).double()
+    s = torch.fft.fft2(b - b.mean()).abs()
+    return (s / s.norm()).flatten()
+
+
+@pytest.mark.parametrize("params", [(96, 32, 0, 0, 1, 1, 1), (96, 32, 0, 0, 1, 1, 5), (120, 60, 0, 0, 1, 1, 4),
+                                    (96, 48, 0, 0, 1, 1, 2)])
+def test_transform_params_follows_turns_and_flips(params):
+    """The lattice of the turned or mirrored params looks like the turned or mirrored lattice (same power spectrum,
+    which ignores where the bricks start), closer than the lattice of the original params does."""
+    from texsynth.noise import transform_params
+    f = _pl(params, w=256, h=256, stride=1)
+    for k in range(4):
+        for flip in (False, True):
+            g = torch.rot90(f, k, (1, 2))
+            g = g.flip(2) if flip else g
+            if k % 2 and (params[6] & 3) == 0:
+                g = g[[0, 1, 3, 2, 5, 4, 8, 9, 6, 7]]          # x and y channels trade places
+            want = _spectrum(g)
+            got = float(want @ _spectrum(_pl(transform_params(params, k, 1.0, flip), w=256, h=256, stride=1)))
+            if transform_params(params, k, 1.0, flip) != tuple(params):
+                plain = float(want @ _spectrum(f))
+                assert got > plain + 0.05, (params, k, flip, got, plain)
+            assert got > 0.8, (params, k, flip, got)
+
+
+def test_layout_params_keep_their_layout_through_transforms():
+    from texsynth.noise import layout_of, transform_params
+    hb = (96, 32, 0, 0, 1.0, 1.0, 1)
+    assert transform_params(hb, 1)[6] == 9 and transform_params(hb, 0, 1.0, True)[6] == 9
+    assert transform_params(hb, 1, 1.0, True)[6] == 1 and transform_params(hb, 0, 2.0)[:2] == (192, 64)
+    hb45 = (96, 32, 0, 0, 1.0, 1.0, 5)
+    assert transform_params(hb45, 1)[6] == 13 and transform_params(hb45, 0, 1.0, True)[6] == 5
+    g45 = (120, 60, 0.5, 0, 1.0, 0.5, 4)
+    assert transform_params(g45, 0, 1.0, True) == (60, 120, 0.5, 1, 0.5, 1.0, 4)
+    assert transform_params((104, 52, 0, 0, 1, 1, 2), 3, 1.0, True) == (104, 52, 0, 0, 1, 1, 2)
+    assert transform_params((96, 48, 0.5, 0, 1.0, 0.5), 1, 1.0, True) == (48, 96, 0.5, 1, 0.5, 1.0)   # 6-tuples stay 6
+    assert layout_of((1, 2, 0, 0, 1, 1)) == (0, 0, 0) and layout_of((1, 2, 0, 0, 1, 1, 13.0)) == (1, 1, 1)
+
+
+@pytest.mark.parametrize("mirror", [0, 8])
+def test_chevron_planks_meet_on_straight_seams(mirror):
+    """Chevron: every plank spans one column (66 px), joints are 45-degree lines whose ends meet on the seams, and
+    the slant flips from column to column."""
+    f = _pl((66, 28, 0, 0, 1, 1, 3 + mirror), w=400, h=400, stride=1)
+    if mirror:
+        f = f.transpose(1, 2)                                   # seams horizontal: turn back to vertical seams
+    d_seam = f[4] * 12                                          # px to the nearest seam, capped at 12
+    seams = (d_seam < 0.75).float().mean(0) > 0.9               # whole pixel columns on a seam
+    xs = torch.nonzero(seams).flatten().tolist()
+    gaps = {b - a for a, b in zip(xs, xs[1:]) if b - a > 2}
+    assert gaps and all(abs(g - 66) <= 1 for g in gaps), xs
+    slant = f[1]
+    assert (slant[:, xs[0] + 5] * slant[:, xs[0] + 5 + 66] < 0).all()  # neighbouring columns slant opposite ways
+    _, areas = _brick_areas((66, 28, 0, 0, 1, 1, 3 + mirror))
+    assert areas and abs(np.median(areas) / (66 * 28 * np.sqrt(2)) - 1) < 0.02   # parallelogram 66 wide, 39.6 tall

@@ -161,6 +161,8 @@ def main():
                     "or comma-separated names (train.py turns only the isotropic ones)")
     ap.add_argument("--focus", default="", help="training textures to draw more often (comma-separated names)")
     ap.add_argument("--focus-frac", type=float, default=0.5, help="share of each batch drawn from --focus")
+    ap.add_argument("--lattice-layouts", default="", help="JSON file {texture: [px, py, bond, vert, sx, sy, layout]} of "
+                    "hand-set parametric lattices (herringbone, basketweave, 45-degree grids) that replace the measured ones")
     ap.add_argument("--no-lattice", default="", help="textures whose measured lattice is false: train them with none "
                     "(the label is stored in model.pt, so --texture renders use it)")
     ap.add_argument("--flow-dir", action="store_true", help="stretch the coarse noise along each texture's measured "
@@ -248,6 +250,11 @@ def main():
     if a.plattice:
         for n, x in {**exemplars, **hold_ex}.items():
             labels[n] = lattice_params(x.permute(1, 2, 0).numpy().astype(np.float64) / 255.0)
+        if a.lattice_layouts:
+            for n, v in json.load(open(a.lattice_layouts)).items():
+                if n in labels:
+                    labels[n] = tuple(v)
+                    print(f"lattice of {n} set by hand: {tuple(v)}", flush=True)
         for n in (v for v in a.no_lattice.split(",") if v):
             labels[n] = (0.0, 0.0, 0.0, 0, 0.0, 0.0)
         json.dump(labels, open(os.path.join(a.out, "lattice_labels.json"), "w"), indent=1)
@@ -335,7 +342,7 @@ def main():
         augs = [Aug(r, a.color_aug, a.rotate == "all" or n in a.rotate.split(",")) for n in idx]
         scales = [float(np.exp(r.uniform(-np.log(a.rescale), np.log(a.rescale)))) if a.rescale > 1 and r.random() < a.rescale_p
                   else 1.0 for _ in idx]
-        pls = [transform_params(labels[n], g.k, s_) for n, g, s_ in zip(idx, augs, scales)] if cfg.plattice else None
+        pls = [transform_params(labels[n], g.k, s_, g.flip) for n, g, s_ in zip(idx, augs, scales)] if cfg.plattice else None
         fls = [transform_flow(flows[n], g.k, g.flip, s_) for n, g, s_ in zip(idx, augs, scales)] if flows else None
         if cfg.layout_ch:
             z, c, zl, lay = noise_batch_layout(model, a.seed, a.batch, a.patch, r, "cpu")
