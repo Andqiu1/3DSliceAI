@@ -1,6 +1,6 @@
 """Export the fracture network for the page's cutting demo (pages/assets/fracture.js).
 
-    python scripts/export_fracture_web.py models/fracture_stone/model.pt
+    python scripts/export_fracture_web.py models/fracture_net/model.pt
 
 Writes model.json (layers, offsets, brightness range of each material) and model.bin: float16 weights,
 each convolution packed four channels per texel in the order the WebGL shaders read them, then the biases.

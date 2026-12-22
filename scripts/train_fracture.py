@@ -35,8 +35,8 @@ from PIL import Image
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(ROOT, "src"))
-from texsynth.data import load_color_and_height
-from texsynth.device import pick_device
+from texsynth.data import load_color
+from texsynth.device import pick_device, sync
 from texsynth.fracnet import STRIDE, FractureNet, lower_cost, surface_cost
 from texsynth.fracture import break_surface, break_surface_open, graph_field, surface_energy
 from texsynth.toughness import luminance_range, stone_toughness
@@ -48,11 +48,12 @@ def make_examples(materials, per_material, size, depth, iterations, rng, device)
     """Solved slabs: for each, the logarithm of its toughness (D, S, S), the break (S, S) and the color."""
     examples, luminance = [], {}
     for material in materials:
-        color = load_color_and_height(material)[0][:3]
+        color = load_color(material)
         luminance[material] = luminance_range(color)
         for k in range(per_material):
             start = time.time()
-            shifted = torch.roll(color, (int(rng.integers(0, size)), int(rng.integers(0, size))), (1, 2))[:, :size, :size]
+            shifted = torch.roll(color, (int(rng.integers(0, color.shape[1])), int(rng.integers(0, color.shape[2]))),
+                                 (1, 2))[:, :size, :size]
             if rng.random() < 0.5:
                 shifted = shifted.flip(2)
             u0, v0 = (int(c) for c in rng.integers(-(1 << 20), 1 << 20, 2))
@@ -94,6 +95,19 @@ def slopes(height):
     return height[..., :, 1:] - height[..., :, :-1], height[..., 1:, :] - height[..., :-1, :]
 
 
+def full_loss(net, x, y, w_slope, w_energy):
+    """The loss of a network that reads whole slabs, on one batch, and its parts for the log: how far its surface
+    is from the solver's, how far its slopes are, and its energy against the solver's."""
+    guess = net(x)
+    toughness = x.exp()
+    distance = (guess - y).abs().mean()
+    (gx, gy), (tx, ty) = slopes(guess), slopes(y)
+    slope = (gx - tx).abs().mean() + (gy - ty).abs().mean()
+    energy = (surface_cost(guess.clamp(0.5, net.depth - 0.5), toughness) / surface_cost(y, toughness)).mean()
+    return (distance + w_slope * slope + w_energy * energy,
+            {"distance": distance.item(), "slope": slope.item(), "energy": energy.item()})
+
+
 def roughness(height):
     gx, gy = slopes(height)
     return float(torch.sqrt((gx ** 2).mean() + (gy ** 2).mean()))
@@ -126,23 +140,19 @@ def measure(net, held_out, size, iterations, device, polish=50):
     mean = {k: float(np.mean([r[k] for r in rows])) for k in rows[0] if k not in ("material", "blows")}
     # Time for one face of 256 x 256 pixels: the network's pass and the solver's steps.
     slab = held_out[0]["log_toughness"][:, lo:lo + 256, lo:lo + 256].float().exp()
-    if device != "cpu":
-        torch.cuda.synchronize()
+    sync(device)
     start = time.time()
     for _ in range(5):
         net(slab.log()[None])
-    if device != "cpu":
-        torch.cuda.synchronize()
+    sync(device)
     mean["network_seconds"] = (time.time() - start) / 5
     start = time.time()
     lower_cost(net(slab.log()[None]), slab[None], polish)
-    if device != "cpu":
-        torch.cuda.synchronize()
+    sync(device)
     mean["network_and_polish_seconds"] = time.time() - start
     start = time.time()
     break_surface_open(slab, iterations=iterations)
-    if device != "cpu":
-        torch.cuda.synchronize()
+    sync(device)
     mean["solver_seconds"] = time.time() - start
     return mean, rows
 
@@ -228,33 +238,29 @@ def main():
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=0.0)
     print(f"network: {net.n_params():,} parameters, {len(train)} slabs to learn from, {len(held_out)} held out", flush=True)
     log, start = [], time.time()
+    summary = rows = None                    # the last step's measurement, kept for model.pt
     for step in range(1, a.steps + 1):
         for group in opt.param_groups:
             group["lr"] = a.lr * (0.02 + 0.98 * 0.5 * (1.0 + math.cos(math.pi * step / a.steps)))
         x, y = batch_of(train, a.batch, a.crop, a.size, rng, device)
-        guess = net(x)
-        toughness = x.exp()
-        distance = (guess - y).abs().mean()
-        (gx, gy), (tx, ty) = slopes(guess), slopes(y)
-        slope = (gx - tx).abs().mean() + (gy - ty).abs().mean()
-        energy = (surface_cost(guess.clamp(0.5, a.depth - 0.5), toughness) / surface_cost(y, toughness)).mean()
-        loss = distance + a.w_slope * slope + a.w_energy * energy
+        loss, parts = full_loss(net, x, y, a.w_slope, a.w_energy)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
         if step % 250 == 0 or step == a.steps:
-            row = {"step": step, "distance": distance.item(), "slope": slope.item(), "energy": energy.item(),
-                   "seconds": time.time() - start}
+            row = {"step": step, **parts, "seconds": time.time() - start}
             if step % 1000 == 0 or step == a.steps:
                 net.eval()
-                row["held_out"], _ = measure(net, held_out, a.size, tuple(a.iterations), device, a.polish)
+                summary, rows = measure(net, held_out, a.size, tuple(a.iterations), device, a.polish)
+                row["held_out"] = summary
                 picture(net, held_out, a.size, os.path.join(a.out, f"samples_step{step}.png"), polish=a.polish)
                 net.train()
             log.append(row)
             print(json.dumps(row), flush=True)
 
     net.eval()
-    summary, rows = measure(net, held_out, a.size, tuple(a.iterations), device, a.polish)
+    if summary is None:                      # no steps: measure the untrained network
+        summary, rows = measure(net, held_out, a.size, tuple(a.iterations), device, a.polish)
     torch.save({"kind": "fracture", "cfg": net.config(), "state": {k: v.cpu() for k, v in net.state_dict().items()},
                 "luminance": luminance, "disorder": 0.6, "polish": a.polish, "materials": list(a.materials), "step": a.steps,
                 "params": net.n_params(), "solver_iterations": list(a.iterations), "held_out": summary},

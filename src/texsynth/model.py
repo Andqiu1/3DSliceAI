@@ -13,7 +13,9 @@ modulated per channel by a linear function of the code (FiLM: scale and shift). 
 modulation is constant over space, so it adds no spatial dependence and the locality and
 seam guarantees are unchanged.  A new texture needs only a new code (generator frozen).
 """
-from dataclasses import dataclass, field, asdict
+from __future__ import annotations   # "GenConfig | None" on Python 3.9 too
+
+from dataclasses import dataclass, asdict
 from typing import Tuple
 
 from .noise import N_CELL_FULL, N_CELL_STAGE, N_LATTICE, N_PL, N_STREAK
@@ -159,8 +161,9 @@ class LayoutNet(nn.Module):
 
 
 class Generator(nn.Module):
-    def __init__(self, cfg: GenConfig = GenConfig()):
+    def __init__(self, cfg: GenConfig | None = None):
         super().__init__()
+        cfg = cfg or GenConfig()          # a new one each time, not one shared by every model
         assert len(cfg.widths) == len(cfg.dilations)
         self.cfg = cfg
         self.stride = cfg.stride

@@ -9,8 +9,8 @@ It writes, into the project's SliceData (made by scripts/export_unreal_sim.py):
                                 Its weights are rounded to half precision first, as model.bin stores them.
   fracture/fracture.onnx        the fracture network in 8 bits (ONNX Runtime's static quantization, calibrated
   fracture/model.json           on slabs of stone, half of them read from a block's toughness as the plugin reads
-                                them; the last layer stays in 32 bits), and its settings with the polish of the
-                                checkpoint.
+                                them; the last layer stays in 32 bits), and its settings with --polish steps of
+                                polish (20 by default; the previews get none).
   fracture_preview/...          the same for a preview network from scripts/train_fracture_fast.py, if given.
   fracture_preview4/...         a second preview network for breaks at a quarter of the resolution (big faces), if
                                 given; the first then does those at half.
@@ -36,7 +36,7 @@ import torch
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(ROOT, "src"))
 from texsynth.cracks import Cracks
-from texsynth.data import load_color_and_height
+from texsynth.data import load_color
 from texsynth.fracnet import Fracture
 from texsynth.toughness import block_toughness, slab_from_block, stone_toughness
 from train_fracture_fast import BLOCK, block_frame, crack_lift
@@ -84,9 +84,10 @@ def slabs(fr, n, size, step, rng, grid_share=0.75, how="sample"):
     with how="mean" its mean.  A share of grid_share of them are read from a block's toughness, as the plugin reads
     them; the others are hashed."""
     out, block = [], None
+    colors = {m: load_color(m) for m in list(fr.meta["luminance"])[:n]}   # each photo once, not once a slab
     for k in range(n):
         material = list(fr.meta["luminance"])[k % len(fr.meta["luminance"])]
-        color = load_color_and_height(material)[0][:3]
+        color = colors[material]
         side = size * step
         x0, y0 = (int(c) for c in rng.integers(0, color.shape[1] - side, 2))
         crop = color[:, y0:y0 + side, x0:x0 + side]
@@ -155,7 +156,7 @@ def export_fracture(ckpt, folder, threads, step, polish, scratch):
     for key in ("ops", "biasAt", "heldOut", "steps"):   # the browser's weights and notes, not this network's
         settings.pop(key, None)
     settings.update({"depth": fr.depth, "params": fr.net.n_params(), "widths": list(fr.net.widths),
-                     "dilations": list(fr.net.dilations), "polish": polish if polish is not None else int(fr.meta.get("polish", 20)),
+                     "dilations": list(fr.net.dilations), "polish": polish,
                      "checkpoint": os.path.relpath(os.path.abspath(ckpt), ROOT).replace("\\", "/")})
     if step > 1:
         settings["preview"] = fr.meta.get("preview", {"steps": [2, 4]})

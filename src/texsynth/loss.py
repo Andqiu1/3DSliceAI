@@ -138,7 +138,7 @@ def spectrum_loss(gen, ref, smooth=3, eps=1e-8, peak_weight=4.0):
     Windowed (Hann) so the crop edge adds no spikes of its own.  The loss is the mean absolute log-power
     difference plus `peak_weight` times its largest per-sample bins, so one narrow spike is not averaged away."""
     def logps(x):
-        g = 0.299 * x[:, 0] + 0.587 * x[:, 1] + 0.114 * x[:, 2]
+        g = _luminance(x)
         g = g - g.mean(dim=(1, 2), keepdim=True)
         h, w = g.shape[-2:]
         px = torch.fft.rfft(g * torch.hann_window(w, device=g.device)[None, None, :], dim=2)
@@ -165,33 +165,29 @@ PATCHY_BANDS = ((1.0, 2.0, 64), (2.0, 4.0, 64), (4.0, 8.0, 96), (8.0, 16.0, 128)
                 (2.0, 4.0, 192), (4.0, 8.0, 192), (8.0, 16.0, 256))
 
 
-def _gauss_blur(x, sigma):
-    """Gaussian blur of (N,1,H,W) by multiplying the spectrum (periodic boundary; the caller crops the edge)."""
-    h, w = x.shape[-2:]
-    fy = torch.fft.fftfreq(h, device=x.device)[:, None]
-    fx = torch.fft.rfftfreq(w, device=x.device)[None, :]
-    k = torch.exp(-2 * (torch.pi * sigma) ** 2 * (fx ** 2 + fy ** 2))
-    return torch.fft.irfft2(torch.fft.rfft2(x) * k, s=(h, w))
-
-
 def patchiness(x, bands=PATCHY_BANDS):
     """How unevenly structure of each size is spread over an image: (N, n_usable_bands).
 
-    Band-pass the luminance, take the local energy (squared band signal averaged over a sliding window)
+    Band-pass the luminance (the difference of two Gaussian blurs, periodic at the edge), take the local energy (squared band signal averaged over a sliding window)
     and return its coefficient of variation over positions.  Real crack patterns are patchy (busy at one
     size here, calm there) and give a high value; a generator that repeats one crack size everywhere
     gives a low one.  The edge, where the periodic blur wraps around, is cropped."""
-    g = (0.299 * x[:, 0] + 0.587 * x[:, 1] + 0.114 * x[:, 2])[:, None]
+    g = _luminance(x)[:, None]
+    h, w = g.shape[-2:]
+    fy = torch.fft.fftfreq(h, device=x.device)[:, None]
+    fx = torch.fft.rfftfreq(w, device=x.device)[None, :]
+    falloff = -2 * torch.pi ** 2 * (fx ** 2 + fy ** 2)      # a blur of width s multiplies the spectrum by exp(s^2 * this)
+    spectrum = torch.fft.rfft2(g)                           # one transform serves every band
     out = []
     for s0, s1, win in bands:
-        b = _gauss_blur(g, s0) - _gauss_blur(g, s1)
         m = int(3 * s1)                                     # the periodic blur is wrong this close to the edge
-        e = (b ** 2)[..., m:-m, m:-m]
-        if min(e.shape[-2:]) < win + win // 2:              # fewer than 2 x 2 windows: no statistic
+        if min(h, w) - 2 * m < win + win // 2:              # fewer than 2 x 2 windows: no statistic
             continue
+        band = torch.exp(s0 ** 2 * falloff) - torch.exp(s1 ** 2 * falloff)
+        e = (torch.fft.irfft2(spectrum * band, s=(h, w)) ** 2)[..., m:-m, m:-m]
         loc = F.avg_pool2d(e, win, stride=win // 2).flatten(1)
         out.append(loc.std(dim=1) / (loc.mean(dim=1) + 1e-8))
-    return torch.stack(out, dim=1)
+    return torch.stack(out, dim=1) if out else g.new_zeros((g.shape[0], 0))
 
 
 def patchiness_loss(gen, ref, floor=0.02):
@@ -201,6 +197,8 @@ def patchiness_loss(gen, ref, floor=0.02):
     Comparing each generated patch with a random exemplar patch rewards the *average* patch, whose
     crack sizes are even everywhere; this term asks for the typical amount of variation instead."""
     pg, pr = patchiness(gen), patchiness(ref.detach())
+    if pg.shape[1] == 0:                                    # an image too small for any band has nothing to match
+        return gen.new_zeros(())
     return (torch.log(pg + floor) - torch.log(pr + floor)).abs().mean()
 
 
@@ -238,7 +236,7 @@ def axis_autocorr(s, max_lag):
     estimate is not biased towards small lags; the mean is removed and lag 0 is 1.  Periodic structure
     (courses of bricks, plank edges, tiles) shows up as peaks at its pitch; the width of the central peak is the
     size of the grain."""
-    n, h, w = s.shape
+    _, h, w = s.shape
     max_lag = min(max_lag, h - 2, w - 2)
     s = s - s.mean(dim=(1, 2), keepdim=True)
     f = torch.fft.rfft2(s, s=(2 * h, 2 * w))

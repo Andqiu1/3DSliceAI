@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Infinite textures and breakable blocks</title>
-<link rel="stylesheet" href="assets/talk.css?v=20261220">
+<link rel="stylesheet" href="assets/talk.css?v=20261221p">
 </head>
 <body>
 <main id="stage">
@@ -190,17 +190,17 @@
     <figure style="width:640px;flex:none"><img src="assets/talk/cracks.jpg" alt="Four hammer hits seen from above. Top row: the cracks in the simulation. Bottom row: the cracks our network drew."></figure>
     <div style="flex:1">
       <ul class="ticks points">
-    <li>We simulated 8,300 hits and trained a network on them</li>
-    <li>It finds 75% of the cracks. Our old rule found 42%</li>
+    <li>We simulated 10,000 hits and trained a network on them</li>
+    <li>It finds 78% of the cracks. Our old rule found 42%</li>
   </ul>
     </div>
   </div>
   <aside class="notes">
     <p><b>1 minute.</b> The last slide was the shape of one crack. This one is how many cracks a hit makes and which way they go.</p>
     <p>Our first try was a rule we wrote: cracks go where the stone is darkest. Now we simulate the hit. Waves go out from the hammer, and the stone cracks where it's pulled too hard. Nobody tells it how many cracks to make.</p>
-    <p>The simulation takes seconds on the H100, so we trained a small network (half a million weights) on about 8,300 hits. That runs in the browser.</p>
+    <p>The simulation takes seconds on the H100, so we trained a small network (half a million weights) on about 10,000 hits: 8,300 with the hammer, the rest with the chisel. That runs in the browser.</p>
     <p>The picture is four hits from above. Top row is the simulation, bottom row is our network. On the far right it missed a fork.</p>
-    <p>Numbers are on 768 hits it hadn't seen, half of them at a slant. A crack counts as found if ours is within 15 degrees. 75% found, against 42% for the old rule. It also gets right whether the block breaks or holds 94% of the time (old rule: 77%).</p>
+    <p>Numbers are on 768 hits it hadn't seen, half of them at a slant. A crack counts as found if ours is within 15 degrees. 78% found, against 42% for the old rule. It also gets right whether the block breaks or holds 96% of the time (old rule: 77%).</p>
     <p><b>If asked if this is real physics:</b> the simulation is, but it's flat. It squashes the block along the direction of the hit. We haven't checked it against real hits.</p>
   </aside>
 </section>
@@ -328,10 +328,10 @@
 </main>
 <div id="notes" aria-live="polite"><h3 id="notesHead">Notes</h3><div id="notesBody"></div></div>
 <div id="nav"><button type="button" id="prev">Back</button><button type="button" id="next">Next</button><button type="button" id="full">Full screen</button><button type="button" id="notesBtn" aria-pressed="false" title="Show speaker notes (N)">Notes</button></div>
-<script src="assets/universal.js?v=20261221n"></script>
-<script src="assets/fracture.js?v=20261220"></script>
+<script src="assets/universal.js?v=20261223"></script>
+<script src="assets/fracture.js?v=20261221p"></script>
 <script src="assets/cracks.js?v=20261220"></script>
-<script src="assets/cut.js?v=20261220"></script>
+<script src="assets/cut.js?v=20261221p"></script>
 <script src="assets/talk.js?v=20261220"></script>
 </body>
 </html>

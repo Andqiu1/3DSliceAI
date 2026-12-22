@@ -140,17 +140,6 @@ void FSliceCrackNet::Drive(const FVector3d& D, const FVector3d& N, FVector3d& Ou
 	OutShare = FMath::Max(0.0, Straight) / Bite;
 }
 
-double FSliceCrackNet::Softness(int32 R, int32 G, int32 B, const FString& Material) const
-{
-	const FVector2d* Range = Luminance.Find(Material);
-	if (!Range) return 1.0;
-	const double* VeinOf = Vein.Find(Material);
-	const double V = (VeinOf && *VeinOf != 0.0) ? *VeinOf : 0.8;
-	const double Dark = 1.0 - FMath::Clamp(((R * 0.299 + G * 0.587 + B * 0.114) / 255.0 - Range->X) / (Range->Y - Range->X), 0.0, 1.0);
-	const double T = FMath::Clamp((Dark - 0.4) / 0.4, 0.0, 1.0);
-	return 1.0 - V * T * T * (3.0 - 2.0 * T);
-}
-
 // Smooth hashed noise of about unit variance at the points (Us[i], Vs[i]), in voxels.
 void FSliceCrackNet::Flaws(int64 Seed, const TArray<double>& Us, const TArray<double>& Vs, TArray<double>& Out) const
 {
@@ -205,7 +194,8 @@ TArray<float> FSliceCrackNet::Features(const FFeatureArgs& A) const
 	In.SetNumZeroed(Us.Num());
 	Value.SetNumZeroed(Us.Num());
 	const TArray<double>& Weight = DepthWeights();
-	// Softness() for this material, looked up once instead of at every sample.
+	// The softness of a color (cracks.js softness): 1, and less where this material is dark, because veins are weak.
+	// Its range and vein are looked up once, not at every sample.
 	const FVector2d* Range = Luminance.Find(A.Material);
 	const double* VeinOf = Vein.Find(A.Material);
 	const double VeinHere = (VeinOf && *VeinOf != 0.0) ? *VeinOf : 0.8;
@@ -456,7 +446,6 @@ TArray<TArray<double>> FSliceCrackNet::Thin(TArray<TArray<double>> Found, const 
 
 FSliceCrackNet::FPrediction FSliceCrackNet::Predict(const TArray<float>& X, double InSliver) const
 {
-	const double Start = FPlatformTime::Seconds();
 	const int32 N = Rings * Angles;
 	const TArray<float> Map = Chance(X);
 	const float* Area = X.GetData() + N;
@@ -471,6 +460,5 @@ FSliceCrackNet::FPrediction FSliceCrackNet::Predict(const TArray<float>& X, doub
 			Path.Add(FVector2d(Radius * FMath::Cos(Column[K] * Turn()), Radius * FMath::Sin(Column[K] * Turn())));
 		}
 	}
-	Out.Ms = (FPlatformTime::Seconds() - Start) * 1000.0;
 	return Out;
 }

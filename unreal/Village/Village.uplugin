@@ -1,0 +1,23 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1",
+	"FriendlyName": "Village",
+	"Description": "An abandoned village made from one number: land, lanes, houses and textures, all of which can be broken with a hammer, a pickaxe and an axe.  Part of 3DSliceAI.",
+	"Category": "Simulation",
+	"CreatedBy": "3DSliceAI",
+	"CanContainContent": false,
+	"Modules": [
+		{
+			"Name": "Village",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "NNERuntimeORT",
+			"Enabled": true
+		}
+	]
+}

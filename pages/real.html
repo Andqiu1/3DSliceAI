@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Real or game?</title>
+<meta name="description" content="Two pictures of one material: one is a photograph, one was made by a neural network. Click the real one.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/quiz.css">
+<link rel="stylesheet" href="assets/real.css?v=5">
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="index.html">/real or game</a>
+    <a class="l" href="index.html">Project page</a>
+    <a class="l" href="quiz.html">Texture quiz</a>
+    <a class="l" href="presentation.html">Presentation</a>
+    <a class="cta" href="https://github.com/Andqiu1/3DSliceAI">Source</a>
+  </div>
+</nav>
+
+<main class="wrap quiz">
+  <h1>Real or game?</h1>
+  <p class="lede">One picture is a photograph. The other was made by one of our neural networks, or shows a wall in our village game. Click the real one, and the next pair follows by itself. There is always another pair, with new pictures. Your answers are stored, and we will use them to make the game look more real.</p>
+
+  <div class="play">
+    <section class="panel" aria-labelledby="rTitle">
+      <h2 id="rTitle">Loading the pictures</h2>
+      <div class="pair" role="group" aria-label="Two pictures. Pick the real one.">
+        <button type="button" class="pick" id="rL" aria-label="Left picture" disabled><img alt="" id="rLimg"><span class="tag" id="rLtag"></span></button>
+        <button type="button" class="pick" id="rR" aria-label="Right picture" disabled><img alt="" id="rRimg"><span class="tag" id="rRtag"></span></button>
+      </div>
+      <p class="verdict" id="rVerdict" aria-live="polite">&nbsp;</p>
+      <p class="small">Keys: left and right arrow. It goes on for as long as you like.</p>
+    </section>
+
+    <aside class="panel stats" aria-label="Your answers">
+      <p class="big"><b id="sShare">0</b> <span id="sOf">answers so far</span></p>
+      <div id="sMeter"></div>
+      <dl>
+        <dt>Last 20</dt><dd id="sLast"></dd>
+        <dt>Right in a row</dt><dd id="sRow"></dd>
+        <dt>Typical time</dt><dd id="sTime"></dd>
+        <dt>Against the network</dt><dd id="sNet"></dd>
+        <dt>Against the game</dt><dd id="sGame"></dd>
+      </dl>
+      <h3>By material</h3>
+      <p class="small" id="sNone">Comes with your first answer.</p>
+      <ul id="sMaterials"></ul>
+      <p class="small" id="rStored"></p>
+      <p class="acts"><button type="button" class="btn primary" id="rSend">Send my answers</button> <button type="button" class="btn" id="rSave">Save as a file</button> <button type="button" class="btn" id="rForget">Delete</button></p>
+      <p class="small" id="rSaid" aria-live="polite"></p>
+    </aside>
+  </div>
+
+  <p class="note">Both pictures of a pair are made in your browser. The real one is a piece of a scanned photograph with its measured height. The other one is the same material, made by the network at a random place, color and height. Both get the same sun, which stands somewhere else in every pair, with shade and shadows worked out from the height. Walls of the game itself come in between, each of them once. They have the sun of the game, and the photographs beside them get one from the side.</p>
+  <p class="note">Each answer is stored in this browser: how both pictures were made, which one you picked, when, and how long it took. Nothing leaves it by itself. "Send my answers" opens a public issue on GitHub with them filled in, for which you need an account there.</p>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>Infinite Texture Synthesis, a project in progress. <a href="index.html">Project page</a>, <a href="quiz.html">texture quiz</a>, <a href="https://github.com/Andqiu1/3DSliceAI">source</a></div>
+    <div>Not a product. Photographs are CC0 (Poly Haven).</div>
+  </div>
+</footer>
+
+<script src="assets/real.js?v=6"></script>
+</body>
+</html>

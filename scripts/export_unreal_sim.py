@@ -7,6 +7,7 @@ It copies, into the project:
   SliceData/cut        the blocks of the browser demo (index.json and the two atlases of each block)
   SliceData/cracks     the crack network, as the browser reads it (model.json and model.bin)
   SliceData/fracture   the fracture network: model.json for its settings, fracture.onnx for Unreal's NNE
+  SliceData/statue     the statue the block can start as (made once by make_statue_shape.py, about half a minute)
 
 The ONNX file is exported from models/fracture_net/model.pt and checked against PyTorch with onnxruntime when
 that is installed.  --add-code gives a Blueprint-only project the small C++ module it needs before Unreal will
@@ -134,6 +135,16 @@ def main():
         note = "copied"
     else:
         note = export_onnx(onnx_path)
+    statue = os.path.join(data, "statue", "statue.shape")
+    if not os.path.exists(statue):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import make_statue_shape
+        from pathlib import Path
+
+        if make_statue_shape.MESH.exists():
+            depth, _ = make_statue_shape.make_shape(make_statue_shape.MESH, 154, (224, 160, 160))
+            make_statue_shape.write_shape(Path(statue), depth)
+            print(f"statue  -> {statue}")
     print(f"plugin  -> {plugin}")
     print(f"data    -> {data}")
     print(f"fracture.onnx {note}")

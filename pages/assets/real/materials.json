@@ -1,0 +1,131 @@
+{
+ "models": {
+  "a633ae": "model_village/",
+  "bbb3ad": "model_height/"
+ },
+ "scans": {
+  "random_bricks_thick": 17.0,
+  "clay_roof_tiles_02": 26.0,
+  "cobblestone_floor_08": 22.0,
+  "dark_rock": 30.0,
+  "soil": 18.0,
+  "trail": 16.0,
+  "pine": 6.0,
+  "marble": 7.0,
+  "osb": 4.0,
+  "mossy_brick": 10.6,
+  "mossy_stone_wall": 17.9,
+  "mossy_sandstone": 10.8,
+  "grey_roof_tiles_02": 8.2
+ },
+ "materials": [
+  {
+   "name": "brick",
+   "model": "a633ae",
+   "net": "random_bricks_thick",
+   "scan": "random_bricks_thick",
+   "relief": 17,
+   "free": false
+  },
+  {
+   "name": "clay roof tiles",
+   "model": "a633ae",
+   "net": "clay_roof_tiles_02",
+   "scan": "clay_roof_tiles_02",
+   "relief": 26,
+   "free": false
+  },
+  {
+   "name": "cobblestones",
+   "model": "a633ae",
+   "net": "cobblestone_floor_08",
+   "scan": "cobblestone_floor_08",
+   "relief": 22,
+   "free": true
+  },
+  {
+   "name": "rock",
+   "model": "a633ae",
+   "net": "dark_rock",
+   "scan": "dark_rock",
+   "relief": 30,
+   "free": true
+  },
+  {
+   "name": "soil",
+   "model": "a633ae",
+   "net": "soil",
+   "scan": "soil",
+   "relief": 18,
+   "free": true
+  },
+  {
+   "name": "trail",
+   "model": "a633ae",
+   "net": "trail",
+   "scan": "trail",
+   "relief": 16,
+   "free": true
+  },
+  {
+   "name": "pine",
+   "model": "a633ae",
+   "net": "pine",
+   "scan": "pine",
+   "relief": 6,
+   "free": false
+  },
+  {
+   "name": "marble",
+   "model": "bbb3ad",
+   "net": "marble",
+   "scan": "marble",
+   "relief": 7,
+   "free": true
+  },
+  {
+   "name": "wood board",
+   "model": "bbb3ad",
+   "net": "osb",
+   "scan": "osb",
+   "relief": 4,
+   "free": true
+  }
+ ],
+ "walls": {
+  "brick": [
+   {
+    "scan": "mossy_brick",
+    "zoom": 184
+   },
+   {
+    "scan": "random_bricks_thick",
+    "zoom": 133
+   }
+  ],
+  "old stone wall": [
+   {
+    "scan": "mossy_stone_wall",
+    "zoom": 133
+   }
+  ],
+  "cut stone": [
+   {
+    "scan": "mossy_sandstone",
+    "zoom": 140
+   }
+  ],
+  "clay roof tiles": [
+   {
+    "scan": "clay_roof_tiles_02",
+    "zoom": 81
+   }
+  ],
+  "slate roof": [
+   {
+    "scan": "grey_roof_tiles_02",
+    "zoom": 178
+   }
+  ]
+ }
+}

@@ -1,0 +1,1320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Architecture</title>
+<meta name="description" content="How the texture model and the breaking networks are built: inputs, layers, parameter counts, receptive field, training and tests. A technical reference for a student project in progress.">
+<meta property="og:title" content="Architecture">
+<meta property="og:description" content="Exact layer tables, diagrams and checks for the texture generator, its encoder and the three breaking networks.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/architecture.css?v=1797893137">
+</head>
+<body>
+
+<div class="bar"><div class="in">
+  <a class="crumb" href="index.html">/architecture</a>
+  <div class="seg" role="group" aria-label="View"><button type="button" data-mode="regular" aria-pressed="true">Regular</button><button type="button" data-mode="compact" aria-pressed="false">Compact</button></div>
+  <button type="button" class="nbtn" id="notesBtn" aria-pressed="false" title="Show presenter notes (N)">Notes</button>
+  <a class="l" href="index.html">Project</a>
+  <a class="l" href="index.html#universal">Live viewer</a>
+  <a class="l" href="presentation.html">Presentation</a>
+  <a class="pill" href="https://github.com/Andqiu1/3DSliceAI">Source</a>
+</div></div>
+
+<header class="hero"><div class="in">
+  <div class="eyebrow">Technical reference · run L, <code style="font-size:inherit;background:none;border:0;padding:0;color:inherit;text-transform:none;letter-spacing:.02em">models/universal_height</code></div>
+  <h1>Architecture</h1>
+  <p class="lede">How a hashed random field becomes colour, height and normal maps, and how the three networks that break the blocks are built. Every number here is read from the checkpoints and the code in the repository, and the images are drawn by that code. This is a student project in progress, so the last section lists what does not work yet.</p>
+  <div class="mosaic" aria-hidden="true">
+    <figure><img src="assets/img/arch_h1.jpg" alt="" width="192" height="192"><span>hashed noise</span></figure>
+    <figure><img src="assets/img/arch_h2.jpg" alt="" width="192" height="192"><span>lattice</span></figure>
+    <i>generator</i>
+    <figure><img src="assets/img/arch_h3.jpg" alt="" width="192" height="192"><span>colour</span></figure>
+    <figure><img src="assets/img/arch_h4.jpg" alt="" width="192" height="192"><span>normals</span></figure>
+  </div>
+  <div class="spec">
+    <div><b class="num">3.29<small>M</small></b><span>generator parameters, 9 convolutions</span></div>
+    <div><b class="num">2.20<small>M</small></b><span>encoder parameters, on a frozen VGG-19</span></div>
+    <div><b class="num">83</b><span>numbers that describe one texture</span></div>
+    <div><b class="num">96<small>px</small></b><span>receptive field of one output pixel</span></div>
+    <div><b class="num">0</b><span>normalisation, attention or pooling layers</span></div>
+    <div><b class="num">4</b><span>generated channels: R, G, B, height</span></div>
+  </div>
+  <div class="legend" aria-label="Colour key for the diagrams">
+    <span><i style="background:var(--noise)"></i>hashed inputs</span>
+    <span><i style="background:var(--code)"></i>texture code</span>
+    <span><i style="background:var(--net)"></i>generator</span>
+    <span><i style="background:var(--out)"></i>maps</span>
+    <span><i style="background:var(--cut)"></i>breaking networks</span>
+  </div>
+</div></header>
+
+<div id="regular">
+<div class="shell">
+<nav class="toc" aria-label="Contents">
+  <h4>Contents</h4>
+  <ol>
+    <li><a href="#overview"><i>01</i>Overview</a></li>
+    <li><a href="#contract"><i>02</i>The contract</a></li>
+    <li><a href="#inputs"><i>03</i>Inputs</a></li>
+    <li><a href="#generator"><i>04</i>Generator</a></li>
+    <li><a href="#locality"><i>05</i>Halo and random access</a></li>
+    <li><a href="#code"><i>06</i>Texture code</a></li>
+    <li><a href="#structure"><i>07</i>Regular structure</a></li>
+    <li><a href="#outputs"><i>08</i>Outputs</a></li>
+    <li><a href="#training"><i>09</i>Training</a></li>
+    <li><a href="#tests"><i>10</i>Tests</a></li>
+    <li><a href="#breaking"><i>11</i>Breaking networks</a></li>
+    <li><a href="#versions"><i>12</i>Versions and browser</a></li>
+    <li><a href="#limits"><i>13</i>Known limits</a></li>
+  </ol>
+</nav>
+
+<main>
+<details class="mtoc"><summary>Contents</summary>
+  <ol>
+    <li><a href="#overview">01 Overview</a></li><li><a href="#contract">02 The contract</a></li><li><a href="#inputs">03 Inputs</a></li>
+    <li><a href="#generator">04 Generator</a></li><li><a href="#locality">05 Halo and random access</a></li><li><a href="#code">06 Texture code</a></li>
+    <li><a href="#structure">07 Regular structure</a></li><li><a href="#outputs">08 Outputs</a></li><li><a href="#training">09 Training</a></li>
+    <li><a href="#tests">10 Tests</a></li><li><a href="#breaking">11 Breaking networks</a></li><li><a href="#versions">12 Versions and browser</a></li><li><a href="#limits">13 Known limits</a></li>
+  </ol>
+</details>
+
+<!-- ============================================================ 01 -->
+<section id="overview">
+  <div class="sn">01 · Overview</div>
+  <h2>Fit once per texture, then draw any region from its coordinates</h2>
+  <p class="lead">A photo is turned into 83 numbers one time. After that, any part of the endless texture is drawn from those numbers and the coordinates of the region, and nothing else. No state is kept between regions.</p>
+
+  <figure>
+    <div class="fig scroll"><svg viewBox="0 0 900 484" role="img" aria-label="System map. Once per texture, a photo goes through a structure estimate, an encoder and a colour and relief fit, giving six lattice numbers, a 64 number code, a colour map and a normal strength. For every region, the seed and coordinates give hashed fields, which the generator turns into colour and height, which are then made into diffuse, height and normal maps.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#4a534d"/></marker>
+        <marker id="arc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e2a65a"/></marker>
+        <marker id="arn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#78a6dc"/></marker>
+        <marker id="aro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#bfa3ea"/></marker>
+      </defs>
+      <!-- band A -->
+      <rect class="s-band" x="8" y="8" width="884" height="216" rx="14"/>
+      <text class="t-k" x="28" y="34">Once per texture</text>
+      <text class="t-s" x="176" y="34">reads the photo; never runs while a region is drawn</text>
+      <image href="assets/img/maps_trail_photo.jpg" x="28" y="66" width="100" height="100" preserveAspectRatio="xMidYMid slice"/>
+      <rect x="28" y="66" width="100" height="100" rx="4" fill="none" stroke="#2b332e"/>
+      <text class="t-m" x="78" y="184" text-anchor="middle">photo</text>
+      <path class="ln" d="M128 116H152V54H735"/>
+      <path class="ln" d="M290 54V72" marker-end="url(#ar)"/><path class="ln" d="M510 54V72" marker-end="url(#ar)"/><path class="ln" d="M735 54V72" marker-end="url(#ar)"/>
+      <rect class="s-box" x="190" y="74" width="200" height="54" rx="10"/>
+      <text class="t-h" x="206" y="97">Structure estimate</text><text class="t-s" x="206" y="115">autocorrelation of edges</text>
+      <rect class="s-box" x="410" y="74" width="200" height="54" rx="10"/>
+      <text class="t-h" x="426" y="97">Encoder</text><text class="t-s" x="426" y="115">VGG-19 statistics → MLP</text>
+      <rect class="s-box" x="630" y="74" width="210" height="54" rx="10"/>
+      <text class="t-h" x="646" y="97">Colour and relief fit</text><text class="t-s" x="646" y="115">sample region vs photo</text>
+      <path class="ln noise" d="M290 128V152" marker-end="url(#arn)"/><path class="ln code" d="M510 128V152" marker-end="url(#arc)"/><path class="ln out" d="M681 128V152" marker-end="url(#aro)"/><path class="ln out" d="M789 128V152" marker-end="url(#aro)"/>
+      <rect class="s-noise" x="190" y="154" width="200" height="34" rx="17"/><text class="m" x="290" y="176" text-anchor="middle" fill="#cfe0f3" font-size="12" font-family="ui-monospace,Menlo,monospace">lattice numbers · 6</text>
+      <rect class="s-code" x="410" y="154" width="200" height="34" rx="17"/><text class="m" x="510" y="176" text-anchor="middle" fill="#f1d4a8" font-size="12" font-family="ui-monospace,Menlo,monospace">code z · 64</text>
+      <rect class="s-out" x="630" y="154" width="102" height="34" rx="17"/><text class="m" x="681" y="175" text-anchor="middle" fill="#dccdf5" font-size="10.5" font-family="ui-monospace,Menlo,monospace">colour map · 12</text>
+      <rect class="s-out" x="738" y="154" width="102" height="34" rx="17"/><text class="m" x="789" y="175" text-anchor="middle" fill="#dccdf5" font-size="10.5" font-family="ui-monospace,Menlo,monospace">strength s · 1</text>
+      <text class="t-m" x="28" y="212">6 + 64 + 12 + 1 = 83 numbers per texture</text>
+      <!-- band B -->
+      <rect class="s-band" x="8" y="240" width="884" height="236" rx="14"/>
+      <text class="t-k" x="28" y="266">Every region</text>
+      
+      <rect class="s-box" x="28" y="318" width="124" height="40" rx="20"/><text class="m" x="90" y="342" text-anchor="middle" fill="#c9c7bf" font-size="12" font-family="ui-monospace,Menlo,monospace">seed · x y w h</text>
+      <path class="ln" d="M152 338H186" marker-end="url(#ar)"/>
+      <rect class="s-noise" x="190" y="300" width="200" height="76" rx="12"/>
+      <text class="t-h" x="206" y="326">Hashed fields</text><text class="t-s" x="206" y="345">noise and lattice for</text><text class="t-s" x="206" y="361">the region + halo: 62 ch</text>
+      <path class="ln noise" d="M290 188V298" marker-end="url(#arn)"/>
+      <path class="ln" d="M390 338H406" marker-end="url(#ar)"/>
+      <rect class="s-net" x="410" y="300" width="200" height="76" rx="12"/>
+      <text class="t-h" x="426" y="326">Generator</text><text class="t-s" x="426" y="345">9 valid convs, 3.29 M</text><text class="t-s" x="426" y="361">parameters, one pass</text>
+      <path class="ln code" d="M510 188V298" marker-end="url(#arc)"/>
+      <text class="t-m" x="520" y="268" style="fill:#e2a65a">FiLM, every layer</text>
+      <path class="ln" d="M610 338H626" marker-end="url(#ar)"/>
+      <rect class="s-out" x="630" y="300" width="210" height="76" rx="12"/>
+      <text class="t-h" x="646" y="326">Maps</text><text class="t-s" x="646" y="345">colour map; normals from</text><text class="t-s" x="646" y="361">the slope of height × s</text>
+      <path class="ln out" d="M681 188V298" marker-end="url(#aro)"/><path class="ln out" d="M789 188V298" marker-end="url(#aro)"/>
+      <path class="ln" d="M663 376V408" marker-end="url(#ar)"/><path class="ln" d="M737 376V408" marker-end="url(#ar)"/><path class="ln" d="M811 376V408" marker-end="url(#ar)"/>
+      <rect class="s-box" x="630" y="412" width="66" height="34" rx="17"/><text class="m" x="663" y="434" text-anchor="middle" fill="#c9c7bf" font-size="11.5" font-family="ui-monospace,Menlo,monospace">diffuse</text>
+      <rect class="s-box" x="704" y="412" width="66" height="34" rx="17"/><text class="m" x="737" y="434" text-anchor="middle" fill="#c9c7bf" font-size="11.5" font-family="ui-monospace,Menlo,monospace">height</text>
+      <rect class="s-box" x="778" y="412" width="66" height="34" rx="17"/><text class="m" x="811" y="434" text-anchor="middle" fill="#c9c7bf" font-size="11.5" font-family="ui-monospace,Menlo,monospace">normal</text>
+      <text class="t-s" x="28" y="408">Runs on coordinates only: the same cost at x = 1,000,000 as at x = 0.</text>
+      <text class="t-s" x="28" y="426">A region is one forward pass over its noise window, then a crop.</text>
+      <text class="t-s" x="28" y="444">Neighbouring regions read the same hashed cells, so they agree exactly.</text>
+    </svg></div>
+    <figcaption><span class="fn">Fig. 1</span><b>The whole system.</b> The top band runs when a texture is added, the bottom band every time a region is drawn. The photo is a dirt trail the model never trained on.</figcaption>
+  </figure>
+
+  <div class="cols">
+    <div class="card"><span class="tag" style="color:var(--code)">Once per texture</span>
+      <ul>
+        <li>The <b>encoder</b> reads the photo and returns a 64-number code (§6).</li>
+        <li>The <b>structure estimate</b> finds joint spacing and brick stagger, 6 numbers (§7).</li>
+        <li>The <b>fit</b> matches colour with one 3×3 matrix and offset, and sets how steep the normals are (§8).</li>
+      </ul></div>
+    <div class="card"><span class="tag" style="color:var(--net)">Every region</span>
+      <ul>
+        <li>Hash the noise and lattice for the region and its halo (§3, §5).</li>
+        <li>Run the generator once, with the code modulating every layer (§4, §6).</li>
+        <li>Crop, apply the colour map, and compute normals from height (§8).</li>
+      </ul></div>
+  </div>
+</section>
+
+<!-- ============================================================ 02 -->
+<section id="contract">
+  <div class="sn">02 · The contract</div>
+  <h2>One rule shapes every layer</h2>
+  <p class="lead">Each output pixel must be a fixed function of a bounded set of noise cells. If that holds, any region can be made on its own from the region plus a halo, and the pieces fit exactly. So the generator may only contain operations that keep it true.</p>
+  <div class="tw"><table>
+    <caption>What the generator may contain</caption>
+    <thead><tr><th>Part</th><th>What it is here</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Convolutions</td><td>3×3, <b>valid</b> (no padding), dilation 1, 2 or 4</td><td>The inputs of every pixel are known exactly, and nothing special happens at an edge.</td></tr>
+      <tr><td class="k">Upsampling</td><td>nearest ×2, then a fixed [1 2 1]² / 16 blur</td><td>Together they equal bilinear ×2, which removes 2 px blockiness and is still a 3×3 operation.</td></tr>
+      <tr><td class="k">Normalisation</td><td>none</td><td>Batch, instance and group norm all mix statistics across the whole window.</td></tr>
+      <tr><td class="k">Attention, global pooling</td><td>none</td><td>Every pixel would depend on the whole window, so the halo would be unbounded.</td></tr>
+      <tr><td class="k">Texture conditioning</td><td>per-channel scale and shift from a code</td><td>The same everywhere in space, so it adds no spatial dependence (§6).</td></tr>
+      <tr><td class="k">Randomness</td><td>hashed from integer coordinates</td><td>No sequential random generator and no stored state (§3).</td></tr>
+      <tr><td class="k">Output</td><td>1×1 convolution, sigmoid</td><td>Pointwise.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small" style="margin-top:12px">Checked by <code>test_no_normalisation_or_global_ops</code> and <code>test_output_depends_only_on_bounded_neighbourhood</code> in <code>tests/test_seam.py</code>.</p>
+</section>
+
+<!-- ============================================================ 03 -->
+<section id="inputs">
+  <div class="sn">03 · Inputs</div>
+  <h2>Inputs are hashed from coordinates, not sampled</h2>
+  <p class="lead">Every lattice cell gets its random values from an integer hash of its absolute position, the seed, a level and a channel. The same cell therefore has the same values whichever region asks for it.</p>
+<pre><span class="c"># noise_field(seed, x, y, channel, level): 64-bit integer arithmetic, wraps mod 2^64</span>
+base  = mix(seed + GOLDEN * (level + 1))
+hx    = mix(base ^ mix(x * GOLDEN + CX))
+hy    = mix(base + mix(y * GOLDEN + CY))
+cell  = mix(hy ^ (hx * CX))
+h     = mix(cell + (channel + 1) * GOLDEN)
+noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform on [-sqrt 3, sqrt 3): mean 0, variance 1</span></pre>
+  <p class="small" style="margin-top:12px"><code>mix</code> is the SplitMix64 finalizer. Only the top 24 bits are kept, which a float32 holds exactly, so the result is identical on a CPU, a GPU and in JavaScript.</p>
+
+  <div class="tw"><table>
+    <caption>The 62 channels that enter the first stage</caption>
+    <thead><tr><th>Group</th><th class="n">Channels</th><th>Cell size</th><th>What it is</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><i class="dot" style="background:var(--noise)"></i>Fine noise</td><td class="n">16</td><td>4 px</td><td>An independent value per cell (level 0).</td></tr>
+      <tr><td class="k"><i class="dot" style="background:var(--noise)"></i>Coarse noise</td><td class="n">6 × 6 = 36</td><td>8, 16, 32, 64, 128, 256 px</td><td>Six hashed lattices, blended with a smoothstep and rescaled to unit variance. Hard cells would print a grid into the texture.</td></tr>
+      <tr><td class="k"><i class="dot" style="background:var(--noise)"></i>Parametric lattice</td><td class="n">10</td><td>4 px</td><td>The texture's own regular structure, built from six numbers (§7).</td></tr>
+      <tr class="tot"><td>Stage 0 input</td><td class="n">62</td><td colspan="2">at 4 px per cell</td></tr>
+      <tr class="sub"><td colspan="4">Stages 1 and 2 each receive 18 more channels at their own resolution: the 10 lattice channels again, and 8 channels of white noise (levels 601 and 602), at 2 px and 1 px cells.</td></tr>
+    </tbody>
+  </table></div>
+
+  <figure>
+    <div class="strip" id="stripNoise">
+      <img src="assets/img/arch_in_noise.jpg" width="1344" height="192" alt="Seven grey squares showing noise from 4 px cells, getting smoother and more blurry up to 256 px cells." loading="lazy">
+      <div class="lab" style="grid-template-columns:repeat(7,1fr)">
+        <span><b>Fine</b>4 px cells</span><span><b>Coarse 1</b>8 px</span><span><b>Coarse 2</b>16 px</span><span><b>Coarse 3</b>32 px</span><span><b>Coarse 4</b>64 px</span><span><b>Coarse 5</b>128 px</span><span><b>Coarse 6</b>256 px</span>
+      </div>
+    </div>
+    <figcaption><span class="fn">Fig. 2</span><b>Noise channels.</b> Channel 0 of each level, over the 192 px at x = 1,000,000 that the later figures draw. Coarse levels give large shapes without enlarging what one pixel can see.</figcaption>
+  </figure>
+
+  <figure>
+    <div class="strip">
+      <img src="assets/img/arch_in_lattice.jpg" width="1152" height="192" alt="Six squares: blocks of random grey in rows, two sets of stripes, and two sine waves, showing a brick lattice with each row shifted." loading="lazy">
+      <div class="lab" style="grid-template-columns:repeat(6,1fr)">
+        <span><b>Cell value</b>one per brick</span><span><b>Row value</b>one per course</span><span><b>Joint distance, x</b>shifts each course</span><span><b>Joint distance, y</b>across courses</span><span><b>Phase, x</b>sine</span><span><b>Phase, y</b>sine</span>
+      </div>
+    </div>
+    <figcaption><span class="fn">Fig. 3</span><b>Six of the 10 parametric-lattice channels</b> for a brick wall: 48 px wide bricks in 26 px courses, each course shifted by about half a brick.</figcaption>
+  </figure>
+
+  <figure>
+    <div class="strip">
+      <img src="assets/img/arch_in_stage.jpg" width="768" height="192" alt="Four squares: a joint-distance channel at 4 px, 2 px and 1 px cells, getting sharper, and a square of white noise." loading="lazy">
+      <div class="lab" style="grid-template-columns:repeat(4,1fr)">
+        <span><b>Joint distance</b>4 px cells, stage 0</span><span><b>Joint distance</b>2 px cells, stage 1</span><span><b>Joint distance</b>1 px cells, stage 2</span><span><b>White noise</b>1 px cells, stage 2</span>
+      </div>
+    </div>
+    <figcaption><span class="fn">Fig. 4</span><b>Inputs at later stages.</b> A 64 px square. At 4 px cells a brick course is only 5 or 6 cells tall and neighbouring joints bleed together, so the lattice is supplied again at 2 px and 1 px. The white noise gives the last stage something to draw 1 px grain from.</figcaption>
+  </figure>
+
+  <div class="widget" id="hashw">
+    <header><b>Check the hash in your browser</b><span>JavaScript, 64-bit integers, against values printed by the Python code</span></header>
+    <div class="body">
+      <div class="fields">
+        <label>Seed<input id="hSeed" value="1234" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+        <label>Cell x<input id="hX" value="1000000" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+        <label>Cell y<input id="hY" value="0" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+        <label>Level<input id="hL" value="0" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+        <label>Channel<input id="hC" value="0" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div class="out">
+        <div><small>64-bit hash</small><span id="hHex">–</span></div>
+        <div><small>Noise value, float32</small><span id="hVal">–</span></div>
+      </div>
+      <div class="tw" style="margin-top:16px"><table class="chk">
+        <caption>Four cases computed by <code>noise_field</code> in Python</caption>
+        <thead><tr><th>Seed</th><th class="n">x</th><th class="n">y</th><th class="n">Level</th><th class="n">Ch.</th><th class="n">Python</th><th class="n">This page</th><th></th></tr></thead>
+        <tbody id="hRef"></tbody>
+      </table></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 04 -->
+<section id="generator">
+  <div class="sn">04 · Generator</div>
+  <h2>Nine convolutions in three stages, each at twice the resolution</h2>
+  <p class="lead">The first stage works on 4 px cells and is the widest. Two ×2 upsamplings bring the grid to 1 px, and the later stages get the lattice and fine noise again at their own resolution.</p>
+
+  <figure>
+    <div class="fig scroll"><svg id="genSvg" viewBox="0 0 900 336" role="img" aria-label="Bar chart of the generator: an input of 62 channels, four convolutions of 256 channels with dilations 1, 2, 4, 1, three of 160 channels with dilations 1, 2, 1, two of 112 channels with dilations 1, 1, and a 1 by 1 output of 4 channels. A code feeds every convolution.">
+      <path class="ln code" d="M30 30H701"/>
+      <text class="t-m" x="30" y="18" style="fill:#e2a65a">code z (64) → Linear → γ, β for every convolution</text>
+      <g><path class="ln code" d="M135 30V58" marker-end="url(#arc)"/><path class="ln code" d="M181 30V58" marker-end="url(#arc)"/><path class="ln code" d="M227 30V58" marker-end="url(#arc)"/><path class="ln code" d="M273 30V58" marker-end="url(#arc)"/><path class="ln code" d="M415 30V58" marker-end="url(#arc)"/><path class="ln code" d="M461 30V58" marker-end="url(#arc)"/><path class="ln code" d="M507 30V58" marker-end="url(#arc)"/><path class="ln code" d="M655 30V58" marker-end="url(#arc)"/><path class="ln code" d="M701 30V58" marker-end="url(#arc)"/></g>
+      <!-- input -->
+      <g class="blk" data-b="in">
+        <rect x="30" y="143" width="30" height="10" fill="rgba(120,166,220,.55)" stroke="#78a6dc"/>
+        <rect x="30" y="153" width="30" height="22" fill="rgba(120,166,220,.35)" stroke="#78a6dc"/>
+        <rect x="30" y="175" width="30" height="6" fill="rgba(120,166,220,.7)" stroke="#78a6dc"/>
+        <text class="t-m" x="45" y="262" text-anchor="middle">62</text><text class="t-m" x="45" y="278" text-anchor="middle" style="fill:#69716b">input</text>
+      </g>
+      <!-- stage 0 -->
+      <g class="blk" data-b="s0">
+        <rect x="120" y="83" width="30" height="159" rx="3" fill="rgba(127,183,164,.22)" stroke="#7fb7a4"/><rect x="166" y="83" width="30" height="159" rx="3" fill="rgba(127,183,164,.22)" stroke="#7fb7a4"/><rect x="212" y="83" width="30" height="159" rx="3" fill="rgba(127,183,164,.22)" stroke="#7fb7a4"/><rect x="258" y="83" width="30" height="159" rx="3" fill="rgba(127,183,164,.22)" stroke="#7fb7a4"/>
+        <g class="t-m" text-anchor="middle"><text x="135" y="76">d1</text><text x="181" y="76">d2</text><text x="227" y="76">d4</text><text x="273" y="76">d1</text>
+        <text x="135" y="262">256</text><text x="181" y="262">256</text><text x="227" y="262">256</text><text x="273" y="262">256</text>
+        <g style="fill:#69716b"><text x="135" y="278">±4</text><text x="181" y="278">±12</text><text x="227" y="278">±28</text><text x="273" y="278">±32</text></g></g>
+      </g>
+      <path class="ln" d="M62 162H116" marker-end="url(#ar)"/>
+      <!-- up 1 -->
+      <g class="blk" data-b="s1">
+        <rect x="318" y="140" width="46" height="44" rx="8" fill="#111714" stroke="#2b332e"/>
+        <text class="t-m" x="341" y="159" text-anchor="middle" style="fill:#c9c7bf">×2</text><text class="t-m" x="341" y="174" text-anchor="middle" style="font-size:9px">+ blur</text>
+        <text class="t-m" x="341" y="262" text-anchor="middle" style="fill:#69716b">±34</text>
+        <rect x="324" y="196" width="34" height="14" rx="4" fill="rgba(191,163,234,.25)" stroke="#bfa3ea"/><text class="t-m" x="341" y="207" text-anchor="middle" style="fill:#dccdf5;font-size:9.5px">+18</text>
+        <path class="ln out" d="M341 196V188" marker-end="url(#aro)"/>
+      </g>
+      <path class="ln" d="M290 162H314" marker-end="url(#ar)"/>
+      <!-- stage 1 -->
+      <g class="blk" data-b="s1">
+        <path class="ln" d="M366 162H396" marker-end="url(#ar)"/>
+        <rect x="400" y="113" width="30" height="99" rx="3" fill="rgba(127,183,164,.22)" stroke="#7fb7a4"/><rect x="446" y="113" width="30" height="99" rx="3" fill="rgba(127,183,164,.22)" stroke="#7fb7a4"/><rect x="492" y="113" width="30" height="99" rx="3" fill="rgba(127,183,164,.22)" stroke="#7fb7a4"/>
+        <g class="t-m" text-anchor="middle"><text x="415" y="76">d1</text><text x="461" y="76">d2</text><text x="507" y="76">d1</text>
+        <text x="415" y="262">160</text><text x="461" y="262">160</text><text x="507" y="262">160</text>
+        <g style="fill:#69716b"><text x="415" y="278">±36</text><text x="461" y="278">±40</text><text x="507" y="278">±42</text></g></g>
+      </g>
+      <!-- up 2 -->
+      <g class="blk" data-b="s2">
+        <path class="ln" d="M524 162H554" marker-end="url(#ar)"/>
+        <rect x="558" y="140" width="46" height="44" rx="8" fill="#111714" stroke="#2b332e"/>
+        <text class="t-m" x="581" y="159" text-anchor="middle" style="fill:#c9c7bf">×2</text><text class="t-m" x="581" y="174" text-anchor="middle" style="font-size:9px">+ blur</text>
+        <text class="t-m" x="581" y="262" text-anchor="middle" style="fill:#69716b">±43</text>
+        <rect x="564" y="196" width="34" height="14" rx="4" fill="rgba(191,163,234,.25)" stroke="#bfa3ea"/><text class="t-m" x="581" y="207" text-anchor="middle" style="fill:#dccdf5;font-size:9.5px">+18</text>
+        <path class="ln out" d="M581 196V188" marker-end="url(#aro)"/>
+        <path class="ln" d="M606 162H636" marker-end="url(#ar)"/>
+        <rect x="640" y="127" width="30" height="70" rx="3" fill="rgba(127,183,164,.22)" stroke="#7fb7a4"/><rect x="686" y="127" width="30" height="70" rx="3" fill="rgba(127,183,164,.22)" stroke="#7fb7a4"/>
+        <g class="t-m" text-anchor="middle"><text x="655" y="76">d1</text><text x="701" y="76">d1</text>
+        <text x="655" y="262">112</text><text x="701" y="262">112</text>
+        <g style="fill:#69716b"><text x="655" y="278">±44</text><text x="701" y="278">±45</text></g></g>
+      </g>
+      <!-- out -->
+      <g class="blk" data-b="out">
+        <path class="ln" d="M718 162H752" marker-end="url(#ar)"/>
+        <rect x="756" y="153" width="30" height="18" rx="3" fill="rgba(191,163,234,.3)" stroke="#bfa3ea"/>
+        <text class="t-m" x="771" y="262" text-anchor="middle">4</text><text class="t-m" x="771" y="278" text-anchor="middle" style="fill:#69716b">1×1</text>
+        <text class="t-m" x="771" y="76" text-anchor="middle">σ</text>
+        <path class="ln" d="M788 162H816" marker-end="url(#ar)"/>
+        <g class="t-m" style="fill:#c9c7bf"><circle cx="830" cy="130" r="5" fill="#e0675a"/><text x="842" y="134">R</text><circle cx="830" cy="150" r="5" fill="#6cc08a"/><text x="842" y="154">G</text><circle cx="830" cy="170" r="5" fill="#6c9be0"/><text x="842" y="174">B</text><circle cx="830" cy="190" r="5" fill="#bdbdbd"/><text x="842" y="194">height</text></g>
+      </g>
+      <!-- stage brackets -->
+      <g fill="none" stroke="#2b332e"><path d="M120 296V302H288V296"/><path d="M400 296V302H522V296"/><path d="M640 296V302H716V296"/></g>
+      <g class="t-m" text-anchor="middle" style="fill:#979d95"><text x="204" y="320">stage 0 · 4 px cells</text><text x="461" y="320">stage 1 · 2 px cells</text><text x="678" y="320">stage 2 · 1 px cells</text></g>
+    </svg></div>
+    <figcaption><span class="fn">Fig. 5</span><b>The generator, drawn to scale in channels.</b> Bar height is the number of channels. Above each bar is its dilation, below it the channel count and how far a pixel at that layer reaches back on each side, in output pixels. The violet boxes are the 18 channels joined at each upsampling. Hover a row of the table below to find its layers here.</figcaption>
+  </figure>
+
+  <div class="tw"><table id="genTable">
+    <caption>Layer by layer, read from the checkpoint</caption>
+    <thead><tr><th>#</th><th>Operation</th><th class="n">Channels</th><th class="n">Dilation</th><th class="n">Cell</th><th class="n">Reach</th><th class="n">Params</th><th class="n">FiLM</th></tr></thead>
+    <tbody>
+      <tr data-b="in"><td class="k">in</td><td>hashed inputs, region plus halo</td><td class="n">62</td><td class="n">–</td><td class="n">4 px</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr>
+      <tr data-b="s0"><td class="k">1</td><td>conv 3×3, SiLU</td><td class="n">62 → 256</td><td class="n">1</td><td class="n">4 px</td><td class="n">±4 px</td><td class="n">143,104</td><td class="n">33,280</td></tr>
+      <tr data-b="s0"><td class="k">2</td><td>conv 3×3, SiLU</td><td class="n">256 → 256</td><td class="n">2</td><td class="n">4 px</td><td class="n">±12 px</td><td class="n">590,080</td><td class="n">33,280</td></tr>
+      <tr data-b="s0"><td class="k">3</td><td>conv 3×3, SiLU</td><td class="n">256 → 256</td><td class="n">4</td><td class="n">4 px</td><td class="n">±28 px</td><td class="n">590,080</td><td class="n">33,280</td></tr>
+      <tr data-b="s0"><td class="k">4</td><td>conv 3×3, SiLU</td><td class="n">256 → 256</td><td class="n">1</td><td class="n">4 px</td><td class="n">±32 px</td><td class="n">590,080</td><td class="n">33,280</td></tr>
+      <tr class="sub" data-b="s1"><td class="k">↑</td><td colspan="2">×2 nearest, [1 2 1]² blur, join 18 channels (10 lattice, 8 noise)</td><td class="n">1</td><td class="n">2 px</td><td class="n">±34 px</td><td class="n">fixed</td><td class="n">–</td></tr>
+      <tr data-b="s1"><td class="k">5</td><td>conv 3×3, SiLU</td><td class="n">274 → 160</td><td class="n">1</td><td class="n">2 px</td><td class="n">±36 px</td><td class="n">394,720</td><td class="n">20,800</td></tr>
+      <tr data-b="s1"><td class="k">6</td><td>conv 3×3, SiLU</td><td class="n">160 → 160</td><td class="n">2</td><td class="n">2 px</td><td class="n">±40 px</td><td class="n">230,560</td><td class="n">20,800</td></tr>
+      <tr data-b="s1"><td class="k">7</td><td>conv 3×3, SiLU</td><td class="n">160 → 160</td><td class="n">1</td><td class="n">2 px</td><td class="n">±42 px</td><td class="n">230,560</td><td class="n">20,800</td></tr>
+      <tr class="sub" data-b="s2"><td class="k">↑</td><td colspan="2">×2 nearest, [1 2 1]² blur, join 18 channels</td><td class="n">1</td><td class="n">1 px</td><td class="n">±43 px</td><td class="n">fixed</td><td class="n">–</td></tr>
+      <tr data-b="s2"><td class="k">8</td><td>conv 3×3, SiLU</td><td class="n">178 → 112</td><td class="n">1</td><td class="n">1 px</td><td class="n">±44 px</td><td class="n">179,536</td><td class="n">14,560</td></tr>
+      <tr data-b="s2"><td class="k">9</td><td>conv 3×3, SiLU</td><td class="n">112 → 112</td><td class="n">1</td><td class="n">1 px</td><td class="n">±45 px</td><td class="n">113,008</td><td class="n">14,560</td></tr>
+      <tr data-b="out"><td class="k">out</td><td>conv 1×1, sigmoid</td><td class="n">112 → 4</td><td class="n">–</td><td class="n">1 px</td><td class="n">±45 px</td><td class="n">452</td><td class="n">–</td></tr>
+      <tr class="tot"><td colspan="6">Total 3,286,884 = 3,061,728 convolution weights and biases + 224,640 FiLM + 452 output + 64 unused placeholder embedding</td><td class="n">3,062,180</td><td class="n">224,640</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small" style="margin-top:12px">The placeholder embedding is a leftover of the earlier fixed-texture models. The universal model takes its code from the encoder instead. The input window of one pixel is 24 × 24 cells, which is 96 × 96 px: the ±45 px reach, rounded outwards to whole 4 px cells at each upsampling.</p>
+
+  <figure>
+    <div class="strip">
+      <img src="assets/img/arch_stages.jpg" width="960" height="192" alt="Five squares of a brick wall: three false-colour views of what the three stages compute, from blurry blobs to sharp bricks, then the final colour and the height." loading="lazy">
+      <div class="lab" style="grid-template-columns:repeat(5,1fr)">
+        <span><b>Stage 0</b>256 ch, 4 px cells</span><span><b>Stage 1</b>160 ch, 2 px cells</span><span><b>Stage 2</b>112 ch, 1 px cells</span><span><b>Colour</b>after the colour map</span><span><b>Height</b>channel 4</span>
+      </div>
+    </div>
+    <figcaption><span class="fn">Fig. 6</span><b>What each stage computes.</b> The activations at the end of each stage, projected onto their three strongest directions and shown as colour. The first stage sketches large blobs at 4 px, the second brings out the courses and joints at 2 px, and the third draws edges and grain at 1 px.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 05 -->
+<section id="locality">
+  <div class="sn">05 · Halo and random access</div>
+  <h2>Any region is made from the region plus a halo</h2>
+  <p class="lead">Valid convolutions shrink the window by their dilation at every layer. Running that backwards from the region you want gives the noise window to hash, and its size depends only on the region's size.</p>
+  <div class="eq">
+    <span class="c">conv, dilation d:</span> &nbsp;[a, b) &larr; [a − d, b + d)<br>
+    <span class="c">upsample ×2:</span> &nbsp;&nbsp;&nbsp;&nbsp;[a, b) &larr; [⌊a / 2⌋, ⌈b / 2⌉)
+  </div>
+
+  <figure>
+    <div class="fig scroll"><svg viewBox="0 0 900 432" role="img" aria-label="A generated brick wall. A solid square marks a 192 pixel region, a dashed square around it the 288 pixel noise window that must be hashed, and a small square the 96 pixel area one output pixel looks at.">
+      <image href="assets/img/arch_region.jpg" x="24" y="24" width="384" height="384"/>
+      <rect x="24" y="24" width="384" height="384" fill="none" stroke="#2b332e"/>
+      <rect x="72" y="72" width="288" height="288" fill="none" stroke="#78a6dc" stroke-width="2" stroke-dasharray="7 5"/>
+      <rect x="120" y="120" width="192" height="192" fill="rgba(127,183,164,.10)" stroke="#7fb7a4" stroke-width="2.5"/>
+      <rect x="92" y="102" width="96" height="96" fill="rgba(226,166,90,.14)" stroke="#e2a65a" stroke-width="2"/>
+      <circle cx="140" cy="150" r="3.5" fill="#e2a65a" stroke="#090b0a"/>
+      <g font-size="14" font-weight="650">
+        <rect x="448" y="30" width="14" height="14" rx="3" fill="rgba(127,183,164,.2)" stroke="#7fb7a4" stroke-width="2"/><text x="474" y="42" fill="#e8e6df">Region: 192 × 192 px</text>
+        <rect x="448" y="118" width="14" height="14" rx="3" fill="none" stroke="#78a6dc" stroke-width="2" stroke-dasharray="3 2"/><text x="474" y="130" fill="#e8e6df">Noise window: 72 × 72 cells</text>
+        <rect x="448" y="224" width="14" height="14" rx="3" fill="rgba(226,166,90,.2)" stroke="#e2a65a" stroke-width="2"/><text x="474" y="236" fill="#e8e6df">One output pixel looks at 96 × 96 px</text>
+      </g>
+      <g font-size="13" fill="#979d95">
+        <text x="474" y="62">what you asked for</text>
+        <text x="474" y="148">= 288 × 288 px, hashed for this region:</text><text x="474" y="168">the region plus 12 cells on every side.</text><text x="474" y="188">2.25 times the region's area at this size.</text>
+        <text x="474" y="254">= 24 × 24 cells, the pixel marked with the dot.</text><text x="474" y="274">The union of these windows over the region</text><text x="474" y="294">is the noise window.</text>
+      </g>
+      <g font-size="13" fill="#979d95"><text x="448" y="340">At 1024 × 1024 px the window is 280 × 280 cells,</text><text x="448" y="360">only 1.2 times the area, so large regions waste little.</text></g>
+      <text x="24" y="424" font-size="11.5" fill="#69716b" font-family="ui-monospace,Menlo,monospace">brick wall at x = 1,000,000, region ± 96 px</text>
+    </svg></div>
+    <figcaption><span class="fn">Fig. 7</span><b>Region, noise window and what one pixel sees.</b> To the left of and above the region, the image shows generated texture that the region itself does not contain. The pixel marked with the dot reads noise from inside the dashed window only.</figcaption>
+  </figure>
+
+  <div class="widget" id="halow">
+    <header><b>Halo calculator</b><span>The same bookkeeping as <code>Generator.in_range</code> and <code>stage_windows</code>, in exact integers</span></header>
+    <div class="body">
+      <div class="fields">
+        <label>Region x (px)<input id="rX" value="1000000" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+        <label>Region y (px)<input id="rY" value="-250" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+        <label>Width (px)<input id="rW" value="256" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+        <label>Height (px)<input id="rH" value="256" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div class="out" id="rOut"></div>
+      <p class="small" style="margin:14px 0 0">Try x = 1125899906842624 (2<sup>50</sup>). The window moves with the region and keeps its size: cost depends on how big the region is, not where it is.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 06 -->
+<section id="code">
+  <div class="sn">06 · Texture code</div>
+  <h2>One network, any texture: 64 numbers say which</h2>
+  <p class="lead">A code vector scales and shifts every channel of every convolution. It is the same everywhere in space, so it adds no spatial dependence and all the guarantees survive it.</p>
+  <div class="eq">
+    [γ, β] = W z + b &nbsp;&nbsp;<span class="c">one Linear layer per convolution: 64 → 2 · C<sub>out</sub></span><br>
+    x′ = SiLU( conv(x) · (1 + γ) + β )
+  </div>
+  <figure>
+    <div class="fig scroll"><svg viewBox="0 0 900 156" role="img" aria-label="One convolution block: the input goes through a valid 3 by 3 convolution, is scaled by one plus gamma and shifted by beta, both computed from the code, and passes through a SiLU.">
+      <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#4a534d"/></marker><marker id="ar2c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e2a65a"/></marker></defs>
+      <text class="m" x="40" y="98" text-anchor="middle" fill="#e8e6df" font-size="16" font-family="ui-monospace,Menlo,monospace">x</text>
+      <path class="ln" d="M56 94H96" marker-end="url(#ar2)"/>
+      <rect class="s-net" x="100" y="66" width="210" height="56" rx="10"/><text class="t-h" x="118" y="90">Convolution 3×3</text><text class="t-s" x="118" y="108">valid, dilation d, C<tspan dy="3" font-size="9">in</tspan><tspan dy="-3"> → C</tspan><tspan dy="3" font-size="9">out</tspan></text>
+      <path class="ln" d="M312 94H346" marker-end="url(#ar2)"/>
+      <rect class="s-code" x="350" y="66" width="190" height="56" rx="10"/><text class="t-h" x="368" y="90">× (1 + γ) + β</text><text class="t-s" x="368" y="108">same at every pixel</text>
+      <path class="ln" d="M542 94H576" marker-end="url(#ar2)"/>
+      <rect class="s-net" x="580" y="66" width="100" height="56" rx="10"/><text class="t-h" x="598" y="90">SiLU</text><text class="t-s" x="598" y="108">x · σ(x)</text>
+      <path class="ln" d="M682 94H716" marker-end="url(#ar2)"/>
+      <text class="m" x="738" y="98" fill="#e8e6df" font-size="16" font-family="ui-monospace,Menlo,monospace">x′</text>
+      <text class="t-m" x="738" y="120">C<tspan dy="3" font-size="8">out</tspan><tspan dy="-3"> × (H − 2d) × (W − 2d)</tspan></text>
+      <rect class="s-code" x="350" y="8" width="190" height="34" rx="17"/><text class="m" x="445" y="30" text-anchor="middle" fill="#f1d4a8" font-size="12" font-family="ui-monospace,Menlo,monospace">Linear(z): γ, β</text>
+      <path class="ln code" d="M445 44V62" marker-end="url(#ar2c)"/>
+      <path class="ln code" d="M350 25H280" /><text class="t-m" x="274" y="29" text-anchor="end" style="fill:#e2a65a">code z · 64</text>
+    </svg></div>
+    <figcaption><span class="fn">Fig. 8</span><b>One layer.</b> There are nine of these, each with its own Linear(z). Together they hold 224,640 weights, 6.8% of the generator.</figcaption>
+  </figure>
+
+  <figure>
+    <div class="strip">
+      <img src="assets/img/arch_codes.jpg" width="1152" height="384" alt="Six textures drawn from the same noise: brick, rusted shutter, marble, wooden floor, desert sand and snowy asphalt, each with its normal map below." loading="lazy">
+      <div class="lab" style="grid-template-columns:repeat(6,1fr)">
+        <span><b>brick_wall_006</b></span><span><b>rusted_shutter</b></span><span><b>marble</b></span><span><b>wooden_floor_01</b></span><span><b>desert_sand</b></span><span><b>asphalt_snow</b></span>
+      </div>
+    </div>
+    <figcaption><span class="fn">Fig. 9</span><b>The same noise, six texts.</b> The same seed and the same 192 px at x = 1,000,000. Only the texture's numbers change: its code, and for textures with joints their six lattice numbers. The row below is the normal map.</figcaption>
+  </figure>
+
+  <h3>The encoder: from a photo to a code</h3>
+  <p>The encoder runs once per photo and its result is stored. It never runs while a region is drawn, which is why it is free to look at the whole photo and to use global pooling.</p>
+  <figure>
+    <div class="fig scroll"><svg viewBox="0 0 900 332" role="img" aria-label="Encoder: a photo is cut into eight random wrap-around crops of 512 pixels. VGG-19 statistics, 2944 numbers, and autocorrelation profiles, 768 numbers, are normalised and joined into 3712 numbers, passed through an MLP of 512, 512 and 64, and averaged over the crops into the code.">
+      <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#4a534d"/></marker><marker id="ar3c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e2a65a"/></marker><marker id="ar3n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#78a6dc"/></marker></defs>
+      <image href="assets/img/maps_trail_photo.jpg" x="24" y="22" width="84" height="84" preserveAspectRatio="xMidYMid slice"/><rect x="24" y="22" width="84" height="84" rx="4" fill="none" stroke="#2b332e"/>
+      <text class="t-m" x="66" y="124" text-anchor="middle">photo</text>
+      <path class="ln" d="M66 130V154" marker-end="url(#ar3)"/>
+      <rect class="s-box" x="24" y="158" width="152" height="62" rx="10"/><text class="t-h" x="38" y="182">8 random crops</text><text class="t-s" x="38" y="200">512 px, wrap-around</text>
+      <path class="ln" d="M176 176H190V76H200" marker-end="url(#ar3)"/><path class="ln" d="M176 202H190V232H200" marker-end="url(#ar3)"/>
+      <rect class="s-noise" x="204" y="22" width="296" height="108" rx="12"/>
+      <text class="t-h" x="220" y="46">VGG-19 features, frozen</text><text class="t-s" x="220" y="64">relu1_1 … relu5_1, average pooling</text>
+      <g fill="rgba(120,166,220,.4)" stroke="#78a6dc"><rect x="220" y="106" width="22" height="8"/><rect x="250" y="102" width="22" height="12"/><rect x="280" y="96" width="22" height="18"/><rect x="310" y="86" width="22" height="28"/><rect x="340" y="86" width="22" height="28"/></g>
+      <g class="t-m" text-anchor="middle"><text x="231" y="126">64</text><text x="261" y="126">128</text><text x="291" y="126">256</text><text x="321" y="126">512</text><text x="351" y="126">512</text></g>
+      <text class="t-s" x="384" y="90">mean and std of</text><text class="t-s" x="384" y="106">each of 1,472</text><text class="t-s" x="384" y="122" style="fill:#cfe0f3">channels: 2,944</text>
+      <rect class="s-noise" x="204" y="192" width="296" height="80" rx="12"/>
+      <text class="t-h" x="220" y="216">Autocorrelation profiles</text><text class="t-s" x="220" y="234">luminance and edge energy, along x and y,</text><text class="t-s" x="220" y="250">lags 1 to 192: 4 × 192 = 768 numbers</text>
+      <path class="ln noise" d="M500 76H570V142" marker-end="url(#ar3n)"/><path class="ln noise" d="M500 232H570V196" marker-end="url(#ar3n)"/>
+      <rect class="s-box" x="522" y="146" width="110" height="46" rx="10" style="stroke:#78a6dc"/><text class="t-h" x="536" y="166">LayerNorm</text><text class="t-m" x="536" y="183" style="fill:#cfe0f3">join: 3,712</text>
+      <path class="ln" d="M634 169H646" marker-end="url(#ar3)"/>
+      <rect class="s-net" x="650" y="130" width="152" height="78" rx="12"/><text class="t-h" x="664" y="154">MLP</text><text class="t-m" x="664" y="173">3,712 → 512 · GELU</text><text class="t-m" x="664" y="188">512 → 512 · GELU</text><text class="t-m" x="664" y="203">512 → 64</text>
+      <path class="ln code" d="M804 169H818" marker-end="url(#ar3c)"/>
+      <rect class="s-code" x="822" y="146" width="58" height="46" rx="12"/><text class="m" x="851" y="166" text-anchor="middle" fill="#f1d4a8" font-size="13" font-family="ui-monospace,Menlo,monospace">z</text><text class="t-m" x="851" y="182" text-anchor="middle" style="fill:#f1d4a8">64</text>
+      <text class="t-s" x="24" y="302">The code is the mean over the 8 crops.</text>
+      <text class="t-s" x="24" y="320">Weights: 1.90 M + 0.26 M + 0.03 M in the MLP, plus LayerNorm: 2,203,968 parameters in all.</text>
+    </svg></div>
+    <figcaption><span class="fn">Fig. 10</span><b>The exemplar encoder.</b> VGG-19 already describes texture well, so a small network on top of its statistics is enough to train on a few hundred textures. The autocorrelation profiles tell apart bricks of 60 px and 120 px, which VGG's averages cannot. The encoder sees colour only: height comes from the generator.</figcaption>
+  </figure>
+  <p class="small">A new texture needs only a new code. <code>scripts/fit_code.py</code> can also fit a code by gradient descent with the generator frozen, which separates the limits of the encoder from those of the generator.</p>
+</section>
+
+<!-- ============================================================ 07 -->
+<section id="structure">
+  <div class="sn">07 · Regular structure</div>
+  <h2>Where the joints are is stated, not guessed</h2>
+  <p class="lead">Hashed noise has no sense of position, so a network fed only noise cannot place evenly spaced lines. Each texture therefore states its own structure with six numbers, and a lattice built from them supplies the 10 extra input channels.</p>
+  <div class="tw"><table>
+    <caption>The six lattice numbers, with a brick wall as the example</caption>
+    <thead><tr><th>Name</th><th class="n">Brick wall</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><code>px</code></td><td class="n">48.1</td><td>Spacing in px of the vertical lines (along x). 0 means none.</td></tr>
+      <tr><td class="k"><code>py</code></td><td class="n">26.1</td><td>Spacing in px of the horizontal lines (along y). 0 means none.</td></tr>
+      <tr><td class="k"><code>bond</code></td><td class="n">0.49</td><td>How far each row is shifted against the last, as a fraction of a cell. Snapped to 0, ¼, ⅓ or ½. ½ is a running-bond brick wall.</td></tr>
+      <tr><td class="k"><code>vert</code></td><td class="n">0</td><td>0: rows run along x. 1: the same wall turned 90°.</td></tr>
+      <tr><td class="k"><code>sx</code>, <code>sy</code></td><td class="n">1, 1</td><td>How clear the structure is on each axis (0 off, 0.5 weak, 1 clear). Scales those channels.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>How the six numbers are found</h3>
+  <ul class="t">
+    <li>The edge energy of the photo is autocorrelated along each axis, line by line, then averaged. A line-by-line estimate matters: in running bond the joints of neighbouring courses are half a brick apart, but each course alone repeats every brick.</li>
+    <li>For each candidate spacing a <b>comb score</b> compares the autocorrelation at its multiples with the values between them. The smallest strong local maximum wins, so a spacing is not mistaken for twice or three times itself.</li>
+    <li>The estimate counts as found only if the two halves of the photo agree with the whole to about 8%.</li>
+    <li>Brick length and stagger are searched course by course, because single pixel lines are too noisy on speckled bricks.</li>
+    <li>A <b>joint-contrast test</b> removes weaves: denim and hessian repeat every 3 to 7 px with no joints, so they get no lattice rather than a false brick grid.</li>
+  </ul>
+  <p>On the 16 held-out textures the spacing is found on 9 of 10 strong axes, and none is invented on plain textures. The lattice is exact at any distance: spacings are integers in 1/64 px, and cell, row and shift come from 64-bit integer division of absolute coordinates, so a joint is still in the right place after a billion rows (<code>test_param_lattice_pitch_is_exact_after_a_billion_rows</code>).</p>
+</section>
+
+<!-- ============================================================ 08 -->
+<section id="outputs">
+  <div class="sn">08 · Outputs</div>
+  <h2>Colour and height are generated; normals are computed</h2>
+  <p class="lead">The generator makes colour and height together, so they stay aligned. Normals are never predicted. They are the slope of the generated height, so they cannot disagree with it.</p>
+  <div class="cols three">
+    <div class="card"><span class="tag" style="color:var(--net)">Generator output</span>
+      <p>Four channels in [0, 1] after a sigmoid: R, G, B and height. Height is in the units of training, where each photo's height map is stretched so its 1% to 99% range fills [0, 1]. It is stored as 16-bit.</p></div>
+    <div class="card"><span class="tag" style="color:var(--out)">Colour map</span>
+      <p>One 3×3 matrix and offset per texture, the closed-form optimal-transport map between two Gaussians, so the output's colour mean and covariance match the photo's. It is fitted on a fixed 512 px sample at (2<sup>20</sup>, 2<sup>20</sup>) and applied pixel by pixel, so seams are unaffected. Gains are capped at 1.5.</p></div>
+    <div class="card"><span class="tag" style="color:var(--out)">Normals</span>
+      <p>A central difference of the height. The region is generated 1 px larger on every side so edge pixels have neighbours, and since height is crop-exact the normals are too. OpenGL convention: +Y up.</p></div>
+  </div>
+  <div class="eq">
+    n = normalize( −s · ∂h/∂x , −s · ∂h/∂y , 1 ) &nbsp;&nbsp;<span class="c">stored as n · 0.5 + 0.5</span><br>
+    s = 4.53 · mean|∇ luminance of photo| / mean|∇ h| &nbsp;&nbsp;<span class="c">on the fixed sample region</span>
+  </div>
+  <p class="small" style="margin-top:12px"><b>s</b> is how many pixels of relief a height of 1 stands for. Poly Haven height maps share no physical scale, so it is estimated from the photo's shading. Leave-one-out, the estimate is off by a factor of about 1.9, against 2.5 for a fixed constant of 8. It is measured on a fixed region, never on the one being drawn, or neighbouring tiles would get different normals.</p>
+
+  <figure>
+    <div class="cols" style="grid-template-columns:repeat(4,1fr);gap:10px;margin-top:0">
+      <div class="strip"><img src="assets/img/maps_brick_diff.jpg" alt="Generated brick colour" loading="lazy"><div class="lab"><span><b>Diffuse</b>generated, colour map</span></div></div>
+      <div class="strip"><img src="assets/img/maps_brick_disp.jpg" alt="Generated brick height" loading="lazy"><div class="lab"><span><b>Height</b>generated channel</span></div></div>
+      <div class="strip"><img src="assets/img/maps_brick_nor.jpg" alt="Normal map computed from the height" loading="lazy"><div class="lab"><span><b>Normal</b>computed from height</span></div></div>
+      <div class="strip"><img src="assets/img/maps_brick_lit.jpg" alt="Brick colour lit through the normals" loading="lazy"><div class="lab"><span><b>Lit</b>a check render</span></div></div>
+    </div>
+    <figcaption><span class="fn">Fig. 11</span><b>The three maps and a check render</b> for one brick wall. The lit picture is not an output; it only shows that colour, height and normals agree.</figcaption>
+  </figure>
+</section>
+
+<!-- ============================================================ 09 -->
+<section id="training">
+  <div class="sn">09 · Training</div>
+  <h2>Trained on photos, with no paired examples</h2>
+  <p class="lead">The generator and the encoder are trained together. Nothing says what a correct output looks like pixel by pixel, only that its statistics should match a crop of the photo.</p>
+  <div class="cols three">
+    <div class="card"><span class="tag" style="color:var(--code)">Data</span><p><b>135 textures</b>: 128 from Poly Haven (CC0) and seven of our own. <b>16 more</b> are held out and never trained on. Colour comes from the photo, height from its displacement map.</p></div>
+    <div class="card"><span class="tag" style="color:var(--code)">One step</span><p>Pick textures. For each, take one crop as the target and another crop of the same photo for the encoder. The code is the encoder's output; the generator draws from hashed noise at a random place. The same flip, rotation and colour change is applied to both crops.</p></div>
+    <div class="card"><span class="tag" style="color:var(--code)">Budget</span><p><b>9,000 steps in 2.6 hours</b> on one H100. Batch 16, 384 px crops, sizes rescaled by up to 2×. Adam with cosine decay and gradient clipping at 1.</p></div>
+  </div>
+  <div class="tw"><table>
+    <caption>The loss terms, in <code>texsynth/loss.py</code></caption>
+    <thead><tr><th>Term</th><th>What it compares</th><th>What it fixes</th></tr></thead>
+    <tbody>
+      <tr><td class="k">VGG sliced Wasserstein</td><td>Distributions of VGG-19 features at five layers, by random 1-D projections</td><td>Looks like the photo without copying it.</td></tr>
+      <tr><td class="k">… on height, and joint</td><td>The same on height, and on colour and height stacked</td><td>A bright stone must also be a high one, not only look right alone.</td></tr>
+      <tr><td class="k">Colour moments</td><td>Per-channel mean and the 3×3 covariance</td><td>Right colours when the code picks the texture.</td></tr>
+      <tr><td class="k">Spectrum</td><td>Log power spectrum of rows and columns of luminance</td><td>No faint weave left at the lattice frequency.</td></tr>
+      <tr><td class="k">Patchiness</td><td>How unevenly structure of each size is spread</td><td>Cracks and stones that vary over the image, not one size everywhere.</td></tr>
+      <tr><td class="k">Autocorrelation</td><td>Luminance and edge energy along x and y</td><td>Spacing: without it every texture gets the same structure size.</td></tr>
+      <tr><td class="k">Colour–height correlation</td><td>At 1, 4 and 16 px</td><td>Relief the right way up: flipping the height keeps every edge, so feature losses cannot see it.</td></tr>
+      <tr><td class="k">Height slope</td><td>Mean slope at 1, 2 and 4 px</td><td>Height that is too smooth in small shapes gives normals that are too flat.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small" style="margin-top:12px">Weights of the terms are command-line options of <code>scripts/train_universal.py</code>. VGG uses average pooling instead of max pooling, because max-pool aliasing prints a periodic grid at strides of 2, 4 and 8 px into the output.</p>
+</section>
+
+<!-- ============================================================ 10 -->
+<section id="tests">
+  <div class="sn">10 · Tests</div>
+  <h2>Each property has a test</h2>
+  <p class="lead">The guarantees are checked, not assumed. The seam tests run with offsets up to 2<sup>50</sup>.</p>
+  <div class="tw"><table>
+    <caption>Properties and the tests that check them</caption>
+    <thead><tr><th>Property</th><th>Meaning</th><th>Test</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Seamless</td><td>Overlapping regions agree exactly, whatever their origin</td><td><code>test_seam_overlapping_regions_match</code></td></tr>
+      <tr><td class="k">Tiling-free</td><td>Pieces stitched together equal one single render</td><td><code>test_tiled_equals_single_shot</code></td></tr>
+      <tr><td class="k">Deterministic</td><td>The same call returns the same pixels</td><td><code>test_deterministic</code></td></tr>
+      <tr><td class="k">Random access</td><td>Cost does not depend on position</td><td><code>test_random_access_cost_is_position_independent</code></td></tr>
+      <tr><td class="k">Far away</td><td>Exact at huge offsets, with lattice, stage lattice and stage noise</td><td><code>test_stage_lattice_keeps_the_seam_guarantee_at_huge_offsets</code></td></tr>
+      <tr><td class="k">Three maps</td><td>Colour, height and normals all agree where regions overlap</td><td><code>test_all_three_maps_agree_where_regions_overlap</code></td></tr>
+      <tr><td class="k">Normals</td><td>They are the slope of the generated height</td><td><code>test_normals_are_the_slope_of_the_generated_height</code></td></tr>
+      <tr><td class="k">Code</td><td>A texture code changes the texture and leaves locality unchanged</td><td><code>test_code_is_spatially_constant_so_locality_is_unchanged</code></td></tr>
+    </tbody>
+  </table></div>
+  <p class="small" style="margin-top:12px">In the browser, the same checks are repeated against PyTorch: colour, height and normals differ by at most 1/255 on five regions, one of them at 2<sup>40</sup>, and the viewer's own <b>Verify seams</b> button re-makes a region from pieces and compares.</p>
+</section>
+
+<!-- ============================================================ 11 -->
+<section id="breaking">
+  <div class="sn">11 · Breaking networks</div>
+  <h2>Three small networks that each replace something slow</h2>
+  <p class="lead">The block demo splits one question in three. One network says where the cracks go, one says what each broken surface looks like, and one says what the block is made of at every point. Each imitates something that is too slow to run on every hammer blow.</p>
+
+  <figure>
+    <div class="fig scroll"><svg viewBox="0 0 900 224" role="img" aria-label="Pipeline of the breaking demo: a blow goes to the crack network, which gives cracks; each crack goes to the fracture network, which gives a break surface; the split model gives colour and height at every point of the block.">
+      <defs><marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e0836a"/></marker></defs>
+      <rect class="s-box" x="12" y="52" width="108" height="50" rx="25"/><text class="t-h" x="66" y="74" text-anchor="middle">Blow</text><text class="t-m" x="66" y="91" text-anchor="middle">point, energy</text>
+      <path class="ln cut" d="M122 77H150" marker-end="url(#ar4)"/>
+      <rect class="s-cut" x="154" y="34" width="160" height="86" rx="12"/><text class="t-h" x="168" y="60">Crack network</text><text class="t-s" x="168" y="80">where the cracks go</text><text class="t-m" x="168" y="104">487,233 parameters</text>
+      <path class="ln cut" d="M316 82H354" marker-end="url(#ar4)"/><text class="t-m" x="336" y="70" text-anchor="middle" style="font-size:10.5px">cracks</text>
+      <rect class="s-cut" x="358" y="34" width="160" height="86" rx="12"/><text class="t-h" x="372" y="60">Fracture network</text><text class="t-s" x="372" y="80">the shape of each break</text><text class="t-m" x="372" y="104">1,882,337 parameters</text>
+      <path class="ln cut" d="M520 82H558" marker-end="url(#ar4)"/><text class="t-m" x="540" y="70" text-anchor="middle" style="font-size:10.5px">surface</text>
+      <rect class="s-cut" x="562" y="34" width="160" height="86" rx="12"/><text class="t-h" x="576" y="60">Split model</text><text class="t-s" x="576" y="80">colour and height, in 3D</text><text class="t-m" x="576" y="104">961,476 parameters</text>
+      <path class="ln cut" d="M724 77H768" marker-end="url(#ar4)"/>
+      <rect class="s-box" x="772" y="52" width="116" height="50" rx="25"/><text class="t-h" x="830" y="74" text-anchor="middle">Faces</text><text class="t-m" x="830" y="91" text-anchor="middle">colour, relief</text>
+      <g fill="none" stroke="#2b332e" stroke-dasharray="4 4"><path d="M234 124V152"/><path d="M438 124V152"/><path d="M642 124V152"/></g>
+      <text class="t-k" x="24" y="172">Imitates</text>
+      <g class="t-s"><text x="154" y="176">a phase-field simulation</text><text x="154" y="192">of a blow in an elastic plate</text><text x="154" y="208" style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px">blow.py</text>
+      <text x="358" y="176">a least-energy surface solver,</text><text x="358" y="192">about a thousand steps</text><text x="358" y="208" style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px">fracture.py</text>
+      <text x="562" y="176">the photo of the material,</text><text x="562" y="192">sliced in x, y and z</text><text x="562" y="208" style="font-family:ui-monospace,Menlo,monospace;font-size:10.5px">train_solid.py</text></g>
+    </svg></div>
+    <figcaption><span class="fn">Fig. 12</span><b>Who decides what.</b> A blow starts cracks; each crack is a cut through the point that was hit; the faces it exposes read their colour from the one 3D texture, so a vein on the outside carries on into every crack.</figcaption>
+  </figure>
+
+  <div class="cols three">
+    <div class="card"><span class="tag" style="color:var(--cut)">Crack network</span>
+      <h3>Which way do the cracks run?</h3>
+      <p>A map of the piece around the blow, in polar form: 128 directions by 64 distances that grow by a constant factor, so turning the piece only shifts the map sideways. It outputs the chance of a crack at each place.</p>
+      <dl><dt>input</dt><dd>6 × 64 × 128: log toughness, material present, log energy, distance, fibre direction (cos, sin)</dd>
+      <dt>layers</dt><dd>11 convolutions, widths 32, 64, 96, skip connections; circular padding across directions</dd>
+      <dt>size</dt><dd>487,233 parameters</dd>
+      <dt>trained</dt><dd>10,165 simulated blows</dd>
+      <dt>held out</dt><dd>78% of cracks found, 78% of drawn cracks real, 97% right on break or hold, median angle error 3.2°. A rule of the darkest direction finds 42%.</dd></dl></div>
+    <div class="card"><span class="tag" style="color:var(--cut)">Fracture network</span>
+      <h3>What does the break look like?</h3>
+      <p>Reads the toughness of the slab around a cut, 32 layers deep as channels, and writes the height of the break at every pixel. A 50-step polish in the same energy then settles it into the weak layers.</p>
+      <dl><dt>input</dt><dd>log toughness, 32 × H × W</dd>
+      <dt>layers</dt><dd>U-shaped: 64, 96, 128 channels; 9 residual dilated convolutions (1, 2, 4, 8, 16, 8, 4, 2, 1) in the middle</dd>
+      <dt>size</dt><dd>1,882,337 parameters</dd>
+      <dt>trained</dt><dd>on solver surfaces, and on the break's own energy, which needs no solved examples</dd>
+      <dt>held out</dt><dd>energy 1.03× the solver's, 0.92× after polish. 0.19 s against 3.2 s.</dd></dl></div>
+    <div class="card"><span class="tag" style="color:var(--cut)">Split model</span>
+      <h3>What is the block made of?</h3>
+      <p>The 2D idea in 3D: hashed noise on a 3D lattice feeds valid 3×3×3 convolutions, giving colour and height at every voxel. A cut face and the outside are both slices of the same field, so two cuts that cross agree along their shared line.</p>
+      <dl><dt>input</dt><dd>16 channels: 8 fine, 2 × 4 coarse at 16 and 64 voxels</dd>
+      <dt>layers</dt><dd>7 convolutions, widths 96, 64, 48; dilations (1, 2, 1), (1, 1), (1, 1)</dd>
+      <dt>size</dt><dd>961,476 parameters, reach 56 voxels (default configuration)</dd>
+      <dt>trained</dt><dd>one per material, on slices in x, y and z against crops of the photo</dd></dl></div>
+  </div>
+  <p class="small" style="margin-top:14px">Breaks from the fracture model are about three times steeper than six scanned breaks of real stone, while the mix of large and small bumps is right, so an object keeps only a third of the height. That number is measured, not learned. The marble split model carries its veins through depth as far as across a slice, but lacks large veins. Both are in <code>docs/marble-splits-and-cube-corners.md</code>.</p>
+</section>
+
+<!-- ============================================================ 12 -->
+<section id="versions">
+  <div class="sn">12 · Versions and browser</div>
+  <h2>Two texture models are in the repository, and both run in the browser</h2>
+  <div class="tw"><table>
+    <caption>The first shared model against run L</caption>
+    <thead><tr><th></th><th><code>shared_7tex</code></th><th><code>universal_height</code> (run L)</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Textures</td><td>7 fixed, each with a learned code</td><td>any photo, through the encoder; 151 codes stored (135 trained, 16 held out)</td></tr>
+      <tr><td class="k">Outputs</td><td>colour</td><td>colour and height; normals from height</td></tr>
+      <tr><td class="k">Generator parameters</td><td>1,423,619</td><td>3,286,884</td></tr>
+      <tr><td class="k">Widths</td><td>160, 112, 80</td><td>256, 160, 112</td></tr>
+      <tr><td class="k">Input channels</td><td>40: 16 fine + 3 × 8 coarse</td><td>62: 16 fine + 6 × 6 coarse + 10 lattice, +18 at later stages</td></tr>
+      <tr><td class="k">Coarse noise cells</td><td>16, 64, 256 px</td><td>8, 16, 32, 64, 128, 256 px</td></tr>
+      <tr><td class="k">Regular structure</td><td>none</td><td>parametric lattice, 6 numbers per texture</td></tr>
+      <tr><td class="k">Receptive field</td><td>96 px</td><td>96 px</td></tr>
+      <tr><td class="k">Encoder</td><td>none</td><td>2,203,968 parameters</td></tr>
+      <tr><td class="k">Browser download</td><td>2.85 MB</td><td>6.59 MB</td></tr>
+    </tbody>
+  </table></div>
+  <h3>In the browser</h3>
+  <p>The page runs the same generator in WebGL2. Each convolution is a pass over a float texture array, with weights stored as float16 in <code>model.bin</code>. The hash is done with 64-bit arithmetic on pairs of 32-bit integers and matches Python bit for bit. The encoder does not run there, so a new photo still needs Python; the 12 textures in the viewer were encoded beforehand. On an Apple M6 a 128 px tile of all three maps takes about 0.25 s. Try it in the <a href="index.html#universal">live viewer</a>.</p>
+</section>
+
+<!-- ============================================================ 13 -->
+<section id="limits">
+  <div class="sn">13 · Known limits</div>
+  <h2>What does not work yet</h2>
+  <p class="lead">These are measured on held-out textures unless noted. They are the reason this is still a project and not a tool.</p>
+  <div class="tw"><table>
+    <thead><tr><th>Limit</th><th>Detail</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Normals too flat</td><td>On unseen textures they are about half as steep as real ones, and the steepness estimate is off by a factor of about 2 for a single texture.</td></tr>
+      <tr><td class="k">Relief upside down</td><td>The relief is the right way up under the colours in 6 of 9 clear cases, not all.</td></tr>
+      <tr><td class="k">Sharp weaves</td><td>Fabrics such as denim get blotchy, nearly flat height. No training fabric has that relief.</td></tr>
+      <tr><td class="k">Nested layers</td><td>The carved stone comes out as two or three height levels instead of a dozen nested steps. Nothing in the loss rewards putting levels in order. This is our reading and is not yet tested.</td></tr>
+      <tr><td class="k">Large structure</td><td>A pixel sees 96 px, and coarse noise reaches 256 px. Structure larger than that has to come from the noise.</td></tr>
+      <tr><td class="k">Colour</td><td>The encoder often gets a cast slightly wrong, so a per-texture colour map is fitted. That needs the photo again.</td></tr>
+      <tr><td class="k">Breaks</td><td>Break relief is three times too steep and is scaled down by a measured constant. The marble split model lacks large veins.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small" style="margin-top:14px">Run-by-run results and the other attempts are in <code>docs/height-and-normals.md</code> and <code>docs/universal-lattice-layout-changes.md</code>.</p>
+</section>
+</main>
+</div>
+</div><!-- /regular -->
+<!-- COMPACT:START -->
+<div id="compact" class="cwrap">
+  <div class="cintro">
+    <div class="sn">Compact view</div>
+    <h2>Every layer of the networks, on three sheets</h2>
+    <p class="lead">The regular view explains each part. This one puts layers, tensor shapes and parameter counts side by side, so a network can be read at a glance. The shapes are the ones the running models produce. Press <kbd>N</kbd> or use the Notes button for presenter notes.</p>
+    <aside class="pnotes "><span class="ptag">Presenter notes · plan</span>
+    <p><b>Plan for about 6 minutes: 1.5 on sheet 1, 1.5 on the physics networks, 0.5 on the modules, and the rest for questions. The encoder and generator are covered on sheet 1.</b></p>
+    <p><b>What this view answers:</b> &ldquo;which networks are there, what is inside each, and when does each one run?&rdquo; Every number on these sheets was printed by the code or read from a checkpoint, not typed from memory. If someone wants the reasoning behind a part, switch to Regular at the top.</p>
+</aside>
+  </div>
+
+  <figure class="csec" id="c-overview">
+    <div class="bud" aria-label="Parameter budget, 8,821,898 parameters">
+      <div class="bhead"><b>Sheet 1</b> · 8,821,898 parameters in five networks, and when each one runs</div>
+      <div class="bbar"><div class="bseg noise" style="flex:2203968"><b>Encoder</b><span>2,203,968</span><small>once per texture</small></div><div class="bseg net" style="flex:3286884"><b>Generator</b><span>3,286,884</span><small>every region</small></div><div class="bseg cut" style="flex:487233"><b>Crack</b><span>487,233</span><small>every blow</small></div><div class="bseg cut" style="flex:1882337"><b>Fracture</b><span>1,882,337</span><small>every break</small></div><div class="bseg cut" style="flex:961476"><b>Split</b><span>961,476</span><small>every block</small></div></div>
+    </div>
+    <div class="fig scroll cfig"><svg viewBox="0 0 1194 1054" class="csheet" role="img" aria-labelledby="Overview of the three networkst">
+<defs><marker id="m1g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6b756e"/></marker><marker id="m1noise" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#78a6dc"/></marker><marker id="m1code" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e2a65a"/></marker><marker id="m1out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#bfa3ea"/></marker><marker id="m1cut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e0836a"/></marker></defs>
+<rect x="0.5" y="0.5" width="1193" height="1053" rx="14" class="sheet-bg"/>
+<path class="rule" d="M0 70H1194M0 146H1194M0 970H1194"/>
+<text class="c-row" x="18.0" y="112.0" text-anchor="start" >Input</text>
+<text class="c-row" x="18.0" y="1016.0" text-anchor="start" >Output</text>
+<path class="rule faint" d="M64 0V1054M438 0V1054M812 0V1054"/>
+<text class="c-title" x="251.0" y="28.0" text-anchor="middle" fill="#f1d4a8">Encoder network  E</text>
+<text class="c-sub" x="251.0" y="50.0" text-anchor="middle" >frozen VGG-19 + small MLP · 2,203,968 parameters</text>
+<text class="c-sub" x="251.0" y="104.0" text-anchor="middle" >8 random wrap-around crops of the photo</text>
+<text class="c-in" x="251.0" y="120.0" text-anchor="middle" fill="#e8e6df">x : B × 3 × 512 × 512</text>
+<text class="c-name" x="157.5" y="170.0" text-anchor="middle" fill="#cfe0f3">VGG-19, frozen</text>
+<text class="c-lsub" x="157.5" y="185.0" text-anchor="middle" >relu1_1 … relu5_1 · mean, std</text>
+<rect x="134.2" y="192.0" width="44.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="137.2" y="201.0" text-anchor="start" >B×2,944</text>
+<text class="c-name" x="344.5" y="170.0" text-anchor="middle" fill="#cfe0f3">Autocorrelation</text>
+<text class="c-lsub" x="344.5" y="185.0" text-anchor="middle" >luminance, edges · x, y</text>
+<rect x="327.0" y="192.0" width="33.8" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="330.0" y="201.0" text-anchor="start" >B×768</text>
+<path class="dash" d="M74.0 198.0H428.0"/>
+<path class="ln " d="M157.5 138.0V156.0" marker-end="url(#m1g)"/>
+<path class="ln " d="M344.5 138.0V156.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="251.0" y="226.0" text-anchor="middle" fill="#f1d4a8">LayerNorm ×2, concatenate</text>
+<text class="c-lsub" x="251.0" y="241.0" text-anchor="middle" >2,944 and 768 normalised separately</text>
+<rect x="255.0" y="248.0" width="44.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="257.0" text-anchor="start" >B×3,712</text>
+<path class="dash" d="M74.0 254.0H428.0"/>
+<path class="ln " d="M251.0 196.0V212.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="251.0" y="282.0" text-anchor="middle" fill="#f1d4a8">Linear 3,712 → 512, GELU</text>
+<text class="c-lsub" x="251.0" y="297.0" text-anchor="middle" >1,901,056 weights</text>
+<rect x="255.0" y="304.0" width="33.8" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="313.0" text-anchor="start" >B×512</text>
+<path class="dash" d="M74.0 310.0H428.0"/>
+<path class="ln " d="M251.0 252.0V268.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="251.0" y="338.0" text-anchor="middle" fill="#f1d4a8">Linear 512 → 512, GELU</text>
+<text class="c-lsub" x="251.0" y="353.0" text-anchor="middle" >262,656 weights</text>
+<rect x="255.0" y="360.0" width="33.8" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="369.0" text-anchor="start" >B×512</text>
+<path class="dash" d="M74.0 366.0H428.0"/>
+<path class="ln " d="M251.0 308.0V324.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="251.0" y="394.0" text-anchor="middle" fill="#f1d4a8">Linear 512 → 64</text>
+<text class="c-lsub" x="251.0" y="409.0" text-anchor="middle" >32,832 weights</text>
+<rect x="255.0" y="416.0" width="28.2" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="425.0" text-anchor="start" >B×64</text>
+<path class="dash" d="M74.0 422.0H428.0"/>
+<path class="ln " d="M251.0 364.0V380.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="251.0" y="450.0" text-anchor="middle" fill="#f1d4a8">Mean over the 8 crops</text>
+<text class="c-lsub" x="251.0" y="465.0" text-anchor="middle" >one code per photo, stored</text>
+<rect x="255.0" y="472.0" width="17.1" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="481.0" text-anchor="start" >64</text>
+<path class="dash" d="M74.0 478.0H428.0"/>
+<path class="ln " d="M251.0 420.0V436.0" marker-end="url(#m1g)"/>
+<path class="ln " d="M251.0 476.0V980.0" marker-end="url(#m1g)"/>
+<text class="c-in" x="251.0" y="1012.0" text-anchor="middle" fill="#f1d4a8">code  z : 64 numbers</text>
+<text class="c-sub" x="251.0" y="1028.0" text-anchor="middle" >+ 19 measured numbers = 83 per texture</text>
+<text class="c-title" x="625.0" y="28.0" text-anchor="middle" fill="#cfe8df">Generator  G</text>
+<text class="c-sub" x="625.0" y="50.0" text-anchor="middle" >diffuse + displacement · 3,286,884 parameters</text>
+<text class="c-sub" x="625.0" y="104.0" text-anchor="middle" >hashed noise + lattice, region plus halo</text>
+<text class="c-in" x="625.0" y="120.0" text-anchor="middle" fill="#cfe0f3">x : 62 × 72 × 72   (192 px region, 4 px cells)</text>
+<text class="c-tag" x="450.0" y="168.0" text-anchor="start" >STAGE 0 · 4 px cells</text>
+<text class="c-name" x="625.0" y="192.0" text-anchor="middle" fill="#cfe8df">Conv 3×3, d 1, FiLM, SiLU</text>
+<text class="c-lsub" x="625.0" y="207.0" text-anchor="middle" >62 → 256 · 143,104</text>
+<path class="ln code" d="M796.0 188.0H737.0" marker-end="url(#m1code)"/>
+<rect x="629.0" y="214.0" width="55.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="223.0" text-anchor="start" >256×70×70</text>
+<path class="dash" d="M448.0 220.0H802.0"/>
+<path class="ln " d="M625.0 138.0V178.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="625.0" y="248.0" text-anchor="middle" fill="#cfe8df">Conv 3×3, d 2, FiLM, SiLU</text>
+<text class="c-lsub" x="625.0" y="263.0" text-anchor="middle" >256 → 256 · 590,080</text>
+<path class="ln code" d="M796.0 244.0H737.0" marker-end="url(#m1code)"/>
+<rect x="629.0" y="270.0" width="55.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="279.0" text-anchor="start" >256×66×66</text>
+<path class="dash" d="M448.0 276.0H802.0"/>
+<path class="ln " d="M625.0 218.0V234.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="625.0" y="304.0" text-anchor="middle" fill="#cfe8df">Conv 3×3, d 4, FiLM, SiLU</text>
+<text class="c-lsub" x="625.0" y="319.0" text-anchor="middle" >256 → 256 · 590,080</text>
+<path class="ln code" d="M796.0 300.0H737.0" marker-end="url(#m1code)"/>
+<rect x="629.0" y="326.0" width="55.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="335.0" text-anchor="start" >256×58×58</text>
+<path class="dash" d="M448.0 332.0H802.0"/>
+<path class="ln " d="M625.0 274.0V290.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="625.0" y="360.0" text-anchor="middle" fill="#cfe8df">Conv 3×3, d 1, FiLM, SiLU</text>
+<text class="c-lsub" x="625.0" y="375.0" text-anchor="middle" >256 → 256 · 590,080</text>
+<path class="ln code" d="M796.0 356.0H737.0" marker-end="url(#m1code)"/>
+<rect x="629.0" y="382.0" width="55.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="391.0" text-anchor="start" >256×56×56</text>
+<path class="dash" d="M448.0 388.0H802.0"/>
+<path class="ln " d="M625.0 330.0V346.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="625.0" y="416.0" text-anchor="middle" fill="#cfe0f3">×2 nearest, blur, join 18 channels</text>
+<text class="c-lsub" x="625.0" y="431.0" text-anchor="middle" >10 lattice + 8 white noise at 2 px</text>
+<rect x="629.0" y="438.0" width="67.0" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="447.0" text-anchor="start" >274×110×110</text>
+<path class="dash" d="M448.0 444.0H802.0"/>
+<path class="ln " d="M625.0 386.0V402.0" marker-end="url(#m1g)"/>
+<text class="c-tag" x="450.0" y="470.0" text-anchor="start" >STAGE 1 · 2 px cells</text>
+<text class="c-name" x="625.0" y="494.0" text-anchor="middle" fill="#cfe8df">Conv 3×3, d 1, FiLM, SiLU</text>
+<text class="c-lsub" x="625.0" y="509.0" text-anchor="middle" >274 → 160 · 394,720</text>
+<path class="ln code" d="M796.0 490.0H737.0" marker-end="url(#m1code)"/>
+<rect x="629.0" y="516.0" width="67.0" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="525.0" text-anchor="start" >160×108×108</text>
+<path class="dash" d="M448.0 522.0H802.0"/>
+<path class="ln " d="M625.0 442.0V480.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="625.0" y="550.0" text-anchor="middle" fill="#cfe8df">Conv 3×3, d 2, FiLM, SiLU</text>
+<text class="c-lsub" x="625.0" y="565.0" text-anchor="middle" >160 → 160 · 230,560</text>
+<path class="ln code" d="M796.0 546.0H737.0" marker-end="url(#m1code)"/>
+<rect x="629.0" y="572.0" width="67.0" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="581.0" text-anchor="start" >160×104×104</text>
+<path class="dash" d="M448.0 578.0H802.0"/>
+<path class="ln " d="M625.0 520.0V536.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="625.0" y="606.0" text-anchor="middle" fill="#cfe8df">Conv 3×3, d 1, FiLM, SiLU</text>
+<text class="c-lsub" x="625.0" y="621.0" text-anchor="middle" >160 → 160 · 230,560</text>
+<path class="ln code" d="M796.0 602.0H737.0" marker-end="url(#m1code)"/>
+<rect x="629.0" y="628.0" width="67.0" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="637.0" text-anchor="start" >160×102×102</text>
+<path class="dash" d="M448.0 634.0H802.0"/>
+<path class="ln " d="M625.0 576.0V592.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="625.0" y="662.0" text-anchor="middle" fill="#cfe0f3">×2 nearest, blur, join 18 channels</text>
+<text class="c-lsub" x="625.0" y="677.0" text-anchor="middle" >10 lattice + 8 white noise at 1 px</text>
+<rect x="629.0" y="684.0" width="67.0" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="693.0" text-anchor="start" >178×202×202</text>
+<path class="dash" d="M448.0 690.0H802.0"/>
+<path class="ln " d="M625.0 632.0V648.0" marker-end="url(#m1g)"/>
+<text class="c-tag" x="450.0" y="716.0" text-anchor="start" >STAGE 2 · 1 px cells</text>
+<text class="c-name" x="625.0" y="740.0" text-anchor="middle" fill="#cfe8df">Conv 3×3, d 1, FiLM, SiLU</text>
+<text class="c-lsub" x="625.0" y="755.0" text-anchor="middle" >178 → 112 · 179,536</text>
+<path class="ln code" d="M796.0 736.0H737.0" marker-end="url(#m1code)"/>
+<rect x="629.0" y="762.0" width="67.0" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="771.0" text-anchor="start" >112×200×200</text>
+<path class="dash" d="M448.0 768.0H802.0"/>
+<path class="ln " d="M625.0 688.0V726.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="625.0" y="796.0" text-anchor="middle" fill="#cfe8df">Conv 3×3, d 1, FiLM, SiLU</text>
+<text class="c-lsub" x="625.0" y="811.0" text-anchor="middle" >112 → 112 · 113,008</text>
+<path class="ln code" d="M796.0 792.0H737.0" marker-end="url(#m1code)"/>
+<rect x="629.0" y="818.0" width="67.0" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="827.0" text-anchor="start" >112×198×198</text>
+<path class="dash" d="M448.0 824.0H802.0"/>
+<path class="ln " d="M625.0 766.0V782.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="625.0" y="852.0" text-anchor="middle" fill="#dccdf5">Conv 1×1, sigmoid</text>
+<text class="c-lsub" x="625.0" y="867.0" text-anchor="middle" >112 → 4 · 452</text>
+<rect x="629.0" y="874.0" width="55.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="883.0" text-anchor="start" >4×198×198</text>
+<path class="dash" d="M448.0 880.0H802.0"/>
+<path class="ln " d="M625.0 822.0V838.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="625.0" y="908.0" text-anchor="middle" fill="#dccdf5">Maps (no weights)</text>
+<text class="c-lsub" x="625.0" y="923.0" text-anchor="middle" >colour map on RGB · normals from height</text>
+<rect x="629.0" y="930.0" width="72.6" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="939.0" text-anchor="start" >crop 192×192</text>
+<path class="dash" d="M448.0 936.0H802.0"/>
+<path class="ln " d="M625.0 878.0V894.0" marker-end="url(#m1g)"/>
+<path class="ln " d="M625.0 934.0V980.0" marker-end="url(#m1g)"/>
+<text class="c-in" x="625.0" y="1012.0" text-anchor="middle" fill="#dccdf5">diffuse 3 + displacement 1 + normal 3</text>
+<text class="c-sub" x="625.0" y="1028.0" text-anchor="middle" >192 × 192 px, exact seams</text>
+<text class="c-shape" x="806.0" y="266.0" transform="rotate(90 806.0 266.0)" fill="#e2a65a" style="fill:#c99347">code z → γ, β for every layer</text>
+<path class="ln code" d="M796.0 122.0V792.0"/>
+<text class="c-in" x="796.0" y="112.0" text-anchor="middle" fill="#f1d4a8">z</text>
+<text class="c-title" x="999.0" y="28.0" text-anchor="middle" fill="#f6cfc4">Physics networks  P</text>
+<text class="c-sub" x="999.0" y="50.0" text-anchor="middle" >replace slow simulations · 3,331,046 parameters</text>
+<text class="c-sub" x="999.0" y="104.0" text-anchor="middle" >a blow: point, energy, direction</text>
+<text class="c-sub" x="999.0" y="120.0" text-anchor="middle" >on a block of marble, dark rock or pine</text>
+<text class="c-name" x="999.0" y="170.0" text-anchor="middle" fill="#f6cfc4">Crack network</text>
+<text class="c-lsub" x="999.0" y="185.0" text-anchor="middle" >11 convs, circular in angle · 487,233</text>
+<rect x="1003.0" y="192.0" width="100.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="201.0" text-anchor="start" >6×64×128 → 64×128</text>
+<path class="dash" d="M822.0 198.0H1176.0"/>
+<path class="ln " d="M999.0 138.0V156.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="999.0" y="226.0" text-anchor="middle" fill="#f6cfc4">trace: cheapest paths to the edge</text>
+<text class="c-lsub" x="999.0" y="241.0" text-anchor="middle" >up to 8 cracks, 8 columns apart</text>
+<rect x="1003.0" y="248.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="257.0" text-anchor="start" >cracks</text>
+<path class="dash" d="M822.0 254.0H1176.0"/>
+<path class="ln " d="M999.0 196.0V212.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="999.0" y="282.0" text-anchor="middle" fill="#f6cfc4">Fracture network</text>
+<text class="c-lsub" x="999.0" y="297.0" text-anchor="middle" >16 convs, 9 dilated residual · 1,882,337</text>
+<rect x="1003.0" y="304.0" width="72.6" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="313.0" text-anchor="start" >32×H×W → H×W</text>
+<path class="dash" d="M822.0 310.0H1176.0"/>
+<path class="ln " d="M999.0 252.0V268.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="999.0" y="338.0" text-anchor="middle" fill="#f6cfc4">Polish: lower_cost, 50 steps</text>
+<text class="c-lsub" x="999.0" y="353.0" text-anchor="middle" >slide the surface downhill in energy</text>
+<rect x="1003.0" y="360.0" width="78.1" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="369.0" text-anchor="start" >break surface</text>
+<path class="dash" d="M822.0 366.0H1176.0"/>
+<path class="ln " d="M999.0 308.0V324.0" marker-end="url(#m1g)"/>
+<text class="c-name" x="999.0" y="394.0" text-anchor="middle" fill="#f6cfc4">Split model (3D generator)</text>
+<text class="c-lsub" x="999.0" y="409.0" text-anchor="middle" >7 Conv3d + 1×1, reach 56 voxels · 961,476</text>
+<rect x="1003.0" y="416.0" width="100.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="425.0" text-anchor="start" >16×n³ → 4×(n+40)³</text>
+<path class="dash" d="M822.0 422.0H1176.0"/>
+<path class="ln " d="M999.0 364.0V380.0" marker-end="url(#m1g)"/>
+<path class="ln " d="M999.0 420.0V980.0" marker-end="url(#m1g)"/>
+<text class="c-in" x="999.0" y="1012.0" text-anchor="middle" fill="#f6cfc4">faces of the pieces</text>
+<text class="c-sub" x="999.0" y="1028.0" text-anchor="middle" >colour and relief read from one 3D texture</text>
+<title id="Overview of the three networkst">Overview of the three networks</title></svg></div>
+    <figcaption><span class="fn">Sheet 1</span><b>The three networks.</b> Generator shapes are for a 192 px region of a brick wall at x = 1,000,000: 72 &times; 72 cells in, 198 &times; 198 px out, cropped to 192. Parameter counts per layer are weights plus biases. The amber line is the code z, applied to every generator layer.</figcaption>
+    <aside class="pnotes "><span class="ptag">Presenter notes · sheet 1</span>
+    <p><b>1.5 minutes. Read the three columns left to right, in the order you would use them.</b></p>
+    <p><b>Encoder, once per texture.</b> A frozen VGG-19 reads eight random crops of the photo. We keep how strongly each of its 1,472 feature channels fires, as a mean and a spread: 2,944 numbers. A second, plain measurement says how far apart things repeat: 768 numbers. A small three-layer network turns those 3,712 numbers into 64. That is the code, and it is stored with the texture. Most of its 2.2 million weights sit in the first linear layer.</p>
+    <p><b>Generator, every region.</b> Hashed noise goes in, colour and height come out. Nine convolutions, and the code scales and shifts every one of them: that is the amber line down the right. Three stages, each at twice the resolution. After each doubling we add 18 fresh channels of hashed values, so the finer detail is new randomness, not blurred upsampling.</p>
+    <p><b>Look at the shapes.</b> The image gets smaller as it goes down: 72 &times; 72 cells in, 198 &times; 198 pixels out, and we crop 192. The convolutions are valid, with no padding, so every output pixel depends on a bounded patch of noise. That bookkeeping is why neighbouring tiles agree exactly.</p>
+    <p><b>Output:</b> colour and height. Normals are not predicted, they are computed from the height, so they cannot disagree with it.</p>
+    <p><b>Physics, every blow.</b> Only the block demo uses these. Each one imitates something too slow to run on a hammer blow: a crack simulation, a surface solver, and a 3D texture so that the inside of a block exists. The next sheet opens them up.</p>
+    <p><b>Parameter bar:</b> 8.8 million weights in all. The generator and the encoder are the big ones; the physics networks are small because each answers one narrow question.</p>
+</aside>
+  </figure>
+
+  <figure class="csec" id="c-physics">
+    <div class="fig scroll cfig"><svg viewBox="0 0 1194 886" class="csheet" role="img" aria-labelledby="The three physics networks, layer by layert">
+<defs><marker id="m2g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6b756e"/></marker><marker id="m2noise" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#78a6dc"/></marker><marker id="m2code" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e2a65a"/></marker><marker id="m2out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#bfa3ea"/></marker><marker id="m2cut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e0836a"/></marker></defs>
+<rect x="0.5" y="0.5" width="1193" height="885" rx="14" class="sheet-bg"/>
+<path class="rule" d="M0 70H1194M0 146H1194M0 802H1194"/>
+<text class="c-row" x="18.0" y="112.0" text-anchor="start" >Input</text>
+<text class="c-row" x="18.0" y="848.0" text-anchor="start" >Output</text>
+<path class="rule faint" d="M64 0V886M438 0V886M812 0V886"/>
+<text class="c-title" x="251.0" y="28.0" text-anchor="middle" fill="#f6cfc4">Crack network</text>
+<text class="c-sub" x="251.0" y="50.0" text-anchor="middle" >where the cracks run · 487,233 parameters</text>
+<text class="c-sub" x="251.0" y="96.0" text-anchor="middle" >polar map around the blow</text>
+<text class="c-in" x="251.0" y="112.0" text-anchor="middle" fill="#f6cfc4">x : B × 6 × 64 × 128</text>
+<text class="c-sub" x="251.0" y="128.0" text-anchor="middle" >toughness, material, energy, distance, fibre</text>
+<text class="c-name" x="251.0" y="170.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3, stride 2, SiLU</text>
+<text class="c-lsub" x="251.0" y="185.0" text-anchor="middle" >6 → 32 · 1,760</text>
+<rect x="255.0" y="192.0" width="50.4" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="201.0" text-anchor="start" >32×32×64</text>
+<path class="dash" d="M74.0 198.0H428.0"/>
+<path class="ln " d="M251.0 138.0V156.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="251.0" y="226.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3, stride 2, SiLU</text>
+<text class="c-lsub" x="251.0" y="241.0" text-anchor="middle" >32 → 64 · 18,496</text>
+<rect x="255.0" y="248.0" width="50.4" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="257.0" text-anchor="start" >64×16×32</text>
+<path class="dash" d="M74.0 254.0H428.0"/>
+<path class="ln " d="M251.0 196.0V212.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="251.0" y="282.0" text-anchor="middle" fill="#f6cfc4">Residual conv 3×3, SiLU</text>
+<text class="c-lsub" x="251.0" y="297.0" text-anchor="middle" >64 → 64 · 36,928</text>
+<rect x="255.0" y="304.0" width="50.4" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="313.0" text-anchor="start" >64×16×32</text>
+<path class="dash" d="M74.0 310.0H428.0"/>
+<path class="ln " d="M251.0 252.0V268.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="251.0" y="338.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3, stride 2, SiLU</text>
+<text class="c-lsub" x="251.0" y="353.0" text-anchor="middle" >64 → 96 · 55,392</text>
+<rect x="255.0" y="360.0" width="44.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="369.0" text-anchor="start" >96×8×16</text>
+<path class="dash" d="M74.0 366.0H428.0"/>
+<path class="ln " d="M251.0 308.0V324.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="251.0" y="394.0" text-anchor="middle" fill="#f6cfc4">Residual conv 3×3 ×3</text>
+<text class="c-lsub" x="251.0" y="409.0" text-anchor="middle" >96 → 96 · 83,040 each</text>
+<rect x="255.0" y="416.0" width="44.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="425.0" text-anchor="start" >96×8×16</text>
+<path class="dash" d="M74.0 422.0H428.0"/>
+<path class="ln " d="M251.0 364.0V380.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="251.0" y="450.0" text-anchor="middle" fill="#f6cfc4">×2, concat, Conv 3×3</text>
+<text class="c-lsub" x="251.0" y="465.0" text-anchor="middle" >(96 + 64) → 64 · 92,224</text>
+<rect x="255.0" y="472.0" width="50.4" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="481.0" text-anchor="start" >64×16×32</text>
+<path class="dash" d="M74.0 478.0H428.0"/>
+<path class="ln " d="M251.0 420.0V436.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="251.0" y="506.0" text-anchor="middle" fill="#f6cfc4">×2, concat, Conv 3×3</text>
+<text class="c-lsub" x="251.0" y="521.0" text-anchor="middle" >(64 + 32) → 32 · 27,680</text>
+<rect x="255.0" y="528.0" width="50.4" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="537.0" text-anchor="start" >32×32×64</text>
+<path class="dash" d="M74.0 534.0H428.0"/>
+<path class="ln " d="M251.0 476.0V492.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="251.0" y="562.0" text-anchor="middle" fill="#f6cfc4">×2, concat input, Conv 3×3</text>
+<text class="c-lsub" x="251.0" y="577.0" text-anchor="middle" >(32 + 6) → 16 · 5,488</text>
+<rect x="255.0" y="584.0" width="55.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="593.0" text-anchor="start" >16×64×128</text>
+<path class="dash" d="M74.0 590.0H428.0"/>
+<path class="ln " d="M251.0 532.0V548.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="251.0" y="618.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3</text>
+<text class="c-lsub" x="251.0" y="633.0" text-anchor="middle" >16 → 1 · 145</text>
+<rect x="255.0" y="640.0" width="50.4" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="649.0" text-anchor="start" >1×64×128</text>
+<path class="dash" d="M74.0 646.0H428.0"/>
+<path class="ln " d="M251.0 588.0V604.0" marker-end="url(#m2g)"/>
+<path class="ln " d="M251.0 644.0V812.0" marker-end="url(#m2g)"/>
+<text class="c-in" x="251.0" y="844.0" text-anchor="middle" fill="#f6cfc4">logit of a crack at each place</text>
+<text class="c-sub" x="251.0" y="860.0" text-anchor="middle" >sigmoid, then trace()</text>
+<path class="ln cut" d="M139.0 151.0H78.0V558.0H139.0" marker-end="url(#m2cut)"/>
+<text class="c-shape" x="74.0" y="354.5" transform="rotate(-90 74.0 354.5)" text-anchor="middle">input</text>
+<path class="ln cut" d="M139.0 196.0H93.0V502.0H139.0" marker-end="url(#m2cut)"/>
+<text class="c-shape" x="89.0" y="349.0" transform="rotate(-90 89.0 349.0)" text-anchor="middle">fine</text>
+<path class="ln cut" d="M139.0 308.0H108.0V446.0H139.0" marker-end="url(#m2cut)"/>
+<text class="c-shape" x="104.0" y="377.0" transform="rotate(-90 104.0 377.0)" text-anchor="middle">half</text>
+<text class="c-title" x="625.0" y="28.0" text-anchor="middle" fill="#f6cfc4">Fracture network</text>
+<text class="c-sub" x="625.0" y="50.0" text-anchor="middle" >shape of one break · 1,882,337 parameters</text>
+<text class="c-sub" x="625.0" y="96.0" text-anchor="middle" >log toughness of the slab</text>
+<text class="c-in" x="625.0" y="112.0" text-anchor="middle" fill="#f6cfc4">x : B × 32 × H × W</text>
+<text class="c-sub" x="625.0" y="128.0" text-anchor="middle" >32 layers as channels, H and W multiples of 4</text>
+<text class="c-name" x="625.0" y="170.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3, SiLU</text>
+<text class="c-lsub" x="625.0" y="185.0" text-anchor="middle" >32 → 64 · 18,496</text>
+<rect x="629.0" y="192.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="201.0" text-anchor="start" >64×H×W</text>
+<path class="dash" d="M448.0 198.0H802.0"/>
+<path class="ln " d="M625.0 138.0V156.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="625.0" y="226.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3, stride 2, SiLU</text>
+<text class="c-lsub" x="625.0" y="241.0" text-anchor="middle" >64 → 96 · 55,392</text>
+<rect x="629.0" y="248.0" width="61.5" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="257.0" text-anchor="start" >96×H/2×W/2</text>
+<path class="dash" d="M448.0 254.0H802.0"/>
+<path class="ln " d="M625.0 196.0V212.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="625.0" y="282.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3, SiLU</text>
+<text class="c-lsub" x="625.0" y="297.0" text-anchor="middle" >96 → 96 · 83,040</text>
+<rect x="629.0" y="304.0" width="61.5" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="313.0" text-anchor="start" >96×H/2×W/2</text>
+<path class="dash" d="M448.0 310.0H802.0"/>
+<path class="ln " d="M625.0 252.0V268.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="625.0" y="338.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3, stride 2, SiLU</text>
+<text class="c-lsub" x="625.0" y="353.0" text-anchor="middle" >96 → 128 · 110,720</text>
+<rect x="629.0" y="360.0" width="67.0" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="369.0" text-anchor="start" >128×H/4×W/4</text>
+<path class="dash" d="M448.0 366.0H802.0"/>
+<path class="ln " d="M625.0 308.0V324.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="625.0" y="394.0" text-anchor="middle" fill="#f6cfc4">Residual dilated conv 3×3 ×9</text>
+<text class="c-lsub" x="625.0" y="409.0" text-anchor="middle" >128 → 128 · 147,584 each</text>
+<rect x="629.0" y="416.0" width="67.0" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="425.0" text-anchor="start" >128×H/4×W/4</text>
+<path class="dash" d="M448.0 422.0H802.0"/>
+<path class="ln " d="M625.0 364.0V380.0" marker-end="url(#m2g)"/>
+<text class="c-tag" x="625.0" y="448.0" text-anchor="middle" >dilations 1 · 2 · 4 · 8 · 16 · 8 · 4 · 2 · 1</text>
+<text class="c-name" x="625.0" y="472.0" text-anchor="middle" fill="#f6cfc4">×2, concat, Conv 3×3</text>
+<text class="c-lsub" x="625.0" y="487.0" text-anchor="middle" >(128 + 96) → 96 · 193,632</text>
+<rect x="629.0" y="494.0" width="61.5" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="503.0" text-anchor="start" >96×H/2×W/2</text>
+<path class="dash" d="M448.0 500.0H802.0"/>
+<path class="ln " d="M625.0 420.0V458.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="625.0" y="528.0" text-anchor="middle" fill="#f6cfc4">×2, concat, Conv 3×3</text>
+<text class="c-lsub" x="625.0" y="543.0" text-anchor="middle" >(96 + 64) → 64 · 92,224</text>
+<rect x="629.0" y="550.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="559.0" text-anchor="start" >64×H×W</text>
+<path class="dash" d="M448.0 556.0H802.0"/>
+<path class="ln " d="M625.0 498.0V514.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="625.0" y="584.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3, add depth / 2</text>
+<text class="c-lsub" x="625.0" y="599.0" text-anchor="middle" >64 → 1 · 577</text>
+<rect x="629.0" y="606.0" width="22.6" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="615.0" text-anchor="start" >H×W</text>
+<path class="dash" d="M448.0 612.0H802.0"/>
+<path class="ln " d="M625.0 554.0V570.0" marker-end="url(#m2g)"/>
+<path class="ln " d="M625.0 610.0V812.0" marker-end="url(#m2g)"/>
+<text class="c-in" x="625.0" y="844.0" text-anchor="middle" fill="#f6cfc4">height of the break, in voxels</text>
+<text class="c-sub" x="625.0" y="860.0" text-anchor="middle" >then 50 steps of lower_cost</text>
+<path class="ln cut" d="M513.0 196.0H452.0V524.0H513.0" marker-end="url(#m2cut)"/>
+<text class="c-shape" x="448.0" y="360.0" transform="rotate(-90 448.0 360.0)" text-anchor="middle">fine</text>
+<path class="ln cut" d="M513.0 308.0H467.0V468.0H513.0" marker-end="url(#m2cut)"/>
+<text class="c-shape" x="463.0" y="388.0" transform="rotate(-90 463.0 388.0)" text-anchor="middle">half</text>
+<text class="c-title" x="999.0" y="28.0" text-anchor="middle" fill="#f6cfc4">Split model</text>
+<text class="c-sub" x="999.0" y="50.0" text-anchor="middle" >colour and height in 3D · 961,476 parameters</text>
+<text class="c-sub" x="999.0" y="96.0" text-anchor="middle" >hashed noise on a 3D lattice</text>
+<text class="c-in" x="999.0" y="112.0" text-anchor="middle" fill="#cfe0f3">x : B × 16 × 30 × 30 × 30</text>
+<text class="c-sub" x="999.0" y="128.0" text-anchor="middle" >for a 64³ block: 8 fine + 4 + 4 coarse</text>
+<text class="c-tag" x="824.0" y="168.0" text-anchor="start" >STAGE 0 · 4 voxel cells</text>
+<text class="c-name" x="999.0" y="192.0" text-anchor="middle" fill="#cfe8df">Conv3d 3³, d 1, SiLU</text>
+<text class="c-lsub" x="999.0" y="207.0" text-anchor="middle" >16 → 96 · 41,568</text>
+<rect x="1003.0" y="214.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="223.0" text-anchor="start" >96×28³</text>
+<path class="dash" d="M822.0 220.0H1176.0"/>
+<path class="ln " d="M999.0 138.0V178.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="999.0" y="248.0" text-anchor="middle" fill="#cfe8df">Conv3d 3³, d 2, SiLU</text>
+<text class="c-lsub" x="999.0" y="263.0" text-anchor="middle" >96 → 96 · 248,928</text>
+<rect x="1003.0" y="270.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="279.0" text-anchor="start" >96×24³</text>
+<path class="dash" d="M822.0 276.0H1176.0"/>
+<path class="ln " d="M999.0 218.0V234.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="999.0" y="304.0" text-anchor="middle" fill="#cfe8df">Conv3d 3³, d 1, SiLU</text>
+<text class="c-lsub" x="999.0" y="319.0" text-anchor="middle" >96 → 96 · 248,928</text>
+<rect x="1003.0" y="326.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="335.0" text-anchor="start" >96×22³</text>
+<path class="dash" d="M822.0 332.0H1176.0"/>
+<path class="ln " d="M999.0 274.0V290.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="999.0" y="360.0" text-anchor="middle" fill="#cfe0f3">×2 trilinear</text>
+<text class="c-lsub" x="999.0" y="375.0" text-anchor="middle" ></text>
+<rect x="1003.0" y="382.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="391.0" text-anchor="start" >96×42³</text>
+<path class="dash" d="M822.0 388.0H1176.0"/>
+<path class="ln " d="M999.0 330.0V346.0" marker-end="url(#m2g)"/>
+<text class="c-tag" x="824.0" y="414.0" text-anchor="start" >STAGE 1 · 2 voxel cells</text>
+<text class="c-name" x="999.0" y="438.0" text-anchor="middle" fill="#cfe8df">Conv3d 3³, d 1, SiLU</text>
+<text class="c-lsub" x="999.0" y="453.0" text-anchor="middle" >96 → 64 · 165,952</text>
+<rect x="1003.0" y="460.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="469.0" text-anchor="start" >64×40³</text>
+<path class="dash" d="M822.0 466.0H1176.0"/>
+<path class="ln " d="M999.0 386.0V424.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="999.0" y="494.0" text-anchor="middle" fill="#cfe8df">Conv3d 3³, d 1, SiLU</text>
+<text class="c-lsub" x="999.0" y="509.0" text-anchor="middle" >64 → 64 · 110,656</text>
+<rect x="1003.0" y="516.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="525.0" text-anchor="start" >64×38³</text>
+<path class="dash" d="M822.0 522.0H1176.0"/>
+<path class="ln " d="M999.0 464.0V480.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="999.0" y="550.0" text-anchor="middle" fill="#cfe0f3">×2 trilinear</text>
+<text class="c-lsub" x="999.0" y="565.0" text-anchor="middle" ></text>
+<rect x="1003.0" y="572.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="581.0" text-anchor="start" >64×74³</text>
+<path class="dash" d="M822.0 578.0H1176.0"/>
+<path class="ln " d="M999.0 520.0V536.0" marker-end="url(#m2g)"/>
+<text class="c-tag" x="824.0" y="604.0" text-anchor="start" >STAGE 2 · 1 voxel cells</text>
+<text class="c-name" x="999.0" y="628.0" text-anchor="middle" fill="#cfe8df">Conv3d 3³, d 1, SiLU</text>
+<text class="c-lsub" x="999.0" y="643.0" text-anchor="middle" >64 → 48 · 82,992</text>
+<rect x="1003.0" y="650.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="659.0" text-anchor="start" >48×72³</text>
+<path class="dash" d="M822.0 656.0H1176.0"/>
+<path class="ln " d="M999.0 576.0V614.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="999.0" y="684.0" text-anchor="middle" fill="#cfe8df">Conv3d 3³, d 1, SiLU</text>
+<text class="c-lsub" x="999.0" y="699.0" text-anchor="middle" >48 → 48 · 62,256</text>
+<rect x="1003.0" y="706.0" width="39.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="715.0" text-anchor="start" >48×70³</text>
+<path class="dash" d="M822.0 712.0H1176.0"/>
+<path class="ln " d="M999.0 654.0V670.0" marker-end="url(#m2g)"/>
+<text class="c-name" x="999.0" y="740.0" text-anchor="middle" fill="#dccdf5">Conv3d 1³, sigmoid</text>
+<text class="c-lsub" x="999.0" y="755.0" text-anchor="middle" >48 → 4 · 196</text>
+<rect x="1003.0" y="762.0" width="33.8" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="771.0" text-anchor="start" >4×70³</text>
+<path class="dash" d="M822.0 768.0H1176.0"/>
+<path class="ln " d="M999.0 710.0V726.0" marker-end="url(#m2g)"/>
+<path class="ln " d="M999.0 766.0V812.0" marker-end="url(#m2g)"/>
+<text class="c-in" x="999.0" y="844.0" text-anchor="middle" fill="#dccdf5">R, G, B, height at every voxel</text>
+<text class="c-sub" x="999.0" y="860.0" text-anchor="middle" >crop 64³ of the 70³ result</text>
+<title id="The three physics networks, layer by layert">The three physics networks, layer by layer</title></svg></div>
+    <figcaption><span class="fn">Sheet 2</span><b>The physics networks, layer by layer.</b> Crack network: a 64 &times; 128 polar map. Fracture network: a face of H &times; W pixels, any multiple of 4. Split model: a 64&sup3; block (a 70&sup3; result is cropped). Lines on the left are skip connections.</figcaption>
+    <aside class="pnotes "><span class="ptag">Presenter notes · sheet 2</span>
+    <p><b>1.5 minutes. Say the idea of each network in one sentence, then point at its skip lines or dilations.</b></p>
+    <p><b>Crack network.</b> It does not look at the block in x and y. It looks at a map drawn around the blow: 128 directions, and 64 distances that grow by a constant factor. Turning the piece only shifts that map sideways, which is why the convolutions wrap around in that direction. The three skip lines on the left carry detail from early layers to late ones. Its output is the chance of a crack at each place, and a path search reads the cracks off.</p>
+    <p><b>On blows it never saw:</b> 78% of the real cracks are found and 78% of the cracks it draws are real. It says correctly whether the block breaks or holds 97% of the time. The rule it replaces, &ldquo;cracks run along the darkest directions&rdquo;, finds 42%.</p>
+    <p><b>Fracture network.</b> The slab under a cut is 32 layers deep. We give the layers as channels and ask for the height of the break at every pixel. The nine residual blocks in the middle use growing dilations, 1 up to 16 and back, so they can see the whole slab, which is what a break needs. Then 50 small steps in the same energy settle it into the weak layers. On four slabs kept out of training that takes 0.19 s against 3.2 s for the solver.</p>
+    <p><b>Split model.</b> This is the 2D generator moved to 3D: hashed noise in, valid 3&times;3&times;3 convolutions, colour and height at every voxel. There is no code; there is one model per material. That is how a vein on the outside carries on into every crack. A known gap: the marble one lacks large veins.</p>
+    <p><b>Honest caveats:</b> the crack network was trained on marble, dark rock and pine, the fracture network on marble and dark rock. Its breaks are about three times too steep compared with six scanned real breaks, so an object keeps a third of the height. That number is measured, not learned.</p>
+</aside>
+  </figure>
+
+  <figure class="csec" id="c-modules">
+    <div class="fig scroll cfig"><svg viewBox="0 0 1194 484" class="csheet" role="img" aria-labelledby="Module designs: generator and encodert">
+<defs><marker id="m3g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6b756e"/></marker><marker id="m3noise" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#78a6dc"/></marker><marker id="m3code" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e2a65a"/></marker><marker id="m3out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#bfa3ea"/></marker><marker id="m3cut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e0836a"/></marker></defs>
+<rect x="0.5" y="0.5" width="1193" height="483" rx="14" class="sheet-bg"/>
+<path class="rule" d="M0 70H1194M0 146H1194M0 400H1194"/>
+<text class="c-row" x="18.0" y="112.0" text-anchor="start" >Input</text>
+<text class="c-row" x="18.0" y="446.0" text-anchor="start" >Output</text>
+<path class="rule faint" d="M64 0V484M438 0V484M812 0V484"/>
+<text class="c-title" x="251.0" y="28.0" text-anchor="middle" fill="#cfe8df">FiLM convolution</text>
+<text class="c-sub" x="251.0" y="50.0" text-anchor="middle" >generator · 9 of these</text>
+<text class="c-in" x="251.0" y="104.0" text-anchor="middle" fill="#cfe0f3">x : B × C_in × H × W</text>
+<text class="c-in" x="251.0" y="120.0" text-anchor="middle" fill="#f1d4a8">z : B × 64</text>
+<text class="c-name" x="157.5" y="170.0" text-anchor="middle" fill="#f1d4a8">Linear(z)</text>
+<text class="c-lsub" x="157.5" y="185.0" text-anchor="middle" >64 → 2·C_out : γ, β</text>
+<rect x="131.3" y="192.0" width="50.4" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="134.3" y="201.0" text-anchor="start" >B×2C_out</text>
+<text class="c-name" x="344.5" y="170.0" text-anchor="middle" fill="#cfe8df">Conv 3×3, valid, d</text>
+<text class="c-lsub" x="344.5" y="185.0" text-anchor="middle" >C_in → C_out</text>
+<rect x="280.6" y="192.0" width="122.5" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="283.6" y="201.0" text-anchor="start" >B×C_out×(H−2d)×(W−2d)</text>
+<path class="dash" d="M74.0 198.0H428.0"/>
+<path class="ln " d="M157.5 138.0V156.0" marker-end="url(#m3g)"/>
+<path class="ln " d="M344.5 138.0V156.0" marker-end="url(#m3g)"/>
+<text class="c-name" x="251.0" y="226.0" text-anchor="middle" fill="#f1d4a8">× (1 + γ) + β</text>
+<text class="c-lsub" x="251.0" y="241.0" text-anchor="middle" >same at every pixel</text>
+<path class="dash" d="M74.0 254.0H428.0"/>
+<path class="ln " d="M251.0 196.0V212.0" marker-end="url(#m3g)"/>
+<text class="c-name" x="251.0" y="282.0" text-anchor="middle" fill="#cfe8df">SiLU</text>
+<text class="c-lsub" x="251.0" y="297.0" text-anchor="middle" >x · σ(x)</text>
+<path class="dash" d="M74.0 310.0H428.0"/>
+<path class="ln " d="M251.0 252.0V268.0" marker-end="url(#m3g)"/>
+<path class="ln " d="M251.0 308.0V410.0" marker-end="url(#m3g)"/>
+<text class="c-in" x="251.0" y="450.0" text-anchor="middle" fill="#cfe8df">x′ : B × C_out × (H−2d) × (W−2d)</text>
+<text class="c-title" x="625.0" y="28.0" text-anchor="middle" fill="#cfe8df">Upsample and join</text>
+<text class="c-sub" x="625.0" y="50.0" text-anchor="middle" >generator · 2 of these</text>
+<text class="c-in" x="625.0" y="104.0" text-anchor="middle" fill="#cfe0f3">x : B × C × H × W</text>
+<text class="c-in" x="625.0" y="120.0" text-anchor="middle" fill="#cfe0f3">s : B × 18 × (2H−2) × (2W−2)</text>
+<text class="c-name" x="625.0" y="170.0" text-anchor="middle" fill="#cfe8df">Nearest ×2</text>
+<text class="c-lsub" x="625.0" y="185.0" text-anchor="middle" >doubles H and W</text>
+<rect x="629.0" y="192.0" width="55.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="201.0" text-anchor="start" >B×C×2H×2W</text>
+<path class="dash" d="M448.0 198.0H802.0"/>
+<path class="ln " d="M625.0 138.0V156.0" marker-end="url(#m3g)"/>
+<text class="c-name" x="625.0" y="226.0" text-anchor="middle" fill="#cfe8df">Blur [1 2 1]², valid, depthwise</text>
+<text class="c-lsub" x="625.0" y="241.0" text-anchor="middle" >nearest + blur = bilinear</text>
+<rect x="629.0" y="248.0" width="100.3" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="257.0" text-anchor="start" >B×C×(2H−2)×(2W−2)</text>
+<path class="dash" d="M448.0 254.0H802.0"/>
+<path class="ln " d="M625.0 196.0V212.0" marker-end="url(#m3g)"/>
+<text class="c-name" x="625.0" y="282.0" text-anchor="middle" fill="#cfe0f3">Concatenate with s (dim 1)</text>
+<text class="c-lsub" x="625.0" y="297.0" text-anchor="middle" >10 lattice + 8 white noise</text>
+<rect x="629.0" y="304.0" width="128.1" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="313.0" text-anchor="start" >B×(C+18)×(2H−2)×(2W−2)</text>
+<path class="dash" d="M448.0 310.0H802.0"/>
+<path class="ln " d="M625.0 252.0V268.0" marker-end="url(#m3g)"/>
+<path class="ln " d="M625.0 308.0V410.0" marker-end="url(#m3g)"/>
+<text class="c-in" x="625.0" y="450.0" text-anchor="middle" fill="#cfe8df">x′ : B × (C+18) × (2H−2) × (2W−2)</text>
+<text class="c-title" x="999.0" y="28.0" text-anchor="middle" fill="#f1d4a8">Encoder head</text>
+<text class="c-sub" x="999.0" y="50.0" text-anchor="middle" >run once per photo</text>
+<text class="c-in" x="999.0" y="104.0" text-anchor="middle" fill="#cfe0f3">v : B × 2,944  (VGG mean, std)</text>
+<text class="c-in" x="999.0" y="120.0" text-anchor="middle" fill="#cfe0f3">a : B × 768  (autocorrelation)</text>
+<text class="c-name" x="999.0" y="170.0" text-anchor="middle" fill="#f1d4a8">LayerNorm(2,944) and LayerNorm(768)</text>
+<text class="c-lsub" x="999.0" y="185.0" text-anchor="middle" >5,888 + 1,536 weights</text>
+<path class="dash" d="M822.0 198.0H1176.0"/>
+<path class="ln " d="M999.0 138.0V156.0" marker-end="url(#m3g)"/>
+<text class="c-name" x="999.0" y="226.0" text-anchor="middle" fill="#f1d4a8">Concatenate</text>
+<text class="c-lsub" x="999.0" y="241.0" text-anchor="middle" ></text>
+<rect x="1003.0" y="248.0" width="44.9" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="257.0" text-anchor="start" >B×3,712</text>
+<path class="dash" d="M822.0 254.0H1176.0"/>
+<path class="ln " d="M999.0 196.0V212.0" marker-end="url(#m3g)"/>
+<text class="c-name" x="999.0" y="282.0" text-anchor="middle" fill="#f1d4a8">Linear → GELU → Linear → GELU</text>
+<text class="c-lsub" x="999.0" y="297.0" text-anchor="middle" >3,712 → 512 → 512</text>
+<rect x="1003.0" y="304.0" width="33.8" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="313.0" text-anchor="start" >B×512</text>
+<path class="dash" d="M822.0 310.0H1176.0"/>
+<path class="ln " d="M999.0 252.0V268.0" marker-end="url(#m3g)"/>
+<text class="c-name" x="999.0" y="338.0" text-anchor="middle" fill="#f1d4a8">Linear 512 → 64</text>
+<text class="c-lsub" x="999.0" y="353.0" text-anchor="middle" >32,832 weights</text>
+<rect x="1003.0" y="360.0" width="28.2" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="369.0" text-anchor="start" >B×64</text>
+<path class="dash" d="M822.0 366.0H1176.0"/>
+<path class="ln " d="M999.0 308.0V324.0" marker-end="url(#m3g)"/>
+<path class="ln " d="M999.0 364.0V410.0" marker-end="url(#m3g)"/>
+<text class="c-in" x="999.0" y="450.0" text-anchor="middle" fill="#f1d4a8">z : B × 64   (mean over 8 crops)</text>
+<title id="Module designs: generator and encodert">Module designs: generator and encoder</title></svg></div>
+    <div class="fig scroll cfig" style="margin-top:16px"><svg viewBox="0 0 1194 484" class="csheet" role="img" aria-labelledby="Module designs: physics networkst">
+<defs><marker id="m4g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6b756e"/></marker><marker id="m4noise" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#78a6dc"/></marker><marker id="m4code" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e2a65a"/></marker><marker id="m4out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#bfa3ea"/></marker><marker id="m4cut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#e0836a"/></marker></defs>
+<rect x="0.5" y="0.5" width="1193" height="483" rx="14" class="sheet-bg"/>
+<path class="rule" d="M0 70H1194M0 146H1194M0 400H1194"/>
+<text class="c-row" x="18.0" y="112.0" text-anchor="start" >Input</text>
+<text class="c-row" x="18.0" y="446.0" text-anchor="start" >Output</text>
+<path class="rule faint" d="M64 0V484M438 0V484M812 0V484"/>
+<text class="c-title" x="251.0" y="28.0" text-anchor="middle" fill="#f6cfc4">Polar convolution</text>
+<text class="c-sub" x="251.0" y="50.0" text-anchor="middle" >crack network · 11 of these</text>
+<text class="c-in" x="251.0" y="104.0" text-anchor="middle" fill="#f6cfc4">x : B × C × 64 × 128</text>
+<text class="c-sub" x="251.0" y="120.0" text-anchor="middle" >rows: distance · columns: direction</text>
+<text class="c-name" x="251.0" y="170.0" text-anchor="middle" fill="#f6cfc4">Pad: circular across directions</text>
+<text class="c-lsub" x="251.0" y="185.0" text-anchor="middle" >zero across distances</text>
+<rect x="255.0" y="192.0" width="61.5" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="201.0" text-anchor="start" >B×C×66×130</text>
+<path class="dash" d="M74.0 198.0H428.0"/>
+<path class="ln " d="M251.0 138.0V156.0" marker-end="url(#m4g)"/>
+<text class="c-name" x="251.0" y="226.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3, stride 1 or 2</text>
+<text class="c-lsub" x="251.0" y="241.0" text-anchor="middle" >valid after the padding</text>
+<rect x="255.0" y="248.0" width="89.2" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="257.0" text-anchor="start" >B×C′×64/s×128/s</text>
+<path class="dash" d="M74.0 254.0H428.0"/>
+<path class="ln " d="M251.0 196.0V212.0" marker-end="url(#m4g)"/>
+<text class="c-name" x="251.0" y="282.0" text-anchor="middle" fill="#f6cfc4">SiLU</text>
+<text class="c-lsub" x="251.0" y="297.0" text-anchor="middle" >added to its input in 4 of the 11</text>
+<path class="dash" d="M74.0 310.0H428.0"/>
+<path class="ln " d="M251.0 252.0V268.0" marker-end="url(#m4g)"/>
+<text class="c-name" x="251.0" y="338.0" text-anchor="middle" fill="#f6cfc4">×2 nearest, concat skip</text>
+<text class="c-lsub" x="251.0" y="353.0" text-anchor="middle" >in the three up-steps</text>
+<rect x="255.0" y="360.0" width="89.2" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="258.0" y="369.0" text-anchor="start" >B×(C′+C_skip)×…</text>
+<path class="dash" d="M74.0 366.0H428.0"/>
+<path class="ln " d="M251.0 308.0V324.0" marker-end="url(#m4g)"/>
+<path class="ln " d="M251.0 364.0V410.0" marker-end="url(#m4g)"/>
+<text class="c-in" x="251.0" y="450.0" text-anchor="middle" fill="#f6cfc4">x′ : B × C′ × 64/s × 128/s</text>
+<text class="c-title" x="625.0" y="28.0" text-anchor="middle" fill="#f6cfc4">Residual dilated block</text>
+<text class="c-sub" x="625.0" y="50.0" text-anchor="middle" >fracture network · 9 of these</text>
+<text class="c-in" x="625.0" y="112.0" text-anchor="middle" fill="#f6cfc4">x : B × 128 × H/4 × W/4</text>
+<text class="c-name" x="625.0" y="170.0" text-anchor="middle" fill="#f6cfc4">Conv 3×3, dilation d, zero pad</text>
+<text class="c-lsub" x="625.0" y="185.0" text-anchor="middle" >128 → 128 · 147,584</text>
+<rect x="629.0" y="192.0" width="78.1" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="201.0" text-anchor="start" >B×128×H/4×W/4</text>
+<path class="dash" d="M448.0 198.0H802.0"/>
+<path class="ln " d="M625.0 138.0V156.0" marker-end="url(#m4g)"/>
+<text class="c-name" x="625.0" y="226.0" text-anchor="middle" fill="#f6cfc4">SiLU</text>
+<text class="c-lsub" x="625.0" y="241.0" text-anchor="middle" >x · σ(x)</text>
+<path class="dash" d="M448.0 254.0H802.0"/>
+<path class="ln " d="M625.0 196.0V212.0" marker-end="url(#m4g)"/>
+<text class="c-name" x="625.0" y="282.0" text-anchor="middle" fill="#f6cfc4">Element-wise add x</text>
+<text class="c-lsub" x="625.0" y="297.0" text-anchor="middle" >d runs 1 2 4 8 16 8 4 2 1</text>
+<rect x="629.0" y="304.0" width="78.1" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="632.0" y="313.0" text-anchor="start" >B×128×H/4×W/4</text>
+<path class="dash" d="M448.0 310.0H802.0"/>
+<path class="ln " d="M625.0 252.0V268.0" marker-end="url(#m4g)"/>
+<path class="ln " d="M625.0 308.0V410.0" marker-end="url(#m4g)"/>
+<text class="c-in" x="625.0" y="450.0" text-anchor="middle" fill="#f6cfc4">x′ : B × 128 × H/4 × W/4</text>
+<text class="c-title" x="999.0" y="28.0" text-anchor="middle" fill="#f6cfc4">3D convolution</text>
+<text class="c-sub" x="999.0" y="50.0" text-anchor="middle" >split model · 7 of these</text>
+<text class="c-in" x="999.0" y="112.0" text-anchor="middle" fill="#cfe0f3">x : B × C × D × H × W</text>
+<text class="c-name" x="999.0" y="170.0" text-anchor="middle" fill="#cfe8df">Conv3d 3×3×3, valid, dilation d</text>
+<text class="c-lsub" x="999.0" y="185.0" text-anchor="middle" >no padding, no normalisation</text>
+<rect x="1003.0" y="192.0" width="144.8" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="201.0" text-anchor="start" >B×C′×(D−2d)×(H−2d)×(W−2d)</text>
+<path class="dash" d="M822.0 198.0H1176.0"/>
+<path class="ln " d="M999.0 138.0V156.0" marker-end="url(#m4g)"/>
+<text class="c-name" x="999.0" y="226.0" text-anchor="middle" fill="#cfe8df">SiLU</text>
+<text class="c-lsub" x="999.0" y="241.0" text-anchor="middle" >x · σ(x)</text>
+<path class="dash" d="M822.0 254.0H1176.0"/>
+<path class="ln " d="M999.0 196.0V212.0" marker-end="url(#m4g)"/>
+<text class="c-name" x="999.0" y="282.0" text-anchor="middle" fill="#cfe0f3">Trilinear ×2 between stages</text>
+<text class="c-lsub" x="999.0" y="297.0" text-anchor="middle" >twice in the whole network</text>
+<rect x="1003.0" y="304.0" width="78.1" height="12" class="sheet-bg2"/>
+<text class="c-shape" x="1006.0" y="313.0" text-anchor="start" >B×C′×(2D−2)×…</text>
+<path class="dash" d="M822.0 310.0H1176.0"/>
+<path class="ln " d="M999.0 252.0V268.0" marker-end="url(#m4g)"/>
+<path class="ln " d="M999.0 308.0V410.0" marker-end="url(#m4g)"/>
+<text class="c-in" x="999.0" y="450.0" text-anchor="middle" fill="#cfe8df">x′ : B × C′ × (D−2d) × (H−2d) × (W−2d)</text>
+<title id="Module designs: physics networkst">Module designs: physics networks</title></svg></div>
+    <figcaption><span class="fn">Sheet 3</span><b>The low-level design of each module.</b> Top: the three pieces of the generator and encoder. Bottom: the repeated block of each physics network. Shapes are symbolic; C is a channel count, d a dilation, s a stride.</figcaption>
+    <aside class="pnotes "><span class="ptag">Presenter notes · sheet 3</span>
+    <p><b>30 seconds, or skip.</b> This is the zoomed-in version, for anyone who asks &ldquo;what exactly is a layer?&rdquo;</p>
+    <p>Top sheet: the pieces the generator and encoder are built from. A generator layer is a valid 3&times;3 convolution, scaled and shifted per channel by the code, then SiLU. There is no normalisation, attention or pooling anywhere in the generator, and that is why one pixel depends only on a bounded neighbourhood.</p>
+    <p>Bottom sheet: the physics networks use ordinary padding, because they work on a given piece and not on an unbounded field. The crack network wraps around in the direction axis, the fracture network uses dilations for reach, and the split model is the generator again in 3D.</p>
+    <p><b>Likely questions.</b> <b>Why is the encoder separate?</b> The code is the same everywhere in space, so it cannot break seams or random access, and it is free to look at the whole photo. <b>Why not simulate the cracks?</b> A blow takes thousands of small time steps and the break solver about a thousand; we want an answer while the hammer is still moving. <b>Does the fracture network know the texture?</b> Yes, through the toughness of the slab: dark veins in the cut face are weak, and that carries through the slab.</p>
+</aside>
+  </figure>
+</div>
+<!-- COMPACT:END -->
+
+<footer><div class="in">
+  <span>A student project in progress · <a href="index.html">Project page</a> · <a href="presentation.html">Presentation</a></span>
+  <span><a href="https://github.com/Andqiu1/3DSliceAI">Source code</a> · <a href="https://github.com/Andqiu1/3DSliceAI/tree/main/models/universal_height">Model card</a></span>
+</div></footer>
+
+<script src="assets/architecture.js?v=1797893137"></script>
+</body>
+</html>

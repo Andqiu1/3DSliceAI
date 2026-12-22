@@ -359,8 +359,8 @@ class Piece:
         first = min(range(half), key=lambda k: cost[k] + cost[k + half])
         if not np.isfinite(cost[first] + cost[first + half]):
             raise ValueError("no crack from that point passes through this piece")
-        pieces = list(self.hammer(point, arm(first * ARM_STEP + 90), depth, energy))
-        # The directions between first and first + 180 degrees lie on the positive side of that crack.
+        pieces = list(self._halves(point, arm(first * ARM_STEP + 90), depth, energy))
+        # The directions between first and first + 180 degrees lie on the side of that crack its normal points into.
         sides = [(1, first), (0, first + half)]
         gap = ARM_GAP // ARM_STEP
         choices = []
@@ -371,11 +371,19 @@ class Piece:
         for price, number, best in sorted(choices)[:wanted]:
             if np.isfinite(price):
                 try:
-                    pieces[number], other = pieces[number].hammer(point, arm(best * ARM_STEP + 90), depth, energy)
+                    pieces[number], other = pieces[number]._halves(point, arm(best * ARM_STEP + 90), depth, energy)
                 except ValueError:          # this side of the first crack is too thin there to break again
                     continue
                 pieces.append(other)
         return tuple(pieces)
+
+    def _halves(self, point, normal, depth, energy) -> tuple["Piece", "Piece"]:
+        """``hammer``, with the pieces in the order of ``normal`` as given: the one behind it, then the one it
+        points into.  A plane keeps its normal with a fixed sign (``CutPlane.from_point_normal``), so ``hammer``
+        alone gives them the other way round for half of all directions."""
+        below, above = self.hammer(point, normal, depth, energy)
+        same = above.sides[-1][0].plane.normal @ np.asarray(normal, np.float64) > 0
+        return (below, above) if same else (above, below)
 
     def _along(self, point, arms, arm, depth, energy) -> tuple["Piece", ...]:
         """Break the piece along cracks that leave ``point`` at the angles ``arms``, in degrees."""
@@ -387,7 +395,7 @@ class Piece:
         if gap(i, j) > 180.0:
             i, j = j, i
         middle = i + gap(i, j) / 2.0
-        pieces = list(self.hammer(point, arm(middle), depth, energy))
+        pieces = list(self._halves(point, arm(middle), depth, energy))
         parts = [(middle + 90.0, 180.0), (middle - 90.0, 180.0)]      # where each part starts, and how wide it is
         for a in arms:
             if a in (i, j):
@@ -395,7 +403,7 @@ class Piece:
             number = next((k for k, (start, size) in enumerate(parts) if gap(start, a) < size), 0)
             start, size = parts[number]
             try:
-                pieces[number], other = pieces[number].hammer(point, arm(a + 90.0), depth, energy)
+                pieces[number], other = pieces[number]._halves(point, arm(a + 90.0), depth, energy)
             except ValueError:                  # the part is too thin there to break again
                 continue
             pieces.append(other)
@@ -424,12 +432,13 @@ class Piece:
         if not self.inside(point + inward * 2.0 / self.pixels_per_unit):
             raise ValueError("the blow does not land on this piece")
         ppu, axes, rows = self.pixels_per_unit, np.stack([across, turned]), self._halfspaces()
-        edges = crackmap.outline((self.corners() - point) @ axes.T * ppu)
+        corners = self.corners()
+        edges = crackmap.outline((corners - point) @ axes.T * ppu)
         point = point + crackmap.inset(edges, (0.0, 0.0)) @ axes / ppu
         point = point + float(crackmap.columns(rows, point, inward)[0]) * inward            # back on the surface
         at = point + crackmap.polar_points() @ axes / ppu
         enter, leave, through = crackmap.columns(rows, at, inward)
-        deep = float(((self.corners() - point) @ inward).max())
+        deep = float(((corners - point) @ inward).max())
         here = leave - enter > min(3.0 / ppu, 0.1 * deep)
         tough = np.ones(here.shape)
         if here.any():
@@ -467,7 +476,7 @@ class Piece:
                     body[on] += share * soft(colors(solid, plane, at[on] + z * inward))
                     total[on] += share
             tough = np.where(here, 0.5 * top + 0.5 * np.where(total > 0, body / np.maximum(total, 1e-12), top), 1.0)
-        section = [np.round(float(x), 2) for x in inward]
+        section = [round(float(x), 2) + 0.0 for x in inward]          # + 0.0: a -0.0 would give another seed
         flaws = crackmap.flaws(zlib.crc32(repr((int(self.seed), *map(float, section))).encode()) >> 1,
                                at @ across * ppu, at @ turned * ppu)
         grain = np.asarray(GRAIN.get(self.material, (0.0, 0.0, 0.0)))

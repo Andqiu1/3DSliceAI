@@ -1,0 +1,40 @@
+/* "Real or game?" page: what it needs beyond quiz.css. */
+.quiz { padding-top: 28px; max-width: 1320px; }
+.quiz h1 { font-size: clamp(28px, 4vw, 40px); margin-bottom: 8px; }
+.quiz .lede { font-size: 17px; line-height: 1.5; max-width: 90ch; }
+.quiz .note { max-width: 90ch; }
+.play { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 18px; align-items: start; margin: 18px 0 26px; }
+.play .panel { margin-top: 0; }
+/* The two pictures and the line under them fit in the window together. */
+.pair { max-width: min(1000px, max(300px, calc((100vh - 345px) * 2))); }
+.pick:disabled { opacity: 1; }
+
+.stats { padding: 18px 20px; }
+.stats .big { margin: 0 0 8px; color: var(--mute); font-size: 15px; line-height: 1.3; }
+.stats .big b { display: block; color: var(--ink); font-size: 40px; line-height: 1.1; letter-spacing: -.02em; }
+.stats dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; margin: 14px 0 0; font-size: 15px; line-height: 1.5; }
+.stats dt { color: var(--mute); }
+.stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.stats h3 { font-size: 15px; letter-spacing: 0; margin: 16px 0 6px; }
+.stats ul { list-style: none; margin: 0; padding: 0; }
+.stats li { display: grid; grid-template-columns: 1fr 62px 58px; align-items: center; gap: 0 10px; font-size: 14px; line-height: 1.65; }
+.stats li > span:first-child::first-letter { text-transform: uppercase; }
+.stats li .meter { margin: 0; grid-column: 2; grid-row: 1; }
+.stats .of { grid-column: 3; grid-row: 1; text-align: right; color: var(--mute); font-variant-numeric: tabular-nums; }
+.stats .small { margin: 10px 0 0; }
+.stats .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+.stats .btn { padding: 7px 12px; font-size: 14px; border-radius: 8px; }
+/* Share of right answers. The line marks half, which is what guessing gives. */
+.meter { position: relative; display: block; height: 6px; margin-top: 3px; border-radius: 3px; background: #2b322e; }
+.meter i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.meter::after { content: ""; position: absolute; left: calc(50% - 1px); top: -2px; width: 2px; height: 10px; background: var(--mute); }
+
+@media (max-width: 960px) {
+  .quiz { padding-left: 14px; padding-right: 14px; }
+  .play { grid-template-columns: minmax(0, 1fr) 210px; gap: 12px; }
+  .play .panel { padding: 14px; }
+  .play h2 { font-size: 20px; }
+  .stats li { grid-template-columns: 1fr 30px 52px; gap: 0 7px; font-size: 13px; }
+  .stats dl { font-size: 14px; }
+}
+@media (max-width: 580px) { .play { grid-template-columns: minmax(0, 1fr); } }

@@ -214,7 +214,13 @@ def main():
         print("wrote", index_path)
         return
 
+    if not a.ckpts:
+        ap.error("give at least one checkpoint, or --skin-only")
+    # Blocks already in the index stay, in their order: a run replaces only the ones it makes again.
     blocks = []
+    if os.path.exists(index_path):
+        with open(index_path, encoding="utf-8") as fh:
+            blocks = json.load(fh)["blocks"]
     for path in a.ckpts:
         model, ck = load_solid(path)
         texture = ck["texture"]
@@ -241,7 +247,11 @@ def main():
         note = block_note(ck)
         if note:
             block["note"] = note
-        blocks.append(block)
+        place = next((i for i, b in enumerate(blocks) if b["name"] == texture), None)
+        if place is None:
+            blocks.append(block)
+        else:
+            blocks[place] = block
         add_skin(block)
         megabytes = sum(os.path.getsize(os.path.join(a.out, block[k])) for k in ("color", "height")) / 1e6
         print(f"{texture}: {w} x {h} x {d} voxels in {seconds:.0f} s on {device}, step {block['steps']}, "

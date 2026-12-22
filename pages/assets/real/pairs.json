@@ -1,0 +1,92 @@
+[
+ {
+  "material": "brick",
+  "real": [
+   "2272edcc61",
+   "3820720fd0",
+   "4d88f5203c",
+   "52e03d8cfa",
+   "6c8e75e8a6",
+   "99ffbce7db"
+  ],
+  "game": [
+   "8319305a41",
+   "da5004274b",
+   "e464d7764e"
+  ]
+ },
+ {
+  "material": "old stone wall",
+  "real": [
+   "1166816611",
+   "3b652208d3",
+   "913cc52f06",
+   "945603f9ad",
+   "9c8be01885",
+   "dd0d98fe44"
+  ],
+  "game": [
+   "315d9ebad2",
+   "64f6a59eac",
+   "aae307e2ba"
+  ]
+ },
+ {
+  "material": "cut stone",
+  "real": [
+   "1cce98d7c5",
+   "1f072995c9",
+   "844b1ce19a",
+   "9b15c4ee7c",
+   "e3f5064d36",
+   "efe57c885d"
+  ],
+  "game": [
+   "0b258a1101",
+   "67a3df5b85",
+   "81e89f6201",
+   "a3e7d5dfac",
+   "af5627f706",
+   "b830ed3094",
+   "ccaa634672"
+  ]
+ },
+ {
+  "material": "clay roof tiles",
+  "real": [
+   "06400f58bf",
+   "40c34d2a09",
+   "47e77f9765",
+   "61ba88f9ff",
+   "90c9855899",
+   "aea978c286"
+  ],
+  "game": [
+   "1f5315841d",
+   "2af4450bcc",
+   "324e648159",
+   "3eb1773057",
+   "4c8f018359",
+   "558a792d37",
+   "ad8b45910d",
+   "adb8378314",
+   "cc979258fb",
+   "fc15f0aebc"
+  ]
+ },
+ {
+  "material": "slate roof",
+  "real": [
+   "8c802b84de",
+   "c175ec4bb7",
+   "dcf24ae47d",
+   "df87e6b00f",
+   "e247fa6ade",
+   "f4a8b51e44"
+  ],
+  "game": [
+   "79b96b292e",
+   "b44a907157"
+  ]
+ }
+]

@@ -20,7 +20,7 @@ from PIL import Image
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 from texsynth import checkpoint
 from texsynth.color import color_transform
-from texsynth.device import pick_device, use_exact_gpu_math
+from texsynth.device import pick_device, sync, use_exact_gpu_math
 from texsynth.loss import VGGSlicedLoss
 from texsynth.maps import generate_maps
 from texsynth.pitch import estimate, lattice_params
@@ -41,13 +41,6 @@ def long_range_corr(img, lags=range(600, 1101, 8)):
             a = a - a.mean(); b = b - b.mean()
             best = max(best, float((a * b).mean() / np.sqrt((a * a).mean() * (b * b).mean() + 1e-12)))
     return best
-
-
-def sync(device):
-    if str(device).startswith("cuda"):
-        torch.cuda.synchronize()
-    elif str(device).startswith("mps"):
-        torch.mps.synchronize()
 
 
 def main():

@@ -19,6 +19,10 @@ struct SLICESIM_API FSlicePieceMesh
 	TArray<TArray<FVector>> Hulls;   // the points of each convex part, for simple collision (and physics)
 	int32 Triangles = 0;
 	double MarchMs = 0.0, SimplifyMs = 0.0, CollisionMs = 0.0;
+	// What it took to close the surface: times the grid had to grow past where the piece was looked for,
+	// triangles that went in on vertices of their own, and grid nodes of stone too thin to show that were dropped.
+	int32 Grown = 0, Patched = 0, Trimmed = 0, Blunted = 0;
+	int32 Open = -1;   // with slice.CheckMeshes: the edges of the surface with an odd number of triangles, 0 for a closed one
 };
 
 namespace SliceMesher

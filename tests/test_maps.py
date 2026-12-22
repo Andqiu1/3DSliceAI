@@ -7,7 +7,6 @@ from PIL import Image
 from texsynth.maps import fit_strength, generate_maps, lit, load_height
 from texsynth.model import GenConfig, Generator
 from texsynth.normals import encode_normals, normals_from_height
-from texsynth.noise import N_PL
 from texsynth.region import generate_region_float
 
 torch.manual_seed(0)

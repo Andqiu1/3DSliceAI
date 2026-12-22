@@ -32,6 +32,7 @@
     H = (ah + bh + (s >= 4294967296 ? 1 : 0)) >>> 0;
   }
   const C1H = 0xBF58476D, C1L = 0x1CE4E5B9, C2H = 0x94D049BB, C2L = 0x133111EB;
+  const C1L0 = C1L & 0xffff, C1L1 = C1L >>> 16, C2L0 = C2L & 0xffff, C2L1 = C2L >>> 16;
   function mix(h, l) { // SplitMix64 finalizer
     let xh = h, xl = l;
     // z ^= z >> 30
@@ -69,18 +70,32 @@
       mul64(yh, yl, GH, GL); add64(H, L, CYH, CYL); mix(H, L);
       add64(bh, bl, H, L); mix(H, L); hyH[j] = H; hyL[j] = L;
     }
-    const chH = new Uint32Array(channels), chL = new Uint32Array(channels);
+    // From here on the same arithmetic as mix() and mul64(), but on 32-bit integers in local variables: about ten times faster.
+    for (let i = 0; i < w; i++) { mul64(hxH[i], hxL[i], CXH, CXL); hxH[i] = H; hxL[i] = L; }
+    const chH = new Int32Array(channels), chL = new Int32Array(channels);
     for (let c = 0; c < channels; c++) { mul64(0, c + 1, GH, GL); chH[c] = H; chL[c] = L; }
-    const out = new Float32Array(channels * h * w);
+    const out = new Float32Array(channels * h * w), plane = h * w;
     for (let j = 0; j < h; j++) {
+      const yh = hyH[j] | 0, yl = hyL[j] | 0;
       for (let i = 0; i < w; i++) {
-        mul64(hxH[i], hxL[i], CXH, CXL);
-        mix(hyH[j] ^ H, hyL[j] ^ L);
-        const ch = H, cl = L;
-        for (let c = 0; c < channels; c++) {
-          add64(ch, cl, chH[c], chL[c]); mix(H, L);
-          const u = (H >>> 8) / 16777216; // top 24 bits
-          out[(c * h + j) * w + i] = Math.fround((u * 2 - 1) * SQRT3);
+        let zh = yh ^ hxH[i], zl = yl ^ hxL[i], a = 0, b = 0, t = 0, u = 0;
+        zl ^= (zh << 2) | (zl >>> 30); zh ^= zh >>> 30;
+        a = zl & 0xffff; b = zl >>> 16; t = (Math.imul(b, C1L0) >>> 0) + (Math.imul(a, C1L0) >>> 16); u = (Math.imul(a, C1L1) >>> 0) + (t & 0xffff);
+        zh = (Math.imul(b, C1L1) + (t >>> 16) + (u >>> 16) + Math.imul(zh, C1L) + Math.imul(zl, C1H)) | 0; zl = Math.imul(zl, C1L);
+        zl ^= (zh << 5) | (zl >>> 27); zh ^= zh >>> 27;
+        a = zl & 0xffff; b = zl >>> 16; t = (Math.imul(b, C2L0) >>> 0) + (Math.imul(a, C2L0) >>> 16); u = (Math.imul(a, C2L1) >>> 0) + (t & 0xffff);
+        zh = (Math.imul(b, C2L1) + (t >>> 16) + (u >>> 16) + Math.imul(zh, C2L) + Math.imul(zl, C2H)) | 0; zl = Math.imul(zl, C2L);
+        zl ^= (zh << 1) | (zl >>> 31); zh ^= zh >>> 31;
+        for (let c = 0, at = j * w + i; c < channels; c++, at += plane) {
+          let l = (zl + chL[c]) | 0, m = (zh + chH[c] + ((l >>> 0) < (zl >>> 0) ? 1 : 0)) | 0;
+          l ^= (m << 2) | (l >>> 30); m ^= m >>> 30;
+          a = l & 0xffff; b = l >>> 16; t = (Math.imul(b, C1L0) >>> 0) + (Math.imul(a, C1L0) >>> 16); u = (Math.imul(a, C1L1) >>> 0) + (t & 0xffff);
+          m = (Math.imul(b, C1L1) + (t >>> 16) + (u >>> 16) + Math.imul(m, C1L) + Math.imul(l, C1H)) | 0; l = Math.imul(l, C1L);
+          l ^= (m << 5) | (l >>> 27); m ^= m >>> 27;
+          a = l & 0xffff; b = l >>> 16; t = (Math.imul(b, C2L0) >>> 0) + (Math.imul(a, C2L0) >>> 16); u = (Math.imul(a, C2L1) >>> 0) + (t & 0xffff);
+          m = (Math.imul(b, C2L1) + (t >>> 16) + (u >>> 16) + Math.imul(m, C2L) + Math.imul(l, C2H)) | 0;
+          m ^= m >>> 31;
+          out[at] = ((m >>> 8) / 16777216 * 2 - 1) * SQRT3;      // top 24 bits
         }
       }
     }
@@ -121,48 +136,68 @@
     let offU = 0, offV = 0;
     if (Pu) { hashVals(base, [1]); offU = hashMod(Pu); }
     if (Pv) { hashVals(base, [2]); offV = hashMod(Pv); }
-    const sa = fr(Math.max(sx, sy)), vals = new Map(), rowVals = new Map();
-    const cellVal = (r, c) => {
-      const key = r + "," + c;
-      let v = vals.get(key);
-      if (v === undefined) { hashVals(base, [3, r, c]); v = toUnit(); vals.set(key, v); }
-      return v;
-    };
-    const rowVal = (r) => {
-      let v = rowVals.get(r);
-      if (v === undefined) { hashVals(base, [4, r]); v = toUnit(); rowVals.set(r, v); }
-      return v;
-    };
+    const sa = fr(Math.max(sx, sy)), fsx = fr(sx), fsy = fr(sy);
+    const cellVal = (r, c) => { hashVals(base, [3, r, c]); return toUnit(); }, rowVal = (r) => { hashVals(base, [4, r]); return toUnit(); };
     const feats = (rem, P, f) => { // four features of the position inside a cell
       const frac = rem / P, ang = frac * (2 * Math.PI), d = Math.min(rem, P - rem) / PL_UNIT;
       f[0] = 2 * Math.min(frac, 1 - frac); f[1] = Math.min(d, 12) / 12; f[2] = Math.sin(ang); f[3] = Math.cos(ang);
     };
-    const xCh = [2, 4, 6, 7], yCh = [3, 5, 8, 9], fu = new Float32Array(4), fv = new Float32Array(4);
-    const px = new Float32Array(N_PL), acc = new Float32Array(N_PL), n2 = stride * stride;
+    const shiftOf = (r) => (Pu && Pv && num ? floorMod(floorMod(r, Pu) * Math.floor((Pu * num) / den), Pu) : 0);
+    // Pixel by pixel within a line, what changes along it is worked out once per cell, row or shift, not once per pixel.
+    const W = w * stride, line = new Float32Array(N_PL * W), acc = new Float32Array(N_PL * w), n2 = stride * stride;
+    const xCh = [2, 4, 6, 7], yCh = [3, 5, 8, 9], f = new Float32Array(4);
+    const alongU = new Map();                               // shift of the row -> cell and features of every x
+    const rowsV = vert ? { r: new Float64Array(W) } : null;
+    if (vert) {
+      for (let b = 0; b < W; b++) {
+        let r = 0;
+        if (Pv) { const vq = PL_UNIT * (x0 * stride + b) + offV; r = floorDiv(vq, Pv); feats(vq - r * Pv, Pv, f); for (let k = 0; k < 4; k++) line[xCh[k] * W + b] = fr(f[k] * fsx); }
+        rowsV.r[b] = r;
+        if (Pv) line[W + b] = b && rowsV.r[b - 1] === r ? line[W + b - 1] : fr(rowVal(r) * sa);
+      }
+    }
+    let lastR = NaN;
     for (let j = 0; j < h; j++) {
-      for (let i = 0; i < w; i++) {
-        acc.fill(0);
-        for (let a = 0; a < stride; a++) {          // the same summation order as the Python code
-          for (let b = 0; b < stride; b++) {
-            const X = (x0 + i) * stride + b, Y = (y0 + j) * stride + a;
-            const U = vert ? Y : X, V = vert ? X : Y;
-            let r = 0, remv = 0, c = 0, remu = 0;
-            if (Pv) { const vq = PL_UNIT * V + offV; r = floorDiv(vq, Pv); remv = vq - r * Pv; }
-            const shift = Pu && Pv && num ? floorMod(floorMod(r, Pu) * Math.floor((Pu * num) / den), Pu) : 0;
-            if (Pu) { const uq = PL_UNIT * U + offU + shift; c = floorDiv(uq, Pu); remu = uq - c * Pu; }
-            px.fill(0);
-            px[0] = fr(cellVal(r, c) * sa);
-            if (Pv) px[1] = fr(rowVal(r) * sa);
-            if (Pu) feats(remu, Pu, fu);
-            if (Pv) feats(remv, Pv, fv);
-            const hasX = vert ? Pv : Pu, hasY = vert ? Pu : Pv, fx = vert ? fv : fu, fy = vert ? fu : fv;
-            if (hasX) for (let k = 0; k < 4; k++) px[xCh[k]] = fr(fx[k] * fr(sx));
-            if (hasY) for (let k = 0; k < 4; k++) px[yCh[k]] = fr(fy[k] * fr(sy));
-            for (let k = 0; k < N_PL; k++) acc[k] = fr(acc[k] + px[k]);
+      acc.fill(0);
+      for (let a = 0; a < stride; a++) {                     // the same summation order as the Python code
+        const Y = (y0 + j) * stride + a;
+        if (vert) {
+          let r0 = NaN, cell = 0;
+          for (let b = 0; b < W; b++) {
+            const r = rowsV.r[b];
+            if (r !== r0) {
+              r0 = r;
+              let c = 0;
+              if (Pu) { const uq = PL_UNIT * Y + offU + shiftOf(r); c = floorDiv(uq, Pu); feats(uq - c * Pu, Pu, f); }
+              cell = fr(cellVal(r, c) * sa);
+            }
+            line[b] = cell;
+            if (Pu) for (let k = 0; k < 4; k++) line[yCh[k] * W + b] = fr(f[k] * fsy);
+          }
+        } else {
+          let r = 0;
+          if (Pv) { const vq = PL_UNIT * Y + offV; r = floorDiv(vq, Pv); feats(vq - r * Pv, Pv, f); for (let k = 0; k < 4; k++) line.fill(fr(f[k] * fsy), yCh[k] * W, (yCh[k] + 1) * W); }
+          if (r !== lastR) {
+            lastR = r;
+            const shift = shiftOf(r);
+            let along = alongU.get(shift);
+            if (!along) {
+              along = { c: new Float64Array(W), x: [0, 1, 2, 3].map(() => new Float32Array(W)) };
+              if (Pu) for (let b = 0; b < W; b++) {
+                const uq = PL_UNIT * (x0 * stride + b) + offU + shift, c = floorDiv(uq, Pu);
+                along.c[b] = c; feats(uq - c * Pu, Pu, f);
+                for (let k = 0; k < 4; k++) along.x[k][b] = fr(f[k] * fsx);
+              }
+              alongU.set(shift, along);
+            }
+            if (Pu) for (let k = 0; k < 4; k++) line.set(along.x[k], xCh[k] * W);
+            if (Pv) line.fill(fr(rowVal(r) * sa), W, 2 * W);
+            for (let b = 0; b < W; b++) line[b] = b && along.c[b] === along.c[b - 1] ? line[b - 1] : fr(cellVal(r, along.c[b]) * sa);
           }
         }
-        for (let k = 0; k < N_PL; k++) out[(k * h + j) * w + i] = acc[k] / n2;
+        for (let k = 0; k < N_PL; k++) for (let i = 0, p = k * W; i < w; i++) for (let b = 0; b < stride; b++, p++) acc[k * w + i] += line[p];
       }
+      for (let k = 0; k < N_PL; k++) for (let i = 0; i < w; i++) out[(k * h + j) * w + i] = acc[k * w + i] / n2;
     }
     return out;
   }
@@ -216,15 +251,14 @@
         const [cx, sx] = axis(x0, w), [cy, sy] = axis(y0, h);
         const cx0 = cx[0], cy0 = cy[0], cw = cx[w - 1] - cx0 + 2, chh = cy[h - 1] - cy0 + 2;
         const c = noiseField(seed, cx0, cy0, cw, chh, ch, lv);
-        for (let k = 0; k < ch; k++) {
-          put(base + k, (j, i) => {
-            const ix = cx[i] - cx0, iy = cy[j] - cy0, tx = sx[i], ty = sy[j];
-            const at = (yy, xx) => c[(k * chh + yy) * cw + xx];
-            const top = (1 - tx) * at(iy, ix) + tx * at(iy, ix + 1), bot = (1 - tx) * at(iy + 1, ix) + tx * at(iy + 1, ix + 1);
-            const v = (1 - ty) * top + ty * bot;
-            const norm = Math.sqrt(((1 - tx) * (1 - tx) + tx * tx) * ((1 - ty) * (1 - ty) + ty * ty));
-            return Math.fround(v / norm);
-          });
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+          const ix = cx[i] - cx0, iy = cy[j] - cy0, tx = sx[i], ty = sy[j], from = iy * cw + ix;
+          const norm = Math.sqrt(((1 - tx) * (1 - tx) + tx * tx) * ((1 - ty) * (1 - ty) + ty * ty));
+          for (let k = 0; k < ch; k++) {
+            const at = k * chh * cw + from;
+            const top = (1 - tx) * c[at] + tx * c[at + 1], bot = (1 - tx) * c[at + cw] + tx * c[at + cw + 1];
+            out[(((base + k) >> 2) * h + j) * w * 4 + i * 4 + ((base + k) & 3)] = ((1 - ty) * top + ty * bot) / norm;
+          }
         }
       }
       base += ch;
@@ -382,6 +416,22 @@ void main(){
     }
 
     // --- GL helpers
+    /** Compile everything a region needs without holding up the page: the browser does it aside and is asked now and then. */
+    async compile() {
+      const gl = this.gl, aside = gl.getExtension("KHR_parallel_shader_compile"), wanted = new Map(), started = [];
+      for (const c of this.convs) if (c) wanted.set("conv" + c.cinL, conv(c.cinL));
+      wanted.set("upblur", FS_UPBLUR);
+      wanted.set("outf" + this.outConv.cinL, FS_OUTF(this.outConv.cinL));
+      if (!aside) return;                                  // then they are compiled at their first use
+      for (const [key, fs] of wanted) {
+        if (this.progs.has(key)) continue;
+        const prog = gl.createProgram();
+        for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) { const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(prog, sh); }
+        gl.linkProgram(prog);
+        started.push(prog);
+      }
+      for (const prog of started) while (!gl.getProgramParameter(prog, aside.COMPLETION_STATUS_KHR)) await new Promise((go) => setTimeout(go, 10));
+    }
     _prog(key, fs) {
       let p = this.progs.get(key);
       if (p) return p;
@@ -429,6 +479,11 @@ void main(){
 
     /** Run the network up to its last layer for pixels [x0,x0+w) x [y0,y0+h). */
     _forward(x0, y0, w, h, seed) {
+      const steps = this._steps(x0, y0, w, h, seed);
+      for (;;) { const s = steps.next(); if (s.done) return s.value; }
+    }
+    /** The same one draw at a time. Each step tells how much it asked of the graphics card (texels read). */
+    *_steps(x0, y0, w, h, seed) {
       const gl = this.gl, man = this.man;
       seed = seed == null ? this.seed : seed;
       const [ax0, ax1] = this.inRange(x0, x0 + w), [ay0, ay1] = this.inRange(y0, y0 + h);
@@ -452,6 +507,7 @@ void main(){
               g.uniform4f(u.uA, ab.A[4 * l], ab.A[4 * l + 1], ab.A[4 * l + 2], ab.A[4 * l + 3]);
               g.uniform4f(u.uB, ab.B[4 * l], ab.B[4 * l + 1], ab.B[4 * l + 2], ab.B[4 * l + 3]);
             });
+            yield ow * oh * 9 * c.cinL;
           }
           this._free(cur); cur = out; cw = ow; ch = oh;
         } else if (op.t === "up") {
@@ -470,7 +526,7 @@ void main(){
             gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, out.t);
             gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, cur.layers, ow, oh, extra.layers, gl.RGBA, gl.FLOAT, extra.data);
           }
-          for (let l = 0; l < cur.layers; l++) this._run(p, cur, out, ow, oh, l, (g, u) => g.uniform1i(u.uLayer, l));
+          for (let l = 0; l < cur.layers; l++) { this._run(p, cur, out, ow, oh, l, (g, u) => g.uniform1i(u.uLayer, l)); yield ow * oh * 9; }
           this._free(cur); cur = out; cw = ow; ch = oh;
           if (blur) k++; // the binomial blur was fused into this pass
         } else {
@@ -504,11 +560,38 @@ void main(){
     /** Colour, height and normal maps of a region (height models). Each is RGBA, w*h*4, row 0 = y0.
      *  Normals are the slope of the generated height, so the region is made one pixel larger on every side. */
     maps(x0, y0, w, h, seed) {
-      const gl = this.gl, t = this.tex;
-      if (!t) throw new Error("this model has no height");
-      seed = seed == null ? this.seed : seed;
-      const W = w + 2, Hh = h + 2;
-      const { cur, cropX, cropY } = this._forward(x0 - 1, y0 - 1, W, Hh, seed);
+      if (!this.tex) throw new Error("this model has no height");
+      return this._maps(this._forward(x0 - 1, y0 - 1, w + 2, h + 2, seed == null ? this.seed : seed), w, h);
+    }
+    /** The same maps, asked of the graphics card in slices of about `ms` milliseconds, never more than two at a time. The card draws the page
+     *  as well, and it finishes what it was given first: a whole region in one go holds up every click for as long as it takes. */
+    async mapsAside(x0, y0, w, h, seed, ms = 6) {
+      if (!this.tex) throw new Error("this model has no height");
+      const gl = this.gl, asked = [], steps = this._steps(x0 - 1, y0 - 1, w + 2, h + 2, seed == null ? this.seed : seed);
+      let given = 0, last = performance.now();
+      const slice = () => { asked.push({ given, fence: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) }); gl.flush(); given = 0; };
+      const wait = async (left) => {                       // until no more than `left` slices are still to be drawn
+        while (asked.length > left) {
+          if (gl.getSyncParameter(asked[0].fence, gl.SYNC_STATUS) !== gl.SIGNALED) { await new Promise((go) => setTimeout(go, 1)); continue; }
+          const one = asked.shift(), now = performance.now();
+          gl.deleteSync(one.fence);
+          this.read = 0.95 * (this.read || 0) + one.given;  // texels, and the milliseconds they took: a running mean
+          this.took = 0.95 * (this.took || 0) + now - last;
+          last = now;
+        }
+      };
+      for (;;) {
+        const s = steps.next();
+        if (s.done) { slice(); await wait(0); return this._maps(s.value, w, h); }
+        given += s.value;
+        if (this.took && given < (this.read / this.took) * ms) continue;
+        slice();
+        await wait(1);
+      }
+    }
+    /** Last layer, colours and normals from what `_forward` left. */
+    _maps({ cur, cropX, cropY }, w, h) {
+      const gl = this.gl, t = this.tex, W = w + 2, Hh = h + 2;
       const fb = this._floatTarget(W, Hh), p = this._prog("outf" + this.outConv.cinL, FS_OUTF(this.outConv.cinL));
       this._run(p, cur, fb, W, Hh, 0, (g, u) => {
         g.uniform1i(u.uWBase, this.outConv.wBase); g.uniform2i(u.uCrop, cropX, cropY);

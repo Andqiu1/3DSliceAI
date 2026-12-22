@@ -31,8 +31,8 @@ def noise_field(seed, x0, y0, w, h, channels, level=0):
     `x0`, `y0` are signed 64-bit lattice coordinates; `level` selects an
     independent field (used for multi-scale noise).
     """
+    base = _base(seed, level)
     with np.errstate(over="ignore"):
-        base = _mix(_U(int(seed) & 0xFFFFFFFFFFFFFFFF) + _GOLDEN * _U(int(level) + 1))
         xs = (np.arange(x0, x0 + w, dtype=np.int64)).astype(_U)  # negatives wrap mod 2**64
         ys = (np.arange(y0, y0 + h, dtype=np.int64)).astype(_U)
         hx = _mix(base ^ _mix(xs * _GOLDEN + _CX))               # (w,)
@@ -40,8 +40,7 @@ def noise_field(seed, x0, y0, w, h, channels, level=0):
         cell = _mix(hy[:, None] ^ (hx[None, :] * _CX))           # (h, w)
         ch = (np.arange(channels, dtype=np.int64) + 1).astype(_U)
         hc = _mix(cell[None] + ch[:, None, None] * _GOLDEN)      # (c, h, w)
-    u = (hc >> _U(40)).astype(np.int64).astype(np.float32) / np.float32(1 << 24)  # [0, 1), exact
-    return torch.from_numpy((u * np.float32(2.0) - np.float32(1.0)) * _SQRT3)
+    return torch.from_numpy(_to_unit(hc))
 
 
 # --- lattice channels: hard-edged cells and stripes at a bank of pitches ---------------------------
@@ -79,6 +78,7 @@ def _hash_vals(base, *keys):
 
 
 def _to_unit(h):
+    """Hashes to float32 values uniform on [-sqrt(3), sqrt(3)): the top 24 bits, which a float32 holds exactly."""
     u = (h >> _U(40)).astype(np.int64).astype(np.float32) / np.float32(1 << 24)
     return (u * np.float32(2.0) - np.float32(1.0)) * _SQRT3
 
@@ -174,7 +174,6 @@ PL_UNIT = 64                                         # pitch resolution: 1/64 px
 PL_STEP = 12                                         # pitches are multiples of 12 units
 PL_BONDS = ((0.0, 0, 1), (0.25, 1, 4), (1 / 3, 1, 3), (0.5, 1, 2))
 PL_MIN_PITCH = 8.0
-NO_STRUCTURE = (0.0, 0.0, 0.0, 0, 0.0, 0.0)
 
 
 def canon_params(params):
@@ -487,7 +486,7 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
         norm = torch.sqrt(((1 - sx) ** 2 + sx ** 2) * ((1 - sy) ** 2 + sy ** 2))   # keep unit variance
         parts.append(v / norm)
     if plattice is not None:
-        parts.append(param_lattice_field(seed, x0, y0, w, h, plattice))
+        parts.append(param_lattice_field(seed, x0, y0, w, h, plattice, stride=stride))
     if cells:
         parts.append(cell_field(seed, x0, y0, w, h, cells, stride=stride, full=True))
     if flow_ch:
@@ -495,6 +494,6 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
         parts.append(flow_field(seed, x0, y0, w, h, flow, step=stride))
     z = torch.cat(parts if device is None else [p.to(device) for p in parts], 0)
     if lattice:
-        lat = lattice_field(seed, x0, y0, w, h, device=device)
+        lat = lattice_field(seed, x0, y0, w, h, stride=stride, device=device)
         return torch.cat([z.to(lat.device), lat], 0)
     return z if device is None else z.to(device)

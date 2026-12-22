@@ -1,0 +1,806 @@
+{
+ "2272edcc61": {
+  "kind": "photo",
+  "material": "brick",
+  "scan": "mossy_brick",
+  "cut": [
+   95,
+   115,
+   882
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "99ffbce7db": {
+  "kind": "photo",
+  "material": "brick",
+  "scan": "mossy_brick",
+  "cut": [
+   3,
+   115,
+   882
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "4d88f5203c": {
+  "kind": "photo",
+  "material": "brick",
+  "scan": "mossy_brick",
+  "cut": [
+   67,
+   73,
+   882
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "3820720fd0": {
+  "kind": "photo",
+  "material": "brick",
+  "scan": "random_bricks_thick",
+  "cut": [
+   242,
+   110,
+   640
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "6c8e75e8a6": {
+  "kind": "photo",
+  "material": "brick",
+  "scan": "random_bricks_thick",
+  "cut": [
+   377,
+   20,
+   640
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "52e03d8cfa": {
+  "kind": "photo",
+  "material": "brick",
+  "scan": "random_bricks_thick",
+  "cut": [
+   107,
+   147,
+   640
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "1412060737": {
+  "kind": "game",
+  "material": "brick",
+  "village": 2,
+  "view": "red_brick_front",
+  "cut": [
+   526,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "3b652208d3": {
+  "kind": "photo",
+  "material": "old stone wall",
+  "scan": "mossy_stone_wall",
+  "cut": [
+   219,
+   157,
+   640
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "9c8be01885": {
+  "kind": "photo",
+  "material": "old stone wall",
+  "scan": "mossy_stone_wall",
+  "cut": [
+   50,
+   17,
+   640
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "1166816611": {
+  "kind": "photo",
+  "material": "old stone wall",
+  "scan": "mossy_stone_wall",
+  "cut": [
+   0,
+   18,
+   640
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "945603f9ad": {
+  "kind": "photo",
+  "material": "old stone wall",
+  "scan": "mossy_stone_wall",
+  "cut": [
+   57,
+   384,
+   640
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "dd0d98fe44": {
+  "kind": "photo",
+  "material": "old stone wall",
+  "scan": "mossy_stone_wall",
+  "cut": [
+   73,
+   251,
+   640
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "913cc52f06": {
+  "kind": "photo",
+  "material": "old stone wall",
+  "scan": "mossy_stone_wall",
+  "cut": [
+   288,
+   90,
+   640
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "73d9be3f1f": {
+  "kind": "game",
+  "material": "old stone wall",
+  "village": 2,
+  "view": "grey_stone_front",
+  "cut": [
+   526,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "e3f5064d36": {
+  "kind": "photo",
+  "material": "cut stone",
+  "scan": "mossy_sandstone",
+  "cut": [
+   99,
+   153,
+   673
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "efe57c885d": {
+  "kind": "photo",
+  "material": "cut stone",
+  "scan": "mossy_sandstone",
+  "cut": [
+   92,
+   342,
+   673
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "1f072995c9": {
+  "kind": "photo",
+  "material": "cut stone",
+  "scan": "mossy_sandstone",
+  "cut": [
+   62,
+   315,
+   673
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "1cce98d7c5": {
+  "kind": "photo",
+  "material": "cut stone",
+  "scan": "mossy_sandstone",
+  "cut": [
+   280,
+   297,
+   673
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "844b1ce19a": {
+  "kind": "photo",
+  "material": "cut stone",
+  "scan": "mossy_sandstone",
+  "cut": [
+   40,
+   138,
+   673
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "9b15c4ee7c": {
+  "kind": "photo",
+  "material": "cut stone",
+  "scan": "mossy_sandstone",
+  "cut": [
+   221,
+   173,
+   673
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "a7d3c29092": {
+  "kind": "game",
+  "material": "cut stone",
+  "village": 2,
+  "view": "cut_stone_front",
+  "cut": [
+   606,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "9b2819b8dc": {
+  "kind": "game",
+  "material": "cut stone",
+  "village": 2,
+  "view": "cut_stone_front",
+  "cut": [
+   1022,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "6f42b48780": {
+  "kind": "photo",
+  "material": "roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   256,
+   260,
+   640
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "7ec6c1e116": {
+  "kind": "photo",
+  "material": "roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   255,
+   23,
+   640
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "05680a5e5e": {
+  "kind": "photo",
+  "material": "roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   369,
+   213,
+   640
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "404c214203": {
+  "kind": "photo",
+  "material": "roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   347,
+   104,
+   640
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "94915e7881": {
+  "kind": "photo",
+  "material": "roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   139,
+   338,
+   640
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "0494b4ef4f": {
+  "kind": "photo",
+  "material": "roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   71,
+   24,
+   640
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "18664d9652": {
+  "kind": "game",
+  "material": "roof tiles",
+  "village": 2,
+  "view": "clay_tiles_front",
+  "cut": [
+   286,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "fbb3dd3b63": {
+  "kind": "game",
+  "material": "roof tiles",
+  "village": 2,
+  "view": "clay_tiles_front",
+  "cut": [
+   766,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "da5004274b": {
+  "kind": "game",
+  "material": "brick",
+  "village": 1,
+  "view": "white_brick_front",
+  "cut": [
+   622,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "64f6a59eac": {
+  "kind": "game",
+  "material": "old stone wall",
+  "village": 2,
+  "view": "grey_stone_front",
+  "cut": [
+   526,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "aae307e2ba": {
+  "kind": "game",
+  "material": "old stone wall",
+  "village": 1,
+  "view": "grey_stone_front",
+  "cut": [
+   526,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "81e89f6201": {
+  "kind": "game",
+  "material": "cut stone",
+  "village": 2,
+  "view": "cut_stone_front",
+  "cut": [
+   606,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "a3e7d5dfac": {
+  "kind": "game",
+  "material": "cut stone",
+  "village": 2,
+  "view": "cut_stone_front",
+  "cut": [
+   1022,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "ccaa634672": {
+  "kind": "game",
+  "material": "cut stone",
+  "village": 1,
+  "view": "cut_stone_front",
+  "cut": [
+   606,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "06400f58bf": {
+  "kind": "photo",
+  "material": "clay roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   424,
+   431,
+   387
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "40c34d2a09": {
+  "kind": "photo",
+  "material": "clay roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   422,
+   38,
+   387
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "aea978c286": {
+  "kind": "photo",
+  "material": "clay roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   611,
+   354,
+   387
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "90c9855899": {
+  "kind": "photo",
+  "material": "clay roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   576,
+   173,
+   387
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "61ba88f9ff": {
+  "kind": "photo",
+  "material": "clay roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   230,
+   561,
+   387
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "47e77f9765": {
+  "kind": "photo",
+  "material": "clay roof tiles",
+  "scan": "clay_roof_tiles_02",
+  "cut": [
+   119,
+   40,
+   387
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "3eb1773057": {
+  "kind": "game",
+  "material": "clay roof tiles",
+  "village": 2,
+  "view": "clay_tiles_front",
+  "cut": [
+   286,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "558a792d37": {
+  "kind": "game",
+  "material": "clay roof tiles",
+  "village": 2,
+  "view": "clay_tiles_front",
+  "cut": [
+   766,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "2af4450bcc": {
+  "kind": "game",
+  "material": "clay roof tiles",
+  "village": 1,
+  "view": "clay_tiles_front",
+  "cut": [
+   286,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "1f5315841d": {
+  "kind": "game",
+  "material": "clay roof tiles",
+  "village": 1,
+  "view": "clay_tiles_front",
+  "cut": [
+   766,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "e247fa6ade": {
+  "kind": "photo",
+  "material": "slate roof",
+  "scan": "grey_roof_tiles_02",
+  "cut": [
+   64,
+   116,
+   853
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "dcf24ae47d": {
+  "kind": "photo",
+  "material": "slate roof",
+  "scan": "grey_roof_tiles_02",
+  "cut": [
+   21,
+   149,
+   853
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "8c802b84de": {
+  "kind": "photo",
+  "material": "slate roof",
+  "scan": "grey_roof_tiles_02",
+  "cut": [
+   58,
+   39,
+   853
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "df87e6b00f": {
+  "kind": "photo",
+  "material": "slate roof",
+  "scan": "grey_roof_tiles_02",
+  "cut": [
+   93,
+   154,
+   853
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "f4a8b51e44": {
+  "kind": "photo",
+  "material": "slate roof",
+  "scan": "grey_roof_tiles_02",
+  "cut": [
+   152,
+   150,
+   853
+  ],
+  "sun": 1,
+  "made": "2026-12-22"
+ },
+ "c175ec4bb7": {
+  "kind": "photo",
+  "material": "slate roof",
+  "scan": "grey_roof_tiles_02",
+  "cut": [
+   52,
+   3,
+   853
+  ],
+  "sun": -1,
+  "made": "2026-12-22"
+ },
+ "b44a907157": {
+  "kind": "game",
+  "material": "slate roof",
+  "village": 1,
+  "view": "slate_front",
+  "cut": [
+   286,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "79b96b292e": {
+  "kind": "game",
+  "material": "slate roof",
+  "village": 1,
+  "view": "slate_front",
+  "cut": [
+   766,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "8319305a41": {
+  "kind": "game",
+  "material": "brick",
+  "village": 3,
+  "view": "white_brick_front",
+  "cut": [
+   622,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "e464d7764e": {
+  "kind": "game",
+  "material": "brick",
+  "village": 5,
+  "view": "white_brick_front",
+  "cut": [
+   622,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "315d9ebad2": {
+  "kind": "game",
+  "material": "old stone wall",
+  "village": 5,
+  "view": "field_stone_front",
+  "cut": [
+   526,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "0b258a1101": {
+  "kind": "game",
+  "material": "cut stone",
+  "village": 3,
+  "view": "cut_stone_front",
+  "cut": [
+   606,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "b830ed3094": {
+  "kind": "game",
+  "material": "cut stone",
+  "village": 3,
+  "view": "cut_stone_front",
+  "cut": [
+   1022,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "67a3df5b85": {
+  "kind": "game",
+  "material": "cut stone",
+  "village": 4,
+  "view": "cut_stone_front",
+  "cut": [
+   1022,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "af5627f706": {
+  "kind": "game",
+  "material": "cut stone",
+  "village": 5,
+  "view": "cut_stone_front",
+  "cut": [
+   606,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "fc15f0aebc": {
+  "kind": "game",
+  "material": "clay roof tiles",
+  "village": 3,
+  "view": "clay_tiles_front",
+  "cut": [
+   286,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "324e648159": {
+  "kind": "game",
+  "material": "clay roof tiles",
+  "village": 3,
+  "view": "clay_tiles_front",
+  "cut": [
+   766,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "cc979258fb": {
+  "kind": "game",
+  "material": "clay roof tiles",
+  "village": 4,
+  "view": "clay_tiles_front",
+  "cut": [
+   286,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "adb8378314": {
+  "kind": "game",
+  "material": "clay roof tiles",
+  "village": 4,
+  "view": "clay_tiles_front",
+  "cut": [
+   766,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "4c8f018359": {
+  "kind": "game",
+  "material": "clay roof tiles",
+  "village": 5,
+  "view": "clay_tiles_front",
+  "cut": [
+   286,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ },
+ "ad8b45910d": {
+  "kind": "game",
+  "material": "clay roof tiles",
+  "village": 5,
+  "view": "clay_tiles_front",
+  "cut": [
+   766,
+   176,
+   547
+  ],
+  "made": "2026-12-22"
+ }
+}

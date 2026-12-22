@@ -38,7 +38,6 @@ def main():
     ap.add_argument("--data", default="assets/polyhaven")
     ap.add_argument("--size", type=int, default=1024)
     ap.add_argument("--device", default="auto")
-    ap.add_argument("--only-structured", type=int, default=1, help="skip textures whose exemplar has no pitch on either axis (but count a sample of them)")
     ap.add_argument("--none-sample", type=int, default=6, help="how many exemplars without a pitch to test for invented structure")
     ap.add_argument("--unseen", action="store_true", help="test every texture of --data the first checkpoint did not train on")
     ap.add_argument("--vgg", action="store_true", help="also report the VGG distance over the floor")

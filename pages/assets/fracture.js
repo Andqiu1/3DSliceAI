@@ -11,7 +11,7 @@
  */
 (function (global) {
   "use strict";
-  const LEVEL = 3000, SQRT3 = Math.sqrt(3), STRIKE_RADIUS = 28, NOTCH_RADIUS = 5;
+  const LEVEL = 3000, SQRT3 = Math.fround(Math.sqrt(3)), STRIKE_RADIUS = 28, NOTCH_RADIUS = 5;   // float32, as noise.py's
   const GRAINS = [[1, 64], [2, 32], [3, 8], [8, 5]], FLAWS = [[4, 4], [5, 16], [6, 64]];   // hash level, cell size
 
   /* ---- the 3D hash of texsynth.solid.noise_volume, 64-bit arithmetic on 32-bit halves ---------------- */
@@ -311,7 +311,7 @@ void main(){
       const steps = a.polish == null ? this.man.polish : a.polish;
       if (steps) lowerCost(height, tough, w, h, D, steps, 0.15);
       for (let i = 0; i < w * h; i++) height[i] -= D / 2;
-      return { height, w, h, networkMs: network, polishMs: performance.now() - start - network, tough };
+      return { height, w, h, networkMs: network, polishMs: performance.now() - start - network };
     }
   }
 

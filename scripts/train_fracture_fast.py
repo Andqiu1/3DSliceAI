@@ -43,11 +43,12 @@ import torch.nn.functional as F
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(ROOT, "src"))
-from texsynth.data import load_color_and_height
+from texsynth.data import load_color
 from texsynth.device import pick_device
 from texsynth.fracnet import Fracture, FractureNet, lower_cost, surface_cost
 from texsynth.toughness import block_toughness, slab_from_block, stone_toughness
-from datetime import datetime, timezone
+from datetime import datetime
+from train_fracture import full_loss, slopes
 
 
 BLOCK = (192, 224, 256)   # lattice points (z, y, x) of a block for slabs read from one, about the Unreal block's
@@ -83,7 +84,7 @@ def make_pool(teacher, materials, count, size, polish, rng, device, group=8, gri
     A share of grid_share of them are read from a block's toughness, turned and bent as a crack's slab is in the
     Unreal plugin (toughness.slab_from_block); a new block every per_block of those."""
     depth = teacher.depth
-    colors = {m: load_color_and_height(m)[0][:3].to(device) for m in materials}
+    colors = {m: load_color(m).to(device) for m in materials}
     xs, ys = [], []
     block, used = None, 0
     while len(xs) < count:
@@ -91,8 +92,8 @@ def make_pool(teacher, materials, count, size, polish, rng, device, group=8, gri
         for _ in range(min(group, count - len(xs))):
             m = materials[int(rng.integers(0, len(materials)))]
             color = colors[m]
-            x0 = int(rng.integers(0, color.shape[2] - size))
-            y0 = int(rng.integers(0, color.shape[1] - size))
+            x0 = int(rng.integers(0, color.shape[2] - size + 1))     # + 1: the last place too, and a photo of just this size
+            y0 = int(rng.integers(0, color.shape[1] - size + 1))
             crop = color[:, y0:y0 + size, x0:x0 + size]
             if rng.random() < 0.5:
                 crop = crop.flip(2)
@@ -119,10 +120,6 @@ def make_pool(teacher, materials, count, size, polish, rng, device, group=8, gri
         xs.extend(slab.log().half().cpu())
         ys.extend(target.float().cpu())
     return torch.stack(xs), torch.stack(ys)
-
-
-def slopes(height):
-    return height[..., :, 1:] - height[..., :, :-1], height[..., 1:, :] - height[..., :-1, :]
 
 
 def sample(x, step):
@@ -184,16 +181,6 @@ def augment(x, y, rng):
     if rng.random() < 0.5:                       # the slab upside down breaks along the mirrored surface
         x, y = x.flip(1), x.shape[1] - y
     return x, y
-
-
-def full_loss(net, x, y, w_slope, w_energy):
-    guess = net(x)
-    toughness = x.exp()
-    distance = (guess - y).abs().mean()
-    (gx, gy), (tx, ty) = slopes(guess), slopes(y)
-    slope = (gx - tx).abs().mean() + (gy - ty).abs().mean()
-    energy = (surface_cost(guess.clamp(0.5, net.depth - 0.5), toughness) / surface_cost(y, toughness)).mean()
-    return distance + w_slope * slope + w_energy * energy, {"distance": distance.item(), "energy": energy.item()}
 
 
 def preview_loss(net, x, y, step, w_slope):
