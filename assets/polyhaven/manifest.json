@@ -4062,5 +4062,1371 @@
   ],
   "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/distressed_painted_planks/distressed_painted_planks_diff_1k.png",
   "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "herringbone_concrete_tile_03",
+  "name": "Herringbone Concrete Tile 03",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "man made",
+   "outdoor",
+   "plaster-concrete"
+  ],
+  "group": "Brick & Block",
+  "tags": [
+   "herringbone",
+   "weathered",
+   "wet patches",
+   "herringbone pattern",
+   "exterior",
+   "urban",
+   "concrete pavers",
+   "concrete blocks",
+   "mottled",
+   "discolored",
+   "retaining wall"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/herringbone_concrete_tile_03/herringbone_concrete_tile_03_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "herringbone_brick",
+  "name": "Herringbone Brick",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "categories": [
+   "man made",
+   "outdoor",
+   "floor",
+   "brick"
+  ],
+  "group": "Brick & Block",
+  "tags": [
+   "herringbone",
+   "interlocking bricks",
+   "worndown",
+   "brick",
+   "bricks",
+   "pavement",
+   "sidewalk",
+   "street",
+   "ground",
+   "pavement patterned",
+   "sidewalk texture"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/herringbone_brick/herringbone_brick_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "herringbone_parquet",
+  "name": "Herringbone Parquet",
+  "authors": [
+   "Jenelle van Heerden",
+   "Sergej Majboroda"
+  ],
+  "categories": [
+   "man made",
+   "floor",
+   "wood"
+  ],
+  "group": "Wood",
+  "tags": [
+   "smooth",
+   "wood",
+   "coated",
+   "shiny",
+   "plank",
+   "herringbone",
+   "wooden planks",
+   "parquet flooring",
+   "flooring",
+   "polished",
+   "pattern",
+   "interior design"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/herringbone_parquet/herringbone_parquet_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "brick_floor",
+  "name": "Brick Floor",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "categories": [
+   "floor",
+   "man made",
+   "dirty",
+   "outdoor",
+   "brick"
+  ],
+  "group": "Brick & Block",
+  "tags": [
+   "herringbone",
+   "diagonal",
+   "brick",
+   "paving",
+   "repeat pattern",
+   "aged"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/brick_floor/brick_floor_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "patterned_brick_floor_02",
+  "name": "Patterned Brick Floor 02",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "floor",
+   "outdoor",
+   "brick"
+  ],
+  "group": "Brick & Block",
+  "tags": [
+   "pattern",
+   "brick",
+   "bricks",
+   "paving",
+   "sidewalk",
+   "patterned",
+   "pavement",
+   "urban"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/patterned_brick_floor_02/patterned_brick_floor_02_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "patterned_brick_floor_03",
+  "name": "Patterned Brick Floor 03",
+  "authors": [
+   "Dimitrios Savva"
+  ],
+  "categories": [
+   "floor",
+   "outdoor"
+  ],
+  "group": "Brick & Block",
+  "tags": [
+   "brick",
+   "bricks",
+   "pattern",
+   "pavement patterned",
+   "driveway",
+   "paving",
+   "outdoor flooring",
+   "exterior"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/patterned_brick_floor_03/patterned_brick_floor_03_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "interior_tiles",
+  "name": "Interior Tiles",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "floor",
+   "man made",
+   "tiles"
+  ],
+  "group": "Ceramic",
+  "tags": [
+   "tiles",
+   "tiled",
+   "floor",
+   "indoor flooring",
+   "grout lines",
+   "square tiles",
+   "ceramic",
+   "ceramic tiles",
+   "beige",
+   "squares",
+   "speckle"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/interior_tiles/interior_tiles_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "rounded_square_tiled_wall",
+  "name": "Rounded Square Tiled Wall",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "wall"
+  ],
+  "group": "Ceramic",
+  "tags": [
+   "wall",
+   "tiles",
+   "rounded square",
+   "ceramic",
+   "building facade",
+   "small tiles",
+   "cladding",
+   "patterned cladding"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/rounded_square_tiled_wall/rounded_square_tiled_wall_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "floor_tiles_06",
+  "name": "Floor Tiles 06",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "categories": [
+   "floor",
+   "indoor",
+   "clean",
+   "man made"
+  ],
+  "group": "Stone",
+  "tags": [
+   "marble",
+   "tiles",
+   "checkerboard",
+   "checkered",
+   "floor",
+   "tiled",
+   "square tiles",
+   "dirty"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/floor_tiles_06/floor_tiles_06_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "metal_plate",
+  "name": "Metal Plate",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "categories": [
+   "metal",
+   "floor",
+   "man made",
+   "indoor",
+   "outdoor",
+   "dirty"
+  ],
+  "group": "Metal",
+  "tags": [
+   "bare",
+   "painted",
+   "rusty",
+   "pattern",
+   "iron",
+   "factory",
+   "industrial",
+   "steel"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/metal_plate/metal_plate_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "metal_grate_rusty",
+  "name": "Metal Grate Rusty",
+  "authors": [
+   "Rob Tuytel",
+   "Dimitrios Savva"
+  ],
+  "categories": [
+   "man made",
+   "metal",
+   "outdoor"
+  ],
+  "group": "Metal",
+  "tags": [
+   "rusty",
+   "rust",
+   "metallic",
+   "grate",
+   "weathered",
+   "worn",
+   "old",
+   "manhole",
+   "pattern",
+   "pavement",
+   "iron",
+   "urban",
+   "city",
+   "steel",
+   "metal",
+   "rough",
+   "industrial"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/metal_grate_rusty/metal_grate_rusty_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "roof_slates_03",
+  "name": "Roof Slates 03",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "categories": [
+   "roofing",
+   "man made",
+   "outdoor",
+   "clean"
+  ],
+  "group": "Stone",
+  "tags": [
+   "slates",
+   "even",
+   "tiles",
+   "slate",
+   "roof tiles",
+   "overlapping",
+   "roofing material",
+   "aged",
+   "durable roofing",
+   "slate roofing",
+   "traditional roof tiles"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/roof_slates_03/roof_slates_03_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "granite_tile_02",
+  "name": "Granite Tile 02",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "floor",
+   "man made"
+  ],
+  "group": "Stone",
+  "tags": [
+   "home decor",
+   "tiled",
+   "decorative tiles",
+   "grid",
+   "interior",
+   "square tiles",
+   "stone tile",
+   "flooring",
+   "decor",
+   "multicoloured",
+   "rectangular",
+   "modern design",
+   "luxury"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/granite_tile_02/granite_tile_02_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "dark_paneled_wood",
+  "name": "Dark Paneled Wood",
+  "authors": [
+   "Dimitrios Savva"
+  ],
+  "categories": [
+   "wood"
+  ],
+  "group": "Wood",
+  "tags": [
+   "rough",
+   "wood",
+   "painted wood",
+   "lacquered",
+   "paneling",
+   "wood panel ",
+   "inlaid",
+   "door"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/dark_paneled_wood/dark_paneled_wood_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "coated_pine",
+  "name": "Coated Pine",
+  "authors": [
+   "Charlotte Baglioni",
+   "Rico Cilliers"
+  ],
+  "categories": [
+   "wood"
+  ],
+  "group": "Wood",
+  "tags": [
+   "knots",
+   "glossy surface",
+   "coated finish",
+   "pine",
+   "coated wood",
+   "pine wood",
+   "varnished wood",
+   "scratched",
+   "knotty pine"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/coated_pine/coated_pine_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "lacquered_cherry_wood",
+  "name": "Lacquered Cherry Wood",
+  "authors": [
+   "Jenelle van Heerden",
+   "Rico Cilliers"
+  ],
+  "categories": [
+   "wood"
+  ],
+  "group": "Wood",
+  "tags": [
+   "lacquered",
+   "polished",
+   "glossy",
+   "reflective",
+   "smooth",
+   "hardwood",
+   "scratch marks",
+   "cherry wood",
+   "cherry",
+   "grain",
+   "wood",
+   "wood grain"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/lacquered_cherry_wood/lacquered_cherry_wood_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "plank_flooring_04",
+  "name": "Plank Flooring 04",
+  "authors": [
+   "Dimitrios Savva"
+  ],
+  "categories": [
+   "floor",
+   "wood"
+  ],
+  "group": "Wood",
+  "tags": [
+   "wooden planks",
+   "plank flooring ",
+   "wooden flooring ",
+   "plank",
+   "timber",
+   "coated",
+   "varnished",
+   "wooden floor",
+   "wood",
+   "grain"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/plank_flooring_04/plank_flooring_04_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "mud_cracked_dry_03",
+  "name": "Mud Cracked Dry 03",
+  "authors": [
+   "Dario Barresi",
+   "Dimitrios Savva"
+  ],
+  "categories": [
+   "outdoor",
+   "natural",
+   "terrain",
+   "sand"
+  ],
+  "group": "Ground & Terrain",
+  "tags": [
+   "dry",
+   "mud",
+   "sand",
+   "uneven",
+   "ground",
+   "cracked",
+   "cracks",
+   "nature"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/mud_cracked_dry_03/mud_cracked_dry_03_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "cracked_red_ground",
+  "name": "Cracked Red Ground",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "categories": [
+   "outdoor",
+   "natural",
+   "dirty",
+   "floor",
+   "sand"
+  ],
+  "group": "Ground & Terrain",
+  "tags": [
+   "rough",
+   "uneven",
+   "old",
+   "weathered",
+   "worn",
+   "cracked",
+   "brown",
+   "dirty",
+   "stones",
+   "dry",
+   "ground",
+   "dirt",
+   "rocks",
+   "red",
+   "clay",
+   "cracks",
+   "eroded",
+   "nature",
+   "floor",
+   "sand"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/cracked_red_ground/cracked_red_ground_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "mud_cracked_dry_riverbed_002",
+  "name": "Mud Cracked Dry Riverbed 002",
+  "authors": [
+   "Dario Barresi",
+   "Dimitrios Savva"
+  ],
+  "categories": [
+   "outdoor",
+   "natural",
+   "terrain",
+   "sand"
+  ],
+  "group": "Ground & Terrain",
+  "tags": [
+   "weathered",
+   "cracked",
+   "rough",
+   "ground",
+   "dry",
+   "uneven",
+   "mud",
+   "cracks",
+   "nature",
+   "flaked",
+   "lake"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/mud_cracked_dry_riverbed_002/mud_cracked_dry_riverbed_002_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "rock_tile_floor",
+  "name": "Rock Tile Floor",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "outdoor",
+   "floor",
+   "rock",
+   "man made"
+  ],
+  "group": "Stone",
+  "tags": [
+   "stone",
+   "rough",
+   "rock",
+   "rocks",
+   "gray",
+   "rugged",
+   "floor",
+   "stonework",
+   "stone tile",
+   "paving",
+   "outdoors",
+   "coarse"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/rock_tile_floor/rock_tile_floor_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "stone_pathway",
+  "name": "Stone Pathway",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "categories": [
+   "outdoor",
+   "man made",
+   "rock"
+  ],
+  "group": "Stone",
+  "tags": [
+   "weathered",
+   "rock",
+   "pathway",
+   "path",
+   "uneven",
+   "rocks",
+   "discolored",
+   "dry",
+   "brown",
+   "chipped",
+   "worn",
+   "floor",
+   "walkway",
+   "slates",
+   "cracked",
+   "stones"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/stone_pathway/stone_pathway_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "large_pebbles",
+  "name": "Large Pebbles",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "outdoor",
+   "natural",
+   "man made",
+   "road"
+  ],
+  "group": "Stone",
+  "tags": [
+   "old",
+   "worn",
+   "dirty",
+   "pebbles",
+   "large",
+   "sidewalk",
+   "parking",
+   "stones",
+   "rocks",
+   "gravel",
+   "garden walkway",
+   "driveway",
+   "stone floor",
+   "rough",
+   "bumpy",
+   "outdoor flooring",
+   "pathway",
+   "cobblestones",
+   "stone pathway"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/large_pebbles/large_pebbles_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "cobblestone_floor_04",
+  "name": "Cobblestone Floor 04",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "categories": [
+   "floor",
+   "outdoor",
+   "dirty",
+   "man made",
+   "cobblestone"
+  ],
+  "group": "Stone",
+  "tags": [
+   "cobblestone",
+   "moss",
+   "damp",
+   "wet"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/cobblestone_floor_04/cobblestone_floor_04_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "stone_wall_05",
+  "name": "Stone Wall 05",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "wall",
+   "outdoor"
+  ],
+  "group": "Brick & Block",
+  "tags": [
+   "rough",
+   "stone",
+   "stonework",
+   "wall",
+   "ancient walls",
+   "worn",
+   "timeworn",
+   "weatherbeaten",
+   "stone tile",
+   "stone block"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/stone_wall_05/stone_wall_05_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "old_stone_wall",
+  "name": "Old Stone Wall",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "wall",
+   "outdoor"
+  ],
+  "group": "Stone",
+  "tags": [
+   "stone",
+   "wall",
+   "rock wall",
+   "stone wall",
+   "fortress walls",
+   "stonework",
+   "ancient walls",
+   "fort",
+   "masonry",
+   "rough surface",
+   "uneven",
+   "weathered",
+   "weathered stone"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/old_stone_wall/old_stone_wall_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "farm_furrows",
+  "name": "Farm Furrows",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "categories": [
+   "outdoor",
+   "floor"
+  ],
+  "group": "Ground & Terrain",
+  "tags": [
+   "rough",
+   "uneven",
+   "dirt",
+   "dirty",
+   "dirt soil",
+   "soil",
+   "farm",
+   "sticks",
+   "twigs",
+   "small twigs",
+   "ploughed",
+   "furrows",
+   "rutted",
+   "earthy",
+   "cloddy",
+   "compacted earth"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/farm_furrows/farm_furrows_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "marble_cliff_01",
+  "name": "Marble Cliff 01",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "categories": [
+   "natural",
+   "rock",
+   "aerial"
+  ],
+  "group": "Stone",
+  "tags": [
+   "uneven",
+   "weathered",
+   "marble",
+   "cliff",
+   "discolored",
+   "cracked",
+   "fractured",
+   "metamorphic",
+   "fissured",
+   "crag",
+   "cleft",
+   "sedimentary",
+   "strata"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/marble_cliff_01/marble_cliff_01_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "marble_rock_02",
+  "name": "Marble Rock 02",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "categories": [
+   "outdoor",
+   "natural",
+   "rock"
+  ],
+  "group": "Stone",
+  "tags": [
+   "uneven",
+   "rock",
+   "cracked",
+   "weathered",
+   "marble",
+   "craggy",
+   "stone",
+   "rock face",
+   "chipped",
+   "striated",
+   "rugged",
+   "fissured",
+   "rock formation",
+   "veined"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/marble_rock_02/marble_rock_02_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "marble_01",
+  "name": "Marble 01",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "categories": [
+   "floor",
+   "man made",
+   "indoor",
+   "clean",
+   "wall"
+  ],
+  "group": "Stone",
+  "tags": [
+   "marble",
+   "smooth",
+   "even",
+   "tiles"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/marble_01/marble_01_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "grey_cartago_01",
+  "name": "Grey Cartago 01",
+  "authors": [
+   "Lucas S\u00e1nchez Ros",
+   "Jenelle van Heerden"
+  ],
+  "categories": [
+   "floor",
+   "tiles"
+  ],
+  "group": "Stone",
+  "tags": [
+   "rock",
+   "tiles",
+   "marble",
+   "flooring",
+   "cartago",
+   "smooth",
+   "stone",
+   "stone tile",
+   "granite tile"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/grey_cartago_01/grey_cartago_01_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "cracked_concrete",
+  "name": "Cracked Concrete",
+  "authors": [
+   "Dimitrios Savva"
+  ],
+  "categories": [
+   "floor",
+   "man made",
+   "concrete",
+   "plaster-concrete"
+  ],
+  "group": "Concrete",
+  "tags": [
+   "weathered",
+   "cracked",
+   "cracks",
+   "concrete",
+   "damaged",
+   "flat",
+   "floor",
+   "cracked cement",
+   "cemented floor",
+   "timeworn",
+   "deteriorated",
+   "battered",
+   "weatherbeaten",
+   "deteriorating",
+   "broken",
+   "chipped"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/cracked_concrete/cracked_concrete_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "blue_plaster_wall",
+  "name": "Blue Plaster Wall",
+  "authors": [
+   "Dimitrios Savva"
+  ],
+  "categories": [
+   "outdoor",
+   "wall",
+   "plaster-concrete"
+  ],
+  "group": "Concrete",
+  "tags": [
+   "rough",
+   "painted",
+   "cracking paint",
+   "cracks",
+   "bumpy",
+   "cracking",
+   "plaster",
+   "blue",
+   "plastering",
+   "painted concrete",
+   "chalky"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/blue_plaster_wall/blue_plaster_wall_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "concrete_slab_wall",
+  "name": "Concrete Slab Wall",
+  "authors": [
+   "Dimitrios Savva"
+  ],
+  "categories": [
+   "wall",
+   "concrete",
+   "plaster-concrete"
+  ],
+  "group": "Concrete",
+  "tags": [
+   "rough",
+   "old",
+   "concrete",
+   "cracked",
+   "chipped",
+   "cement",
+   "cracked cement",
+   "worn",
+   "scratched",
+   "wall",
+   "weathered",
+   "exterior",
+   "coarse"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/concrete_slab_wall/concrete_slab_wall_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "dark_rock_02",
+  "name": "Dark Rock 02",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "categories": [
+   "outdoor",
+   "natural",
+   "rock"
+  ],
+  "group": "Stone",
+  "tags": [
+   "rough",
+   "rock face",
+   "rock",
+   "weathered",
+   "fractured",
+   "stratified",
+   "craggy",
+   "striated",
+   "fissured",
+   "geological",
+   "veined",
+   "weathered rock",
+   "rock formation",
+   "striations",
+   "exposed rock"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/dark_rock_02/dark_rock_02_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "beige_wall_001",
+  "name": "Beige Wall 001",
+  "authors": [
+   "Dimitrios Savva",
+   "Rico Cilliers"
+  ],
+  "categories": [
+   "man made",
+   "wall",
+   "plaster",
+   "outdoor",
+   "indoor",
+   "plaster-concrete"
+  ],
+  "group": "Concrete",
+  "tags": [
+   "beige",
+   "painted",
+   "smooth",
+   "suburb",
+   "house",
+   "home"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/beige_wall_001/beige_wall_001_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "plywood",
+  "name": "Plywood",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "categories": [
+   "wood",
+   "clean",
+   "man made",
+   "natural",
+   "raw wood"
+  ],
+  "group": "Wood",
+  "tags": [
+   "clean",
+   "even",
+   "smooth",
+   "flat",
+   "continuous",
+   "consistent"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/plywood/plywood_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "smooth_concrete_floor",
+  "name": "Smooth Concrete Floor",
+  "authors": [
+   "Dimitrios Savva"
+  ],
+  "categories": [
+   "floor",
+   "indoor",
+   "concrete",
+   "plaster-concrete"
+  ],
+  "group": "Concrete",
+  "tags": [
+   "worn",
+   "scratched",
+   "cracked",
+   "dirty",
+   "floor",
+   "scuffed",
+   "grungy"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/smooth_concrete_floor/smooth_concrete_floor_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "bark_willow_02",
+  "name": "Bark Willow 02",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "outdoor",
+   "natural",
+   "wood",
+   "raw wood",
+   "bark"
+  ],
+  "group": "Wood",
+  "tags": [
+   "rough",
+   "dry",
+   "nature",
+   "tree",
+   "bark",
+   "wood",
+   "forest"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/bark_willow_02/bark_willow_02_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "japanese_zelkova_bark",
+  "name": "Japanese Zelkova Bark",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "natural",
+   "bark",
+   "wood"
+  ],
+  "group": "Wood",
+  "tags": [
+   "japanese",
+   "bark",
+   "tree bark",
+   "tree",
+   "tree trunk",
+   "natural",
+   "environment",
+   "bark texture",
+   "organic",
+   "forestry",
+   "trunk"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/japanese_zelkova_bark/japanese_zelkova_bark_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "dirt",
+  "name": "Dirt",
+  "authors": [
+   "Charlotte Baglioni"
+  ],
+  "categories": [
+   "floor",
+   "dirty",
+   "sand"
+  ],
+  "group": "Ground & Terrain",
+  "tags": [
+   "dirt",
+   "dirty",
+   "ground",
+   "nature",
+   "earth",
+   "dusty",
+   "rocky",
+   "debris",
+   "footprints"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/dirt/dirt_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "excavated_soil_wall",
+  "name": "Excavated Soil Wall",
+  "authors": [
+   "Amal Kumar"
+  ],
+  "categories": [
+   "outdoor",
+   "wall",
+   "sand"
+  ],
+  "group": "Ground & Terrain",
+  "tags": [
+   "sand",
+   "wall",
+   "cracks",
+   "excavation",
+   "soil",
+   "earth",
+   "dirt",
+   "dusty",
+   "dry",
+   "uneven"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/excavated_soil_wall/excavated_soil_wall_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "fabric_leather_01",
+  "name": "Fabric Leather 01",
+  "authors": [
+   "Rob Tuytel"
+  ],
+  "categories": [
+   "fabric",
+   "leather"
+  ],
+  "group": "Textiles & Leather",
+  "tags": [
+   "leather",
+   "couch",
+   "seat",
+   "chair",
+   "wrinkled",
+   "aged",
+   "vintage",
+   "textile ",
+   "creased",
+   "stitched",
+   "upholstery"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/fabric_leather_01/fabric_leather_01_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)"
+ },
+ {
+  "id": "faux_fur_geometric",
+  "name": "Faux Fur Geometric",
+  "authors": [
+   "colormass",
+   "Rico Cilliers"
+  ],
+  "categories": [
+   "fabric",
+   "fur"
+  ],
+  "group": "Textiles & Leather",
+  "tags": [
+   "pink",
+   "luxury",
+   "fluffy",
+   "textile ",
+   "fabric",
+   "blanket",
+   "geometric",
+   "diamond",
+   "plush",
+   "fuzzy",
+   "faux fur",
+   "fur",
+   "fleece",
+   "napped"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/faux_fur_geometric/faux_fur_geometric_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)",
+  "resized_from": [
+   1024,
+   1010
+  ]
+ },
+ {
+  "id": "bi_stretch",
+  "name": "Bi Stretch",
+  "authors": [
+   "colormass",
+   "Rico Cilliers"
+  ],
+  "categories": [
+   "fabric",
+   "stretchy"
+  ],
+  "group": "Textiles & Leather",
+  "tags": [
+   "yellow",
+   "fine",
+   "flexible",
+   "bi-stretch",
+   "polyester",
+   "textile ",
+   "woven"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/bi_stretch/bi_stretch_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)",
+  "resized_from": [
+   1024,
+   1023
+  ]
+ },
+ {
+  "id": "rough_linen",
+  "name": "Rough Linen",
+  "authors": [
+   "colormass",
+   "Rico Cilliers"
+  ],
+  "categories": [
+   "fabric",
+   "cotton",
+   "hessian"
+  ],
+  "group": "Textiles & Leather",
+  "tags": [
+   "blue",
+   "fine",
+   "textile ",
+   "fabric",
+   "woven",
+   "linen",
+   "weave",
+   "crosshatch"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/rough_linen/rough_linen_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)",
+  "resized_from": [
+   1024,
+   1026
+  ]
+ },
+ {
+  "id": "cotton_jersey",
+  "name": "Cotton Jersey",
+  "authors": [
+   "colormass",
+   "Rico Cilliers"
+  ],
+  "categories": [
+   "fabric",
+   "cotton",
+   "stretchy"
+  ],
+  "group": "Textiles & Leather",
+  "tags": [
+   "beige",
+   "rough",
+   "fabric",
+   "textile ",
+   "matte",
+   "woven",
+   "weave",
+   "cotton",
+   "jersey",
+   "ribbed"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/cotton_jersey/cotton_jersey_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)",
+  "resized_from": [
+   1024,
+   1025
+  ]
+ },
+ {
+  "id": "ribbed_corduroy",
+  "name": "Ribbed Corduroy",
+  "authors": [
+   "colormass",
+   "Rico Cilliers"
+  ],
+  "categories": [
+   "fabric",
+   "corduroy"
+  ],
+  "group": "Textiles & Leather",
+  "tags": [
+   "green",
+   "striped",
+   "fabric",
+   "textile ",
+   "corduroy",
+   "woven",
+   "corded velveteen",
+   "wales"
+  ],
+  "source": "https://dl.polyhaven.org/file/ph-assets/Textures/png/1k/ribbed_corduroy/ribbed_corduroy_diff_1k.png",
+  "license": "CC0 (https://polyhaven.com/license)",
+  "resized_from": [
+   1024,
+   1025
+  ]
  }
 ]

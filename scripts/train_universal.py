@@ -170,7 +170,7 @@ def main():
     ap.add_argument("--flow-lines", default="", help="textures that get the line inputs (cracks, veins)")
     ap.add_argument("--flow-bands", default="", help="textures that get the contour-band inputs (layers, rings)")
     ap.add_argument("--no-fine", default="", help="textures without the per-stage white noise (smooth, polished "
-                    "surfaces); needs --flow-dir or --flow")
+                    "surfaces); stored with the model as each texture's flow params, also without --flow-dir or --flow")
     ap.add_argument("--no-dir", default="", help="textures whose measured direction is false: no stretch")
     ap.add_argument("--w-adv", type=float, default=0.0, help="weight of the detector loss: patch discriminators at full, "
                     "1/2 and 1/4 size that also see the texture code (texsynth.adversarial)")
@@ -256,7 +256,7 @@ def main():
               f"{sum(1 for p in tr if bool(p[4]) != bool(p[5]))} with one, {sum(1 for p in tr if not (p[4] or p[5]))} with none; "
               f"{sum(1 for p in tr if p[2] > 0)} with a bond", flush=True)
     flows = {}
-    if a.flow or a.flow_dir:
+    if a.flow or a.flow_dir or a.no_fine:
         lines, bands, nodir, nofine = (set(v for v in t.split(",") if v) for t in (a.flow_lines, a.flow_bands, a.no_dir, a.no_fine))
         for n, x in {**exemplars, **hold_ex}.items():
             th, r = (0.0, 1.0) if (n in nodir or not a.flow_dir) else measure_flow(x.permute(1, 2, 0).numpy().astype(np.float64) / 255.0)

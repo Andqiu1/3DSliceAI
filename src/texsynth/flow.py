@@ -163,9 +163,10 @@ def measure_flow(img, radius=96, level=0.5):
 def flow_params_for(model, stored, name, img=None):
     """Flow params to render texture `name` with `model`: None for a model without flow inputs, else the params
     stored in its checkpoint (`stored`, from model.pt's "flow_params"), else measured from `img` (H, W, 3 in
-    [0, 1]) with lines and bands off."""
+    [0, 1]) with lines and bands off.  A model without flow inputs gets the stored params only when they carry a
+    fine-noise gain (the 6th element, see `--no-fine`), else None."""
     if not (model.cfg.flow or model.cfg.flow_dir):
-        return None
+        return tuple(stored[name]) if stored and name in stored and len(stored[name]) > 5 else None
     if stored and name in stored:
         return tuple(stored[name])
     th, r = measure_flow(img) if (img is not None and model.cfg.flow_dir) else (0.0, 1.0)

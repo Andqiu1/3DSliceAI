@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 import torch
 
-from texsynth.flow import N_FLOW, coarse_levels, flow_field, flow_matrix, measure_flow, transform_flow
+from texsynth.flow import N_FLOW, coarse_levels, flow_field, flow_matrix, flow_params_for, measure_flow, transform_flow
 from texsynth.model import GenConfig, Generator
-from texsynth.noise import build_input
+from texsynth.noise import N_PL, build_input
 from texsynth.region import generate_region_float, stage_inputs
 
 TOL = 1e-5
@@ -109,26 +109,44 @@ def test_flow_inputs_change_the_output():
     assert len(st) == 2 and st[0].shape[0] == 2 + N_FLOW
 
 
-def test_fine_noise_switch():
+@pytest.mark.parametrize("kw", [dict(flow_dir=True), dict(), dict(plattice=True, plattice_stages=True)])
+def test_fine_noise_switch(kw):
     """The optional sixth flow param scales the per-stage white noise: 1 is the 5-param output bit for bit, 0 removes
-    it (stage noise channels all zero), and regions stay seamless and deterministic at far offsets with it off."""
+    it (stage noise channels all zero), and regions stay seamless and deterministic at far offsets with it off.
+    Also on models without flow inputs (`--no-fine` without `--flow-dir`), where only the 6th element acts."""
     with torch.random.fork_rng():                                     # leave the global random state as it was
-        _fine_noise_switch()
+        _fine_noise_switch(kw)
 
 
-def _fine_noise_switch():
-    m = _flow_model(flow_dir=True)
+def _fine_noise_switch(kw):
+    m = _flow_model(**kw)
     code = torch.randn(16)
+    lat = dict(lattice_params=(37.0, 23.0, 0.5, 0, 1.0, 1.0)) if kw.get("plattice") else {}
     p5, on, off = (0.3, 3.0, 0, 0, 1.0), (0.3, 3.0, 0, 0, 1.0, 1.0), (0.3, 3.0, 0, 0, 1.0, 0.0)
-    a = generate_region_float(m, 5, 7, -3, 64, 64, code=code, flow_params=p5)
-    assert torch.equal(a, generate_region_float(m, 5, 7, -3, 64, 64, code=code, flow_params=on))
-    assert (a - generate_region_float(m, 5, 7, -3, 64, 64, code=code, flow_params=off)).abs().max() > 1e-4
+    a = generate_region_float(m, 5, 7, -3, 64, 64, code=code, flow_params=p5, **lat)
+    assert torch.equal(a, generate_region_float(m, 5, 7, -3, 64, 64, code=code, flow_params=on, **lat))
+    assert (a - generate_region_float(m, 5, 7, -3, 64, 64, code=code, flow_params=off, **lat)).abs().max() > 1e-4
+    if not kw.get("flow_dir"):                                        # no flow inputs: 5 params = no params
+        assert torch.equal(a, generate_region_float(m, 5, 7, -3, 64, 64, code=code, **lat))
     ax0, ax1 = m.in_range(0, 64)
-    assert all(t[:2].abs().max() == 0 for t in stage_inputs(m, 5, ax0, ax0, ax1, ax1, flow=off))
+    nl = N_PL if kw.get("plattice_stages") else 0                      # stage lattice channels come first
+    lp = lat.get("lattice_params")
+    assert all(t[nl:nl + 2].abs().max() == 0 for t in stage_inputs(m, 5, ax0, ax0, ax1, ax1, lp, flow=off))
+    assert all(t[nl:nl + 2].abs().max() > 0 for t in stage_inputs(m, 5, ax0, ax0, ax1, ax1, lp, flow=on))
     assert transform_flow(off, 1, True, 2.0)[5] == 0.0 and len(transform_flow(p5, 1, True, 2.0)) == 5
     for o in (0, 10**6 + 7, 2**50 + 3, -2**48 + 5):
-        a = generate_region_float(m, 5, o + 3, o - 5, 150, 120, code=code, flow_params=off)
-        b = generate_region_float(m, 5, o + 60, o + 31, 160, 130, code=code, flow_params=off)
+        a = generate_region_float(m, 5, o + 3, o - 5, 150, 120, code=code, flow_params=off, **lat)
+        b = generate_region_float(m, 5, o + 60, o + 31, 160, 130, code=code, flow_params=off, **lat)
         pa, pb = a[:, 36:115, 57:150], b[:, :79, :93]
         assert (pa - pb).abs().max().item() < TOL, o
-        assert torch.equal(a, generate_region_float(m, 5, o + 3, o - 5, 150, 120, code=code, flow_params=off))
+        assert torch.equal(a, generate_region_float(m, 5, o + 3, o - 5, 150, 120, code=code, flow_params=off, **lat))
+
+
+def test_flow_params_for_keeps_the_fine_switch_without_flow_inputs():
+    """A model without flow inputs renders a --no-fine texture with its stored 6-param tuple, others with None."""
+    m = _flow_model()
+    stored = {"pine": (0.0, 1.0, 0, 0, 1.0, 0.0), "osb": (0.0, 1.0, 0, 0, 1.0)}
+    assert flow_params_for(m, stored, "pine") == stored["pine"]
+    assert flow_params_for(m, stored, "osb") is None and flow_params_for(m, stored, "soil") is None
+    assert flow_params_for(m, None, "pine") is None
+    assert flow_params_for(_flow_model(flow_dir=True), stored, "osb") == stored["osb"]
