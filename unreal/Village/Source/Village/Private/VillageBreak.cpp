@@ -804,7 +804,7 @@ namespace village
 					(float)tex.x, (float)tex.y, (uint8_t)m, light, broken, 0 });
 			}
 			for (const uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) out.indices.push_back(first + k);
-			if (WindingOut == flip) for (size_t k = out.indices.size() - 6; k < out.indices.size(); k += 3) std::swap(out.indices[k + 1], out.indices[k + 2]);
+			if (WindingOut != flip) for (size_t k = out.indices.size() - 6; k < out.indices.size(); k += 3) std::swap(out.indices[k + 1], out.indices[k + 2]);
 		};
 
 		// All round, a break is rough: rows of points between the faces, moved a little.
@@ -986,12 +986,12 @@ namespace village
 
 	// ---- The whole village ------------------------------------------------------------------------------------------
 
-	void Structure::make(const Plan& p)
+	void Structure::make(const Plan& p, const ForEach& each)
 	{
 		plan = &p;
 		joints.make(p.seed);
 		slabs.resize(p.panels.size());
-		for (size_t k = 0; k < p.panels.size(); ++k) slabs[k].make(p.panels[k], joints);
+		each((int)p.panels.size(), [&](int k) { slabs[k].make(p.panels[k], joints); });
 		links.assign(p.panels.size(), {});
 		for (const Contact& c : p.contacts)
 		{

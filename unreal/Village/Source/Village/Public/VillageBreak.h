@@ -27,7 +27,7 @@ namespace village
 	constexpr double Cell = 4.0;          // cm
 	constexpr int Patch = 64;             // cells a side the network reads
 	constexpr int Channels = 7;           // numbers per cell it reads
-	constexpr bool WindingOut = false;    // which way round a triangle is seen from the front
+	constexpr bool WindingOut = true;     // which way round a triangle is seen from the front, as Unreal draws them
 
 	enum class Family : uint8_t { Brick, Stone, Plaster, Tile, Wood, Rotten, Earth };
 	enum class Tool : uint8_t { Hammer, Pickaxe, Axe };
@@ -171,7 +171,9 @@ namespace village
 	class Structure
 	{
 	public:
-		void make(const Plan& plan);
+		/** `each` runs a job for 0 to n - 1, on as many threads as it likes. */
+		using ForEach = std::function<void(int, const std::function<void(int)>&)>;
+		void make(const Plan& plan, const ForEach& each = [](int n, const std::function<void(int)>& job) { for (int k = 0; k < n; ++k) job(k); });
 		const Plan* plan = nullptr;
 		Joints joints;
 		std::vector<Slab> slabs;                          // one per panel

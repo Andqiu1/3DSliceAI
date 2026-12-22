@@ -262,7 +262,7 @@ namespace village
 				}
 				if (shut || worst > 0.95) continue;
 				const double way = worst < 0.26 ? 1 + 10 * (worst / 0.16) * (worst / 0.16) : 1e9;
-				const double stairs = 2.4 + 5 * (worst / 0.6) * (worst / 0.6);
+				const double stairs = (2.4 + 5 * (worst / 0.6) * (worst / 0.6)) * (mainLane ? 2.2 : 1.0);     // carts rather go round
 				const double next = c0 + s.length * std::min(way, stairs) * wander[to];
 				if (next < cost[to]) { cost[to] = next; came[to] = at; open.push({ next, to }); }
 			}
@@ -276,7 +276,9 @@ namespace village
 		for (const Lane& l : lanes)
 			for (const LanePoint& q : l.points)
 				if ((q.p - path.front()).length() < best) { best = (q.p - path.front()).length(); meet = q.p; }
-		if (best < 400 && (path.front() - square).length() > squareRadius) path.insert(path.begin(), meet);
+		bool clear = best < 400 && (path.front() - square).length() > squareRadius;
+		for (int k = 0; k <= 8 && clear; ++k) clear = !insideBuilding(path.front() + (meet - path.front()) * (k / 8.0), half + 10);
+		if (clear) path.insert(path.begin(), meet);
 		layLane(path, mainLane, half);
 		return true;
 	}
@@ -509,6 +511,10 @@ namespace village
 			if (!big && (b.middle - square).length() > reach) continue;
 			b.right = { -face.y, face.x };
 			if (!fits(b, type == BuildingType::Shed ? 90 : 170)) continue;
+			b.door = b.middle - b.right.side() * (b.depth / 2 + 130);
+			bool shut = false;                             // nobody builds in front of a door
+			for (const Building& o : buildings) shut |= distanceToBox(boxOf(o, 0), b.door) < 170 || distanceToBox(boxOf(b, 0), o.door) < 170;
+			if (shut) continue;
 			double low = 1e18, high = -1e18;
 			for (int k = 0; k < 9; ++k)
 			{
@@ -535,7 +541,6 @@ namespace village
 		if (bestInterest <= 0) return false;
 		best.decay = clamp(0.45 + 0.42 * noise(seed + 31, best.middle.x / 2600, best.middle.y / 2600) + r.range(-0.28, 0.34), 0.05, 1);
 		if (big) best.decay = std::min(best.decay, 0.6);
-		best.door = best.middle - best.right.side() * (best.depth / 2 + 130);
 		seat(best);
 		buildings.push_back(best);
 		for (int j = 0; j < LaneCells; ++j)
@@ -556,7 +561,7 @@ namespace village
 		const V2 in = b.right.side();
 		for (int k = 0; k < 5; ++k) front += groundAt(b.middle + b.right * (b.width * (k - 2) * 0.2) - in * (b.depth / 2 + 90)) / 5;
 		for (int k = 0; k < 25; ++k) all += groundAt(b.middle + b.right * (b.width * (k % 5 - 2) * 0.24) + in * (b.depth * (k / 5 - 2) * 0.24)) / 25;
-		b.floor = 0.7 * front + 0.3 * all + 22;
+		b.floor = std::max(0.7 * front + 0.3 * all + 22, groundAt(b.door) - 12);      // never down a bank from the lane at its door
 		// The ground is levelled for the house, and falls or rises back to the land around it.
 		const double level = b.floor - 16, fall = 380;
 		const Box box = boxOf(b, 70);
@@ -741,7 +746,7 @@ namespace village
 				p.width = two ? wide / 2 - 2 : wide - 4; p.height = tall - (w.door ? 4 : 2); p.thick = w.door ? 6 : 4;
 				const bool left = side == 0;
 				// A door opens inwards, shutters open outwards; some stand ajar, some were left shut.
-				const double open = (w.door ? (r.chance(0.3) ? 0 : r.range(35, 105)) : (r.chance(0.12) ? 0 : r.range(120, 176))) * Pi / 180;
+				const double open = (w.door ? (r.chance(0.14) ? 0 : r.range(72, 112)) : (r.chance(0.12) ? 0 : r.range(120, 176))) * Pi / 180;
 				const V3 hinge = o + along * (left ? w.at.u0 + 2 : w.at.u1 - 2) + Up * (w.at.v0 + 2) - out * (w.door ? 6 : 1);
 				const V3 way = along * (left ? 1 : -1), swing = w.door ? out * -1 : out;
 				p.origin = hinge;
@@ -801,6 +806,7 @@ namespace village
 		for (int s = 1; s < b.storeys && !(ruin && r.chance(0.7)); ++s)
 		{
 			const double z = s * storey, rail = 92, steps = std::ceil(storey / 19.0), riseEach = storey / steps, run = 27, length = steps * run;
+			const double well = std::min(length - 16, (212 / riseEach) * run + 40);      // the head of someone climbing stays clear of the floor above
 			const bool stairs = W - 2 * T > length + 130;
 			const bool toRight = r.chance(0.5);
 			const double a0 = toRight ? W - T - 40 - length : T + 40 + length;          // foot of the stairs
@@ -809,7 +815,7 @@ namespace village
 			p.width = W - 2 * T; p.height = D - 2 * T; p.thick = 6; p.front = p.back = FloorPlanks; p.core = Pine; p.grainAlongU = 1;
 			if (stairs)
 			{
-				const double e = a0 + way * length, f = a0 + way * (length - 250);
+				const double e = a0 + way * length, f = a0 + way * (length - well);
 				p.openings.push_back({ cells(std::min(e, f) - T), cells(D - 2 * T - rail - 8), cells(std::max(e, f) - T), D - 2 * T });
 			}
 			decayed(p, 0.25 + 0.5 * decay, 30, 55 + 70 * decay, 2);
@@ -822,7 +828,7 @@ namespace village
 				double far = D - 1.4 * T;
 				if (stairs)
 				{
-					const double e = a0 + way * length, f = a0 + way * (length - 250);
+					const double e = a0 + way * length, f = a0 + way * (length - well);
 					if (a > std::min(e, f) - 10 && a < std::max(e, f) + 10) far = D - T - rail - 10;     // stops at the stair well
 				}
 				j.origin = at(a - 6, 0.4 * T, z - 6); j.U = I; j.V = Up * -1; j.N = R * -1; j.width = far; j.height = 18; j.thick = 12;
@@ -838,9 +844,11 @@ namespace village
 					q.U = up; q.V = n; q.N = side == 0 ? I * -1 : I; q.width = std::sqrt(length * length + storey * storey) - 8; q.height = 24; q.thick = 5;
 					q.origin = at(a0, side == 0 ? D - T - rail : D - T - 6, 0) - n * 16; add(q);
 				}
-				for (int k = 1; k < (int)steps; ++k)
+				bool missing = false;                                          // never two in a row: it can still be climbed
+				for (int k = 1; k <= (int)steps; ++k)
 				{
-					if (r.chance(0.16 * decay)) continue;
+					missing = !missing && k < (int)steps && r.chance(0.16 * decay);
+					if (missing) continue;
 					Panel q; q.kind = Kind::Step; q.building = index; q.front = q.back = q.core = tread; q.U = I; q.V = R * way; q.N = Up; q.grainAlongU = 1;
 					q.origin = at(a0 + way * (k - 1) * run, D - T - rail + 3, k * riseEach); q.width = rail - 8; q.height = run + 5; q.thick = 5;
 					add(q);
@@ -881,6 +889,8 @@ namespace village
 			add(p);
 		}
 
+		buildings[index].door = corner + right * doorAt - in * 130;                                     // the doorway itself, not the middle of the front
+
 		// Steps up to the door where the ground lies lower.
 		const double ground = groundAt(corner + right * doorAt - in * 60), up = b.floor - ground;
 		if (up > 24)
@@ -895,10 +905,11 @@ namespace village
 			}
 		}
 		// What was left behind: crates in a corner.
-		for (int k = 0, n = r.pick(4); k < n; ++k)
+		for (int k = 0, n = r.pick(b.type == BuildingType::Shed ? 2 : 4); k < n; ++k)
 		{
 			const double s = 4 * std::round(r.range(44, 76) / 4);
 			const double a = r.chance(0.5) ? T + 12 + r.range(0, 60) : W - T - 12 - s - r.range(0, 60), d = T + 20 + r.range(0, std::max(1.0, D - 2 * T - 180 - s));
+			if (std::fabs(a + s / 2 - doorAt) < (doorWide + s) / 2 + 60 && d < T + 190) continue;          // not behind the door
 			Panel p; p.kind = Kind::Prop; p.building = index; p.U = R; p.V = Up; p.N = I * -1; p.origin = at(a, d, 0); p.width = s; p.height = s; p.thick = s;
 			p.front = p.back = p.core = wood(0.3 + decay * 0.4); p.grounded = true; p.grainAlongU = 1;
 			add(p);
@@ -968,7 +979,7 @@ namespace village
 					double half = 0;
 					if (r.chance(0.16 + 0.2 * b.decay)) continue;
 					if (insideBuilding(p0, 30) || insideBuilding(p1, 30) || insideBuilding(m, 30) || m.length() > 11500) continue;
-					if (distanceToLane(m, &half) < half + 130 || distanceToLane(p0, &half) < half + 50 || distanceToLane(p1, &half) < half + 50) continue;
+					if (bars(p0, p1) || distanceToLane(m, &half) < half + 130 || distanceToLane(p0, &half) < half + 50 || distanceToLane(p1, &half) < half + 50) continue;
 					const double z0 = groundAt(p0), z1 = groundAt(p1), low = std::min(z0, z1), high = std::max(z0, z1);
 					if (high - low > 130) continue;
 					if (fence)
@@ -1024,24 +1035,117 @@ namespace village
 		add(p);
 	}
 
+	/** Meadows outside the village, with what is left of the dry stone walls around them. */
+	void Plan::addFields()
+	{
+		Random r(hashOf(seed, 85));
+		const Material stone = r.chance(0.7) ? Cobble : Ashlar;
+		for (int t = 0; t < 400 && fields.size() < 4; ++t)
+		{
+			const Lane& l = lanes[r.pick((int)lanes.size())];
+			if (!l.mainLane || l.points.size() < 60) continue;
+			const size_t k = l.points.size() / 3 + r.pick((int)(l.points.size() * 0.55));
+			const V2 along = (l.points[std::min(l.points.size() - 1, k + 12)].p - l.points[k - 12].p).unit();
+			Field f;
+			f.right = along;
+			f.width = r.range(2000, 4000); f.depth = r.range(1600, 3200);
+			const double sign = r.chance(0.5) ? 1 : -1;
+			f.middle = l.points[k].p + along.side() * (sign * (f.depth / 2 + l.points[k].half + 160));
+			if (f.middle.length() + 0.35 * (f.width + f.depth) > 12400) continue;
+			const Box box{ f.middle, f.right, f.width / 2, f.depth / 2 };
+			bool free = true;
+			for (const Building& b : buildings) if (overlap(box, boxOf(b, 200))) { free = false; break; }
+			for (const Field& o : fields) if (overlap(box, { o.middle, o.right, o.width / 2 + 200, o.depth / 2 + 200 })) free = false;
+			for (const Lane& o : lanes) for (size_t i = 0; i < o.points.size() && free; i += 3) if (distanceToBox(box, o.points[i].p) < o.points[i].half + 40) free = false;
+			if (!free) continue;
+			fields.push_back(f);
+			const V2 a = f.right * (f.width / 2), d = f.right.side() * (f.depth / 2);
+			const V2 corners[5] = { f.middle - a - d, f.middle + a - d, f.middle + a + d, f.middle - a + d, f.middle - a - d };
+			const int gate = r.pick(4);
+			for (int e = 0; e < 4; ++e)
+			{
+				const V2 side = corners[e + 1] - corners[e], way = side.unit();
+				const int parts = std::max(1, (int)std::round(side.length() / 380));
+				const double each = side.length() / parts;
+				for (int q = 0; q < parts; ++q)
+				{
+					const V2 p0 = corners[e] + way * (each * q), p1 = p0 + way * each;
+					const double z0 = groundAt(p0), z1 = groundAt(p1), low = std::min(z0, z1), high = std::max(z0, z1);
+					if ((e == gate && q == parts / 2) || bars(p0, p1) || high - low > 150 || fractal(seed + 87, p0.x / 1500, p0.y / 1500, 2) > 0.22) continue;       // the gate, and where it has gone
+					Panel p; p.kind = Kind::Garden; p.U = flat(way); p.V = Up; p.N = flat(way.side()) * -1; p.grounded = true;
+					p.front = p.back = p.core = stone; p.origin = up3(p0, low - 40) + p.N * 18; p.width = each + 2; p.height = high - low + 40 + cells(r.range(70, 96)); p.thick = 36;
+					p.raggedTop = r.range(14, 60);
+					add(p);
+				}
+			}
+		}
+	}
+	/** Whether a wall from a to b would stand in front of somebody's door. */
+	bool Plan::bars(V2 a, V2 b) const
+	{
+		const V2 d = b - a;
+		for (const Building& o : buildings)
+			for (const double out : { 0.0, 110.0, 220.0 })
+			{
+				const V2 p = o.door - o.right.side() * out;
+				const double f = clamp((p - a).dot(d) / std::max(1.0, d.dot(d)), 0, 1);
+				if ((a + d * f - p).length() < 175) return true;
+			}
+		return false;
+	}
+	bool Plan::insideField(V2 p, double margin) const
+	{
+		for (const Field& f : fields)
+		{
+			const V2 d = p - f.middle;
+			if (std::fabs(d.dot(f.right)) < f.width / 2 + margin && std::fabs(d.dot(f.right.side())) < f.depth / 2 + margin) return true;
+		}
+		return false;
+	}
+
+	/** Orchards in rows behind some houses, woods where the village ends, and a few trees and bushes in between. */
 	void Plan::addPlants()
 	{
 		Random r(hashOf(seed, 90));
-		for (int k = 0; k < 520 && plants.size() < 150; ++k)
+		const auto stands = [&](V2 p, PlantType type, double apart)
 		{
-			const double a = r.range(0, 2 * Pi), d = 11800 * std::sqrt(r.unit());
-			const V2 p{ d * std::cos(a), d * std::sin(a) };
 			double half = 0;
+			const bool bush = type == PlantType::Bush;
 			const double lane = distanceToLane(p, &half) - half;
-			const PlantType type = r.chance(0.42) ? PlantType::Bush : r.chance(0.4) ? PlantType::DeadTree : PlantType::Tree;
-			if (lane < (type == PlantType::Bush ? 60 : 170) || insideBuilding(p, type == PlantType::Bush ? 45 : 260)) continue;
-			if (fractal(seed + 41, p.x / 3000, p.y / 3000, 2) + 0.35 * smoothstep(3000, 10000, d) < r.range(-0.25, 0.5)) continue;
-			bool close = false;
-			for (const Plant& o : plants) if ((V2{ o.at.x, o.at.y } - p).length() < (type == PlantType::Bush ? 160 : 330)) { close = true; break; }
-			if (close) continue;
-			plants.push_back({ type, up3(p, groundAt(p)), type == PlantType::Bush ? r.range(60, 150) : r.range(420, 900), (uint32_t)(r.next() >> 32) });
+			if (p.length() > 12700 || lane < (bush ? 60 : 170) || insideBuilding(p, bush ? 45 : 260) || insideField(p, 60)) return false;
+			for (const Plant& o : plants) if ((V2{ o.at.x, o.at.y } - p).length() < apart) return false;
+			return true;
+		};
+		const auto put = [&](PlantType type, V2 p, double height) { plants.push_back({ type, up3(p, groundAt(p)), height, (uint32_t)(r.next() >> 32) }); };
+		int orchards = 0;
+		for (const Building& b : buildings)
+		{
+			if (orchards >= 2 || b.type == BuildingType::Hall || b.type == BuildingType::Shed || !r.chance(0.3)) continue;
+			const V2 in = b.right.side(), first = b.middle + in * (b.depth / 2 + 420) - b.right * 700;
+			std::vector<V2> places;
+			for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) { const V2 p = first + b.right * (i * 470.0 + r.range(-35, 35)) + in * (j * 470.0 + r.range(-35, 35)); if (stands(p, PlantType::Tree, 300)) places.push_back(p); }
+			if (places.size() < 11) continue;
+			++orchards;
+			for (const V2 p : places) if (!r.chance(0.18)) put(r.chance(0.3) ? PlantType::DeadTree : PlantType::Tree, p, r.range(330, 460));
+		}
+		for (int k = 0; k < 2600 && plants.size() < 330; ++k)
+		{
+			const double a = r.range(0, 2 * Pi), d = 12700 * std::sqrt(r.unit());
+			const V2 p{ d * std::cos(a), d * std::sin(a) };
+			double near = 1e9;
+			for (const Building& b : buildings) near = std::min(near, distanceToBox(boxOf(b, 0), p));
+			// A wood keeps its distance from the houses and has an edge; in the village a tree here and there.
+			const double wood = fractal(seed + 41, p.x / 4200, p.y / 4200, 2) + 0.5 * smoothstep(1500, 6000, near) - 0.42;
+			const bool woods = wood > 0 && near > 1400;
+			if (!woods && !r.chance(0.10)) continue;
+			const PlantType type = r.chance(woods ? 0.25 : 0.5) ? PlantType::Bush : r.chance(0.35) ? PlantType::DeadTree : PlantType::Tree;
+			if (!stands(p, type, type == PlantType::Bush ? 150 : woods ? 290 : 380)) continue;
+			put(type, p, type == PlantType::Bush ? r.range(60, 150) : r.range(480, 950));
 		}
 	}
+
+	double Plan::wildGrass(V2 p) const { return smoothstep(0.34, 0.80, 0.30 + 0.75 * (0.5 + 0.5 * fractal(seed + 61, p.x / 900, p.y / 900, 2))); }
+	double Plan::bareRock(double slope) { return smoothstep(0.55, 0.95, slope); }
 
 	void Plan::paintGround()
 	{
@@ -1075,10 +1179,11 @@ namespace village
 				for (const Building& b : buildings)
 					if ((b.middle - p).length() < 1400) yard = std::min(yard, distanceToBox(boxOf(b, 0), p));
 				const double worn = std::max(trail, 0.75 * (1 - smoothstep(60, 330, yard)));
-				const double grass = clamp((1 - cobble) * (1 - worn) * smoothstep(0.34, 0.72, 0.18 + wear * 0.75), 0, 1);
+				const double meadow = insideField(p, 0) ? 1 : 0;
+				const double grass = clamp((1 - cobble) * (1 - worn) * std::max(0.96 * meadow, wildGrass(p)), 0, 1);
 				const int i0 = std::max(i - 1, 0), i1 = std::min(i + 1, Nodes - 1), j0 = std::max(j - 1, 0), j1 = std::min(j + 1, Nodes - 1);
 				const double sx = (height[(size_t)j * Nodes + i1] - height[(size_t)j * Nodes + i0]) / ((i1 - i0) * Spacing), sy = (height[(size_t)j1 * Nodes + i] - height[(size_t)j0 * Nodes + i]) / ((j1 - j0) * Spacing);
-				const double rock = smoothstep(0.55, 0.95, std::sqrt(sx * sx + sy * sy)) * (1 - cobble);
+				const double rock = bareRock(std::sqrt(sx * sx + sy * sy)) * (1 - cobble);
 				const auto byte = [](double v) { return (uint8_t)std::lround(clamp(v, 0, 1) * 255); };
 				cover[c] = { byte(cobble), byte(trail * (1 - rock)), byte(grass * (1 - rock)), byte(rock) };
 			}
@@ -1190,7 +1295,7 @@ namespace village
 		for (int k = 0; k < ways; ++k)
 		{
 			const double a = turn + 2 * Pi * (k + r.range(-0.22, 0.22)) / ways;
-			joinToLanes(V2{ std::cos(a), std::sin(a) } * 11600, true, r.range(135, 185));
+			joinToLanes(V2{ std::cos(a), std::sin(a) } * 12650, true, r.range(135, 185));       // on past the rim of the map
 		}
 		placeBuilding(BuildingType::Hall, 1000);
 		int barns = 0;
@@ -1202,10 +1307,23 @@ namespace village
 			placeBuilding(type, k);
 		}
 		addShortcuts();
+		// A lane laid after a house may have lifted the ground beside it: none of it comes up through the floor.
+		for (const Building& b : buildings)
+		{
+			const Box box = boxOf(b, 72);
+			const double reach = 0.5 * std::hypot(b.width, b.depth) + 100;
+			for (int j = std::max(0, (int)((b.middle.y - reach + Half) / Spacing)); j <= std::min(Nodes - 1, (int)((b.middle.y + reach + Half) / Spacing) + 1); ++j)
+				for (int i = std::max(0, (int)((b.middle.x - reach + Half) / Spacing)); i <= std::min(Nodes - 1, (int)((b.middle.x + reach + Half) / Spacing) + 1); ++i)
+				{
+					float& z = height[(size_t)j * Nodes + i];
+					if (distanceToBox(box, { i * Spacing - Half, j * Spacing - Half }) <= 0) z = std::min(z, (float)(b.floor - 15));
+				}
+		}
 		for (int k = 0; k < (int)buildings.size(); ++k) raise(k);
 		addStairs();
 		addGardens();
 		addWell();
+		addFields();
 		addPlants();
 		paintGround();
 		findContacts();

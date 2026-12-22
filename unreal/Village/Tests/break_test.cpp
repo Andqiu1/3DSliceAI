@@ -34,6 +34,19 @@ static double area(const Mesh& m, const V3& n)
 	return a;
 }
 
+/** Triangles that would be seen from behind: turned against their own normal. */
+static int wrongWay(const Mesh& m)
+{
+	int n = 0;
+	for (size_t k = 0; k + 2 < m.indices.size(); k += 3)
+	{
+		const Vertex &p = m.vertices[m.indices[k]], &q = m.vertices[m.indices[k + 1]], &r = m.vertices[m.indices[k + 2]];
+		const V3 c = V3{ q.x - p.x, q.y - p.y, q.z - p.z }.cross({ r.x - p.x, r.y - p.y, r.z - p.z });
+		n += c.length() > 0.05 && c.unit().dot({ p.nx, p.ny, p.nz }) * (WindingOut ? -1 : 1) < 0;
+	}
+	return n;
+}
+
 int main(int argc, char** argv)
 {
 	if (argc > 2 && !strcmp(argv[1], "show"))
@@ -143,6 +156,8 @@ int main(int argc, char** argv)
 				t.outline([&](int i, int j) { return t.solid(i, j); }, loops);
 				for (const Loop& l : loops) want += l.area;
 				const double got = area(m, t.panel->N);
+				const int turned = wrongWay(m);
+				check(turned * 50 <= (int)m.indices.size() / 3, "triangles turned the wrong way", turned, (double)m.indices.size() / 3);
 				check(std::fabs(got - want) < 0.02 * want + 6, "area of the front and of its outline", got, want);
 				check(std::fabs(want - t.solids * 16.0) < 0.35 * t.solids * 16.0 + 60, "area of the outline and of the cells", want, t.solids * 16.0);
 			}

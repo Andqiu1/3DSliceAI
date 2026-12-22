@@ -115,6 +115,7 @@ namespace village
 	struct Lane { std::vector<LanePoint> points; bool mainLane = false; };
 
 	enum class PlantType : uint8_t { DeadTree, Tree, Bush };
+	struct Field { V2 middle, right; double width = 0, depth = 0; };
 	struct Plant { PlantType type; V3 at; double height; uint32_t salt; };
 
 	struct Settings
@@ -140,6 +141,7 @@ namespace village
 		std::vector<Contact> contacts;
 		std::vector<Lane> lanes;
 		std::vector<Plant> plants;
+		std::vector<Field> fields;                     // meadows outside, with old walls around them
 		V2 square;                                     // the middle of the village square
 		double squareRadius = 0, squareHeight = 0;
 		V2 start; double startYaw = 0;                 // where the player begins, and which way they look (degrees)
@@ -150,6 +152,10 @@ namespace village
 		/** Whether a place on the ground is covered by a building (grown by a margin). */
 		bool insideBuilding(V2 p, double margin) const;
 		double distanceToLane(V2 p, double* half = nullptr) const;
+		bool insideField(V2 p, double margin) const;
+		/** How much grass grows on open land there, and how much rock shows on a slope. */
+		double wildGrass(V2 p) const;
+		static double bareRock(double slope);
 
 	private:
 		struct Shape { double slope = 0, turn = 0, hills = 0, bowl = 0; } shape;
@@ -166,11 +172,13 @@ namespace village
 		void addShortcuts();
 		bool placeBuilding(BuildingType type, int index);
 		bool fits(const Building& b, double margin) const;
+		bool bars(V2 a, V2 b) const;
 		void seat(Building& b);
 		void raise(int index);
 		void addStairs();
 		void addGardens();
 		void addWell();
+		void addFields();
 		void addPlants();
 		void paintGround();
 		void findContacts();
