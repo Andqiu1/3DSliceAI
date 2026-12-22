@@ -131,6 +131,8 @@ def main():
                     help="weight of the whitened pixel-patch loss of train.py (fine detail: thin cracks, sharp edges)")
     ap.add_argument("--w-spec", type=float, default=0.02)
     ap.add_argument("--w-patchy", type=float, default=0.3)
+    ap.add_argument("--accum", type=int, default=1, help="gradient accumulation: each step averages the gradients of this many "
+                    "batches of --batch (effective batch = accum x batch, at the memory of one)")
     ap.add_argument("--w-ac", type=float, default=0.0, help="weight of the autocorrelation loss (structure size)")
     ap.add_argument("--ac-lag", type=int, default=96, help="largest lag (px) the autocorrelation loss looks at")
     ap.add_argument("--enc-ac", type=int, default=0, help="autocorrelation lags the encoder reads (0 = VGG statistics only)")
@@ -349,11 +351,16 @@ def main():
 
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(max_workers=a.prefetch)
-    pending = {s_: pool.submit(make_batch, s_) for s_ in range(start + 1, min(start + 1 + a.prefetch, a.steps + 1))}
-    for step in range(start + 1, a.steps + 1):
-        z, c, ref, xb, rng, zl, lay, stages, idx = pending.pop(step).result()
-        if step + a.prefetch <= a.steps:
-            pending[step + a.prefetch] = pool.submit(make_batch, step + a.prefetch)
+    K = a.accum
+    assert K >= 1 and (K == 1 or disc is None), "--accum needs no detector (--w-adv 0)"
+    last = a.steps * K                        # batches are numbered 1.. ; with K = 1 batch b is step b, as before
+    first = start * K + 1
+    pending = {b: pool.submit(make_batch, b) for b in range(first, min(first + a.prefetch, last + 1))}
+    for b in range(first, last + 1):
+        step, micro = (b - 1) // K + 1, (b - 1) % K
+        z, c, ref, xb, rng, zl, lay, stages, idx = pending.pop(b).result()
+        if b + a.prefetch <= last:
+            pending[b + a.prefetch] = pool.submit(make_batch, b + a.prefetch)
         z, ref, xb = z.to(a.device, non_blocking=True), ref.to(a.device), xb.to(a.device)
         zl = None if zl is None else zl.to(a.device)
         stages = None if stages is None else [t.to(a.device, non_blocking=True) for t in stages]
@@ -400,7 +407,11 @@ def main():
             l_adv = zero
         loss = (a.w_adv * l_adv + a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
                 + a.w_height * l_h + a.w_ac * l_hac + a.w_hcorr * l_hcor + l_hfine)
-        opt.zero_grad(set_to_none=True); loss.backward()
+        if micro == 0:
+            opt.zero_grad(set_to_none=True)
+        (loss / K).backward()
+        if micro < K - 1:
+            continue
         torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step(); sched.step()
         dacc = []
         if disc is not None:                  # the detector learns on this step's crops; R1 every 4 steps, 4x weight
