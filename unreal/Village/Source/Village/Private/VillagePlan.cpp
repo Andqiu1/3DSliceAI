@@ -562,6 +562,7 @@ namespace village
 		for (int k = 0; k < 5; ++k) front += groundAt(b.middle + b.right * (b.width * (k - 2) * 0.2) - in * (b.depth / 2 + 90)) / 5;
 		for (int k = 0; k < 25; ++k) all += groundAt(b.middle + b.right * (b.width * (k % 5 - 2) * 0.24) + in * (b.depth * (k / 5 - 2) * 0.24)) / 25;
 		b.floor = std::max(0.7 * front + 0.3 * all + 22, groundAt(b.door) - 12);      // never down a bank from the lane at its door
+		for (int k = -2; k <= 2; ++k) b.floor = std::max(b.floor, groundAt(b.door + b.right * (b.width * k * 0.2)) - 30);      // the door may be in any bay
 		// The ground is levelled for the house, and falls or rises back to the land around it.
 		const double level = b.floor - 16, fall = 380;
 		const Box box = boxOf(b, 70);
@@ -576,7 +577,9 @@ namespace village
 				const size_t c = (size_t)j * Nodes + i;
 				const double w = (1 - smooth(d / fall)) * (d <= 40 ? 1 : 1 - lock[c]);
 				height[c] = (float)lerp(height[c], level, w);
-				if (d <= 40) lock[c] = 1.0f;
+				// What is built later leaves this ground alone, and the strip along the front, where the door will be.
+				const V2 from = V2{ i * Spacing - Half, j * Spacing - Half } - b.door;
+				if (d <= 40 || (std::fabs(from.dot(b.right)) < b.width / 2 && std::fabs(from.dot(in)) < 90)) lock[c] = 1.0f;
 			}
 	}
 

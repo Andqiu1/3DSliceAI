@@ -770,6 +770,15 @@ void AVillageController::TourTick(float DeltaTime)
 	}
 	if (Tour.Step == 6 && Now > Tour.Next)
 	{
+		static int32 Rounds = [] { int32 R = 1; FParse::Value(FCommandLine::Get(), TEXT("VillageRounds="), R); return R; }();
+		if (--Rounds > 0)                                 // one village after another, as somebody trying seeds would
+		{
+			UE_LOG(LogVillage, Log, TEXT("[Tour] %d more to go; the game holds %.0f MB, at most %.0f."), Rounds, FPlatformMemory::GetStats().UsedPhysical / 1048576.0, FPlatformMemory::GetStats().PeakUsedPhysical / 1048576.0);
+			Tour = FTour();
+			Tour.bOn = true;
+			NewVillage(Village->Seed + 1);
+			return;
+		}
 		UE_LOG(LogVillage, Log, TEXT("[Tour] finished."));
 		Tour.Step = 7;
 		UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);

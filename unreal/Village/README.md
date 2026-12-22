@@ -67,7 +67,7 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public plan_test.cpp  ..\Source\Vill
 cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public break_test.cpp ..\Source\Village\Private\VillagePlan.cpp ..\Source\Village\Private\VillageBreak.cpp
 ```
 
-With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` asks for another village after 14 seconds, while the first one's textures are still being made, and `-VillageWait=60` starts the tour after a minute without waiting for the textures.
+With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` asks for another village after 14 seconds, while the first one's textures are still being made, and `-VillageWait=60` starts the tour after a minute without waiting for the textures. `-VillageRounds=5` tours five villages in a row and logs the memory in use.
 
 ## Speed
 
