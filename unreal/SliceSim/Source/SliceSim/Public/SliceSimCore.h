@@ -278,6 +278,9 @@ public:
 	/** The shader's within(): how far P is inside the piece across its nearest bounding surface, negative outside.
 	 * The outer faces of the block are not counted. */
 	double Within(const FSlicePiece& Piece, const FVector3d& P) const;
+	/** Whether the surface of the piece nearest P is one of its breaks or cuts (not an outer face of the block, nor its
+	 * form), and if so which way that surface faces there, into the piece, with the slope of its heights. */
+	bool BreakSlope(const FSlicePiece& Piece, const FVector3d& P, FVector3d& Inward) const;
 	/** What Within takes the least of: for each surface that bounds the piece, how far inside it P is, and the way
 	 * that grows (the surface's own normal, turned into the piece).  The block's outer faces and the form are not
 	 * among them.  An edge of the piece is where two of these are zero at once. */

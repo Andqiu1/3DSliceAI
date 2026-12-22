@@ -102,12 +102,12 @@ namespace
 		return X;
 	}
 
-	// One layer of facets over a plane: the plane is divided among points scattered one to a cell of Size, and each
-	// point's part is flat, at a height and a tilt of its own.  The points of the cells a window touches are worked
-	// out once; a place then looks at the nine cells round it.  Heights between -1.9 and 1.9, mostly within 1.
+	// One layer of facets over a plane: points scattered one to a cell of Size, each at a height of its own, joined
+	// into triangles.  Each triangle is flat and its neighbours meet it at a hard crease, with no step between them.
+	// The points of the cells a window touches are worked out once.
 	struct FFacetLayer
 	{
-		struct FPoint { float X, Y, Gx, Gy, Lift; };
+		struct FPoint { double X, Y, Height, Share; bool bTurned; };
 		TArray<FPoint> Points;
 		int32 X0 = 0, Y0 = 0, Nx = 0, Ny = 0;
 		double Size = 1.0;
@@ -115,10 +115,10 @@ namespace
 		// For places from (LoX, LoY) to (HiX, HiY), in voxels.
 		FFacetLayer(double InSize, uint32 Seed, double LoX, double LoY, double HiX, double HiY) : Size(InSize)
 		{
-			X0 = (int32)FMath::FloorToDouble(LoX / Size) - 1;
-			Y0 = (int32)FMath::FloorToDouble(LoY / Size) - 1;
-			Nx = (int32)FMath::FloorToDouble(HiX / Size) + 2 - X0;
-			Ny = (int32)FMath::FloorToDouble(HiY / Size) + 2 - Y0;
+			X0 = (int32)FMath::FloorToDouble(LoX / Size - 0.5) - 1;
+			Y0 = (int32)FMath::FloorToDouble(LoY / Size - 0.5) - 1;
+			Nx = (int32)FMath::FloorToDouble(HiX / Size - 0.5) + 3 - X0;
+			Ny = (int32)FMath::FloorToDouble(HiY / Size - 0.5) + 3 - Y0;
 			Points.SetNumUninitialized(Nx * Ny);
 			for (int32 J = 0; J < Ny; ++J)
 			{
@@ -127,40 +127,52 @@ namespace
 					const int32 Cx = X0 + I, Cy = Y0 + J;
 					const uint32 A = MixBits((uint32)Cx * 0x9E3779B1U ^ MixBits((uint32)Cy * 0x85EBCA77U ^ Seed)), B = MixBits(A ^ 0x68E31DA4U);
 					FPoint& P = Points[J * Nx + I];
-					P.X = (float)(Cx + 0.1 + 0.8 * (A & 0xFFFF) / 65535.0);
-					P.Y = (float)(Cy + 0.1 + 0.8 * (A >> 16) / 65535.0);
-					P.Gx = (float)(0.9 * (2.0 * (B & 0x7FF) / 2047.0 - 1.0));
-					P.Gy = (float)(0.9 * (2.0 * ((B >> 11) & 0x7FF) / 2047.0 - 1.0));
-					P.Lift = (float)(2.0 * (B >> 22) / 1023.0 - 1.0);
+					// Within a quarter of a cell of its middle: four neighbours then always make a convex shape.
+					P.X = Cx + 0.26 + 0.48 * (A & 0xFFFF) / 65535.0;
+					P.Y = Cy + 0.26 + 0.48 * (A >> 16) / 65535.0;
+					P.Height = 2.0 * (B & 0xFFF) / 4095.0 - 1.0;
+					P.Share = ((B >> 12) & 0xFFF) / 4095.0;
+					P.bTurned = (B >> 24) & 1;   // which way the shape of this point and the next three is cut in two
 				}
 			}
 		}
 
-		double At(double U, double V) const
+		// The height at a place, from -1 to 1, and a second number from 0 to 1 that changes from facet to facet.
+		double At(double U, double V, double& OutShare) const
 		{
 			const double X = U / Size, Y = V / Size;
-			const int32 Ix = FMath::Clamp((int32)FMath::FloorToDouble(X) - X0, 1, Nx - 2), Iy = FMath::Clamp((int32)FMath::FloorToDouble(Y) - Y0, 1, Ny - 2);
-			double D1 = 1e18, D2 = 1e18, H1 = 0.0, H2 = 0.0;
-			for (int32 J = Iy - 1; J <= Iy + 1; ++J)
+			const int32 Bx = (int32)FMath::FloorToDouble(X - 0.5) - X0, By = (int32)FMath::FloorToDouble(Y - 0.5) - Y0;
+			static const int32 Near[9][2] = { { 0, 0 }, { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } };
+			double Best = -1e18, Height = 0.0;
+			OutShare = 0.0;
+			for (const int32* D : Near)
 			{
-				const FPoint* Row = &Points[J * Nx + Ix - 1];
-				for (int32 I = 0; I < 3; ++I)
+				const int32 I = Bx + D[0], J = By + D[1];
+				if (I < 0 || J < 0 || I + 1 >= Nx || J + 1 >= Ny) continue;
+				const FPoint* Q[4] = { &Points[J * Nx + I], &Points[J * Nx + I + 1], &Points[(J + 1) * Nx + I + 1], &Points[(J + 1) * Nx + I] };
+				const int32 F = Q[0]->bTurned ? 1 : 0;
+				for (int32 Half = 0; Half < 2; ++Half)
 				{
-					const double Rx = X - Row[I].X, Ry = Y - Row[I].Y, D = Rx * Rx + Ry * Ry, Height = Row[I].Lift + Row[I].Gx * Rx + Row[I].Gy * Ry;
-					if (D < D1) { D2 = D1; H2 = H1; D1 = D; H1 = Height; }
-					else if (D < D2) { D2 = D; H2 = Height; }
+					const FPoint &A = *Q[F], &B = *Q[(F + 1 + Half) % 4], &C = *Q[(F + 2 + Half) % 4];
+					const double Area = (B.X - A.X) * (C.Y - A.Y) - (B.Y - A.Y) * (C.X - A.X);
+					const double Wb = ((X - A.X) * (C.Y - A.Y) - (Y - A.Y) * (C.X - A.X)) / Area, Wc = ((B.X - A.X) * (Y - A.Y) - (B.Y - A.Y) * (X - A.X)) / Area;
+					const double Wa = 1.0 - Wb - Wc, Least = FMath::Min3(Wa, Wb, Wc);
+					if (Least <= Best) continue;
+					Best = Least;
+					Height = Wa * A.Height + Wb * B.Height + Wc * C.Height;
+					OutShare = Wa * A.Share + Wb * B.Share + Wc * C.Share;
+					if (Best >= 0.0) return Height;
 				}
 			}
-			// Over the border of two facets, a fifth of a cell wide, one height passes into the other: a step, not a jump.
-			const double T = FMath::Clamp((FMath::Sqrt(D2) - FMath::Sqrt(D1)) / 0.2, 0.0, 1.0);
-			return FMath::Lerp(0.5 * (H1 + H2), H1, T * T * (3.0 - 2.0 * T));
+			return Height;
 		}
 	};
 
 	// What the break of a stone gets on top of its path and of what the fracture network predicts: for a window of
 	// W x H voxels from (U0, V0) on the break's plane, a height in voxels at the middle of each.  Stone that is split
-	// comes apart in flat chips with sharp borders, and the network's surface alone is all gentle waves.  Two
-	// layers, facets 14 and 6 voxels across, the second turned so the two do not line up.  Fixed by the place and
+	// comes apart in flat chips that meet at sharp edges, and the network's surface alone is all gentle waves.  Two
+	// layers of facets, 20 and 8 voxels across, the second turned so the two do not line up, and more of it in some
+	// places than in others: some chips are broken up further and some are one flat face.  Fixed by the place and
 	// the break's seed alone, so the two sides of a break get the same heights and still fit, and a break worked
 	// out again in full keeps its facets.  All zero for wood, which splits along its grain.
 	void BreakFacets(bool bStone, int32 U0, int32 V0, int32 W, int32 H, int64 Seed, TArray<float>& Out)
@@ -169,11 +181,11 @@ namespace
 		const double Rough = CVarSliceBreakRough.GetValueOnAnyThread();
 		if (!bStone || Rough <= 0.0 || W <= 0 || H <= 0) return;
 		const uint32 S = MixBits((uint32)Seed ^ MixBits((uint32)((uint64)Seed >> 32)));
-		const FFacetLayer Large(14.0, S, U0, V0, U0 + W, V0 + H);
+		const FFacetLayer Large(20.0, S, U0, V0, U0 + W, V0 + H);
 		// The second layer's own axes: (0.8 U + 0.6 V, 0.8 V - 0.6 U).
 		const double Ua = 0.8 * U0 + 0.6 * V0, Ub = 0.8 * (U0 + W) + 0.6 * V0, Uc = 0.8 * U0 + 0.6 * (V0 + H), Ud = 0.8 * (U0 + W) + 0.6 * (V0 + H);
 		const double Va = 0.8 * V0 - 0.6 * U0, Vb = 0.8 * V0 - 0.6 * (U0 + W), Vc = 0.8 * (V0 + H) - 0.6 * U0, Vd = 0.8 * (V0 + H) - 0.6 * (U0 + W);
-		const FFacetLayer Small(6.0, S ^ 0x51ED270BU, FMath::Min(FMath::Min(Ua, Ub), FMath::Min(Uc, Ud)), FMath::Min(FMath::Min(Va, Vb), FMath::Min(Vc, Vd)),
+		const FFacetLayer Small(8.0, S ^ 0x51ED270BU, FMath::Min(FMath::Min(Ua, Ub), FMath::Min(Uc, Ud)), FMath::Min(FMath::Min(Va, Vb), FMath::Min(Vc, Vd)),
 			FMath::Max(FMath::Max(Ua, Ub), FMath::Max(Uc, Ud)), FMath::Max(FMath::Max(Va, Vb), FMath::Max(Vc, Vd)));
 		ParallelFor(H, [&](int32 Y)
 		{
@@ -181,7 +193,9 @@ namespace
 			for (int32 X = 0; X < W; ++X)
 			{
 				const double U = U0 + X + 0.5;
-				Out[Y * W + X] = (float)(Rough * (1.6 * Large.At(U, V) + 0.75 * Small.At(0.8 * U + 0.6 * V, 0.8 * V - 0.6 * U)));
+				double Share = 0.0, Unused = 0.0;
+				const double Chip = Large.At(U, V, Share);
+				Out[Y * W + X] = (float)(Rough * (5.5 * Chip + 2.4 * Share * Small.At(0.8 * U + 0.6 * V, 0.8 * V - 0.6 * U, Unused)));
 			}
 		});
 	}
@@ -809,6 +823,30 @@ void FSliceSim::SideDepths(const FSlicePiece& Piece, const FVector3d& P, TArray<
 		Depths.Add(W >= Hr ? W : S.Value * G.Offset(P, VoxSize));
 		Inward.Add(G.N * (double)S.Value);
 	}
+}
+
+bool FSliceSim::BreakSlope(const FSlicePiece& Piece, const FVector3d& P, FVector3d& Inward) const
+{
+	double Least = 1e9;
+	const FSliceSurface* G = nullptr;
+	int32 Side = 1;
+	for (const TPair<int32, int32>& S : Piece.Sides)
+	{
+		const FSliceSurface& Of = *Laid.Geo[S.Key];
+		const double W = S.Value * (Of.N.Dot(P) - Of.D), Hr = 0.5 * Of.Range, Depth = W >= Hr ? W : S.Value * Of.Offset(P, VoxSize);
+		if (Depth < Least) { Least = Depth; G = &Of; Side = S.Value; }
+	}
+	if (!G || FMath::Min3(HalfSize.X - FMath::Abs(P.X), HalfSize.Y - FMath::Abs(P.Y), HalfSize.Z - FMath::Abs(P.Z)) < Least) return false;
+	if (Form.Num() && FormDepth(P) < Least) return false;
+	FVector3d N = G->N;
+	if (G->HasData())
+	{
+		const FVector3d A = G->T1 * (0.5 * VoxSize), B = G->T2 * (0.5 * VoxSize);
+		N -= G->T1 * ((G->HeightLinear(P + A, VoxSize) - G->HeightLinear(P - A, VoxSize)) / VoxSize)
+			+ G->T2 * ((G->HeightLinear(P + B, VoxSize) - G->HeightLinear(P - B, VoxSize)) / VoxSize);
+	}
+	Inward = N.GetSafeNormal() * (double)Side;
+	return true;
 }
 
 bool FSliceSim::Trace(const FSlicePiece& Piece, const FVector3d& Ro, const FVector3d& RdIn, FSliceHit& Out) const
@@ -1541,7 +1579,7 @@ FSliceOpRef FSliceSim::MakeChip(int32 Target, const FVector3d& Point, const FVec
 	BreakFacets(!Block.bGrain, U0, V0, W, H, ChipSeed, Facets);
 	for (int32 K = 0; K < Data.Num(); ++K)
 	{
-		Data[K] = (float)(Data[K] + ChipRelief * ((Predicted.Num() ? Predicted[K] * StonePredicted : Stored[K] * Deep) + Facets[K]) * VoxSize);
+		Data[K] = (float)(Data[K] + ChipRelief * ((Predicted.Num() ? Predicted[K] * StonePredicted : Stored[K] * Deep) + 0.5 * Facets[K]) * VoxSize);   // a chip is shallow
 		Most = FMath::Max(Most, (double)FMath::Abs(Data[K]));
 	}
 	G.U0 = U0;

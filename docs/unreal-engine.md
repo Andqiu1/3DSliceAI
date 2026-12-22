@@ -374,24 +374,31 @@ for thin rims. `slice.SharpEdges 0` gives the old meshes to compare. Meshing the
 without (median 193 ms a batch of pieces against 201 ms).
 
 **Rough breaks.** The fracture network's surface is all gentle waves, and split stone comes apart in flat chips
-with sharp borders. So a stone's break gets facets on top of the crack's path and the network's heights
-(`BreakFacets` in `SliceSimCore.cpp`): the break's plane is divided among scattered points, one to a cell, and each
-point's part is flat with a height and a tilt of its own; over a border a fifth of a cell wide one height passes
-into the next, which makes a step. Two layers, 14 and 6 voxels across, up to about 3 and 1.5 voxels high. The
-heights depend only on the place on the plane and the break's seed, so both sides of a break get the same ones and
-still fit, and the full break that replaces the preview keeps the preview's facets. Wood gets none. `slice.BreakRough`
-scales them (1 is the usual, 0 none). Written the plain way they cost about 0.1 s a blow; with each break's points
-worked out once and the rows in parallel a blow's networks take as long as before (2 breaks at once in 127 ms,
-of which the slab 55 ms and the network 100 ms).
+that meet at sharp edges. So a stone's break gets facets on top of the crack's path and the network's heights
+(`BreakFacets` in `SliceSimCore.cpp`): points scattered over the break's plane, one to a cell, each at a height of
+its own and joined into triangles. A triangle is flat, and two neighbours meet at a hard crease. Two layers, 20 and 8
+voxels across, up to about 5.5 and 2.4 voxels high; the small one is stronger in some places than in others, so some
+chips are broken up further and some are one flat face. The heights depend only on the place on the plane and the
+break's seed, so both sides of a break get the same ones and still fit, and the full break that replaces the preview
+keeps the preview's facets. Wood gets none. `slice.BreakRough` scales them (1 is the usual, 0 none).
+
+The first version of the facets had soft steps between them, and the mesher rounded what was left: inside faces
+looked like bubbles. So a vertex of the mesh is now also moved onto a crease of the break (the place where the
+planes around it meet, from their slopes, kept inside the vertex's own cell), a square of the mesh is cut in two
+along the crease and not across it, and the normals on two sides of a crease are kept apart when they differ by
+more than 10 degrees.
 
 The mesh's cells are 2 voxels, too coarse for the grain of the stone. So the material tilts the normal on a break
 as it does on an outer face, by the slope of the stored height along two directions that lie in the face, and
-shades it by the height in the same way. The mesher marks the vertices of a break for this (the second number of
+shades it by the height in the same way, at three tenths of the strength: in full, the soft shapes of the stored
+height covered the flat facets. The mesher marks the vertices of a break for this (the second number of
 the second texture coordinate), so the skin of a statue stays smooth. It reads the volume nine times a pixel, as
 before.
 
-Not measured: what the rim and facet steps cost in meshing time on their own (the runs that had them also had the
-open-edge count on), and how a rim looks on a shard thinner than the ones these runs made.
+The same 33 blows with all of this, checked mesh by mesh: 0 open edges in 157 pieces. What the creases cost in
+meshing time is lost in the noise of the laptop: all 57 batches took 32.3 s and 42.3 s in two runs of the new code,
+and 32.6 s with the sharp edges, the blunt rims and the facets switched off. Not looked at: how a rim looks on a
+shard thinner than the ones these runs made.
 
 ## On foot
 

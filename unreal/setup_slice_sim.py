@@ -32,8 +32,9 @@ def log(msg):
 # Deep the voxels of depth a stored height of 1 stands for; Broken is 1 on a face a break made.  On an outer face
 # (normal along an axis, on the box's side) the slope over two voxels gives the normal, as cut.js does.  A broken
 # face gets the same from the stone it cuts through, along two directions that lie in the face: its large shape is
-# in the mesh, but the mesh's cells are two voxels, and without the grain a break looked polished.  Anywhere else
-# (the skin of a statue) N comes back as it was.
+# in the mesh, but the mesh's cells are two voxels, and without the grain a break looked polished.  It gets
+# three tenths of it: in full, the soft shapes of the stored height covered the flat chips and hard creases of the
+# mesh, and a break looked rounded.  Anywhere else (the skin of a statue) N comes back as it was.
 # The fourth number shades the face by its height: a place lower than the stone three voxels around it is darker,
 # a higher one a little lighter (1 on any other face).  A normal alone shows only where the light strikes the face
 # at a low angle: lit from straight on, or in shadow, the face looked flat.  The slope is drawn 1.6 times as steep
@@ -61,7 +62,7 @@ float3 fb = cross(nb, fa);
 float3 nn = outer ? n0 : nb;
 float3 ua = outer ? ta : fa;
 float3 ub = outer ? tb : fb;
-float amount = outer ? 1.0 : ((Broken > 0.5 && Deep > 0.0) ? 1.0 : 0.0);
+float amount = outer ? 1.0 : ((Broken > 0.5 && Deep > 0.0) ? 0.3 : 0.0);
 float3 sa = float3(ua.x / Dim.x, -ua.z / Dim.y, ua.y / Dim.z);
 float3 sb = float3(ub.x / Dim.x, -ub.z / Dim.y, ub.y / Dim.z);
 float ga = 0.5 * Deep * (Tex.SampleLevel(TexSampler, UVW + sa, 0).a - Tex.SampleLevel(TexSampler, UVW - sa, 0).a);

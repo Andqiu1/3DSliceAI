@@ -389,6 +389,31 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 		}
 	};
 
+	// The creases inside a break, where two of its flat facets meet.  Each place where the surface crosses an edge of
+	// the cell lies on some facet, and the facet's plane there is known.  The vertex goes where it is nearest to
+	// all of those planes (dual contouring): on a flat part that is anywhere on it, so a weak pull to the mean
+	// keeps it in the middle; on a crease it is a point of the crease.  Kept inside its cell.
+	const auto OnCrease = [&Sim, &Piece, Lo, Cell](FVector3d& P, const FVector3d& At, const FVector3d* Crossings, int32 Count, const FVector3d& Mean)
+	{
+		constexpr double Pull = 0.015;
+		double M[3][3] = { { Pull * Count, 0.0, 0.0 }, { 0.0, Pull * Count, 0.0 }, { 0.0, 0.0, Pull * Count } }, D[3] = { 0.0, 0.0, 0.0 }, L[3];
+		for (int32 C = 0; C < Count; ++C)
+		{
+			FVector3d N;
+			if (!Sim.BreakSlope(Piece, Lo + (At + Crossings[C]) * Cell, N)) return;
+			const double Off = N.Dot(Crossings[C] - Mean);
+			for (int32 A = 0; A < 3; ++A)
+			{
+				D[A] += N[A] * Off;
+				for (int32 B = 0; B < 3; ++B) M[A][B] += N[A] * N[B];
+			}
+		}
+		if (!Solve3(M, D, L)) return;
+		FVector3d To = Mean + FVector3d(L[0], L[1], L[2]);
+		for (int32 A = 0; A < 3; ++A) To[A] = FMath::Clamp(To[A], 0.02, 0.98);
+		P = Lo + (At + To) * Cell;
+	};
+
 	// Surface nets: a vertex in every cell the surface passes through, at the mean of the points where the
 	// surface crosses the cell's edges (the test is close to a distance, so linear in between); its normal is
 	// the gradient of the test across the cell.  Each grid edge the surface crosses then joins the vertices
@@ -414,7 +439,7 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 					Mask |= (V[C] < 0.0f) << C;
 				}
 				if (Mask == 0 || Mask == 255) continue;
-				FVector3d Sum(0.0);
+				FVector3d Sum(0.0), Crossings[12];
 				int32 Count = 0;
 				for (const int32* E : EdgeEnds)
 				{
@@ -422,7 +447,8 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 					if ((A < 0.0f) == (B < 0.0f)) continue;
 					const double T = A / (A - B);
 					const FVector3d Pa((E[0] & 1), (E[0] >> 1) & 1, (E[0] >> 2) & 1), Pb((E[1] & 1), (E[1] >> 1) & 1, (E[1] >> 2) & 1);
-					Sum += Pa + (Pb - Pa) * T;
+					Crossings[Count] = Pa + (Pb - Pa) * T;
+					Sum += Crossings[Count];
 					++Count;
 				}
 				const FVector3d Gradient(
@@ -433,6 +459,7 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 				FVector3d Point = Lo + (FVector3d(I, J, K) + Sum / Count) * Cell;
 				FCrease Crease;
 				if (bSharp) Sharpen(Point, Lo + FVector3d(I, J, K) * Cell, Crease);
+				if (bSharp && Crease.Num < 2) OnCrease(Point, FVector3d(I, J, K), Crossings, Count, Sum / Count);
 				SlabPoints[K].Add(Point);
 				SlabNormals[K].Add(Gradient.GetSafeNormal());
 				SlabCreases[K].Add(Crease);
@@ -442,11 +469,17 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	First.SetNumZeroed(Nz + 1);
 	for (int32 K = 0; K < Nz; ++K) First[K + 1] = First[K] + SlabPoints[K].Num();
 	TArray<FCrease> Creases;
+	TArray<FVector3f> Slopes;   // each vertex's normal, for the choice of a quad's diagonal
 	Creases.SetNum(First[Nz]);
+	Slopes.SetNumUninitialized(First[Nz]);
 	ParallelFor(Nz, [&](int32 K)
 	{
 		for (int32 C = K * Nx * Ny; C < (K + 1) * Nx * Ny; ++C) if (VertexOf[C] >= 0) VertexOf[C] += First[K];
-		for (int32 V = 0; V < SlabCreases[K].Num(); ++V) Creases[First[K] + V] = SlabCreases[K][V];
+		for (int32 V = 0; V < SlabCreases[K].Num(); ++V)
+		{
+			Creases[First[K] + V] = SlabCreases[K][V];
+			Slopes[First[K] + V] = FVector3f(SlabNormals[K][V]);
+		}
 	});
 	auto CellVertex = [&](int32 I, int32 J, int32 K) { return VertexOf[((int64)K * Ny + J) * Nx + I]; };
 	TArray<TArray<FIndex3i>> SlabTriangles;
@@ -458,8 +491,11 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 		{
 			if (A < 0 || B < 0 || C < 0 || D < 0) return;
 			if (bFlip) Swap(B, D);
-			// A quad folded over an edge of the piece is cut along the edge, not across it.
-			if (Creases[B].Num >= 2 && Creases[D].Num >= 2 && !(Creases[A].Num >= 2 && Creases[C].Num >= 2))
+			// A quad folded over an edge of the piece is cut along the edge, not across it.  So is one over a
+			// crease in a break, between two of its facets: the two vertices on the crease have much the same
+			// normal, the two beside it do not, and a cut across the crease would bevel it.
+			const bool bEdgeBD = Creases[B].Num >= 2 && Creases[D].Num >= 2, bEdgeAC = Creases[A].Num >= 2 && Creases[C].Num >= 2;
+			if (bEdgeBD != bEdgeAC ? bEdgeBD : Slopes[B].Dot(Slopes[D]) > Slopes[A].Dot(Slopes[C]) + 1e-4f)
 			{
 				Tris.Add(FIndex3i(A, B, D));
 				Tris.Add(FIndex3i(B, C, D));
@@ -493,23 +529,6 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 			Mesh.AppendVertex(ToUnreal(SlabPoints[K][V], Scale));
 			Normals.Add(FVector3f(ToUnreal(SlabNormals[K][V], 1.0)));
 		}
-	if (CVarSliceCheckMeshes.GetValueOnAnyThread() != 0)
-	{
-		// A surface is closed when every edge has an even number of triangles: two, or four where two sheets touch.
-		TMap<uint64, int32> Uses;
-		for (const TArray<FIndex3i>& Tris : SlabTriangles)
-			for (const FIndex3i& T : Tris)
-			{
-				if (T.A == T.B || T.B == T.C || T.A == T.C) continue;
-				for (int32 C = 0; C < 3; ++C)
-				{
-					const uint32 A = (uint32)FMath::Min(T[C], T[(C + 1) % 3]), B = (uint32)FMath::Max(T[C], T[(C + 1) % 3]);
-					++Uses.FindOrAdd(((uint64)A << 32) | B);
-				}
-			}
-		Out.Open = 0;
-		for (const TPair<uint64, int32>& Use : Uses) Out.Open += Use.Value & 1;
-	}
 	double Volume = 0.0;
 	for (const TArray<FIndex3i>& Tris : SlabTriangles)
 		for (const FIndex3i& T : Tris)
@@ -527,6 +546,27 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 			}
 			Volume += Mesh.GetVertex(T.A).Dot(Mesh.GetVertex(T.B).Cross(Mesh.GetVertex(T.C)));
 		}
+	if (CVarSliceCheckMeshes.GetValueOnAnyThread() != 0)
+	{
+		// Counted on the mesh itself, after every triangle went in or was refused.  A vertex made for a refused
+		// triangle lies exactly where the one it stands for does, so vertices are told apart by their places.  A
+		// surface is closed when every edge has an even number of triangles: two, or four where two sheets touch.
+		TMap<FVector3d, int32> Places;
+		TMap<uint64, int32> Uses;
+		for (const int32 T : Mesh.TriangleIndicesItr())
+		{
+			const FIndex3i Tri = Mesh.GetTriangle(T);
+			int32 At[3];
+			for (int32 C = 0; C < 3; ++C) At[C] = Places.FindOrAdd(Mesh.GetVertex(Tri[C]), Places.Num());
+			for (int32 C = 0; C < 3; ++C)
+			{
+				const uint32 A = (uint32)FMath::Min(At[C], At[(C + 1) % 3]), B = (uint32)FMath::Max(At[C], At[(C + 1) % 3]);
+				if (A != B) ++Uses.FindOrAdd(((uint64)A << 32) | B);
+			}
+		}
+		Out.Open = 0;
+		for (const TPair<uint64, int32>& Use : Uses) Out.Open += Use.Value & 1;
+	}
 	if (Mesh.TriangleCount() == 0) return;
 	// Unreal draws the side a triangle winds clockwise to (left-handed): with Cross(B - A, C - A) pointing out the
 	// signed volume is positive, and that is the inside.
@@ -553,66 +593,132 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	UV0->ClearElements();
 	UV1->ClearElements();
 	NormalLayer->ClearElements();
-	// A vertex has one normal, the slope of the test there, except on an edge of the piece: there each face that
-	// meets at the vertex gets a normal of its own (an outer face its own, a break the mean of its triangles at
-	// the vertex), so the light breaks at the edge instead of bending round it.  The texture coordinates go by
-	// the same elements, since a break and an outer face that meet at a vertex read the volume at different
-	// places (below).
+	// The normals.  On an outer face and on the skin of a form a vertex has one, the slope of the test there.  On an
+	// edge of the piece each face that meets there gets its own.  And on a break the triangles round a vertex are
+	// sorted into groups that face much the same way (within 20 degrees), each group with the mean of its own: a
+	// flat or gently curved part is lit smoothly, and at a crease between two facets the light breaks.  With one
+	// normal a vertex, every crease of a break looked rounded.  The texture coordinates go by the same elements,
+	// since a break and an outer face that meet at a vertex read the volume at different places (below).
 	struct FElement { int32 Vertex; int32 Slot; };   // Slot: which face of an edge vertex, or -1
 	TArray<FElement> Elements;
-	TArray<FVector3d> Gathered;
-	TArray<int32> En, Slots;
-	En.Init(-1, Mesh.MaxVertexID());
-	for (const int32 V : Mesh.VertexIndicesItr())
+	const auto InBox = [Half](const FVector3d& B) { return FMath::Min3(Half.X - FMath::Abs(B.X), Half.Y - FMath::Abs(B.Y), Half.Z - FMath::Abs(B.Z)); };
+	const int32 NumV = Mesh.MaxVertexID(), NumT = Mesh.MaxTriangleID();
+	if (!bSharp || bSimplified || Creases.Num() < NumV)   // simplifying renumbers the vertices
 	{
-		En[V] = NormalLayer->AppendElement(bSimplified ? FVector3f::UpVector : Normals[V]);
-		Elements.Add(FElement{ V, -1 });
-	}
-	Gathered.SetNumZeroed(Elements.Num());
-	const bool bEdges = bSharp && !bSimplified && Creases.Num() >= Mesh.MaxVertexID();   // simplifying renumbers the vertices
-	if (bEdges) Slots.Init(-1, 3 * Mesh.MaxVertexID());
-	for (const int32 T : Mesh.TriangleIndicesItr())
-	{
-		const FIndex3i Tri = Mesh.GetTriangle(T);
-		FIndex3i El(En[Tri.A], En[Tri.B], En[Tri.C]);
-		if (bEdges && (Creases[Tri.A].Num >= 2 || Creases[Tri.B].Num >= 2 || Creases[Tri.C].Num >= 2))
+		TArray<int32> En;
+		En.Init(-1, NumV);
+		for (const int32 V : Mesh.VertexIndicesItr())
 		{
-			// The way the triangle faces, out of the piece, as long as its area.
+			En[V] = NormalLayer->AppendElement(bSimplified ? FVector3f::UpVector : Normals[V]);
+			Elements.Add(FElement{ V, -1 });
+		}
+		for (const int32 T : Mesh.TriangleIndicesItr())
+		{
+			const FIndex3i Tri = Mesh.GetTriangle(T);
+			NormalLayer->SetTriangle(T, FIndex3i(En[Tri.A], En[Tri.B], En[Tri.C]));
+		}
+	}
+	else
+	{
+		// The way each triangle faces, out of the piece, as long as its area, and the corners at each vertex.
+		TArray<FVector3d> Facing;
+		TArray<int32> CornerFrom, Corner, GroupOf, Groups, SlotOf;
+		TArray<FVector3f> GroupNormal;
+		Facing.SetNumUninitialized(NumT);
+		ParallelFor(NumT, [&](int32 T)
+		{
+			const FIndex3i Tri = Mesh.GetTriangle(T);
 			FVector3d Face = (Mesh.GetVertex(Tri.B) - Mesh.GetVertex(Tri.A)).Cross(Mesh.GetVertex(Tri.C) - Mesh.GetVertex(Tri.A));
 			if (Face.Dot(FVector3d(Normals[Tri.A] + Normals[Tri.B] + Normals[Tri.C])) < 0.0) Face = -Face;
-			for (int32 C = 0; C < 3; ++C)
+			Facing[T] = Face;
+		}, NumT < 4096);
+		CornerFrom.SetNumZeroed(NumV + 1);
+		for (int32 T = 0; T < NumT; ++T) { const FIndex3i Tri = Mesh.GetTriangle(T); for (int32 C = 0; C < 3; ++C) ++CornerFrom[Tri[C] + 1]; }
+		for (int32 V = 0; V < NumV; ++V) CornerFrom[V + 1] += CornerFrom[V];
+		Corner.SetNumUninitialized(3 * NumT);
+		{
+			TArray<int32> Next = CornerFrom;
+			for (int32 T = 0; T < NumT; ++T) { const FIndex3i Tri = Mesh.GetTriangle(T); for (int32 C = 0; C < 3; ++C) Corner[Next[Tri[C]]++] = 3 * T + C; }
+		}
+		GroupOf.SetNumZeroed(3 * NumT);        // by corner: its group among the vertex's
+		SlotOf.SetNumUninitialized(3 * NumT);  // by place in Corner: the slot and the normal of the vertex's groups
+		GroupNormal.SetNumUninitialized(3 * NumT);
+		Groups.SetNumZeroed(NumV);
+		constexpr double Alike = 0.985;   // cos 10 degrees: neighbouring facets of a break often differ by no more than 15
+		ParallelFor(NumV, [&](int32 V)
+		{
+			const int32 From = CornerFrom[V], Num = CornerFrom[V + 1] - From;
+			if (!Num) return;
+			const FCrease& Crease = Creases[V];
+			const FVector3d B = ToBlock(Mesh.GetVertex(V), Scale);
+			bool bSort = false;   // a break in the middle, away from the edges of the piece
+			if (Crease.Num < 2)
 			{
-				const int32 V = Tri[C];
-				const FCrease& Crease = Creases[V];
-				if (Crease.Num < 2) continue;
-				int32 Slot = 0;
-				double Best = -1e18;
-				for (int32 S = 0; S < Crease.Num; ++S)
+				const double Inside = Sim.Within(Piece, B);
+				bSort = Inside < InBox(B) && (!Sim.HasForm() || Sim.FormDepth(B) > Inside + 1e-9);
+			}
+			TArray<int32, TInlineAllocator<16>> Order;
+			for (int32 C = 0; C < Num; ++C) Order.Add(Corner[From + C]);
+			Order.Sort([&Facing](int32 L, int32 R) { return Facing[L / 3].SquaredLength() > Facing[R / 3].SquaredLength(); });
+			const double Largest = Facing[Order[0] / 3].Length();
+			TArray<FVector3d, TInlineAllocator<8>> Seed, Sum;   // each group's largest triangle's direction, and all of them
+			int32& Count = Groups[V];
+			for (const int32 At : Order)
+			{
+				const FVector3d& Face = Facing[At / 3];
+				const double Area = Face.Length();
+				int32 Slot = -1;
+				bool bGrouped = bSort;
+				if (Crease.Num >= 2)
 				{
-					const double Along = Face.Dot(ToUnreal(FVector3d(Crease.Out[S]), 1.0));
-					if (Along > Best) { Best = Along; Slot = S; }
+					double Best = -1e18;
+					for (int32 S = 0; S < Crease.Num; ++S)
+					{
+						const double Along = Face.Dot(ToUnreal(FVector3d(Crease.Out[S]), 1.0));
+						if (Along > Best) { Best = Along; Slot = S; }
+					}
+					bGrouped = Crease.bBreak[Slot];
 				}
-				int32 Id = Slots[3 * V + Slot];
-				if (Id < 0)
+				int32 Into = -1;
+				double Close = Area < 0.08 * Largest ? -2.0 : Alike;   // a sliver's direction means little: it joins the nearest
+				for (int32 Q = 0; Q < Count; ++Q)
 				{
-					Id = NormalLayer->AppendElement(Normals[V]);
-					Slots[3 * V + Slot] = Id;
-					Elements.Add(FElement{ V, Slot });
-					Gathered.Add(FVector3d::ZeroVector);
+					if (SlotOf[From + Q] != Slot) continue;
+					if (!bGrouped) { Into = Q; break; }
+					const double Like = Area > 0.0 ? Seed[Q].Dot(Face) / Area : 1.0;
+					if (Like > Close) { Close = Like; Into = Q; }
 				}
-				Gathered[Id] += Face;
-				El[C] = Id;
+				if (Into < 0)
+				{
+					Into = Count++;
+					SlotOf[From + Into] = Slot;
+					Seed.Add(Area > 0.0 ? Face / Area : FVector3d(Normals[V]));
+					Sum.Add(FVector3d::ZeroVector);
+					// An outer face of the block has its own normal, and a vertex that is not on a break the slope there.
+					GroupNormal[From + Into] = bGrouped ? FVector3f::ZeroVector : Slot >= 0 ? FVector3f(ToUnreal(FVector3d(Crease.Out[Slot]), 1.0)) : Normals[V];
+				}
+				Sum[Into] += Face;
+				GroupOf[At] = Into;
+			}
+			for (int32 Q = 0; Q < Count; ++Q)
+				if (GroupNormal[From + Q].IsZero()) GroupNormal[From + Q] = Sum[Q].SquaredLength() > 0.0 ? FVector3f(Sum[Q].GetSafeNormal()) : Normals[V];
+		}, NumV < 2048);
+		TArray<int32> FirstOf;
+		FirstOf.SetNumUninitialized(NumV);
+		for (int32 V = 0; V < NumV; ++V)
+		{
+			FirstOf[V] = Elements.Num();
+			for (int32 Q = 0; Q < Groups[V]; ++Q)
+			{
+				NormalLayer->AppendElement(GroupNormal[CornerFrom[V] + Q]);
+				Elements.Add(FElement{ V, SlotOf[CornerFrom[V] + Q] });
 			}
 		}
-		NormalLayer->SetTriangle(T, El);
-	}
-	for (int32 E = 0; E < Elements.Num(); ++E)
-	{
-		const FElement& Of = Elements[E];
-		if (Of.Slot < 0) continue;
-		const FCrease& Crease = Creases[Of.Vertex];
-		if (!Crease.bBreak[Of.Slot]) NormalLayer->SetElement(E, FVector3f(ToUnreal(FVector3d(Crease.Out[Of.Slot]), 1.0)));
-		else if (Gathered[E].SquaredLength() > 0.0) NormalLayer->SetElement(E, FVector3f(Gathered[E].GetSafeNormal()));
+		for (int32 T = 0; T < NumT; ++T)
+		{
+			const FIndex3i Tri = Mesh.GetTriangle(T);
+			NormalLayer->SetTriangle(T, FIndex3i(FirstOf[Tri.A] + GroupOf[3 * T], FirstOf[Tri.B] + GroupOf[3 * T + 1], FirstOf[Tri.C] + GroupOf[3 * T + 2]));
+		}
 	}
 	for (int32 E = 0; E < Elements.Num(); ++E)
 	{
@@ -630,7 +736,6 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	// its own piece: the two faces of a break lie at the same place in the block, and so each takes its color from
 	// its own stone.  That is what keeps a line scored into one of them off the other.
 	const double TextureInset = 1.5 * Sim.Vox();
-	const auto InBox = [Half](const FVector3d& B) { return FMath::Min3(Half.X - FMath::Abs(B.X), Half.Y - FMath::Abs(B.Y), Half.Z - FMath::Abs(B.Z)); };
 	ParallelFor(Elements.Num(), [&](int32 E)
 	{
 		const int32 V = Elements[E].Vertex, Slot = Elements[E].Slot;
