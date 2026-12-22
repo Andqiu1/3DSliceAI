@@ -64,6 +64,7 @@ struct SLICESIM_API FSliceScorePoint
 {
 	FVector3d Point = FVector3d::ZeroVector, Inward = FVector3d::ZeroVector;
 	bool bJoined = false;   // the line runs on from the point before this one
+	int32 Piece = -1;       // the piece it was drawn on: the groove takes stone of that piece only
 };
 
 enum class ESliceTool : uint8 { Saw, Hammer, Chip, Delete, Score };
@@ -197,12 +198,15 @@ public:
 	 * voxels get the brightness DarkLuminance (0..1, that of the material's darkest veins or less) and a lower
 	 * stored height, so the groove shows.  Nothing else records it for the networks: they read dark stone as weak,
 	 * as they do for veins, and so find a line of weak stone there.  A line scored over an older one goes deeper
-	 * by Depth.  Returns the operation, or nothing when the line changed no voxel.  It changes the block's voxels:
+	 * by Depth.  The groove takes only voxels of the piece each point was drawn on (FSliceScorePoint::Piece), so a
+	 * line on a broken face leaves the face of the piece lying against it as it was.  Returns the operation, or
+	 * nothing when the line changed no voxel.  It changes the block's voxels:
 	 * call it on the thread that owns the record, while no blow is being worked out.
 	 */
 	FSliceOpRef Score(const TArray<FSliceScorePoint>& Line, double HalfWidth, double Depth, double DarkLuminance);
-	/** The point of a scored line nearest to P and no further than Reach voxels from it. */
-	bool NearestScore(const FVector3d& P, double Reach, FVector3d& Out) const;
+	/** The point of a scored line nearest to P and no further than Reach voxels from it.  With a piece, only of
+	 * the lines scored into that piece. */
+	bool NearestScore(const FVector3d& P, double Reach, FVector3d& Out, int32 Piece = -1) const;
 	/**
 	 * How much of the scored lines around a blow its cracks run along: the share of the lines' points on the struck
 	 * piece and within Reach voxels of the blow that are no more than Near voxels from a crack.  OutPoints is how

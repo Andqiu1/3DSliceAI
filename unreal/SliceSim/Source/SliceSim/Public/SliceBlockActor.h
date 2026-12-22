@@ -151,6 +151,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Slice") void ResetBlock();
 	UFUNCTION(BlueprintCallable, Category = "Slice") void SetOpen(double Amount);
 	UFUNCTION(BlueprintCallable, Category = "Slice") void SetPhysics(bool bOn);
+	/**
+	 * Carry a piece about.  BeginDrag takes hold of the piece a ray meets (false when it meets none, or the
+	 * pieces hold still); DragTo, called every frame, carries it towards where the ray points, as far along the
+	 * ray as it was when taken hold of; EndDrag lets it go.  The piece is driven by its speed, so it pushes other
+	 * pieces out of its way.  While it is held gravity does not pull on it, it is kept just clear of the ground,
+	 * and the person passes through it.  Along is the speed of the one who carries it: the piece goes along.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Slice") bool BeginDrag(FVector Origin, FVector Direction);
+	UFUNCTION(BlueprintCallable, Category = "Slice") void DragTo(FVector Origin, FVector Direction, FVector Along = FVector::ZeroVector);
+	UFUNCTION(BlueprintCallable, Category = "Slice") void EndDrag();
+	/** The piece being carried, or -1. */
+	UFUNCTION(BlueprintPure, Category = "Slice") int32 GetDragged() const { return Dragged; }
 	/** The piece under the mouse, drawn lighter. */
 	UFUNCTION(BlueprintCallable, Category = "Slice") void SetHighlight(int32 Piece);
 	UFUNCTION(BlueprintPure, Category = "Slice") int32 GetHighlight() const { return Highlight; }
@@ -234,6 +246,14 @@ private:
 	TOptional<TArray<FSliceScorePoint>> ScoreWaiting;
 	bool bTracing = false, bTraceBroken = false;
 	int32 TracePiece = -1;
+	// The piece being carried: how far along the ray it is held, and from the held point to the middle of its body.
+	int32 Dragged = -1;
+	double DragFar = 0.0;
+	FVector DragHold = FVector::ZeroVector;
+	bool bDragHeld = false;   // gravity is off it and the person passes through it: from the first DragTo
+	// A piece that was let go with a person standing in it: it blocks them again once they are out of it.
+	TWeakObjectPtr<UDynamicMeshComponent> Passing;
+	void BlockPeopleAgain();
 	float LastFollowed = -1.0f;
 	bool ScoreNow(const TArray<FSliceScorePoint>& Line);
 	bool bStatueFound = false;

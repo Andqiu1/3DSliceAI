@@ -247,9 +247,8 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 	En.Init(-1, Mesh.MaxVertexID());
 	for (const int32 V : Mesh.VertexIndicesItr())
 	{
-		const FVector3d B = ToBlock(Mesh.GetVertex(V), Scale);
-		E0[V] = UV0->AppendElement(FVector2f((float)(B.X / Half.X * 0.5 + 0.5), (float)(-B.Y / Half.Y * 0.5 + 0.5)));
-		E1[V] = UV1->AppendElement(FVector2f((float)(B.Z / Half.Z * 0.5 + 0.5), 0.0f));
+		E0[V] = UV0->AppendElement(FVector2f::ZeroVector);
+		E1[V] = UV1->AppendElement(FVector2f::ZeroVector);
 		En[V] = NormalLayer->AppendElement(bSimplified ? FVector3f::UpVector : Normals[V]);
 	}
 	for (const int32 T : Mesh.TriangleIndicesItr())
@@ -260,6 +259,24 @@ void SliceMesher::BuildPiece(const FSliceSim& Sim, const FSlicePiece& Piece, dou
 		NormalLayer->SetTriangle(T, FIndex3i(En[Tri.A], En[Tri.B], En[Tri.C]));
 	}
 	if (bSimplified) FMeshNormals::QuickRecomputeOverlayNormals(Mesh);
+	// An outer face of the block reads the volume where it is.  A broken face reads it a voxel and a half inside
+	// its own piece: the two faces of a break lie at the same place in the block, and so each takes its color from
+	// its own stone.  That is what keeps a line scored into one of them off the other.
+	const double TextureInset = 1.5 * Sim.Vox();
+	const auto InBox = [Half](const FVector3d& B) { return FMath::Min3(Half.X - FMath::Abs(B.X), Half.Y - FMath::Abs(B.Y), Half.Z - FMath::Abs(B.Z)); };
+	ParallelFor(Mesh.MaxVertexID(), [&](int32 V)
+	{
+		if (!Mesh.IsVertex(V)) return;
+		FVector3d B = ToBlock(Mesh.GetVertex(V), Scale);
+		if (Sim.Within(Piece, B) < InBox(B))   // a break, or the form the block started as, is nearer than the box
+		{
+			const FVector3d Outward = ToBlock(FVector3d(NormalLayer->GetElement(En[V])), 1.0);
+			const FVector3d In = B - Outward.GetSafeNormal() * TextureInset;
+			if (FMath::Min(Sim.Within(Piece, In), InBox(In)) > 0.0) B = In;   // a sliver too thin for that keeps its own place
+		}
+		UV0->SetElement(E0[V], FVector2f((float)(B.X / Half.X * 0.5 + 0.5), (float)(-B.Y / Half.Y * 0.5 + 0.5)));
+		UV1->SetElement(E1[V], FVector2f((float)(B.Z / Half.Z * 0.5 + 0.5), 0.0f));
+	});
 	const double Simplified = FPlatformTime::Seconds();
 	Out.SimplifyMs = (Simplified - Marched) * 1000.0;
 

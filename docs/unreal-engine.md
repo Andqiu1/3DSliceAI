@@ -93,7 +93,12 @@ triangles, so each piece is meshed with surface nets from the same inside test. 
 coordinates hold each point's place in the block, so one material colors every piece from the block's volume
 texture. The volume texture's alpha holds the stored height, and on the block's outer faces the material tilts the
 normal by its slope, so the outside shows the height map as the browser does (the "Relief" parameter, set from the
-block's stored depth). Each piece gets convex collision and falls under gravity (below).
+block's stored depth). The same node shades those faces by the height itself: a place lower than the stone three
+voxels around it is drawn darker, down to 55%, and a higher one a little lighter. A tilted normal shows only where
+the light meets a face at a low angle. This laptop runs DirectX 11 and has no bounced light, so the block's sunlit
+ends and top looked flat, and so did every face in shadow; the long side, which the sun grazes, was the only one
+with relief. The slope is drawn 1.6 times as steep as it is for the same reason. Each piece gets convex collision
+and falls under gravity (below).
 
 Install into a project, build, then set up the level:
 
@@ -288,6 +293,13 @@ weak stone leading away from it on both sides. It reads colour and the piece's o
 which is why the groove is dark as well as low. The fracture network gets the same slab as before; it roughens the
 break and does not steer it.
 
+A line marks only the piece it was drawn on. The two faces of a break lie at the same place in the block and read
+the same voxels, so a line drawn on one of them used to show on the face across the gap as well. Now each traced
+point keeps the piece it was drawn on, the groove takes only voxels inside that piece (`FSliceSim::Within`), and a
+broken face reads the volume 1.5 voxels inside its own piece, where a groove of the piece across does not reach. A
+blow is put on a line only if the line was scored into the piece that was struck. Checked in Play: after a saw
+cut, a line drawn on one cut face (6992 voxels changed) showed on that piece and not on the one facing it.
+
 Two things were added around the networks, and neither is an input to them. A hammer blow that lands within 7
 voxels of a line is put on the line (`ScoreSeatVoxels`), as a point seats in a groove. After a blow near a line the
 menu says whether the cracks ran along it (`GetLastFollowed`: the share of the line within 100 voxels of the blow
@@ -330,6 +342,9 @@ to the view from outside and leaves them where they stand. On foot it plays as f
 - W A S D walk, Space jumps (held, again on landing), Ctrl runs, Shift sneaks (slower, lower, not off an edge)
 - left click uses what the person holds; with the trace tool the line is drawn for as long as the button is held,
   along where the crosshair goes. Right or middle click picks the piece under the crosshair
+- with the pick tool (8) the left button, held on a piece, carries it: it stays at the crosshair, as far away as
+  it was when taken hold of, while the head turns and the person walks. Letting go drops it; a short click still
+  picks the piece. From outside, a drag with the pick tool that starts on a piece carries it with the mouse
 - 1 to 9 or the mouse wheel choose what the person holds, shown in a row along the bottom: four hammers (tap,
   light, medium, hard), chisel, saw, trace, pick, delete. The number keys are taken by this, so there is a
   hammer for each strength
@@ -352,6 +367,41 @@ Tested in Play with real key and button events: the number keys and the wheel, a
 click that is too far, a line traced by turning the head, picking with the right button, the menu on E, sneaking
 and running. That test turned the head through `LookBy` with `bCaptureMouse` off, so that it would not take the
 real mouse; the mouse turning the head in a live window has not been tried yet.
+
+**Carrying.** `BeginDrag`, `DragTo` (every frame) and `EndDrag` on the block do it, and work from Blueprint or
+Python too. The piece is not set in place by hand. Each frame it is given a speed towards its place that closes
+most of the gap in a tenth of a second, never more than the whole gap in one frame and at most 12 m a second, so
+it keeps its collisions and pushes other pieces aside. While it is held gravity does not pull on it, it is kept
+half a unit clear of the ground under it (measured from its lowest collision point as it is turned), and the
+person passes through it. Let go with the person standing in it, it lets them through until they have stepped out.
+On foot the place is worked out from where the eyes look after the frame's turn of the head, and the piece gets
+the person's own speed on top, so it does not fall a step behind when they walk. Physics here steps a thirtieth of
+a second at most in a frame, which is less than a frame at 25 frames a second, and the speed allows for that.
+
+Measured on foot in Play at 25 frames a second, about what the packaged game makes on this laptop. Each frame the
+test takes the point the piece is held by and asks how far from the crosshair it is drawn:
+
+| What the person does | Held point off the crosshair | Change from one frame to the next |
+| --- | --- | --- |
+| stands still, the piece in the air | 0.1 to 0.2 degrees | 0.02 degrees at most |
+| turns the head at 60 degrees a second | 2.0 to 2.8 degrees behind | 0.13 degrees (rms), 0.39 at most |
+| turns the head at 180 degrees a second | 5.1 to 7.1 degrees behind | 0.38 degrees (rms), 0.93 at most |
+| walks sideways or backwards, 280 units a second | 0.0 degrees | 0.01 degrees at most |
+| looks down until the piece is at the ground | it stops at the ground and stays | 0.09 degrees (rms), 0.31 at most |
+| turns the head at 40 degrees a second, the piece at the ground | 3 to 17 degrees behind | 0.88 degrees (rms), 1.75 at most |
+
+The last row is not smooth. The block's other pieces lay where the piece was dragged, and what held it back was
+not looked into. Before the piece was given the person's speed and the view after the turn, it trailed about 10
+degrees behind a person walking sideways (same test, measured at the piece's middle). From outside, a piece
+followed an emulated mouse drag of 160 by 120 pixels. Not tried: a short click that picks, and carrying with a
+real mouse in a live window.
+
+**Back onto the floor.** A person who ends up under the floor is set back on it. Each frame on foot a ray from
+above finds the floor at the person's place; if its top is above their feet they are lifted onto whatever lies
+there (`KeepOnFloor`), and the log says how far under they were. This is a net and not a cure. The report was of
+falling through after climbing a piece, jumping and striking hard with the hammer, and that was not reproduced; the
+likely way is a new piece's collision appearing where the person stands and pushing them out downwards. Checked in
+Play by putting the person 4 m under the floor: they stood on it again within a second.
 
 ## A statue in place of the block
 
@@ -504,7 +554,7 @@ and with the setting left alone it does with fast graphics too. The cause is not
 that setting alone.
 
 The launcher itself was run once on the test project: the demo was up 17 s after the command, with fast graphics.
-Not tried there: the real mouse and keyboard (the test clicks through code), and a packaged build.
+Not tried there: the real mouse and keyboard (the test clicks through code). A packaged build is described below.
 
 **The processor ran at half speed.** During that run Windows' own counter of processor performance read 115% of the
 nominal speed for the first seconds and 48 to 51% from then on, with a quarter of the processor in use. The laptop
@@ -526,6 +576,51 @@ filling, which at half processor speed is several minutes; View Radius 2 halves 
 **Earlier guess, withdrawn.** An earlier version of this page put slow runs down to the test window being behind
 other windows. The editor does slow itself down when it is not in front, but not in the unattended runs the tests
 use, so that was not the cause.
+
+## Packaged as a standalone game
+
+`unreal/package_slice_demo.ps1 -Project <the .uproject> -Out <a folder>` builds the demo as a Windows game that
+runs without Unreal. It compiles the game, cooks the demo level and writes the game to `<Out>\Windows`; start it
+with `Play breaking demo.bat` in that folder (Alt+F4 closes it). Keep `<Out>` outside OneDrive: the game is about 760 MB.
+Close a running copy of the game before packaging over it.
+
+The script adds three things the packager does not do by itself:
+
+- the sim's data. The plugin reads `<Project>/SliceData` from outside `Content` at run time, so the packager does
+  not take it along; the script copies it into the game
+- a start file. The project's default map is Unreal's template, so `Play breaking demo.bat` names the demo level
+- the ground's tile material. The ground loads it by name at run time, and the cook does not follow that, so the
+  script has `Content/InfiniteTexture` cooked by name. Without it the generated tiles show Unreal's grey checker
+
+Measured on the laptop:
+
+- the first packaging took 46 minutes: 19 to compile and link the game, 27 to cook, nearly all of that compiling
+  shaders for DirectX 12 and DirectX 11 with the processor at half speed. With the shaders cached, a second cook
+  took 20 s
+- a later run with nothing to compile took 3.4 minutes, 20 to 36 s of it the cook
+- the game is 757 MB, 14 MB of it the sim's data
+- this laptop cannot run DirectX 12 with shader model 6, so the game starts on DirectX 11. The stones are ready 7 s
+  after the window opens. With the ground's tiles drawn and fast graphics it made 22 to 27 frames a second at
+  1280 by 720, the graphics card taking 29 to 84 ms a frame
+
+**A run that stops without an error.** Twice the packager stopped at "Cleaning Stage Directory", while it deleted
+the staged copy of the run before (`Saved/StagedBuilds/Windows`), with exit code 0 and without "BUILD SUCCESSFUL".
+The old game stayed where it was, so it looked like a run that had worked. A third-party antivirus was the active
+one at the time. With it switched off and the staged folder deleted by hand first, packaging went through; which
+of the two cured it was not separated. The script now deletes that folder itself and checks that the game's .pak
+file was written by this run. The script as it stands has not been run from start to end: the game here was
+packaged with the same steps by hand.
+
+**The stone's material and DirectX 12.** The first cook warned that `M_SliceVolume` did not compile for DirectX 12
+and that the default material would be used: its custom node read the volume with `Sample`, which a ray tracing
+hit shader may not use. This laptop runs DirectX 11, where it compiled, so it did not show here; on a PC with a
+graphics card the stones would have been grey. `setup_slice_sim.py` now writes `SampleLevel` (the volume has one
+mip level, so the picture is the same). In a project set up before that, run
+`py "<path>/setup_slice_sim.py" material` in the editor: it makes the material again and leaves the level and the
+block in it as they are. After the change the cook has no warnings. Not checked: the game on a PC that runs
+DirectX 12. For DirectX 11 the editor's log says the compiler's first attempt at this material failed and a second
+route compiled it ("Cross-compiled shader to intermediate HLSL after first attempt crashed FXC"). That was so
+before the shading was added and with the node written without branches, and the material draws as it should.
 
 ## Endless textures in Unreal (plugin `unreal/InfiniteTexture`)
 

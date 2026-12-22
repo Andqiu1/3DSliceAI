@@ -169,6 +169,11 @@ private:
 	TWeakObjectPtr<ASliceDemoWalker> Walker;
 	void Turn(double Dx, double Dy);   // the view, by a drag of the mouse
 	void Walk();
+	void KeepOnFloor(ASliceDemoWalker& Me);   // back onto the floor, should the person have been pushed under it
+	// The pick tool carries a piece for as long as the left button is held; a click still picks it.
+	TWeakObjectPtr<ASliceBlockActor> Carrying;
+	double CarryStart = 0.0;
+	void StopCarrying();
 	double Yaw = -35.0, Pitch = -25.0, Distance = 600.0;
 	FVector Center = FVector::ZeroVector;
 	void Frame(float DeltaTime);

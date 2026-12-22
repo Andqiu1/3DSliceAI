@@ -393,8 +393,12 @@ void FSliceSim::Reset()
 // stored height is lowered, and that is all: the networks get the same inputs as before, read from the block as
 // it now is.  They read dark stone as weak, which is how veins steer a crack, so a blow on the line finds weak
 // stone leading away from it on both sides.
+//
+// The groove takes stone of the piece the line was drawn on and of no other.  The two faces of a break lie at the
+// same place in the block, so without that a line drawn on one of them would be cut into the other as well.
 FSliceOpRef FSliceSim::Score(const TArray<FSliceScorePoint>& Line, double HalfWidth, double Depth, double DarkLuminance)
 {
+	const FSliceLayout& L = Layout();
 	const FIntVector Size = Block.Size;
 	if (Marked.Num() != Size.X * Size.Y * Size.Z || !Size.X) return nullptr;
 	// Voxel (x, y, z) holds the points from (x, y, z) to (x + 1, y + 1, z + 1) of this frame; rows run downwards.
@@ -407,7 +411,7 @@ FSliceOpRef FSliceSim::Score(const TArray<FSliceScorePoint>& Line, double HalfWi
 
 	// A blade at every step along the line, from just above the surface down into the stone.  The groove is what
 	// lies within HalfWidth of a blade, so its bottom is round.
-	struct FBlade { FVector3d A, B; };
+	struct FBlade { FVector3d A, B; int32 Piece; };
 	TArray<FBlade> Blades;
 	for (int32 I = 1; I < Line.Num(); ++I)
 	{
@@ -422,7 +426,7 @@ FSliceOpRef FSliceSim::Score(const TArray<FSliceScorePoint>& Line, double HalfWi
 			const FVector3d Down(N.X, -N.Y, N.Z);   // the way in, in voxels
 			int32 Already = 0;   // a line scored over an older one starts at the bottom of that one
 			while (Already < 96 && IsMarked(P + Down * (Already + 0.5))) ++Already;
-			Blades.Add({ P - Down, P + Down * FMath::Max(1.0, Already + Depth - 1.0) });
+			Blades.Add({ P - Down, P + Down * FMath::Max(1.0, Already + Depth - 1.0), T < 0.5 ? A.Piece : B.Piece });
 		}
 	}
 	if (!Blades.Num()) return nullptr;
@@ -442,6 +446,17 @@ FSliceOpRef FSliceSim::Score(const TArray<FSliceScorePoint>& Line, double HalfWi
 	// How much of each voxel of that box the groove takes: 1 inside it, falling to 0 over a voxel at its edge.
 	TArray<float> Strength;
 	Strength.SetNumZeroed((int64)N.X * N.Y * N.Z);
+	// Whether a voxel of the box is stone of a piece: asked once for each piece the line runs over.
+	TMap<int32, TArray<int8>> Asked;
+	auto IsOf = [&](int32 Piece, int32 X, int32 Y, int32 Z)
+	{
+		if (!L.Pieces.IsValidIndex(Piece) || L.Pieces[Piece].bGone) return true;   // a point without a piece: as wide as the blade
+		TArray<int8>& Known = Asked.FindOrAdd(Piece);
+		if (!Known.Num()) Known.Init(-1, Strength.Num());
+		int8& K = Known[((int64)(Z - Min.Z) * N.Y + (Y - Min.Y)) * N.X + (X - Min.X)];
+		if (K < 0) K = Within(L.Pieces[Piece], FVector3d((X + 0.5) * VoxSize - HalfSize.X, HalfSize.Y - (Y + 0.5) * VoxSize, (Z + 0.5) * VoxSize - HalfSize.Z)) > 0.0;
+		return K == 1;
+	};
 	for (const FBlade& S : Blades)
 	{
 		const FVector3d AB = S.B - S.A;
@@ -460,7 +475,7 @@ FSliceOpRef FSliceSim::Score(const TArray<FSliceScorePoint>& Line, double HalfWi
 					const double Far = (C - AB * FMath::Clamp(C.Dot(AB) / Long, 0.0, 1.0)).SizeSquared();   // from the blade, squared
 					if (Far >= FMath::Square(HalfWidth + 0.5)) continue;
 					const float V = (float)FMath::Min(1.0, HalfWidth + 0.5 - FMath::Sqrt(Far));
-					if (V > Row[X - Min.X]) Row[X - Min.X] = V;
+					if (V > Row[X - Min.X] && IsOf(S.Piece, X, Y, Z)) Row[X - Min.X] = V;
 				}
 			}
 		}
@@ -527,8 +542,9 @@ void FSliceSim::Remark()
 	}
 }
 
-bool FSliceSim::NearestScore(const FVector3d& P, double Reach, FVector3d& Out) const
+bool FSliceSim::NearestScore(const FVector3d& P, double Reach, FVector3d& Out, int32 Piece) const
 {
+	const TArray<TPair<int32, int32>>* Sides = bLaidOut && Laid.Pieces.IsValidIndex(Piece) ? &Laid.Pieces[Piece].Sides : nullptr;
 	double Best = FMath::Square(Reach * VoxSize);
 	bool bFound = false;
 	for (const FSliceOpRef& Op : Record)
@@ -538,14 +554,15 @@ bool FSliceSim::NearestScore(const FVector3d& P, double Reach, FVector3d& Out) c
 		{
 			if (!Op->Line[I].bJoined) continue;
 			const FVector3d A = Op->Line[I - 1].Point, AB = Op->Line[I].Point - A;
-			const FVector3d Q = A + AB * FMath::Clamp((P - A).Dot(AB) / FMath::Max(AB.SizeSquared(), 1e-18), 0.0, 1.0);
+			const double T = FMath::Clamp((P - A).Dot(AB) / FMath::Max(AB.SizeSquared(), 1e-18), 0.0, 1.0);
+			const FVector3d Q = A + AB * T;
 			const double D = (P - Q).SizeSquared();
-			if (D < Best)
-			{
-				Best = D;
-				Out = Q;
-				bFound = true;
-			}
+			if (D >= Best) continue;
+			// A voxel and a half under the line is stone of the piece it was scored into, and of no other.
+			if (Sides && !InPiece(*Sides, Q + Norm(FMath::Lerp(Op->Line[I - 1].Inward, Op->Line[I].Inward, T)) * (1.5 * VoxSize))) continue;
+			Best = D;
+			Out = Q;
+			bFound = true;
 		}
 	}
 	return bFound;

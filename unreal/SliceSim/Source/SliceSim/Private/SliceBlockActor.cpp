@@ -10,6 +10,8 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Engine/VolumeTexture.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "IImageWrapperModule.h"
 #include "ImageCore.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -18,6 +20,7 @@
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PhysicsEngine/AggregateGeom.h"
+#include "PhysicsEngine/PhysicsSettings.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 #include "Serialization/JsonReader.h"
@@ -586,6 +589,7 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	if (!bReady) return;
 	const double TickStart = FPlatformTime::Seconds();
+	if (Passing.IsValid()) BlockPeopleAgain();
 	// The block's toughness goes in when nothing reads the sim.
 	if (PendingToughness.IsValid() && PendingToughness.IsReady() && !PendingStrike.IsValid() && !PendingMeshes.IsValid() && !PendingRefine.IsValid())
 	{
@@ -614,7 +618,7 @@ void ASliceBlockActor::Tick(float DeltaSeconds)
 				LastFollowed = (float)Along;
 				UE_LOG(LogSliceSim, Log, TEXT("Score: the cracks ran along %.0f%% of the scored line near the blow (%d points of it)."), Along * 100.0, Near);
 				FVector3d OnLine;
-				if (Sim.NearestScore(Result.Op->Point, 12.0, OnLine))   // said only of a blow that was aimed at a line
+				if (Sim.NearestScore(Result.Op->Point, 12.0, OnLine, Result.Op->Target))   // said only of a blow that was aimed at a line
 				{
 					Result.Message += Along >= 0.6 ? TEXT(" It followed the scored line.") : Along >= 0.3 ? TEXT(" It followed part of the scored line.")
 						: TEXT(" It did not follow the scored line.");
@@ -866,7 +870,7 @@ bool ASliceBlockActor::UseTool(ESliceDemoTool Tool, FVector Origin, FVector Dire
 	{
 		FVector3d On;
 		FSliceHit Seated;
-		if (Sim.NearestScore(Hit.Point, ScoreSeatVoxels, On)
+		if (Sim.NearestScore(Hit.Point, ScoreSeatVoxels, On, Hit.Piece)
 			&& Sim.Trace(Sim.Layout().Pieces[Hit.Piece], On - Hit.Ray * (8.0 * Sim.Vox()), Hit.Ray, Seated)
 			&& (Seated.Point - On).Length() < 3.0 * Sim.Vox())
 		{
@@ -886,6 +890,121 @@ bool ASliceBlockActor::UseTool(ESliceDemoTool Tool, FVector Origin, FVector Dire
 	});
 	Say(bChisel ? TEXT("Chiselling...") : TEXT("Working out the cracks..."));
 	return true;
+}
+
+// ---- carrying a piece -------------------------------------------------------------------------------------
+
+// A carried piece goes most of the way to where it is wanted in a tenth of a second (18 e-folds a second), at
+// no more than 12 m a second; its turning dies down likewise; and it is kept this far clear of the ground.
+static constexpr double CarryRate = 18.0, CarrySpeed = 1200.0, CarryCalm = 12.0, CarryGap = 0.5;
+
+bool ASliceBlockActor::BeginDrag(FVector Origin, FVector Direction)
+{
+	EndDrag();
+	FSliceHit Hit;
+	if (!bReady || !bPhysics || IsBusy() || !BestHit(Origin, Direction, Hit)) return false;
+	UDynamicMeshComponent* M = MeshOf(Hit.Piece);
+	if (!M || !M->IsSimulatingPhysics()) return false;
+	const FVector At = ToWorld(Hit.Piece, Hit.Point);
+	Dragged = Hit.Piece;
+	DragFar = FMath::Max(100.0, FVector::Distance(Origin, At));   // not into the person who carries it
+	DragHold = M->GetCenterOfMass() - At;   // the body's middle: the mesh's own origin is the block's, far from a piece
+	return true;
+}
+
+void ASliceBlockActor::DragTo(FVector Origin, FVector Direction, FVector Along)
+{
+	UDynamicMeshComponent* M = MeshOf(Dragged);
+	UWorld* World = GetWorld();
+	if (!M || !World || !M->IsSimulatingPhysics())
+	{
+		EndDrag();
+		return;
+	}
+	if (!bDragHeld)
+	{
+		// In the hand gravity does not pull on the piece.  With gravity it stayed on the ground and was dragged
+		// along it, held back by the ground's friction: in a turn of the head it trailed the crosshair by up to
+		// 28 degrees.  And the person passes through it, so that it cannot press on them, nor their steps on it.
+		bDragHeld = true;
+		if (Passing.Get() == M) Passing.Reset();
+		M->SetEnableGravity(false);
+		M->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	}
+	const FVector Middle = M->GetCenterOfMass();
+	FVector Want = Origin + Direction.GetSafeNormal() * DragFar + DragHold;
+
+	// Not into the ground: driven into it every frame the piece rattles.  Its lowest point, as it is turned now,
+	// is wanted just clear of the ground under the place.
+	double Lowest = M->Bounds.Origin.Z - M->Bounds.BoxExtent.Z;
+	const FKAggregateGeom& Shapes = M->GetSimpleCollisionShapes();
+	if (Shapes.ConvexElems.Num())
+	{
+		Lowest = TNumericLimits<double>::Max();
+		const FTransform Placed = M->GetComponentTransform();
+		for (const FKConvexElem& C : Shapes.ConvexElems)
+		{
+			const FTransform T = C.GetTransform() * Placed;
+			for (const FVector& P : C.VertexData) Lowest = FMath::Min(Lowest, T.TransformPosition(P).Z);
+		}
+	}
+	FHitResult Under;
+	const double Top = FMath::Max3(Origin.Z, Want.Z, Middle.Z) + 10.0;
+	if (World->LineTraceSingleByObjectType(Under, FVector(Want.X, Want.Y, Top), FVector(Want.X, Want.Y, Top - 100000.0),
+		FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(SliceCarry), false)))
+	{
+		Want.Z = FMath::Max(Want.Z, Under.ImpactPoint.Z + (Middle.Z - Lowest) + CarryGap);
+	}
+
+	// A speed that takes it a set share of the way there in this frame, however long the frame is, so that a long
+	// frame cannot throw it past the place.  Without substepping, physics steps no further in a frame than its
+	// longest step (a thirtieth of a second by default, which is shorter than a frame at 25 frames a second), so
+	// the speed is worked out for the step it will take.  A speed that would overshoot, should the whole frame be
+	// stepped after all, is not asked for.  The body keeps its collisions: it pushes other pieces aside.
+	const double Dt = FMath::Clamp((double)World->GetDeltaSeconds(), 0.002, 0.25);
+	const UPhysicsSettings* Physics = UPhysicsSettings::Get();
+	const double Step = Physics && !Physics->bSubstepping ? FMath::Min(Dt, (double)Physics->MaxPhysicsDeltaTime) : Dt;
+	const double Share = 1.0 - FMath::Exp(-CarryRate * Dt);
+	const FVector Speed = ((Want - Middle) * FMath::Min(Share / Step, 1.0 / Dt)).GetClampedToMaxSize(CarrySpeed)
+		+ Along * FMath::Min(Dt / Step, 2.0);
+	M->WakeAllRigidBodies();
+	M->SetPhysicsLinearVelocity(Speed);
+	M->SetPhysicsAngularVelocityInDegrees(M->GetPhysicsAngularVelocityInDegrees() * FMath::Exp(-CarryCalm * Dt));
+}
+
+void ASliceBlockActor::EndDrag()
+{
+	UDynamicMeshComponent* M = MeshOf(Dragged);
+	Dragged = -1;
+	if (M && bDragHeld)
+	{
+		M->SetEnableGravity(true);
+		if (M->IsSimulatingPhysics()) M->SetPhysicsLinearVelocity(M->GetPhysicsLinearVelocity().GetClampedToMaxSize(300.0));   // let go, not thrown
+		if (UDynamicMeshComponent* Before = Passing.Get()) Before->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+		Passing = M;
+		BlockPeopleAgain();
+	}
+	bDragHeld = false;
+}
+
+// A piece let go where a person stands would push them out of it, and down through the floor as easily as to the
+// side.  It goes on letting people through until none stands in it.
+void ASliceBlockActor::BlockPeopleAgain()
+{
+	UDynamicMeshComponent* M = Passing.Get();
+	if (!M) return;
+	if (UWorld* World = GetWorld())
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			const APawn* Person = It->IsValid() ? (*It)->GetPawn() : nullptr;
+			const UPrimitiveComponent* Body = Person ? Cast<UPrimitiveComponent>(Person->GetRootComponent()) : nullptr;
+			if (Body && Body->GetCollisionObjectType() == ECC_Pawn && M->IsSimulatingPhysics()
+				&& M->OverlapComponent(Body->GetComponentLocation(), Body->GetComponentQuat(), Body->GetCollisionShape())) return;
+		}
+	}
+	M->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+	Passing.Reset();
 }
 
 // ---- scored lines ----------------------------------------------------------------------------------------
@@ -916,6 +1035,7 @@ bool ASliceBlockActor::TraceTo(FVector Origin, FVector Direction)
 	FSliceScorePoint P;
 	P.Point = Hit.Point;
 	P.Inward = Hit.Inward.GetSafeNormal();
+	P.Piece = Hit.Piece;
 	if (Tracing.Num() && !bTraceBroken)
 	{
 		// The line runs on over the same piece, and over to a piece that still lies against it.
@@ -1014,6 +1134,7 @@ void ASliceBlockActor::ForgetGonePieces()
 	auto Gone = [&L](int32 Id) { return !L.Pieces.IsValidIndex(Id) || L.Pieces[Id].bGone; };
 	if (Gone(Picked)) Picked = -1;
 	if (Gone(Highlight)) Highlight = -1;
+	if (Gone(Dragged)) EndDrag();
 	for (auto It = Focus.CreateIterator(); It; ++It) if (Gone(*It)) It.RemoveCurrent();
 }
 
@@ -1126,6 +1247,7 @@ void ASliceBlockActor::StartAgain(int32 Statue, const FString& News)
 	ScoreWaiting.Reset();
 	LastFollowed = -1.0f;
 	FallingChips.Reset();
+	EndDrag();
 	Highlight = Picked = -1;
 	Focus.Reset();
 	StartFrom.Reset();

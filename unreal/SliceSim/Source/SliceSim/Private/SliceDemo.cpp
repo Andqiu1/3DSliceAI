@@ -388,6 +388,7 @@ void ASliceDemoController::SetMenuOpen(bool bOpen)
 {
 	if (!bWalking || bOpen == bMenu) return;
 	StopTracing();
+	StopCarrying();
 	if (Sliding >= 0) KeepMouseSpeed();
 	Sliding = -1;
 	bMenu = bOpen;
@@ -425,6 +426,7 @@ void ASliceDemoController::SetWalking(bool bOn)
 	UWorld* World = GetWorld();
 	if (!B || !World || bOn == bWalking) return;
 	StopTracing();
+	StopCarrying();
 	if (Sliding >= 0) KeepMouseSpeed();
 	Sliding = -1;
 	bMenu = false;
@@ -481,6 +483,7 @@ void ASliceDemoController::Walk()
 		SetWalking(true);
 		return;
 	}
+	KeepOnFloor(*Me);
 	const FRotator Facing(0.0, GetControlRotation().Yaw, 0.0);
 	const float Ahead = (IsInputKeyDown(EKeys::W) ? 1.0f : 0.0f) - (IsInputKeyDown(EKeys::S) ? 1.0f : 0.0f);
 	const float Aside = (IsInputKeyDown(EKeys::D) ? 1.0f : 0.0f) - (IsInputKeyDown(EKeys::A) ? 1.0f : 0.0f);
@@ -492,6 +495,41 @@ void ASliceDemoController::Walk()
 	else Me->UnCrouch();
 	if (IsInputKeyDown(EKeys::SpaceBar) && !Move->IsFalling()) Me->Jump();   // held, it jumps again on landing
 	if (WasInputKeyJustReleased(EKeys::SpaceBar)) Me->StopJumping();
+}
+
+// Pieces made under the feet, or thrown at them, can push the person down through the floor, and from there the
+// fall lasts minutes.  Everything in the level stands on the one floor, so anyone under it is set back on it, or
+// on the stone that lies on it there.
+void ASliceDemoController::KeepOnFloor(ASliceDemoWalker& Me)
+{
+	UWorld* World = GetWorld();
+	const UCapsuleComponent* Body = Me.GetCapsuleComponent();
+	if (!World || !Body) return;
+	const FVector At = Me.GetActorLocation();
+	const double HalfTall = Body->GetScaledCapsuleHalfHeight();
+	FCollisionQueryParams NoStones(SCENE_QUERY_STAT(SliceFloorOver), false, &Me);
+	for (const TWeakObjectPtr<ASliceBlockActor>& S : Stones) if (S.IsValid()) NoStones.AddIgnoredActor(S.Get());
+	// The floor's top is over the feet by more than a step: found from high above, down to the feet.
+	FHitResult Floor;
+	const FVector Feet(At.X, At.Y, At.Z - HalfTall + 20.0);
+	if (!World->LineTraceSingleByChannel(Floor, Feet + FVector(0.0, 0.0, 100000.0), Feet, ECC_WorldStatic, NoStones)) return;
+	FVector Stand(At.X, At.Y, Floor.ImpactPoint.Z + HalfTall + 2.0);
+	FHitResult Rest;   // on top of what lies there: the person's own shape, let down from well above it
+	const FCollisionQueryParams NotMe(SCENE_QUERY_STAT(SliceStandOn), false, &Me);
+	if (World->SweepSingleByChannel(Rest, Stand + FVector(0.0, 0.0, 1000.0), Stand, FQuat::Identity, ECC_Pawn, Body->GetCollisionShape(), NotMe)
+		&& !Rest.bStartPenetrating)
+	{
+		Stand = Rest.Location + FVector(0.0, 0.0, 2.0);
+	}
+	UE_LOG(LogSliceSim, Log, TEXT("The person was %.0f under the floor: set back on it."), Floor.ImpactPoint.Z - (At.Z - HalfTall));
+	Me.GetCharacterMovement()->StopMovementImmediately();
+	Me.TeleportTo(Stand, Me.GetActorRotation(), false, true);
+}
+
+void ASliceDemoController::StopCarrying()
+{
+	if (ASliceBlockActor* Held = Carrying.Get()) Held->EndDrag();
+	Carrying.Reset();
 }
 
 void ASliceDemoController::Run(ESliceDemoCommand Command)
@@ -684,6 +722,12 @@ void ASliceDemoController::LookTick(ASliceBlockActor& B)
 		{
 			B.Tell(TEXT("Too far to reach. Walk up to the stone."));
 		}
+		else if (Tool == ESliceDemoTool::Pick && bNear && B.BeginDrag(Origin, Direction))
+		{
+			// Held, the pick tool carries the piece in front of the person; let go at once, it picks it (below).
+			Carrying = &B;
+			CarryStart = FPlatformTime::Seconds();
+		}
 		else if (Tool != ESliceDemoTool::Trace)
 		{
 			B.UseTool(Tool, Origin, Direction);   // a miss says so
@@ -724,6 +768,22 @@ void ASliceDemoController::LookTick(ASliceBlockActor& B)
 		bTracing = false;
 		Trace.Reset();
 	}
+	if (ASliceBlockActor* Held = Carrying.Get())
+	{
+		if (IsInputKeyDown(EKeys::LeftMouseButton) && Held->GetDragged() >= 0)
+		{
+			// Along where the eyes look now, after this frame's turn of the head: the view that was last drawn
+			// is a frame old, and a piece set by it trails the crosshair by a frame's turn.  The person has yet
+			// to take this frame's step, and the piece takes it with them.
+			const APawn* Me = GetPawn();
+			Held->DragTo(Origin, GetControlRotation().Vector(), Me ? Me->GetVelocity() : FVector::ZeroVector);
+		}
+		else
+		{
+			StopCarrying();
+			if (FPlatformTime::Seconds() - CarryStart < 0.25) Held->UseTool(ESliceDemoTool::Pick, Origin, Direction);   // a click
+		}
+	}
 	if ((WasInputKeyJustPressed(EKeys::RightMouseButton) || WasInputKeyJustPressed(EKeys::MiddleMouseButton)) && !bTracing)
 	{
 		if (bNear) B.UseTool(ESliceDemoTool::Pick, Origin, Direction);
@@ -757,6 +817,13 @@ void ASliceDemoController::CursorTick(ASliceBlockActor& B)
 			B.BeginTrace();
 			TraceOver(B, Mouse, Mouse);
 		}
+		// With the pick tool a drag that starts on a piece carries it; a click without a drag picks it, as before.
+		StopCarrying();
+		if (Tool == ESliceDemoTool::Pick && !bOnMenu && !bWalking && DeprojectScreenPositionToWorld(Mouse.X, Mouse.Y, Origin, Direction)
+			&& B.BeginDrag(Origin, Direction))
+		{
+			Carrying = &B;
+		}
 	}
 	if (Sliding >= 0 && Hud && IsInputKeyDown(EKeys::LeftMouseButton))   // a slider follows the mouse while the button is held
 	{
@@ -769,12 +836,18 @@ void ASliceDemoController::CursorTick(ASliceBlockActor& B)
 		{
 			if (Mouse != Last) TraceOver(B, Last, Mouse);
 		}
+		else if (ASliceBlockActor* Held = Carrying.Get())
+		{
+			FVector Origin, Direction;   // the piece follows the mouse, as far from the eye as it was taken hold of
+			if (bDragging && DeprojectScreenPositionToWorld(Mouse.X, Mouse.Y, Origin, Direction)) Held->DragTo(Origin, Direction);
+		}
 		else if (bDragging)
 		{
 			Turn(Mouse.X - Last.X, Mouse.Y - Last.Y);
 		}
 		Last = Mouse;
 	}
+	if (Carrying.IsValid() && !IsInputKeyDown(EKeys::LeftMouseButton)) StopCarrying();
 	if (WasInputKeyJustPressed(EKeys::RightMouseButton)) Turned = Mouse;
 	if (IsInputKeyDown(EKeys::RightMouseButton) && !bTracing)   // the right button turns the view with any tool
 	{
@@ -969,6 +1042,7 @@ void ASliceDemoHUD::DrawHUD()
 		Hotbar();
 		News(true);
 		const FString Keys[] = { TEXT("Left click uses what you hold. Right click picks a piece."), TEXT("1 to 9 or the wheel: what you hold."),
+			TEXT("Pick (8), held on a piece, carries it."),
 			TEXT("E: menu.  Tab: view from outside.  Z: undo."),
 			FString::Printf(TEXT("%.0f frames a second, %s graphics."), PC->GetFramesPerSecond(), PC->IsFastGraphics() ? TEXT("fast") : TEXT("full")) };
 		const float Small = 0.85f * Ts;
@@ -1073,6 +1147,7 @@ void ASliceDemoHUD::DrawHUD()
 	else
 	{
 		Label(TEXT("Drag to turn, wheel to come closer."), Faint);
+		if (PC->Tool == ESliceDemoTool::Pick) Label(TEXT("Pick: drag a piece to carry it."), Faint);
 	}
 	Y += Pad - Gap;
 
