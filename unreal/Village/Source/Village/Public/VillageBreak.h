@@ -45,7 +45,19 @@ namespace village
 		double along, over;               // wood: strength along the fibres and across them
 		double flaws;                     // how uneven the strength is
 		double density;                   // kg per litre
+		double vary = 0;                  // how much longer or shorter than the others a stone may be, at each end, in units
 	};
+	/** Where a joint lies between its two neighbours, -1 to 1, by its number and its row in the texture: the same in Joints, in
+	 *  FVillageTextures::Lay and in CELL of unreal/setup_village.py.  The joints below the rows have the number LevelJoint. */
+	inline double jointShift(int unit, int row)
+	{
+		uint32_t h = (uint32_t)unit * 374761393u + (uint32_t)row * 668265263u + 1013904223u;
+		h = (h ^ (h >> 13)) * 1274126177u;
+		h ^= h >> 16;
+		return (double)(h & 65535u) / 32767.5 - 1.0;
+	}
+	constexpr int LevelJoint = 7777;
+	constexpr double LevelVary = 0.55;    // of vary: how much the heights of the rows differ
 	const Stuff& stuffOf(Material m);
 
 	/** Where a material's texture lies on a slab: its place in textures (1 = one texture) for a point (u, v). */
@@ -69,6 +81,11 @@ namespace village
 		void make(uint64_t seed);
 		/** Row and unit a point of the texture lies in. */
 		void unitAt(Material m, double x, double y, int64_t& row, int64_t& unit) const;
+		/** A place counted in rows, and in units of a row; and where the joint before one of them lies, counted the same way. */
+		double rowAt(Material m, double x, double y) const;
+		double alongAt(Material m, double x, double y, int64_t row) const;
+		double levelOf(Material m, int64_t row) const;
+		double jointOf(Material m, int64_t row, int64_t unit) const;
 	};
 
 	/** A corner of an outline.  Of the edge that starts here: the cell inside it, the one across (-1: none), and what lies there. */

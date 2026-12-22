@@ -38,13 +38,13 @@ namespace village
 		// Units per texture are the ones the texture network is given (scripts/train_village.py), rounded so that a
 		// texture repeats without a seam.
 		static const Stuff Table[NumMaterials] = {
-			/* OldBrick      */ { Family::Brick, 200, 7, 14, 0.5, false, true, 1.0, 0.22, 1, 1, 0.12, 1.8 },
-			/* RedBrick      */ { Family::Brick, 300, 20, 36, 15.0 / 36, false, true, 0.9, 0.20, 1, 1, 0.12, 1.8 },
-			/* Ashlar        */ { Family::Stone, 230, 4, 8, 0.5, false, true, 1.6, 0.20, 1, 1, 0.10, 2.4 },
+			/* OldBrick      */ { Family::Brick, 200, 7, 14, 0.5, false, true, 1.0, 0.22, 1, 1, 0.12, 1.8, 0.24 },
+			/* RedBrick      */ { Family::Brick, 300, 13, 36, 0.5, false, true, 0.9, 0.20, 1, 1, 0.12, 1.8, 0.05 },
+			/* Ashlar        */ { Family::Stone, 230, 4, 8, 0.5, false, true, 1.6, 0.20, 1, 1, 0.10, 2.4, 0.22 },
 			/* ClayPlaster   */ { Family::Plaster, 240, 0, 0, 0, false, true, 0.5, 1, 1, 1, 0.15, 1.6 },
 			/* GreyPlaster   */ { Family::Plaster, 240, 0, 0, 0, false, true, 0.6, 1, 1, 1, 0.15, 1.6 },
 			/* ClayTile      */ { Family::Tile, 330, 13, 23, 11.0 / 23, true, true, 0.6, 0.12, 1, 1, 0.12, 1.9 },
-			/* SlateTile     */ { Family::Tile, 380, 12, 24, 11.0 / 24, false, true, 0.7, 0.12, 1, 1, 0.12, 2.6 },
+			/* SlateTile     */ { Family::Tile, 240, 12, 14, 0.5, false, true, 0.7, 0.12, 1, 1, 0.12, 2.6, 0.08 },
 			/* Cobble        */ { Family::Stone, 210, 9, 10, 0.5, false, true, 1.5, 0.15, 1, 1, 0.12, 2.4 },
 			/* FloorPlanks   */ { Family::Wood, 300, 4, 28, 0, false, true, 1.1, 0.06, 3.5, 0.45, 0.2, 0.6 },
 			/* PaintedPlanks */ { Family::Wood, 205, 14, 0, 0, false, false, 1.1, 0.06, 3.5, 0.45, 0.2, 0.6 },
@@ -54,13 +54,14 @@ namespace village
 			/* Soil          */ { Family::Earth, 260, 0, 0, 0, false, true, 1, 1, 1, 1, 0.1, 1.6 },
 			/* DryGrass      */ { Family::Earth, 260, 0, 0, 0, false, true, 1, 1, 1, 1, 0.1, 1.6 },
 			/* Rock          */ { Family::Stone, 300, 0, 0, 0, false, true, 2.0, 1, 1, 1, 0.15, 2.6 },
-			// The mossy ones are old brick, cut stone and slate where it is damp (Panel::moss): the same joints, another skin.
-			/* MossyStone    */ { Family::Brick, 200, 7, 14, 0.5, false, true, 1.0, 0.22, 1, 1, 0.12, 1.8 },
-			/* MossyAshlar   */ { Family::Stone, 230, 4, 8, 0.5, false, true, 1.6, 0.20, 1, 1, 0.10, 2.4 },
-			/* FieldStone    */ { Family::Stone, 230, 9, 10, 0.5, false, true, 1.3, 0.13, 1, 1, 0.18, 2.4 },
-			/* GreyStone     */ { Family::Stone, 235, 7, 14, 0.5, false, true, 1.4, 0.18, 1, 1, 0.12, 2.5 },
-			/* MossySlate    */ { Family::Tile, 380, 12, 24, 11.0 / 24, false, true, 0.7, 0.12, 1, 1, 0.12, 2.6 },
-			/* WhiteBrick    */ { Family::Brick, 230, 9, 28, 0.5, false, true, 0.9, 0.20, 1, 1, 0.12, 1.8 },
+			// The mossy ones are old brick, cut stone and red brick where it is damp (Panel::moss): the same stones with moss on them.
+			// All brick, stone and slate is laid from photographs (scripts/export_village_photos.py, which has these numbers too).
+			/* MossyStone    */ { Family::Brick, 200, 7, 14, 0.5, false, true, 1.0, 0.22, 1, 1, 0.12, 1.8, 0.24 },
+			/* MossyAshlar   */ { Family::Stone, 230, 4, 8, 0.5, false, true, 1.6, 0.20, 1, 1, 0.10, 2.4, 0.22 },
+			/* FieldStone    */ { Family::Stone, 230, 8, 12, 0.5, false, true, 1.3, 0.13, 1, 1, 0.18, 2.4, 0.28 },
+			/* GreyStone     */ { Family::Stone, 235, 7, 14, 0.5, false, true, 1.4, 0.18, 1, 1, 0.12, 2.5, 0.24 },
+			/* MossyBrick    */ { Family::Brick, 300, 13, 36, 0.5, false, true, 0.9, 0.20, 1, 1, 0.12, 1.8, 0.05 },
+			/* WhiteBrick    */ { Family::Brick, 230, 9, 28, 0.5, false, true, 0.9, 0.20, 1, 1, 0.12, 1.8, 0.08 },
 		};
 		return Table[m < NumMaterials ? m : 0];
 	}
@@ -77,9 +78,33 @@ namespace village
 	void Joints::unitAt(Material m, double x, double y, int64_t& row, int64_t& unit) const
 	{
 		const Stuff& s = stuffOf(m);
-		const double across = s.upright ? x : y, along = s.upright ? y : x;
-		row = s.down ? (int64_t)std::floor(across * s.down + shiftV[m]) : 0;
-		unit = s.across ? (int64_t)std::floor(along * s.across + shiftU[m] + fraction(row * s.bond)) : 0;
+		row = unit = 0;
+		// A stone reaches a little into its neighbour's place or gives some of its own away.
+		if (s.down)
+		{
+			const double r = rowAt(m, x, y);
+			row = (int64_t)std::floor(r);
+			if (r < levelOf(m, row)) --row; else if (r >= levelOf(m, row + 1)) ++row;
+		}
+		if (s.across)
+		{
+			const double c = alongAt(m, x, y, row);
+			unit = (int64_t)std::floor(c);
+			if (c < jointOf(m, row, unit)) --unit; else if (c >= jointOf(m, row, unit + 1)) ++unit;
+		}
+	}
+	double Joints::rowAt(Material m, double x, double y) const { const Stuff& s = stuffOf(m); return (s.upright ? x : y) * s.down + shiftV[m]; }
+	double Joints::alongAt(Material m, double x, double y, int64_t row) const { const Stuff& s = stuffOf(m); return (s.upright ? y : x) * s.across + shiftU[m] + fraction(row * s.bond); }
+	double Joints::levelOf(Material m, int64_t row) const
+	{
+		const Stuff& s = stuffOf(m);
+		return row + (s.vary > 0 ? LevelVary * s.vary * jointShift(LevelJoint, (int)(((row % s.down) + s.down) % s.down)) : 0.0);
+	}
+	double Joints::jointOf(Material m, int64_t row, int64_t unit) const
+	{
+		const Stuff& s = stuffOf(m);
+		const int d = std::max(1, s.down);
+		return unit + (s.vary > 0 ? s.vary * jointShift((int)(((unit % s.across) + s.across) % s.across), (int)(((row % d) + d) % d)) : 0.0);
 	}
 
 	// ---- Slab -------------------------------------------------------------------------------------------------------
@@ -115,7 +140,7 @@ namespace village
 		f.u0 = unitHash(mix(panel->salt * 2654435761ull + m * 97ull));
 		f.v0 = unitHash(mix(panel->salt * 40503ull + m * 193ull + 5));
 		// Courses of masonry are level from wall to wall, so corners meet: the texture hangs from the world's height.
-		if (built(s.family) && !s.upright && std::fabs(panel->V.z) > 0.99) f.v0 = fraction(panel->origin.z / s.tile);
+		if (built(s.family) && !s.upright && std::fabs(panel->V.z) > 0.99) f.v0 = fraction(-panel->origin.z / s.tile);
 		return f;
 	}
 	int64_t Slab::unitOf(int i, int j) const
@@ -148,6 +173,33 @@ namespace village
 		if ((cell[c] | cell[next]) & (HalfFront | HalfBack)) k *= 0.4;
 		const uint8_t cracked = (up ? crackUp : crackRight)[c];
 		return cracked ? k * 0.15 : k;
+	}
+
+	namespace
+	{
+		/** Breaks one unit (units[a] to units[b], sorted by cell) across its long side, somewhere in its middle half: of its two parts
+		 *  the one with more of `near` in it goes, the other stays. */
+		template <class Near, class Put> void snapUnit(const std::vector<std::pair<int64_t, int>>& units, size_t a, size_t b, int w, uint64_t salt, const Near& near, const Put& put)
+		{
+			int i0 = 1 << 30, i1 = -1, j0 = 1 << 30, j1 = -1;
+			for (size_t k = a; k < b; ++k)
+			{
+				const int i = units[k].second % w, j = units[k].second / w;
+				i0 = std::min(i0, i); i1 = std::max(i1, i); j0 = std::min(j0, j); j1 = std::max(j1, j);
+			}
+			const bool wide = i1 - i0 >= j1 - j0;
+			const int from = wide ? i0 : j0, n = wide ? i1 - i0 + 1 : j1 - j0 + 1;
+			if (n < 2) { for (size_t k = a; k < b; ++k) put(units[k].second, true); return; }
+			const uint64_t h = hashOf(salt, 72, (uint64_t)units[a].first);
+			const double cut = from + clamp(n * (0.3 + 0.4 * unitHash(h)), 1.0, n - 1.0), lean = 0.5 * unitHash(mix(h)) - 0.25;
+			const auto first = [&](int c) { const int i = c % w, j = c / w; return (wide ? i + 0.5 + lean * (j - j0) : j + 0.5 + lean * (i - i0)) < cut; };
+			int here = 0, there = 0;
+			for (size_t k = a; k < b; ++k) if (near(units[k].second)) ++(first(units[k].second) ? here : there);
+			const bool go = here != there ? here > there : (h & 1) != 0;
+			std::vector<uint8_t> off(b - a);                                       // asked first, since `near` looks at what is put
+			for (size_t k = a; k < b; ++k) off[k - a] = first(units[k].second) == go;
+			for (size_t k = a; k < b; ++k) put(units[k].second, off[k - a] != 0);
+		}
 	}
 
 	void Slab::make(const Panel& p, const Joints& js)
@@ -206,7 +258,11 @@ namespace village
 					size_t b = a; int n = 0;
 					while (b < units.size() && units[b].first == units[a].first) n += gone[units[b++].second];
 					const bool all = 2 * n > (int)(b - a);
-					for (size_t k = a; k < b; ++k) gone[units[k].second] = all;
+					// On the rim some have snapped, and one half still sits in the wall.
+					const Family f = stuffOf(bulkOf(p)).family;
+					const bool rim = n && n < (int)(b - a) && unitHash(hashOf(salt, 71, (uint64_t)units[a].first)) < (f == Family::Brick ? 0.3 : f == Family::Tile ? 0.05 : 0.0);        // more would cost too many triangles
+					if (rim) snapUnit(units, a, b, w, salt, [&](int c) { return gone[c] != 0; }, [&](int c, bool off) { gone[c] = off; });
+					else for (size_t k = a; k < b; ++k) gone[units[k].second] = all;
 					a = b;
 				}
 			}
@@ -269,13 +325,9 @@ namespace village
 			js.unitAt(m, a.x, a.y, r0, c0);
 			js.unitAt(m, b.x, b.y, r1, c1);
 			if (r0 == r1 && c0 == c1) return -1;
-			const auto place = [&](V2 p, int64_t row, bool rows)
-			{
-				const double across = s.upright ? p.x : p.y, along = s.upright ? p.y : p.x;
-				return rows ? across * s.down + js.shiftV[m] : along * s.across + js.shiftU[m] + fraction(row * s.bond);
-			};
 			const bool rows = r0 != r1;
-			const double f0 = place(a, r0, rows), f1 = place(b, r1, rows), line = std::max(std::floor(f0), std::floor(f1));
+			const double f0 = rows ? js.rowAt(m, a.x, a.y) : js.alongAt(m, a.x, a.y, r0), f1 = rows ? js.rowAt(m, b.x, b.y) : js.alongAt(m, b.x, b.y, r1);
+			const double line = rows ? js.levelOf(m, std::max(r0, r1)) : js.jointOf(m, r0, std::max(c0, c1));
 			return std::fabs(f1 - f0) < 1e-9 ? 0.5 : clamp((line - f0) / (f1 - f0), 0, 1);
 		}
 	}
@@ -740,15 +792,21 @@ namespace village
 			default: break;
 			}
 		const uint8_t sideLight = (uint8_t)((frontLight + backLight) / 2);
-		// Sandstone breaks to sand, not to grey rock: 30 is rock in its colour (SKIN in unreal/setup_village.py).
-		const auto shown = [&](Material m) { return (uint8_t)(m == Rock && P.front == Ashlar ? 30 : m); };
+		// What a break shows is not what the weathered face shows (SKIN in unreal/setup_village.py): 30 is rock in the colour of
+		// sandstone, 31 baked clay full of grit, 32 the grey stone of the oldest walls.
+		const auto shown = [&](Material m, uint8_t broken)
+		{
+			if (m == Rock) return (uint8_t)(P.front == Ashlar ? 30 : m);
+			if (broken <= 200) return (uint8_t)m;                                // the next leaf of the wall is laid like the first one
+			return (uint8_t)(m == RedBrick || m == WhiteBrick || m == MossyBrick ? 31 : m == OldBrick || m == MossyStone || m == GreyStone || m == FieldStone ? 32 : m);
+		};
 		const bool mirrored = (P.U.cross(P.V).dot(P.N) < 0) != WindingOut;       // which way round the front's triangles go
 
 		const auto put = [&](double u, double v, double t, const V3& n, const V3& a, const V3& b, V2 tex, Material m, uint8_t light, uint8_t broken, uint8_t crack)
 		{
 			const V3 p = P.at(u, v, t) - origin;
 			out.vertices.push_back({ (float)p.x, (float)p.y, (float)p.z, (float)n.x, (float)n.y, (float)n.z, (float)a.x, (float)a.y, (float)a.z, (float)b.x, (float)b.y, (float)b.z,
-				(float)tex.x, (float)tex.y, shown(m), light, broken, crack });
+				(float)tex.x, (float)tex.y, shown(m, broken), light, broken, crack });
 		};
 		// Moss: thick at the foot of a wall, thinner above; on a roof it is the eaves that stay wet.  255 is kept for cracks.
 		const auto damp = [&](double v) { return (uint8_t)(204 * clamp(P.moss * (1.12 - 0.5 * v / std::max(1.0, P.height)), 0.0, 1.0)); };
@@ -801,6 +859,7 @@ namespace village
 				}
 			}
 		};
+		const auto folds = [&](Material m, uint8_t broken) { return !broken && T > 12 && built(stuffOf(m).family) && P.kind != Kind::Roof; };
 		// A strip between two places of the outline, from depth t0 to t1, with a hard normal of its own.
 		const auto wall = [&](const V3 (&q)[4], const V2 (&uv)[4], const double (&t)[4], const V2& way, Material m, uint8_t light, uint8_t broken)
 		{
@@ -813,14 +872,19 @@ namespace village
 			if (flip) n = n * -1;
 			const Frame f = frame(m, false);
 			const bool sideways = std::fabs(way.y) > std::fabs(way.x);       // the side looks along U: it is spanned by the depth and V
+			// The front's stones go on round the corner.  The top of a wall is seen from both sides, so there they go on from both.
+			const bool far = !sideways && folds(m, broken) && t[0] + t[2] > T;
+			const double s = ((sideways ? way.y > 0 : way.x < 0) ? 1 : -1) * (far ? -1 : 1);
 			V3 a, b;
-			axes(f, sideways ? P.N * -1 : P.U, sideways ? P.V : P.N, a, b);
+			axes(f, sideways ? P.N * -s : P.U, sideways ? P.V : P.N * -s, a, b);
 			const uint32_t first = (uint32_t)out.vertices.size();
 			for (int k = 0; k < 4; ++k)
 			{
-				const V2 tex = sideways ? f.at(t[k], uv[k].y) : f.at(uv[k].x, -t[k]);
+				const double in = far ? T - t[k] : t[k], on = far ? -s : s;
+				const V2 tex = sideways ? f.at(uv[k].x + on * in, uv[k].y) : f.at(uv[k].x, uv[k].y + on * in);
+				const uint8_t wet = broken || stuffOf(m).family == Family::Wood ? 0 : (uint8_t)(damp(uv[k].y) * (P.kind == Kind::Wall && P.building >= 0 ? clamp(1.0 - t[k] / T, 0.0, 1.0) : 1.0));
 				out.vertices.push_back({ (float)q[k].x, (float)q[k].y, (float)q[k].z, (float)n.x, (float)n.y, (float)n.z, (float)a.x, (float)a.y, (float)a.z, (float)b.x, (float)b.y, (float)b.z,
-					(float)tex.x, (float)tex.y, shown(m), light, broken, 0 });
+					(float)tex.x, (float)tex.y, shown(m, broken), light, broken, wet });
 			}
 			for (const uint32_t k : { 0u, 1u, 2u, 0u, 2u, 3u }) out.indices.push_back(first + k);
 			if (WindingOut != flip) for (size_t k = out.indices.size() - 6; k < out.indices.size(); k += 3) std::swap(out.indices[k + 1], out.indices[k + 2]);
@@ -842,7 +906,7 @@ namespace village
 		const auto edge = [&](const Point& z, const Point& a, const Point& b, double t0, double t1, bool broken, const V2& way, Material m, uint8_t mark)
 		{
 			const double d = t1 - t0;
-			const int parts = !broken ? 1 : d > 24 ? 4 : d > 10 ? 3 : d > 4.5 ? 2 : 1;
+			const int parts = !broken ? (std::fabs(way.y) <= std::fabs(way.x) && folds(m, mark) ? 2 : 1) : d > 24 ? 4 : d > 10 ? 3 : d > 4.5 ? 2 : 1;
 			for (int r = 0; r < parts; ++r)
 			{
 				const double s0 = t0 + d * r / parts, s1 = t0 + d * (r + 1) / parts;
@@ -917,7 +981,7 @@ namespace village
 					const size_t c = (size_t)j * w + i;
 					if (!(up ? crackUp : crackRight)[c] || !solid(i, j) || !solid(up ? i : i + 1, up ? j + 1 : j)) continue;
 					if (whole)                              // cracks show in the joints, and across a brick only now and then
-						if (const int64_t unit = unitOf(i, j); unit == unitOf(up ? i : i + 1, up ? j + 1 : j) && (up || unitHash(hashOf(salt, 54, (uint64_t)unit)) > 0.2 || (i + unit) % 5)) continue;
+						if (const int64_t unit = unitOf(i, j); unit == unitOf(up ? i : i + 1, up ? j + 1 : j) && (up || unitHash(hashOf(salt, 54, (uint64_t)unit)) > (fam == Family::Brick ? 0.5 : 0.25) || (i + unit) % 3)) continue;
 					if (fam == Family::Rotten && (P.grainAlongU > 0.5) != up && (i + 3 * j) % 7) continue;      // the cracks one sees in rot run with the fibres
 					// Along the grain a board opens in a few long splits, not beside every fibre.
 					if (fam == Family::Wood && (P.grainAlongU > 0.5) == up)
@@ -1342,12 +1406,13 @@ namespace village
 		if (blocky(fam) && (stuff.across || stuff.down) && !loose.empty())
 		{
 			std::vector<std::pair<int64_t, int>> units;
-			const int pad = (int)std::ceil(stuff.tile / std::max(1, std::min(stuff.across ? stuff.across : 99, stuff.down ? stuff.down : 99)) / Cell) + 1;
+			const int pad = (int)std::ceil(stuff.tile / std::max(1, std::min(stuff.across ? stuff.across : 99, stuff.down ? stuff.down : 99)) * (1 + 2 * stuff.vary) / Cell) + 1;
 			int a0 = s.w, a1 = 0, b0 = s.h, b1 = 0;
 			for (const int c : loose) { a0 = std::min(a0, c % s.w); a1 = std::max(a1, c % s.w); b0 = std::min(b0, c / s.w); b1 = std::max(b1, c / s.w); }
 			for (int j = std::max(0, b0 - pad); j <= std::min(s.h - 1, b1 + pad); ++j) for (int i = std::max(0, a0 - pad); i <= std::min(s.w - 1, a1 + pad); ++i) if (s.solid(i, j)) units.push_back({ s.unitOf(i, j), j * s.w + i });
 			std::sort(units.begin(), units.end());
-			const double through = clamp((fam == Family::Tile ? 0.3 : fam == Family::Rotten ? 0.2 : 0.12) + 0.12 * force + (tool == Tool::Pickaxe ? 0.1 : 0), 0, 0.6);     // how often a unit breaks in two
+			const double through = clamp((fam == Family::Tile ? 0.35 : fam == Family::Rotten ? 0.2 : fam == Family::Brick ? 0.42 : 0.16) + 0.12 * force + (tool == Tool::Pickaxe ? 0.1 : 0), 0, 0.72);     // how often a unit breaks in two
+			std::vector<std::pair<size_t, size_t>> snaps;
 			const int64_t struck = s.solid(hi, hj) ? s.unitOf(hi, hj) : -1;
 			for (size_t a = 0; a < units.size();)
 			{
@@ -1355,13 +1420,64 @@ namespace village
 				while (b < units.size() && units[b].first == units[a].first) n += label[units[b++].second] == 0;
 				const double share = (double)n / (double)(b - a);
 				const bool whole = unitHash(hashOf(salt, 12, (uint64_t)units[a].first)) > through;
-				if (n && whole)
+				if (fam != Family::Rotten && !whole && units[a].first != struck)
+				{
+					// It snaps: the half on the side of the hole goes, the other stays in the wall.  One that only touches the hole
+					// may snap too.
+					bool beside = n > 0;
+					for (size_t k = a; k < b && !beside; ++k)
+					{
+						const int c = units[k].second, i = c % s.w;
+						beside = (i > 0 && label[c - 1] == 0) || (i + 1 < s.w && label[c + 1] == 0);
+					}
+					if (beside && (n || unitHash(hashOf(salt, 14, (uint64_t)units[a].first)) < 0.5)) snaps.push_back({ a, b });
+				}
+				else if (n && whole)
 				{
 					const bool go = share > 0.42 || units[a].first == struck;
 					for (size_t k = a; k < b; ++k) label[units[k].second] = go ? 0 : -1;
 				}
 				a = b;
 			}
+			for (const auto& q : snaps)
+				snapUnit(units, q.first, q.second, s.w, salt, [&](int c)
+				{
+					const int i = c % s.w;
+					return label[c] == 0 || (i > 0 && label[c - 1] == 0) || (i + 1 < s.w && label[c + 1] == 0);
+				}, [&](int c, bool off) { label[c] = off ? 0 : -1; });
+			// What hangs on by a corner comes along, and no brick goes that lies apart from the hole.
+			for (int round = 0; round < 2; ++round)
+				for (size_t a = 0; a < units.size();)
+				{
+					size_t b = a; int open = 0, held = 0;
+					for (; b < units.size() && units[b].first == units[a].first; ++b)
+					{
+						const int c = units[b].second, i = c % s.w, j = c / s.w;
+						if (label[c] == 0) continue;
+						const auto side = [&](int x, int y) { if (x < 0 || y < 0 || x >= s.w || y >= s.h) { ++held; return; } const int d = y * s.w + x; if (label[d] == 0 || !s.solid(x, y)) ++open; else if (s.unitOf(x, y) != units[a].first) ++held; };
+						side(i - 1, j); side(i + 1, j); side(i, j - 1); side(i, j + 1);
+					}
+					if (open && held < 0.38 * (open + held)) for (size_t k = a; k < b; ++k) label[units[k].second] = 0;
+					a = b;
+				}
+			std::vector<int> group(label.size(), -1), todo;
+			std::vector<std::pair<int, bool>> groups;                                   // how many cells, and whether it reaches an opening
+			for (const auto& q : units)
+			{
+				if (label[q.second] != 0 || group[q.second] >= 0) continue;
+				const int id = (int)groups.size();
+				groups.push_back({ 0, false });
+				todo.assign(1, q.second); group[q.second] = id;
+				while (!todo.empty())
+				{
+					const int c = todo.back(), i = c % s.w, j = c / s.w; todo.pop_back(); ++groups[id].first;
+					const auto step = [&](int x, int y) { if (x < 0 || y < 0 || x >= s.w || y >= s.h) return; const int d = y * s.w + x; if (!s.solid(x, y)) groups[id].second = true; else if (label[d] == 0 && group[d] < 0) { group[d] = id; todo.push_back(d); } };
+					step(i - 1, j); step(i + 1, j); step(i, j - 1); step(i, j + 1);
+				}
+			}
+			int most = 0;
+			for (const auto& g : groups) most = std::max(most, g.first);
+			for (const auto& q : units) if (label[q.second] == 0 && !groups[group[q.second]].second && groups[group[q.second]].first < most) label[q.second] = -1;
 			loose.clear();
 			for (int c = 0; c < (int)label.size(); ++c) if (label[c] == 0) loose.push_back(c);
 		}

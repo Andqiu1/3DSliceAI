@@ -8,6 +8,7 @@ namespace village
 	{
 		constexpr double Pi = 3.14159265358979323846;
 		uint8_t byteOf(double v) { return (uint8_t)std::lround(std::min(1.0, std::max(0.0, v)) * 255); }
+		double smoothstep(double a, double b, double x) { const double t = std::min(1.0, std::max(0.0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 		struct Color { double r, g, b; };
 
 		/** Adds a triangle so that it is seen from the side its normal points to. */
@@ -59,13 +60,20 @@ namespace village
 			}
 		}
 
+		/** Two triangles on which the plant material draws a tuft of grass (kind 0) or a twig with leaves (kind 2).  p: the middle of its foot. */
+		void card(Mesh& m, V3 p, V3 wide, V3 tall, V3 n, V3 seen, Color c, double low, double top, int kind, int which)
+		{
+			const auto one = [&](double x, double y, double sway) { return put(m, p + wide * (x - 0.5) + tall * y, n, wide.unit(), tall.unit(), which + 0.001 + 0.998 * x, kind + y, byteOf(c.r), byteOf(c.g), byteOf(c.b), byteOf(sway)); };
+			const uint32_t a = one(0, 0, low), b = one(1, 0, low), d = one(1, 1, top), e = one(0, 1, top);
+			face(m, a, b, d, seen);
+			face(m, a, d, e, seen);
+		}
+
+		/** A twig with leaves. */
 		void leaf(Mesh& m, V3 p, V3 way, V3 up, double size, Color c, double sway)
 		{
 			const V3 side = way.cross(up).unit(), n = (up + V3{ 0, 0, 0.8 }).unit();
-			const auto one = [&](V3 q, double shade) { return put(m, q, n, way, side, 0, 0, byteOf(c.r * shade), byteOf(c.g * shade), byteOf(c.b * shade), byteOf(sway)); };
-			const uint32_t a = one(p, 0.7), b = one(p + way * (0.55 * size) + side * (0.34 * size), 1), d = one(p + way * size, 1.1), e = one(p + way * (0.55 * size) - side * (0.34 * size), 1);
-			face(m, a, b, d, up);
-			face(m, a, d, e, up);
+			card(m, p, side * size, way * size, n, up, c, sway, sway, 2, Random(hashOf((uint64_t)(int64_t)(p.x * 100), (uint64_t)(int64_t)(p.y * 100))).pick(40));
 		}
 
 		void branch(Mesh& wood, Mesh& leaves, V3 from, V3 way, double length, double radius, int depth, bool leafy, bool plain, Color color, Random& r)
@@ -93,28 +101,37 @@ namespace village
 					}
 				}
 				if (leafy && depth > 0)
-					for (int c = 0; c < (plain ? 7 : depth == 1 ? 3 : 5); ++c)
+					for (int c = 0; c < (plain ? 6 : depth == 1 ? 3 : 4); ++c)
 					{
 						const V3 out = V3{ r.range(-1, 1), r.range(-1, 1), r.range(-0.6, 0.7) }.unit();
 						const double shade = r.range(0.65, 1.15);
-						leaf(leaves, p + (q - p) * r.unit(), out, V3{ r.range(-0.7, 0.7), r.range(-0.7, 0.7), 1 }.unit(), r.range(15, 30) * (plain ? 2.2 : 1.0), { color.r * shade, color.g * shade, color.b * shade }, 0.5);
+						leaf(leaves, p + (q - p) * r.unit(), out, V3{ r.range(-0.7, 0.7), r.range(-0.7, 0.7), 1 }.unit(), r.range(24, 46) * (plain ? 1.9 : 1.0), { color.r * shade, color.g * shade, color.b * shade }, 0.5);
 					}
 				p = q;
 				rad = next;
 			}
 		}
 
-		void tuft(Mesh& m, V3 p, V3 ground, double size, Color c, int blades, Random& r)
+		void tuft(Mesh& m, V3 p, V3 ground, double size, Color c, int cards, Random& r)
 		{
-			for (int k = 0; k < blades; ++k)
+			const double turn = r.range(0, Pi);
+			for (int k = 0; k < cards; ++k)
 			{
-				const double a = r.range(0, 2 * Pi), lean = r.range(0.12, 0.65), h = size * r.range(0.6, 1.15), wide = r.range(0.35, 0.8) * (0.4 + size / 40);
-				const V3 out{ std::cos(a), std::sin(a), 0 }, side{ -out.y, out.x, 0 }, foot = p + out * r.range(0, 11);
-				const double shade = r.range(0.75, 1.2);
-				const V3 n = (ground + out * 0.25).unit();
-				const auto one = [&](V3 q, double s, double sway) { return put(m, q, n, side, out, 0, 0, byteOf(c.r * s * shade), byteOf(c.g * s * shade), byteOf(c.b * s * shade), byteOf(sway)); };
-				const uint32_t i = one(foot - side * wide - V3{ 0, 0, 3 }, 0.45, 0), j = one(foot + side * wide - V3{ 0, 0, 3 }, 0.45, 0), t = one(foot + out * (h * lean) + V3{ 0, 0, h }, 1.1, 0.35);
-				face(m, i, j, t, out);
+				const double a = turn + Pi * k / cards, h = size * r.range(0.85, 1.15);
+				const V3 side{ std::cos(a), std::sin(a), 0 }, out{ -side.y, side.x, 0 };
+				card(m, p + out * r.range(-0.12, 0.12) * size - V3{ 0, 0, 2 }, side * (1.35 * h), V3{ 0, 0, h } + out * (r.range(-0.2, 0.2) * h), ground, out, c, 0, 0.35, 0, r.pick(40));
+			}
+		}
+
+		/** Nettles and docks: a few twigs that rise from one place. */
+		void weed(Mesh& m, V3 p, V3 ground, double size, Color c, Random& r)
+		{
+			const double turn = r.range(0, 2 * Pi);
+			for (int k = 0, n = 3 + r.pick(3); k < n; ++k)
+			{
+				const double a = turn + 2 * Pi * k / n + r.range(-0.4, 0.4), h = size * r.range(0.6, 1.15);
+				const V3 out{ std::cos(a), std::sin(a), 0 }, way = (out * r.range(0.15, 0.75) + V3{ 0, 0, 1 }).unit(), side = V3{ -out.y, out.x, 0 };
+				card(m, p + out * 3 - V3{ 0, 0, 2 }, side * h, way * h, (ground + out * 0.35).unit(), V3{ 0, 0, 1 }, c, 0, 0.25, 2, r.pick(40));
 			}
 		}
 
@@ -275,20 +292,21 @@ namespace village
 				const V2 mid{ low.x + (i + 0.5) * S, low.y + (j + 0.5) * S };
 				double half = 0;
 				const double lane = plan.distanceToLane(mid, &half) - half;
-				const bool wall = c[0] < 120 && plan.insideBuilding(mid, 120), near = lane < 1100 || wall || plan.insideBuilding(mid, 700);
-				double want = (near ? 4.2 : 1.15) * much + (near ? 0.9 : 0.25) * soil;
-				if (wall) want = std::max(want, 3.0);
-				if (c[0] > 90) want = 0.12;                          // between the cobbles, here and there
+				const bool wall = plan.insideBuilding(mid, 95), near = lane < 1100 || wall || plan.insideBuilding(mid, 700);
+				double want = (near ? 4.0 : 1.2) * much + (near ? 1.2 : 0.3) * soil;
+				if (c[0] > 90) want = 0.65 * smoothstep(0.35, 0.75, 0.5 + 0.5 * noise(plan.seed + 79, mid.x / 420, mid.y / 420));      // between the cobbles, in patches
+				if (wall) want = std::max(want, c[0] > 90 ? 2.2 : 3.4);      // weeds stand along every wall
 				for (int k = 0, most = (int)want + r.chance(want - (int)want); k < most; ++k)
 				{
 					const V2 p{ mid.x + r.range(-0.5, 0.5) * S, mid.y + r.range(-0.5, 0.5) * S };
 					if (plan.insideBuilding(p, 4)) continue;
-					const double patch = 0.5 + 0.5 * noise(plan.seed + 77, p.x / 700, p.y / 700), dry = std::min(1.0, std::max(0.0, 0.6 + 0.8 * noise(plan.seed + 78, p.x / 2600, p.y / 2600) + r.range(-0.2, 0.2)));
-					const Color green{ 0.120, 0.135, 0.040 }, straw{ 0.33, 0.265, 0.125 };
+					const double patch = 0.5 + 0.5 * noise(plan.seed + 77, p.x / 700, p.y / 700), dry = std::min(1.0, std::max(0.0, 0.34 + 0.8 * noise(plan.seed + 78, p.x / 2600, p.y / 2600) + r.range(-0.2, 0.2)));
+					const Color green{ 0.082, 0.125, 0.030 }, straw{ 0.30, 0.265, 0.120 };
 					const Color mixed{ green.r + (straw.r - green.r) * dry, green.g + (straw.g - green.g) * dry, green.b + (straw.b - green.b) * dry };
 					const int a = std::min(N - 2, x0 + i), b = std::min(N - 2, y0 + j);
 					const V3 n = V3{ high(a, b) - high(a + 1, b), high(a, b) - high(a, b + 1), S }.unit();
-					tuft(grass, V3{ p.x, p.y, plan.groundAt(p) } - origin, n, (c[0] > 90 ? 9 : 13 + 21 * patch) * r.range(0.8, 1.3) * (near ? 1.0 : 1.25), mixed, near ? 7 : 6, r);
+					if (r.chance(wall ? 0.28 : 0.05 * much)) { const double lush = r.range(0.75, 1.15); weed(grass, V3{ p.x, p.y, plan.groundAt(p) } - origin, n, r.range(24, wall ? 62 : 44), { 0.066 * lush, 0.118 * lush, 0.028 * lush }, r); }
+					else tuft(grass, V3{ p.x, p.y, plan.groundAt(p) } - origin, n, (c[0] > 90 ? (wall ? 16 : 10) : 15 + 22 * patch) * r.range(0.8, 1.3) * (near ? 1.0 : 1.3), mixed, near ? 3 : 2, r);
 				}
 			}
 		return origin;

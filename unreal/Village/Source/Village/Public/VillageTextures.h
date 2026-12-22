@@ -1,10 +1,12 @@
-// The village's 22 materials, made from its seed by the texture network, and the network that breaks things.
+// The village's 22 materials, made from its seed, and the network that breaks things.  The texture network makes 18 of them;
+// the four others are real photographs of old walls and roofs, whose stones are laid anew for every seed (Lay).
 //
 // Every material is one tile of 1024 x 1024 pixels that repeats without a seam (src/texsynth/tile.py: the hashed noise
 // and the joints repeat after 1024 pixels).  All of them sit in two texture arrays, colour with height (DXT5) and
 // normals (BC5), so one material and one draw call do for a whole house.
 //
-// The networks and their numbers lie in <project>/VillageData (scripts/export_unreal_village.py).  A seed's finished
+// The networks run on the processor or on the graphics card (SetOnCard; NNERuntimeORT, with DirectML on the card).  They
+// and their numbers lie in <project>/VillageData (scripts/export_unreal_village.py).  A seed's finished
 // textures are kept there or in Saved/Village, so they are made only once.
 #pragma once
 
@@ -13,7 +15,8 @@
 #include "UObject/StrongObjectPtr.h"
 
 class UTexture2DArray;
-namespace UE::NNE { class IModelCPU; class IModelInstanceCPU; }
+struct FVillageNetwork;
+namespace UE::NNE { class IModelInstanceRunSync; }
 
 DECLARE_LOG_CATEGORY_EXTERN(LogVillage, Log, All);
 
@@ -30,6 +33,12 @@ public:
 	static constexpr int32 Size = 1024, NumMips = 9, NumSlices = 22;    // down to 4 x 4, one block
 	VILLAGE_API static int32 BytesOfSlice();
 	VILLAGE_API static FString DataFolder();
+
+	/** Where networks that are read from now on will run.  A card that cannot do it leaves them to the processor. */
+	VILLAGE_API static void SetOnCard(bool bOnCard);
+	/** True if there is a graphics card with memory of its own, which runs them faster than a processor does. */
+	VILLAGE_API static bool IsCardBetter();
+	VILLAGE_API bool IsOnCard() const;
 
 	/** Reads the networks.  Null, with a reason, if they are not there. */
 	VILLAGE_API static TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> Load(FString& OutError);
@@ -67,15 +76,27 @@ private:
 		FLinearColor Mean = FLinearColor::Gray;
 	};
 	TArray<FMaterialDef> Materials;
+	/** A photograph of a wall, as large as it will be on the tile, and where its stones are, from joint to joint. */
+	struct FPhoto
+	{
+		int32 Across = 1, Down = 1, Side = 0, Key = 0;      // Key: walls with the same one are laid alike, bare or mossy
+		float Bond = 0.0f, Vary = 0.0f;        // how far each row is shifted, how much the stones differ in length
+		TArray<FVector4f> Units;               // left, top, right, bottom
+		TArray<FVector3f> Tones;               // the colour of each
+		TArray<uint8> Pixels;                  // colour and height
+	};
+	TMap<int32, FPhoto> Photos;
+	void ReadPhotos();
+	void Lay(const FPhoto& P, uint64 Seed, TArray<float>& Maps) const;
 	int32 Part = 512, Period = 1024, Stride = 4, NoiseCh = 16, NoiseStages = 8, Start = 0, Count = 0, EmbedDim = 0;
 	double ShiftU = 0.37, ShiftV = 0.61;
 	uint32 Stamp = 0;                          // tells which model made kept textures
 	TArray<FIntPoint> Coarse, Stages;
-	TSharedPtr<UE::NNE::IModelCPU> Model;
+	TSharedPtr<FVillageNetwork> Model;
 	FCriticalSection Lock;
-	TArray<TSharedPtr<UE::NNE::IModelInstanceCPU>> Idle;
-	TSharedPtr<UE::NNE::IModelInstanceCPU> Take();
-	void GiveBack(TSharedPtr<UE::NNE::IModelInstanceCPU> Runner);
+	TArray<TSharedPtr<UE::NNE::IModelInstanceRunSync>> Idle;
+	TSharedPtr<UE::NNE::IModelInstanceRunSync> Take();
+	void GiveBack(TSharedPtr<UE::NNE::IModelInstanceRunSync> Runner);
 
 	void White(uint64 Seed, int32 X0, int32 Y0, int32 N, int32 Channels, int32 Level, int32 Cells, float* Out) const;
 	void CoarseField(uint64 Seed, int32 X0, int32 Y0, int32 N, int32 F, int32 Channels, int32 Level, int32 Cells, float* Out) const;
@@ -90,7 +111,7 @@ public:
 	static TSharedPtr<FVillagePanelNet, ESPMode::ThreadSafe> Load(FString& OutError);
 	bool Run(const float* In, float* Out);
 private:
-	TSharedPtr<UE::NNE::IModelCPU> Model;
-	TSharedPtr<UE::NNE::IModelInstanceCPU> Runner;
+	TSharedPtr<FVillageNetwork> Model;
+	TSharedPtr<UE::NNE::IModelInstanceRunSync> Runner;
 	FCriticalSection Lock;
 };

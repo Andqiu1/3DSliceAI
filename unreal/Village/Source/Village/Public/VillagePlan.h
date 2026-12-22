@@ -66,7 +66,7 @@ namespace village
 	{
 		OldBrick, RedBrick, Ashlar, ClayPlaster, GreyPlaster, ClayTile, SlateTile, Cobble,
 		FloorPlanks, PaintedPlanks, Pine, RottenWood, Trail, Soil, DryGrass, Rock,
-		MossyStone, MossyAshlar, FieldStone, GreyStone, MossySlate, WhiteBrick, NumMaterials
+		MossyStone, MossyAshlar, FieldStone, GreyStone, MossyBrick, WhiteBrick, NumMaterials
 	};
 
 	enum class Kind : uint8_t { Wall, Roof, Floor, Beam, Door, Step, Chimney, Garden, Fence, Prop, Trim };

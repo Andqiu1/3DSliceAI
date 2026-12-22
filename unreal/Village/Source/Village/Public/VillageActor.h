@@ -45,6 +45,10 @@ public:
 	/** Threads that make a new seed's textures, at most: never more than the processor has cores or the memory room for. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village", meta = (ClampMin = "0", ClampMax = "16")) int32 TextureThreads = 8;
 
+	/** Whether the networks that make textures and breaks run on the graphics card.  Kept for the next time; not while the village is made. */
+	UFUNCTION(BlueprintCallable, Category = "Village") void SetNetworksOnCard(bool bOnCard);
+	UFUNCTION(BlueprintPure, Category = "Village") bool AreNetworksOnCard() const { return bNetworksOnCard; }
+
 	/** Makes the village of a seed, in place of the one that is there. */
 	UFUNCTION(BlueprintCallable, Category = "Village") void Build(int64 NewSeed);
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsReady() const { return bReady; }
@@ -58,6 +62,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Village") int32 GetTexturesDue() const { return TexturesDue; }
 	double GetTextureProgress(double& SecondsLeft) const;
 
+	/** While a tool is on its way: works out what its blow will do, on a copy of the wall, so that the wall breaks in the frame the
+	 *  blow lands.  Call it every frame of the swing: it starts anew when the aim moves on. */
+	UFUNCTION(BlueprintCallable, Category = "Village") void Aim(const FVector& Eyes, const FVector& Way, const FVector& Up, EVillageTool Tool, double Power, double Reach);
+	/** Nothing is left to work out for the blow aimed at: it may land. */
+	UFUNCTION(BlueprintPure, Category = "Village") bool IsAimReady() const;
+	/** Of the blows on walls since the start: how many, how many could be shown at once, and the longest wait of the others in milliseconds. */
+	struct FTally { int32 Blows = 0, AtOnce = 0; double Sum = 0.0, Longest = 0.0; };
+	const FTally& GetTally() const { return Tally; }
+	UFUNCTION(BlueprintCallable, Category = "Village") void DropAim() { bAimed = false; }
 	/** A blow from the eyes along a direction.  Power 1 is a firm blow.  True if it met something within reach. */
 	UFUNCTION(BlueprintCallable, Category = "Village") bool Strike(const FVector& Eyes, const FVector& Way, const FVector& Up, EVillageTool Tool, double Power, double Reach);
 	/** Takes hold of the loose piece looked at, and carries it to where it is told each frame. */
@@ -124,7 +137,7 @@ private:
 	{
 		int32 Panel = INDEX_NONE, Piece = INDEX_NONE;       // a blow on a wall, on a loose piece, or neither: see what falls
 		double U = 0.0, V = 0.0, Angle = 0.0, Power = 1.0, At = 0.0;
-		bool bBack = false;
+		bool bBack = false, bAhead = false;                 // bAhead: worked out before the blow lands
 		village::Tool Tool = village::Tool::Hammer;
 		FVector Way = FVector::ForwardVector, Hit = FVector::ZeroVector;
 		std::vector<int> Touched;
@@ -137,6 +150,11 @@ private:
 	TSharedPtr<FVillageWorld, ESPMode::ThreadSafe> World3;
 	TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> Textures;
 	TSharedPtr<FVillagePanelNet, ESPMode::ThreadSafe> Net;
+	bool bNetworksOnCard = false;
+	int64 ChangesSeen = -1;
+	double MovesUntil = 0.0;
+	void TickRest(double Now);
+	void LoadNetworks();
 
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageMeshComponent>> Groups;
@@ -162,6 +180,16 @@ private:
 	TArray<FWork> Waiting;
 	UE::Tasks::TTask<TSharedPtr<FVillageNews, ESPMode::ThreadSafe>> Running;
 	FWork RunningWork;
+	// The blow a tool in the air is aimed at, and what was worked out for it.
+	FWork Aimed, AheadWork;
+	TSharedPtr<FVillageNews, ESPMode::ThreadSafe> Ahead;
+	bool bAimed = false;
+	double StruckAt = 0.0;                      // when the last blow landed, until its outcome can be seen
+	FTally Tally;
+	bool ReadBlow(const FVector& Eyes, const FVector& Way, const FVector& Up, EVillageTool Tool, double Power, double Reach, FHitResult& Hit, FWork& Out) const;
+	bool IsAheadFor(const FWork& W) const;      // Ahead is there, for this blow, and nothing has changed since
+	void StartAhead();
+	void Finish(FVillageNews& News);
 	double WorkMs = 0.0, PlaceMs = 0.0, SleepClock = 0.0;
 
 	struct FTextureWork;

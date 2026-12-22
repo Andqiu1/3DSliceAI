@@ -52,16 +52,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Village") void LookBy(double Right, double Up);
 	UFUNCTION(BlueprintCallable, Category = "Village") void SetTool(EVillageTool New);
 	UFUNCTION(BlueprintPure, Category = "Village") EVillageTool GetTool() const { return Tool; }
-	/** Swings the tool; it lands about a quarter of a second later.  False while the last swing is still going. */
+	/** Swings the tool.  A shine runs up it first, while the blow is worked out; it lands after 0.4 s (a hard one 0.7).  False while the last swing is still going. */
 	UFUNCTION(BlueprintCallable, Category = "Village") bool Swing(bool bHeavy);
 	UFUNCTION(BlueprintCallable, Category = "Village") void SetMenuOpen(bool bOpen);
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsMenuOpen() const { return Menu.IsValid(); }
 	UFUNCTION(BlueprintCallable, Category = "Village") void NewVillage(int64 Seed);
 	UFUNCTION(BlueprintCallable, Category = "Village") void SetFastGraphics(bool bFast);
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsFastGraphics() const { return bFastGraphics; }
+	/** How many pixels are drawn: 0 all of them, 3 the fewest. */
+	void SetSharpness(int32 To);
 	UFUNCTION(BlueprintPure, Category = "Village") double GetFramesPerSecond() const { return FramesPerSecond; }
 	UFUNCTION(BlueprintPure, Category = "Village") AVillageActor* GetVillage() const { return Village.Get(); }
 	bool IsLoadingShown() const { return Loading.IsValid(); }
+	/** Where something shines on the screen: the head of the tool as the shine reaches it, and where a blow has just landed. */
+	struct FGlint { FVector At = FVector::ZeroVector; float Bright = 0.0f, Size = 1.0f, Turn = 0.0f; };
+	const FGlint& GetHeadGlint() const { return HeadGlint; }
+	const FGlint& GetBlowGlint() const { return BlowGlint; }
 	double SinceArrival() const { return ArrivedAt > 0.0 ? FPlatformTime::Seconds() - ArrivedAt : 0.0; }
 	void KeepSettings() const;
 
@@ -95,6 +101,16 @@ private:
 	TArray<FKept> Kept;
 	void ApplyGraphics();
 	void RestoreGraphics();
+	FGlint HeadGlint, BlowGlint;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Shiny;
+	double SwingHeld = 0.0, FlashAt = -9.0, HeldMost = 0.0;
+	int32 HeldTimes = 0;
+	bool bStriking = false;
+	void OnStruck(const FVector& At, int32 Material, double Power);
+	int32 Sharpness = 1;
+	int32 CardFrames = 0;
+	double CardTime = 0.0, SharpnessNext = 0.0, SharpnessUp = 0.0;
+	void TickSharpness(double Now);
 	double FramesPerSecond = 0.0, FrameClock = 0.0;
 	int32 FrameCount = 0;
 

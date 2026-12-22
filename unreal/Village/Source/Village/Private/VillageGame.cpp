@@ -2,6 +2,7 @@
 
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -12,6 +13,7 @@
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
 #include "RHI.h"
@@ -19,6 +21,7 @@
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundWaveProcedural.h"
 #include "Styling/CoreStyle.h"
+#include "TextureResource.h"
 #include "UnrealClient.h"
 #include "VillageScenery.h"
 #include "VillageTextures.h"
@@ -27,6 +30,7 @@
 #include "Widgets/Input/SSlider.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/SLeafWidget.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
@@ -48,6 +52,47 @@ namespace
 		{ TEXT("r.TemporalAA.Quality"), TEXT("0") }, { TEXT("r.TranslucencyLightingVolume"), TEXT("0") },
 	};
 	FName FastTag() { static const FName Tag(TEXT("VillageFast")); return Tag; }
+
+	/** The bar of the loading screen: how far it is, and a shine that keeps running over it, so that one sees it is at work. */
+	class SShiningBar : public SLeafWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SShiningBar) {}
+			SLATE_ATTRIBUTE(float, Share)
+		SLATE_END_ARGS()
+		void Construct(const FArguments& In) { Share = In._Share; }
+		virtual bool ComputeVolatility() const override { return true; }
+		virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(560.0, 8.0); }
+		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& G, const FSlateRect& Cull, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool) const override
+		{
+			const FVector2D Size = FVector2D(G.GetLocalSize());
+			const float Done = Size.X * FMath::Clamp(Share.Get(0.0f), 0.0f, 1.0f), Fade = Style.GetColorAndOpacityTint().A;
+			const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
+			const auto Part = [&](float X, float Y, float W, float H) { return G.ToPaintGeometry(FVector2f(W, H), FSlateLayoutTransform(FVector2f(X, Y))); };
+			FSlateDrawElement::MakeBox(Out, Layer, Part(0, 0, Size.X, Size.Y), White, ESlateDrawEffect::None, FLinearColor(0.07f, 0.066f, 0.06f, Fade));
+			if (Done > 0.5f) FSlateDrawElement::MakeBox(Out, Layer + 1, Part(0, 0, Done, Size.Y), White, ESlateDrawEffect::None, FLinearColor(0.62f, 0.55f, 0.41f, Fade));
+			// Bright on what is done, faint on what is still to come.
+			const double Along = FMath::Frac(FPlatformTime::Seconds() / 1.7);
+			const float Wide = 150.0f, Mid = (float)(Along * (Size.X + 2.0 * Wide)) - Wide;
+			const auto Shine = [&](float From, float To, float Bright)
+			{
+				const float A = FMath::Max(From, Mid - Wide), B = FMath::Min(To, Mid + Wide);
+				if (B - A < 1.0f) return;
+				TArray<FSlateGradientStop> Stops;
+				for (int32 I = 0; I <= 12; ++I)
+				{
+					const float X = FMath::Lerp(A, B, I / 12.0f), D = FMath::Clamp(FMath::Abs(X - Mid) / Wide, 0.0f, 1.0f);
+					Stops.Emplace(FVector2f(X - A, 0.0f), FLinearColor(1.0f, 0.96f, 0.86f, Bright * Fade * FMath::Square(1.0f - D * D)));
+				}
+				FSlateDrawElement::MakeGradient(Out, Layer + 2, Part(A, 0, B - A, Size.Y), Stops, Orient_Vertical);
+			};
+			Shine(0.0f, Done, 0.95f);
+			Shine(Done, Size.X, 0.10f);
+			return Layer + 2;
+		}
+	private:
+		TAttribute<float> Share;
+	};
 }
 
 // ---- The person -----------------------------------------------------------------------------------------------------------
@@ -119,7 +164,11 @@ void AVillageController::BeginPlay()
 	if (Tour.bOn) bCaptureMouse = false;
 	for (TActorIterator<AVillageActor> It(GetWorld()); It; ++It) { Village = *It; break; }
 	ApplyGraphics();
-	if (Village.IsValid()) Village->OnBlow.AddUObject(this, &AVillageController::SoundOfBlow);
+	if (Village.IsValid())
+	{
+		Village->OnBlow.AddUObject(this, &AVillageController::SoundOfBlow);
+		Village->OnBlow.AddUObject(this, &AVillageController::OnStruck);
+	}
 	else UE_LOG(LogVillage, Error, TEXT("There is no VillageActor in this level: make it with unreal/setup_village.py."));
 	for (int32 I = 0; I < 3; ++I)
 	{
@@ -159,6 +208,7 @@ void AVillageController::ApplyGraphics()
 	};
 	Set(TEXT("r.SetNearClipPlane"), TEXT("4"));      // what is in the hand is near
 	if (bFastGraphics) for (const FSetting& S : FastSettings) Set(S.Name, S.Value);
+	if (bFastGraphics) { Set(TEXT("r.ScreenPercentage"), TEXT("85")); SetSharpness(FMath::Max(Sharpness, 1)); }
 	// Shadows of capsules (there are none) make the engine keep a scene of distance fields for them, and nothing here needs local exposure.
 	if (GEngine && GEngine->GameViewport)
 	{
@@ -210,6 +260,7 @@ void AVillageController::SetTool(EVillageTool New)
 	if (New == Tool) return;
 	if (Village.IsValid()) Village->LetGo(FVector::ZeroVector);
 	Tool = New;
+	if (Village.IsValid()) Village->DropAim();
 	SwingAt = -1.0;
 	bLanded = true;
 }
@@ -220,9 +271,22 @@ bool AVillageController::Swing(bool bInHeavy)
 	if (Tool == EVillageTool::Hands || !bArrived || (SwingAt >= 0.0 && Now < SwingAt + SwingTook)) return false;
 	SwingAt = Now;
 	bHeavy = bInHeavy;
-	SwingTook = bHeavy ? 1.0 : 0.56;
+	SwingTook = bHeavy ? 1.1 : 0.66;
+	SwingHeld = 0.0;
 	bLanded = false;
 	return true;
+}
+
+void AVillageController::OnStruck(const FVector& At, int32 Material, double Power)
+{
+	// Iron on stone flashes; on wood and soil it does not.
+	using namespace village;
+	const Family F = stuffOf((village::Material)Material).family;
+	if (!bStriking || Material == Soil || F == Family::Wood || F == Family::Rotten) return;
+	FlashAt = GetWorld()->GetTimeSeconds();
+	BlowGlint.At = At;
+	BlowGlint.Size = (float)(0.9 + 0.45 * Power);
+	BlowGlint.Turn = FMath::FRandRange(0.0f, 1.5f);
 }
 
 void AVillageController::NewVillage(int64 Seed)
@@ -263,6 +327,42 @@ void AVillageController::Walk(float DeltaTime)
 	if (WasInputKeyJustReleased(EKeys::SpaceBar)) Me->StopJumping();
 }
 
+static TAutoConsoleVariable<int32> AutoSharpness(TEXT("Village.AutoSharpness"), 1, TEXT("With fast graphics: draw fewer pixels while the graphics chip cannot keep up, more when it can."));
+static const int32 Sharpnesses[] = { 100, 85, 72, 62 };
+static TAutoConsoleVariable<int32> DepthStepsNow(TEXT("Village.Depth"), -1, TEXT("Steps in which the relief of the walls is looked up; -1: as the graphics setting says."));
+
+/** A laptop's chip is twice as fast one minute as the next, by heat and by Windows' power mode.  What gives way is how many
+ *  pixels are drawn (the engine puts the picture together from several frames), slowly and in few steps, so that nobody sees it. */
+void AVillageController::TickSharpness(double Now)
+{
+	if (static int32 Was = -1; DepthStepsNow.GetValueOnGameThread() != Was)
+	{
+		Was = DepthStepsNow.GetValueOnGameThread();
+		if (Was >= 0) Village->SetDepthSteps(Was);
+	}
+	if (!bFastGraphics || !AutoSharpness.GetValueOnGameThread() || Loading.IsValid()) { SharpnessNext = Now + 1.5; CardTime = 0.0; CardFrames = 0; return; }
+	if (Now < SharpnessNext) return;                                            // the first frames after a change do not count
+	CardTime += FMath::Min(200.0, (double)FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
+	if (++CardFrames < 10 || Now < SharpnessNext + 1.2) return;
+	const double Mean = CardTime / CardFrames;
+	int32 To = Sharpness;
+	if (Mean > 17.5) To = FMath::Min(Sharpness + (Mean > 30.0 ? 2 : 1), 3);
+	else if (Mean < (Sharpness > 1 ? 11.5 : 10.0) && Now > SharpnessUp) To = FMath::Max(Sharpness - 1, 0);
+	SharpnessNext = To == Sharpness ? Now : Now + 0.8;
+	CardTime = 0.0;
+	CardFrames = 0;
+	if (To == Sharpness) return;
+	if (To > Sharpness) SharpnessUp = Now + 25.0;                              // it was too much a moment ago
+	SetSharpness(To);
+	UE_LOG(LogVillage, Log, TEXT("The graphics chip takes %.1f ms a frame: now %d %% of the pixels each way."), Mean, Sharpnesses[To]);
+}
+
+void AVillageController::SetSharpness(int32 To)
+{
+	Sharpness = To;
+	if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"))) V->Set((float)Sharpnesses[To], ECVF_SetByCode, FastTag());
+}
+
 void AVillageController::PlayerTick(float DeltaTime)
 {
 	Super::PlayerTick(DeltaTime);
@@ -280,6 +380,7 @@ void AVillageController::PlayerTick(float DeltaTime)
 		return;
 	}
 	if (!bArrived) Arrive();
+	TickSharpness(Now);
 	// Should a falling wall have pushed the person under the land, they are set back on it.
 	const FVector At = Me->GetActorLocation();
 	const double Ground = Village->GroundAt(At);
@@ -326,20 +427,39 @@ void AVillageController::HoldTool(float DeltaTime)
 	const FVillageMeshPtr Want = Tool == EVillageTool::Hands ? FVillageMeshPtr() : ToolMeshes[(int32)Tool];
 	if (Hand->GetMesh() != Want)
 	{
-		if (Village->ToolMaterial) Hand->SetMaterial(0, Village->ToolMaterial);
+		if (!Shiny && Village->ToolMaterial) Shiny = UMaterialInstanceDynamic::Create(Village->ToolMaterial, this);
+		if (Shiny) Hand->SetMaterial(0, Shiny);
 		Hand->SetMesh(Want);
 	}
-	// Where the hand is through a swing: back over the shoulder, down onto the wall, a short rest there, and home.
+	// Where the hand is through a swing: a short lift while the shine runs up the tool, back over the shoulder, down onto the wall,
+	// a short rest there, and home.
 	struct FPose { double At, X, Y, Z, Pitch, Yaw, Roll; };
-	static const FPose Light[] = { { 0.0, 46, 27, -46, -22, -8, 6 }, { 0.30, 34, 30, -24, 38, 2, 10 }, { 0.50, 64, 12, -30, -82, -16, 2 }, { 0.62, 62, 12, -31, -78, -15, 2 }, { 1.0, 46, 27, -46, -22, -8, 6 } };
-	static const FPose Heavy[] = { { 0.0, 46, 27, -46, -22, -8, 6 }, { 0.42, 24, 16, 4, 74, 0, 4 }, { 0.50, 24, 16, 6, 78, 0, 4 }, { 0.62, 70, 5, -26, -88, -8, 0 }, { 0.74, 68, 5, -28, -84, -8, 0 }, { 1.0, 46, 27, -46, -22, -8, 6 } };
-	const double Now = GetWorld()->GetTimeSeconds(), T = SwingAt >= 0.0 ? FMath::Clamp((Now - SwingAt) / SwingTook, 0.0, 1.0) : 0.0;
+	static const FPose Light[] = { { 0.0, 46, 27, -46, -22, -8, 6 }, { 0.20, 45, 24, -43, -15, -4, 9 }, { 0.41, 34, 30, -24, 38, 2, 10 }, { 0.58, 64, 12, -30, -82, -16, 2 }, { 0.68, 62, 12, -31, -78, -15, 2 }, { 1.0, 46, 27, -46, -22, -8, 6 } };
+	static const FPose Heavy[] = { { 0.0, 46, 27, -46, -22, -8, 6 }, { 0.22, 45, 22, -41, -13, -4, 10 }, { 0.46, 24, 20, 30, 74, 0, 4 }, { 0.54, 24, 20, 32, 78, 0, 4 }, { 0.65, 70, 5, -26, -88, -8, 0 }, { 0.76, 68, 5, -28, -84, -8, 0 }, { 1.0, 46, 27, -46, -22, -8, 6 } };
+	const double Now = GetWorld()->GetTimeSeconds(), Raised = bHeavy ? 0.54 : 0.41;
+	const auto Clock = [&] { return SwingAt >= 0.0 ? FMath::Clamp((Now - SwingAt) / SwingTook, 0.0, 1.0) : 0.0; };
+	double T = Clock();
+	const double Power = bHeavy ? 1.9 : 0.85;
+	if (SwingAt >= 0.0 && !bLanded)
+	{
+		// The blow is worked out while the tool is in the air.  On a slow computer it waits up there, but never for long.
+		Village->Aim(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector(), FRotationMatrix(GetControlRotation()).GetUnitAxis(EAxis::Z), Tool, Power, Reach);
+		if (T > Raised && T - DeltaTime / SwingTook < Raised + 1.0e-6 && SwingHeld < 0.4 && !Village->IsAimReady())
+		{
+			const double Wait = FMath::Min((double)DeltaTime, (T - Raised) * SwingTook);
+			if (SwingHeld == 0.0) ++HeldTimes;
+			SwingAt += Wait;
+			SwingHeld += Wait;
+			HeldMost = FMath::Max(HeldMost, SwingHeld);
+			T = Clock();
+		}
+	}
 	const TConstArrayView<FPose> Poses = bHeavy ? TConstArrayView<FPose>(Heavy) : TConstArrayView<FPose>(Light);
 	int32 K = 0;
 	while (K + 2 < Poses.Num() && Poses[K + 1].At <= T) ++K;
 	const FPose &A = Poses[K], &B = Poses[K + 1];
 	double F = FMath::Clamp((T - A.At) / (B.At - A.At), 0.0, 1.0);
-	const double Hit = bHeavy ? 0.62 : 0.50;
+	const double Hit = bHeavy ? 0.65 : 0.58, Lit = bHeavy ? 0.27 : 0.24;
 	F = FMath::IsNearlyEqual(B.At, Hit) ? F * F : F * F * (3.0 - 2.0 * F);          // the blow gathers speed
 	const double Speed = Me->GetVelocity().Size2D(), Walks = FMath::Clamp(Speed / 300.0, 0.0, 1.5);
 	Bob += DeltaTime * (3.0 + 7.0 * Walks);
@@ -350,8 +470,30 @@ void AVillageController::HoldTool(float DeltaTime)
 	{
 		bLanded = true;
 		const FRotationMatrix View(GetControlRotation());
-		Village->Strike(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector(), View.GetUnitAxis(EAxis::Z), Tool, bHeavy ? 1.9 : 0.85, Reach);
+		bStriking = true;
+		Village->Strike(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector(), View.GetUnitAxis(EAxis::Z), Tool, Power, Reach);
+		bStriking = false;
 	}
+	// The shine: up the handle, over the head and off it.
+	static const double Heads[] = { 48.5, 59.5, 53.0 }, Fronts[] = { 9.0, 16.0, 13.0 };
+	const double Head = Heads[FMath::Min((int32)Tool, 2)], After = (T - Hit) * SwingTook;
+	double Glow = SwingAt < 0.0 || T >= 1.0 ? 0.0 : After > 0.0 ? FMath::Max(0.0, 1.0 - After / 0.16) : FMath::Min(1.0, T / 0.05);
+	if (Shiny && Want.IsValid())
+	{
+		const double Up = FMath::Min(1.0, T / Lit);
+		Shiny->SetScalarParameterValue(TEXT("Shine"), (float)FMath::Lerp(-30.0, Head + 30.0, Up));
+		Shiny->SetScalarParameterValue(TEXT("Glow"), (float)(Glow * (bHeavy ? 1.3 : 1.0)));
+	}
+	HeadGlint.Bright = Want.IsValid() && SwingAt >= 0.0 ? (float)FMath::Max(0.0, 1.0 - FMath::Abs(T - 0.8 * Lit) * SwingTook / 0.09) : 0.0f;
+	HeadGlint.At = Hand->GetComponentTransform().TransformPosition(FVector(Fronts[FMath::Min((int32)Tool, 2)], 0.0, Head));
+	HeadGlint.Size = bHeavy ? 1.35f : 1.0f;
+	HeadGlint.Turn = (float)(0.35 + 1.6 * T);
+	if (SwingHeld > 0.0 && !bLanded)                 // the tool waits, out of sight: a glimmer where it will land
+	{
+		HeadGlint.At = Me->Eyes->GetComponentLocation() + GetControlRotation().Vector() * 100.0;
+		HeadGlint.Bright = (float)(0.55 + 0.35 * FMath::Sin(22.0 * Now));
+	}
+	BlowGlint.Bright = (float)FMath::Square(FMath::Max(0.0, 1.0 - (Now - FlashAt) / 0.17));
 	// Footsteps.
 	if (!Me->GetCharacterMovement()->IsFalling() && Speed > 60.0)
 	{
@@ -493,6 +635,13 @@ TSharedRef<SWidget> AVillageController::MakeMenu()
 							.Text_Lambda([Me] { return FText::FromString(Me.IsValid() ? FString::Printf(TEXT("%s graphics, %.0f frames a second"), Me->IsFastGraphics() ? TEXT("Fast") : TEXT("Full"), Me->GetFramesPerSecond()) : FString()); })]
 						+ SHorizontalBox::Slot().AutoWidth()[Button(TEXT("Change"), [Me] { if (Me.IsValid()) Me->SetFastGraphics(!Me->IsFastGraphics()); })]
 					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[SNew(STextBlock).Font(Font).ColorAndOpacity(Ink)
+							.Text_Lambda([Me] { return FText::FromString(Me.IsValid() && Me->Village.IsValid() ? FString::Printf(TEXT("Networks run on the %s"), Me->Village->AreNetworksOnCard() ? TEXT("graphics card") : TEXT("processor")) : FString()); })]
+						+ SHorizontalBox::Slot().AutoWidth()[Button(TEXT("Change"), [Me] { if (Me.IsValid() && Me->Village.IsValid()) Me->Village->SetNetworksOnCard(!Me->Village->AreNetworksOnCard()); })]
+					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 16, 0, 6))[Line(TEXT("W A S D walk, Space jumps, Shift runs, Ctrl crouches. Left click strikes, right click strikes hard. 1 hammer, 2 pickaxe, 3 axe, 4 hands."), Faint)]
 					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
 					[
@@ -558,7 +707,6 @@ TSharedRef<SWidget> AVillageController::MakeLoading()
 		return SNew(STextBlock).Font(F).ColorAndOpacity(Color).AutoWrapText(true)
 			.Text_Lambda([Me, Say] { const AVillageActor* V = Me.IsValid() ? Me->GetVillage() : nullptr; return FText::FromString(V ? Say(*V) : FString()); });
 	};
-	const auto Plain = [](const FLinearColor& Color) { return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(Color); };
 	const auto Done = [Me] { double Left; const AVillageActor* V = Me.IsValid() ? Me->GetVillage() : nullptr; return V ? (float)V->GetTextureProgress(Left) : 0.0f; };
 	const auto State = [](const AVillageActor& V)
 	{
@@ -580,12 +728,7 @@ TSharedRef<SWidget> AVillageController::MakeLoading()
 			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 0, 0, 22))[Line([](const AVillageActor& V) { return FString::Printf(TEXT("Village %lld"), V.Seed); }, Font, Faint)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
 			[
-				SNew(SBox).HeightOverride(8)
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda([Done] { return FMath::Max(0.001f, Done()); }))[Plain(FLinearColor(0.80f, 0.74f, 0.60f))]
-					+ SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda([Done] { return FMath::Max(0.001f, 1.0f - Done()); }))[Plain(FLinearColor(0.07f, 0.066f, 0.06f))]
-				]
+				SNew(SBox).HeightOverride(8)[SNew(SShiningBar).Share(TAttribute<float>::CreateLambda(Done))]
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line(State, Font, Ink)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 26, 0, 7))[Line([](const AVillageActor&) { return FString(TEXT("The stones, bricks and boards of a new seed are made here, on this computer. They are kept, so the same seed opens at once next time.")); }, Font, Faint)]
@@ -628,6 +771,37 @@ void AVillageHUD::DrawHUD()
 		Middle(FString::Printf(TEXT("Village %lld"), V->Seed), 0.20f * H + 62.0f * S, 1.4f * S, FLinearColor(Ink.R, Ink.G, Ink.B, 0.8f * A), Font);
 	}
 	if (C->IsMenuOpen()) return;
+	// A star of light with four long points, and a soft round middle.
+	const auto Star = [&](const AVillageController::FGlint& G, float Px, const FLinearColor& Color)
+	{
+		if (G.Bright <= 0.01f) return;
+		const FVector P = Project(G.At);
+		if (P.Z <= 0.0) return;
+		const FVector2D Mid(P.X, P.Y);
+		const float R = Px * S * G.Size * (0.45f + 0.55f * G.Bright);
+		const FLinearColor In(Color.R, Color.G, Color.B, G.Bright), Off(Color.R, Color.G, Color.B, 0.0f);
+		TArray<FCanvasUVTri> Tris;
+		const auto Add = [&](const FVector2D& B, const FVector2D& D, const FLinearColor& Core)
+		{
+			FCanvasUVTri& Q = Tris.AddDefaulted_GetRef();
+			Q.V0_Pos = Mid; Q.V1_Pos = B; Q.V2_Pos = D;
+			Q.V0_Color = Core; Q.V1_Color = Off; Q.V2_Color = Off;
+		};
+		const auto At = [&](float Angle, float Far) { return Mid + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Far; };
+		for (int32 K = 0; K < 4; ++K)
+		{
+			const float A = G.Turn + K * UE_HALF_PI, Far = K % 2 ? 0.72f * R : R;
+			Add(At(A, Far), At(A + 0.5f * UE_HALF_PI, 0.13f * R), In);
+			Add(At(A, Far), At(A - 0.5f * UE_HALF_PI, 0.13f * R), In);
+		}
+		const FLinearColor Soft(In.R, In.G, In.B, 0.75f * In.A);
+		for (int32 K = 0; K < 14; ++K) Add(At(K * UE_TWO_PI / 14, 0.30f * R), At((K + 1) * UE_TWO_PI / 14, 0.30f * R), Soft);
+		FCanvasTriangleItem Item(Tris, GWhiteTexture);
+		Item.BlendMode = SE_BLEND_Translucent;
+		Canvas->DrawItem(Item);
+	};
+	Star(C->GetHeadGlint(), 78.0f, FLinearColor(1.0f, 0.97f, 0.90f));
+	Star(C->GetBlowGlint(), 100.0f, FLinearColor(1.0f, 0.90f, 0.70f));
 	const float Cx = 0.5f * W, Cy = 0.5f * H, L = 9.0f * S, T = FMath::Max(1.0f, 2.0f * S);
 	const FLinearColor Cross(1, 1, 1, 0.8f), Dark(0, 0, 0, 0.35f);
 	DrawRect(Dark, Cx - L - 1, Cy - 0.5f * T - 1, 2 * L + 2, T + 2);
@@ -665,6 +839,12 @@ void AVillageController::Shot(const FString& Name)
 	static const bool bNone = FParse::Param(FCommandLine::Get(), TEXT("VillageNoPictures"));
 	if (bNone) return;
 	Tour.ShotAt = GetWorld()->GetTimeSeconds();
+	static const bool bPlain = FParse::Param(FCommandLine::Get(), TEXT("VillagePlain"));       // without the tool and the lines of text
+	if (bPlain)
+	{
+		if (AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter())) Me->InHand->SetVisibility(false, true);
+		if (MyHUD) MyHUD->bShowHUD = false;
+	}
 	FScreenshotRequest::RequestScreenshot(Tour.Folder / FString::Printf(TEXT("%02d_%s.png"), Tour.Shots++, *Name), false, false);
 }
 
@@ -917,8 +1097,40 @@ void AVillageController::TourTick(float DeltaTime)
 			{ TEXT("door"), Kind::Door, -1, EVillageTool::Axe, 200 }, { TEXT("chimney"), Kind::Chimney, -1, EVillageTool::Hammer, 250 }, { TEXT("garden_wall"), Kind::Garden, -1, EVillageTool::Hammer, 260 },
 			{ TEXT("field_wall"), Kind::Garden, FieldStone, EVillageTool::Hammer, 260 } };
 		constexpr int32 Blows = 7;
-		if (Now < Tour.Next) return;
+		if (Now < Tour.Next || (!FParse::Param(FCommandLine::Get(), TEXT("VillageShine")) && SwingAt >= 0.0 && Now < SwingAt + SwingTook)) return;
 		if (Tour.House >= (int32)UE_ARRAY_COUNT(Parts)) { Tour.Step = 4; Tour.Blow = 0; Tour.Next = Now + 1.0; return; }
+		static const bool bShine = FParse::Param(FCommandLine::Get(), TEXT("VillageShine"));      // three swings in slow motion, picture by picture
+		if (bShine)
+		{
+			static const float Times[] = { 0.08f, 0.12f, 0.15f, 0.17f, 0.19f, 0.21f, 0.23f, 0.25f, 0.59f, 0.61f, 0.66f, 0.70f };
+			static const EVillageTool With[] = { EVillageTool::Hammer, EVillageTool::Pickaxe, EVillageTool::Axe };
+			constexpr int32 Num = (int32)UE_ARRAY_COUNT(Times);
+			if (Tour.House > 2) { UGameplayStatics::SetGlobalTimeDilation(this, 1.0f); Tour.Step = 5; Tour.Next = Now + 1.0; return; }
+			if (Tour.Blow == 0)
+			{
+				FTransform At;
+				if (!Village->FindPart((int32)Kind::Wall, Tour.House == 2 ? RottenWood : -1, 230.0, At)) { ++Tour.House; return; }
+				SetTool(With[Tour.House]);
+				Move->SetMovementMode(MOVE_Flying);
+				At.AddToTranslation(FVector(0, 0, -Cast<AVillageWalker>(Me)->Eyes->GetRelativeLocation().Z));
+				Stand(At);
+				Move->StopMovementImmediately();
+				Tour.Next = Now + 0.5;
+				Tour.Blow = 1;
+			}
+			else if (Tour.Blow == 1)
+			{
+				UGameplayStatics::SetGlobalTimeDilation(this, 0.08f);
+				Reach = 420.0;
+				if (Swing(Tour.House == 1)) Tour.Blow = 2;
+			}
+			else if (Tour.Blow < 2 + Num)
+			{
+				if ((Now - SwingAt) / SwingTook >= Times[Tour.Blow - 2]) { Shot(FString::Printf(TEXT("shine_%d_%02d"), Tour.House, (int32)(100.0f * Times[Tour.Blow - 2] + 0.5f))); ++Tour.Blow; }
+			}
+			else { UGameplayStatics::SetGlobalTimeDilation(this, 1.0f); Tour.Blow = 0; ++Tour.House; Tour.Next = Now + 1.0; }
+			return;
+		}
 		const auto& Part = Parts[Tour.House];
 		static const bool bFaces = FParse::Param(FCommandLine::Get(), TEXT("VillageFaces"));      // every surface close by, from the front and aslant
 		if (bFaces)
@@ -946,18 +1158,21 @@ void AVillageController::TourTick(float DeltaTime)
 			Move->SetMovementMode(MOVE_Flying);
 			At.AddToTranslation(FVector(0, 0, -Cast<AVillageWalker>(Me)->Eyes->GetRelativeLocation().Z));     // the eyes there, not the middle of the body
 			Stand(At);
+			Tour.Look = GetControlRotation();
 			Move->StopMovementImmediately();
 		}
 		else if (Tour.Blow <= Blows)
 		{
-			const FVector Eyes = Cast<AVillageWalker>(Me)->Eyes->GetComponentLocation();
-			const FRotator Look = GetControlRotation() + FRotator(4.0 * ((Tour.Blow % 3) - 1), 5.0 * ((Tour.Blow % 2) * 2 - 1), 0.0);
-			Village->Strike(Eyes, Look.Vector(), FRotationMatrix(Look).GetUnitAxis(EAxis::Z), Tool, Tour.Blow % 3 == 0 ? 1.9 : 0.85, 420.0);
-			if (Tour.Blow == 2) Shot(FString(Part.Name) + TEXT("_two_blows"));
+			const FRotator Look = Tour.Look + FRotator(4.0 * ((Tour.Blow % 3) - 1), 5.0 * ((Tour.Blow % 2) * 2 - 1), 0.0);
+			if (Tour.Blow == 3) Shot(FString(Part.Name) + TEXT("_two_blows"));
+			SetControlRotation(Look);
+			Reach = 420.0;
+			Swing(Tour.Blow % 3 == 0);
 		}
 		else if (Tour.Blow == Blows + 1)
 		{
 			UE_LOG(LogVillage, Log, TEXT("[Tour] %s, %d pieces, %d moving, the last blow took %.1f ms in the background and %.2f ms to place."), Part.Name, Village->NumPieces(), Village->NumMoving(), Village->GetWorkMs(), Village->GetPlaceMs());
+			SetControlRotation(Tour.Look);
 			Shot(FString(Part.Name) + TEXT("_seven"));
 		}
 		else { Tour.Blow = 0; ++Tour.House; Tour.Next = Now + 0.3; return; }
@@ -994,6 +1209,9 @@ void AVillageController::TourTick(float DeltaTime)
 		Shot(TEXT("above"));
 		Report(TEXT("calm"), Tour.Frames);
 		Report(TEXT("while things break and fall"), Tour.Busy);
+		const AVillageActor::FTally& Sum = Village->GetTally();
+		UE_LOG(LogVillage, Log, TEXT("[Tour] of %d blows on walls %d broke them in the frame they landed, the others %.0f ms later on average, %.0f at most.  The tool waited in the air %d times, %.0f ms at most."),
+			Sum.Blows, Sum.AtOnce, Sum.Sum / FMath::Max(1, Sum.Blows - Sum.AtOnce), Sum.Longest, HeldTimes, 1000.0 * HeldMost);
 		UE_LOG(LogVillage, Log, TEXT("[Tour] of a frame the game takes %.1f ms, its drawing %.1f, the graphics card %.1f."), Tour.Parts.X / Tour.Parts.W, Tour.Parts.Y / Tour.Parts.W, Tour.Parts.Z / Tour.Parts.W);
 		Tour.Step = 6;
 		Tour.Next = Now + 1.5;

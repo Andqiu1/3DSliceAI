@@ -1365,7 +1365,7 @@ namespace village
 		}
 	}
 
-	double Plan::wildGrass(V2 p) const { return smoothstep(0.34, 0.80, 0.30 + 0.75 * (0.5 + 0.5 * fractal(seed + 61, p.x / 900, p.y / 900, 2))); }
+	double Plan::wildGrass(V2 p) const { return smoothstep(0.26, 0.70, 0.30 + 0.75 * (0.5 + 0.5 * fractal(seed + 61, p.x / 900, p.y / 900, 2))); }
 	double Plan::bareRock(double slope) { return smoothstep(0.55, 0.95, slope); }
 
 	void Plan::paintGround()
@@ -1401,7 +1401,7 @@ namespace village
 				double yard = 1e9;
 				for (const Building& b : buildings)
 					if ((b.middle - p).length() < 1400) yard = std::min(yard, distanceToBox(boxOf(b, 0), p));
-				const double worn = std::max(trail, 0.75 * (1 - smoothstep(60, 330, yard)));
+				const double worn = std::max(trail, 0.35 * (1 - smoothstep(40, 260, yard)));
 				const double meadow = insideField(p, 0) ? 1 : 0;
 				const double grass = clamp((1 - cobble) * (1 - worn) * std::max(0.96 * meadow, wildGrass(p)), 0, 1);
 				const int i0 = std::max(i - 1, 0), i1 = std::min(i + 1, Nodes - 1), j0 = std::max(j - 1, 0), j1 = std::min(j + 1, Nodes - 1);
@@ -1506,7 +1506,7 @@ namespace village
 	void Plan::growMoss()
 	{
 		static const V2 Sun{ -0.788, -0.616 };                                  // where it stands (SUN in unreal/setup_village.py)
-		const double damp = Random(hashOf(seed, 95)).range(0.45, 1.0);
+		const double damp = Random(hashOf(seed, 95)).range(0.7, 1.05);
 		for (size_t i = 0; i < panels.size(); ++i)
 		{
 			Panel& p = panels[i];

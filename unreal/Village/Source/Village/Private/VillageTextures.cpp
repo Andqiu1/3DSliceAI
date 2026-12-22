@@ -9,7 +9,9 @@
 #include "NNE.h"
 #include "NNEModelData.h"
 #include "NNERuntimeCPU.h"
+#include "NNERuntimeGPU.h"
 #include "RenderingThread.h"
+#include "RHI.h"
 #include "RHICommandList.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -20,8 +22,30 @@ DEFINE_LOG_CATEGORY(LogVillage);
 
 // ---- The hashed numbers of texsynth.noise ----------------------------------------------------------------------------
 
+/** A network, ready to run on the processor or on the graphics card. */
+struct FVillageNetwork
+{
+	TSharedPtr<UE::NNE::IModelCPU> Cpu;
+	TSharedPtr<UE::NNE::IModelGPU> Card;
+	/** Started to see whether the card can do it, and kept: starting takes long there. */
+	TSharedPtr<UE::NNE::IModelInstanceRunSync> First;
+	/** Something to run it with, for one thread at a time. */
+	TSharedPtr<UE::NNE::IModelInstanceRunSync> Start()
+	{
+		TSharedPtr<UE::NNE::IModelInstanceRunSync> I;
+		if (First.IsValid()) { Swap(I, First); return I; }
+		if (Card.IsValid()) I = Card->CreateModelInstanceGPU();
+		else if (Cpu.IsValid()) I = Cpu->CreateModelInstanceCPU();
+		if (!I.IsValid()) return nullptr;
+		TArray<UE::NNE::FTensorShape> Shapes;
+		for (const UE::NNE::FTensorDesc& D : I->GetInputTensorDescs()) Shapes.Add(UE::NNE::FTensorShape::MakeFromSymbolic(D.GetShape()));
+		return I->SetInputTensorShapes(Shapes) == UE::NNE::EResultStatus::Ok ? I : nullptr;
+	}
+};
+
 namespace
 {
+	bool bNetworksOnCard = false;
 	constexpr uint64 Golden = 0x9E3779B97F4A7C15ull, Cx = 0xD6E8FEB86659FD93ull, Cy = 0xA0761D6478BD642Full;
 	FORCEINLINE uint64 Mix(uint64 Z)
 	{
@@ -35,7 +59,7 @@ namespace
 	FORCEINLINE int32 Wrap(int32 A, int32 N) { const int32 R = A % N; return R < 0 ? R + N : R; }
 	FORCEINLINE int32 FloorDiv(int32 A, int32 N) { return A >= 0 ? A / N : -((-A + N - 1) / N); }
 
-	TSharedPtr<UE::NNE::IModelCPU> LoadOnnx(const FString& Path, FString& OutError, uint32* Stamp = nullptr)
+	TSharedPtr<FVillageNetwork> LoadOnnx(const FString& Path, FString& OutError, uint32* Stamp = nullptr)
 	{
 		TArray<uint8> Bytes;
 		if (!FFileHelper::LoadFileToArray(Bytes, *Path, FILEREAD_Silent))
@@ -46,22 +70,33 @@ namespace
 		if (Stamp) *Stamp = FCrc::MemCrc32(Bytes.GetData(), Bytes.Num(), *Stamp);
 		TStrongObjectPtr<UNNEModelData> Data(NewObject<UNNEModelData>());
 		Data->Init(TEXT("onnx"), TConstArrayView64<uint8>(Bytes.GetData(), Bytes.Num()));
+		TSharedPtr<FVillageNetwork> N = MakeShared<FVillageNetwork>();
+		if (bNetworksOnCard)
+		{
+			TWeakInterfacePtr<INNERuntimeGPU> Card = UE::NNE::GetRuntime<INNERuntimeGPU>(TEXT("NNERuntimeORTDml"));
+			if (Card.IsValid() && Card->CanCreateModelGPU(Data.Get()) == UE::NNE::EResultStatus::Ok) N->Card = Card->CreateModelGPU(Data.Get());
+			if (N->Card.IsValid() && (N->First = N->Start()).IsValid()) return N;
+			N->Card.Reset();
+			UE_LOG(LogVillage, Warning, TEXT("The graphics card cannot run %s, so the processor does."), *FPaths::GetCleanFilename(Path));
+		}
 		TWeakInterfacePtr<INNERuntimeCPU> Cpu = UE::NNE::GetRuntime<INNERuntimeCPU>(TEXT("NNERuntimeORTCpu"));
 		if (!Cpu.IsValid() || Cpu->CanCreateModelCPU(Data.Get()) != UE::NNE::EResultStatus::Ok)
 		{
 			OutError = TEXT("the runtime NNERuntimeORTCpu cannot run it: is the plugin NNERuntimeORT on?");
 			return nullptr;
 		}
-		return Cpu->CreateModelCPU(Data.Get());
+		N->Cpu = Cpu->CreateModelCPU(Data.Get());
+		return N->Cpu.IsValid() ? N : nullptr;
 	}
+}
 
-	/** Gives an instance its inputs' shapes. */
-	bool SetShapes(UE::NNE::IModelInstanceCPU& I)
-	{
-		TArray<UE::NNE::FTensorShape> Shapes;
-		for (const UE::NNE::FTensorDesc& D : I.GetInputTensorDescs()) Shapes.Add(UE::NNE::FTensorShape::MakeFromSymbolic(D.GetShape()));
-		return I.SetInputTensorShapes(Shapes) == UE::NNE::EResultStatus::Ok;
-	}
+void FVillageTextures::SetOnCard(bool bOnCard) { bNetworksOnCard = bOnCard; }
+bool FVillageTextures::IsOnCard() const { return Model.IsValid() && Model->Card.IsValid(); }
+bool FVillageTextures::IsCardBetter()
+{
+	FTextureMemoryStats S;
+	RHIGetTextureMemoryStats(S);
+	return !GRHIDeviceIsIntegrated && S.DedicatedVideoMemory > (3ll << 30);
 }
 
 int32 FVillageTextures::BytesOfSlice()
@@ -110,6 +145,7 @@ TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> FVillageTextures::Load(FString
 		T->Materials.Add(MoveTemp(M));
 	}
 	T->Stamp = FCrc::StrCrc32(*Text);
+	T->ReadPhotos();
 	T->Model = LoadOnnx(DataFolder() / TEXT("textures.onnx"), OutError, &T->Stamp);
 	// With one pool for all, each run of a network takes the pool's cores, however few threads the village asks for.
 	const UObject* Settings = FindObject<UObject>(nullptr, TEXT("/Script/NNERuntimeORT.Default__NNERuntimeORTSettings"));
@@ -130,17 +166,15 @@ void FVillageTextures::Rest()
 	Idle.Empty();
 }
 
-TSharedPtr<UE::NNE::IModelInstanceCPU> FVillageTextures::Take()
+TSharedPtr<UE::NNE::IModelInstanceRunSync> FVillageTextures::Take()
 {
 	{
 		FScopeLock Hold(&Lock);
 		if (Idle.Num()) return Idle.Pop();
 	}
-	TSharedPtr<UE::NNE::IModelInstanceCPU> I = Model->CreateModelInstanceCPU();
-	if (I.IsValid() && !SetShapes(*I)) I.Reset();
-	return I;
+	return Model->Start();
 }
-void FVillageTextures::GiveBack(TSharedPtr<UE::NNE::IModelInstanceCPU> Runner)
+void FVillageTextures::GiveBack(TSharedPtr<UE::NNE::IModelInstanceRunSync> Runner)
 {
 	FScopeLock Hold(&Lock);
 	Idle.Add(MoveTemp(Runner));
@@ -290,7 +324,7 @@ bool FVillageTextures::MakePart(int32 Material, uint64 Seed, int32 X, int32 Y, T
 		Lattice(Seed, M, A, B, K, Step, T.GetData());
 		White(Seed, A, B, K, NoiseStages, 600 + S, Period / Step, T.GetData() + 10 * K * K);
 	}
-	TSharedPtr<UE::NNE::IModelInstanceCPU> Runner = Take();
+	TSharedPtr<UE::NNE::IModelInstanceRunSync> Runner = Take();
 	if (!Runner.IsValid()) return false;
 	const TConstArrayView<UE::NNE::FTensorDesc> Descs = Runner->GetInputTensorDescs();
 	TArray<UE::NNE::FTensorBindingCPU> InB, OutB;
@@ -311,6 +345,13 @@ bool FVillageTextures::Make(int32 Material, uint64 Seed, FVillageSlice& Out, con
 {
 	TArray<float> Maps, PartMaps;
 	Maps.SetNumUninitialized(4 * Size * Size);
+	if (const FPhoto* P = Photos.Find(Material))
+	{
+		Lay(*P, Seed * Golden + (uint64)P->Key, Maps);
+		if (Parts) *Parts += PartsOfSlice();
+		Pack(Maps, Materials[Material].Relief, Out);
+		return true;
+	}
 	for (int32 Y = 0; Y < Size; Y += Part)
 		for (int32 X = 0; X < Size; X += Part)
 		{
@@ -322,6 +363,111 @@ bool FVillageTextures::Make(int32 Material, uint64 Seed, FVillageSlice& Out, con
 		}
 	Pack(Maps, Materials[Material].Relief, Out);
 	return true;
+}
+
+// ---- Real stones, laid anew -------------------------------------------------------------------------------------------
+
+void FVillageTextures::ReadPhotos()
+{
+	TArray<uint8> Bytes;
+	if (!FFileHelper::LoadFileToArray(Bytes, *(DataFolder() / TEXT("photos.bin")), FILEREAD_Silent)) return;      // then the network makes those too
+	Stamp = FCrc::MemCrc32(Bytes.GetData(), Bytes.Num(), Stamp);
+	int64 At = 0;
+	const auto Read = [&](void* To, int64 N) { if (At + N > Bytes.Num()) return false; FMemory::Memcpy(To, Bytes.GetData() + At, N); At += N; return true; };
+	uint32 Head[2];
+	if (!Read(Head, 8) || Head[0] != 0x32485056) return;
+	for (uint32 K = 0; K < Head[1]; ++K)
+	{
+		int32 Slice = 0, Units = 0;
+		FPhoto P;
+		if (!Read(&Slice, 4) || !Read(&P.Across, 4) || !Read(&P.Down, 4) || !Read(&P.Bond, 4) || !Read(&P.Side, 4) || !Read(&Units, 4) || !Read(&P.Key, 4) || !Read(&P.Vary, 4)) return;
+		if (P.Across < 1 || P.Down < 1 || P.Side < 8 || P.Side > 4096 || Units < 1 || Units > 4096 || !Materials.IsValidIndex(Slice)) return;
+		P.Units.SetNumUninitialized(Units); P.Tones.SetNumUninitialized(Units); P.Pixels.SetNumUninitialized(4 * P.Side * P.Side);
+		if (!Read(P.Units.GetData(), 16ll * Units) || !Read(P.Tones.GetData(), 12ll * Units) || !Read(P.Pixels.GetData(), P.Pixels.Num())) return;
+		Photos.Add(Slice, MoveTemp(P));
+	}
+}
+
+/** Every place between the joints (the ones Joints::unitAt in VillageBreak.cpp breaks along) gets a stone of the photograph, picked
+ *  by the seed: one that fits, or the left end of one and the right end of another of its colour, blended in the middle. */
+void FVillageTextures::Lay(const FPhoto& P, uint64 Seed, TArray<float>& Maps) const
+{
+	const int32 Units = P.Units.Num(), N = P.Side;
+	const float Cw0 = (float)Size / P.Across, Ch0 = (float)Size / P.Down, Soft = FMath::Max(3.0f, 0.07f * Ch0), Fade = 0.13f * Cw0;
+	const auto Joint = [&](int32 One, int32 Row) { return (float)(One + P.Vary * village::jointShift(Wrap(One, P.Across), Row)); };
+	const auto Level = [&](int32 Row) { return (float)(Row + village::LevelVary * P.Vary * village::jointShift(village::LevelJoint, Wrap(Row, P.Down))); };
+	TArray<float> Sum;
+	Sum.SetNumZeroed(Size * Size);
+	FMemory::Memzero(Maps.GetData(), sizeof(float) * Maps.Num());
+	TArray<int32> Laid, Free, Fit;
+	Laid.Init(INDEX_NONE, P.Across * P.Down);
+	const auto Wide = [&](int32 I) { return P.Units[I].Z - P.Units[I].X; };
+	const auto High = [&](int32 I) { return P.Units[I].W - P.Units[I].Y; };
+	const auto Sample = [&](float X, float Y, float* Out)
+	{
+		const int32 X0 = FMath::FloorToInt(X), Y0 = FMath::FloorToInt(Y);
+		const float Fx = X - X0, Fy = Y - Y0;
+		const int32 Xa = Wrap(X0, N), Xb = Wrap(X0 + 1, N), Ya = Wrap(Y0, N) * N, Yb = Wrap(Y0 + 1, N) * N;
+		const uint8 *A = &P.Pixels[4 * (Ya + Xa)], *B = &P.Pixels[4 * (Ya + Xb)], *C = &P.Pixels[4 * (Yb + Xa)], *D = &P.Pixels[4 * (Yb + Xb)];
+		for (int32 K = 0; K < 4; ++K) Out[K] = ((A[K] * (1 - Fx) + B[K] * Fx) * (1 - Fy) + (C[K] * (1 - Fx) + D[K] * Fx) * Fy) / 255.0f;
+	};
+	for (int32 Row = 0; Row < P.Down; ++Row)
+		for (int32 One = 0; One < P.Across; ++One)
+		{
+			uint64 State = Mix(Seed ^ Mix((uint64)(Row * 4096 + One) * Golden + Cx));
+			const auto Next = [&State] { State = Mix(State + Golden); return (float)(State >> 40) / 16777216.0f; };
+			const auto Pick = [&](const TArray<int32>& From) { return From[FMath::Min((int32)(Next() * From.Num()), From.Num() - 1)]; };
+			const float Begin = Joint(One, Row), Foot = Level(Row), Cw = (Joint(One + 1, Row) - Begin) * Cw0, Ch = (Level(Row + 1) - Foot) * Ch0;
+			const float X0 = (float)(Begin - ShiftU - FMath::Frac((double)Row * P.Bond)) * Cw0, Y0 = (float)(Foot - ShiftV) * Ch0;
+			// None that lies close by already.
+			const auto Near = [&](int32 I)
+			{
+				for (int32 D = 1; D <= 4; ++D) if (One >= D && Laid[Row * P.Across + One - D] == I) return true;
+				for (int32 D = -1; D <= 1; ++D) if (Row && Laid[(Row - 1) * P.Across + Wrap(One + D, P.Across)] == I) return true;
+				return false;
+			};
+			Free.Reset(); Fit.Reset();
+			for (int32 I = 0; I < Units; ++I) if (!Near(I)) Free.Add(I);
+			if (!Free.Num()) for (int32 I = 0; I < Units; ++I) Free.Add(I);
+			for (const int32 I : Free) if (const float A = Wide(I) / High(I) * Ch / Cw; A > 0.74f && A < 1.36f) Fit.Add(I);
+			const float Mid = (0.38f + 0.24f * Next()) * Cw;
+			int32 A = 0, B = 0;
+			if (Fit.Num() && (Fit.Num() >= 6 || Next() < 0.5f)) A = B = Pick(Fit);
+			else
+			{
+				Fit.Reset();
+				for (const int32 I : Free) if (Wide(I) / High(I) * Ch >= Mid + Fade) Fit.Add(I);
+				A = Pick(Fit.Num() ? Fit : Free);
+				Fit.Reset();
+				for (const int32 I : Free) if (I != A && Wide(I) / High(I) * Ch >= Cw - Mid + Fade) Fit.Add(I);
+				Fit.Sort([&](int32 S, int32 T) { return (P.Tones[S] - P.Tones[A]).SizeSquared() < (P.Tones[T] - P.Tones[A]).SizeSquared(); });
+				if (Fit.Num() > 4) Fit.SetNum(4);
+				B = Fit.Num() ? Pick(Fit) : A;
+			}
+			Laid[Row * P.Across + One] = A;
+			const bool bFlip = A == B && Next() < 0.5f;
+			const FVector4f &U = P.Units[A], &V = P.Units[B];
+			const float Sy = High(A) / Ch, Ty = High(B) / Ch, Sx = A == B ? Wide(A) / Cw : FMath::Min(Sy, Wide(A) / (Mid + Fade)), Tx = FMath::Min(Ty, Wide(B) / (Cw - Mid + Fade));
+			const auto Ramp = [Soft](float T, float L) { return FMath::Clamp((T + Soft) / (2 * Soft), 0.0f, 1.0f) * FMath::Clamp((L + Soft - T) / (2 * Soft), 0.0f, 1.0f); };
+			for (int32 Y = FMath::FloorToInt(Y0 - Soft); Y < FMath::CeilToInt(Y0 + Ch + Soft); ++Y)
+			{
+				const float Gy = Y + 0.5f - Y0, Wy = Ramp(Gy, Ch);
+				if (Wy <= 0.0f) continue;
+				for (int32 X = FMath::FloorToInt(X0 - Soft); X < FMath::CeilToInt(X0 + Cw + Soft); ++X)
+				{
+					const float Gx = X + 0.5f - X0, W = Wy * Ramp(Gx, Cw);
+					if (W <= 0.0f) continue;
+					float S[4], T[4];
+					float Turn = A == B ? 0.0f : FMath::SmoothStep(Mid - Fade, Mid + Fade, Gx);
+					if (Turn < 1.0f) Sample(U.X + (bFlip ? Cw - Gx : Gx) * Sx, U.Y + Gy * Sy, S);
+					if (Turn > 0.0f) Sample(V.Z - (Cw - Gx) * Tx, V.Y + Gy * Ty, T);
+					const int32 At = Wrap(Y, Size) * Size + Wrap(X, Size);
+					for (int32 C = 0; C < 4; ++C) Maps[C * Size * Size + At] += W * (Turn <= 0.0f ? S[C] : Turn >= 1.0f ? T[C] : FMath::Lerp(S[C], T[C], Turn));
+					Sum[At] += W;
+				}
+			}
+		}
+	for (int32 C = 0; C < 4; ++C) for (int32 I = 0; I < Size * Size; ++I) Maps[C * Size * Size + I] /= FMath::Max(Sum[I], 1e-6f);
 }
 
 // ---- Packing for the graphics card ------------------------------------------------------------------------------------
@@ -569,8 +715,8 @@ TSharedPtr<FVillagePanelNet, ESPMode::ThreadSafe> FVillagePanelNet::Load(FString
 	TSharedPtr<FVillagePanelNet, ESPMode::ThreadSafe> N = MakeShared<FVillagePanelNet, ESPMode::ThreadSafe>();
 	N->Model = LoadOnnx(FVillageTextures::DataFolder() / TEXT("panel.onnx"), OutError);
 	if (!N->Model.IsValid()) return nullptr;
-	N->Runner = N->Model->CreateModelInstanceCPU();
-	if (!N->Runner.IsValid() || !SetShapes(*N->Runner)) { OutError = TEXT("panel.onnx could not be started"); return nullptr; }
+	N->Runner = N->Model->Start();
+	if (!N->Runner.IsValid()) { OutError = TEXT("panel.onnx could not be started"); return nullptr; }
 	return N;
 }
 
@@ -609,6 +755,6 @@ static FAutoConsoleCommand SelfTest(TEXT("Village.SelfTest"), TEXT("Compare a pa
 				Worst = FMath::Max(Worst, D);
 				Off += D > 1;
 			}
-		UE_LOG(LogVillage, Log, TEXT("Village.SelfTest: %s, largest difference %d of 255, %d numbers off by more than 1, %d x %d pixels in %.2f s"),
-			bRan && Worst <= 1 ? TEXT("PASSED") : TEXT("FAILED"), Worst, Off, (int32)FMath::Sqrt((float)Pixels), (int32)FMath::Sqrt((float)Pixels), Took);
+		UE_LOG(LogVillage, Log, TEXT("Village.SelfTest on the %s: %s, largest difference %d of 255, %d numbers off by more than 1, %d x %d pixels in %.2f s"),
+			T->IsOnCard() ? TEXT("graphics card") : TEXT("processor"), bRan && Worst <= 1 ? TEXT("PASSED") : TEXT("FAILED"), Worst, Off, (int32)FMath::Sqrt((float)Pixels), (int32)FMath::Sqrt((float)Pixels), Took);
 	}));

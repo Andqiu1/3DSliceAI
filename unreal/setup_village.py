@@ -6,12 +6,14 @@ It makes, in /Game/Village:
                    says which texture (red), how much sky a place sees (green), whether it is a fresh break (blue) and
                    whether it is a crack (alpha)
   M_VillageGround  the land: cobbles, trail, dry grass and bare rock by the vertex colour, soil where none of them lies
-  M_VillagePlant, M_VillageTool, M_VillageCrumb   colours straight from the vertices, no textures
+  M_VillagePlant   grass and leaves on cards, cut out by the picture T_VillagePlants, coloured by the vertices
+  M_VillageTool, M_VillageCrumb   colours straight from the vertices, no textures
   M_VillageDust    soft puffs of dust that a blow throws up
   M_VillageSky     a hazy afternoon sky with clouds, on a dome
   VillageMap       a level with a low sun, that sky, haze, and one VillageActor that builds the village when play starts
 
-Run it again to make the materials and the level anew.  `py "<path>/setup_village.py" materials` leaves the level alone.
+Run it again to make the materials and the level anew.  `py "<path>/setup_village.py" materials` leaves the level alone,
+and `tool` instead of `materials` makes only the material of the tools.
 """
 import json
 import math
@@ -19,7 +21,7 @@ import sys
 
 import unreal
 
-ONLY_MATERIALS = len(sys.argv) > 1 and sys.argv[1] == "materials"
+WHAT = sys.argv[1] if len(sys.argv) > 1 else "all"
 FOLDER = "/Game/Village"
 mel = unreal.MaterialEditingLibrary
 tools = unreal.AssetToolsHelpers.get_asset_tools()
@@ -132,10 +134,13 @@ def depths():
     deep = [m["relief"] / 1024.0 for m in made]
     rock = deep[15]
     units = [m["units"] for m in made] + [[0, 0, 0, 0]] * 32
-    return len(deep), ", ".join(f"{d:.4f}" for d in (deep + [rock] * 32)[:32]), ", ".join("float4(%g, %g, %.6f, %g)" % tuple(u) for u in units[:32])
+    vary = [m.get("vary", 0) for m in made] + [0] * 32
+    photo = [1 if m.get("photo") else 0 for m in made] + [0] * 32
+    return len(deep), ", ".join(f"{d:.4f}" for d in (deep + [rock] * 32)[:32]), ", ".join("float4(%g, %g, %.6f, %g)" % tuple(u) for u in units[:32]), \
+        ", ".join("float2(%g, %g)" % (v, p) for v, p in zip(vary[:32], photo[:32]))
 
 
-SLICES, DEPTHS, UNITS = depths()
+SLICES, DEPTHS, UNITS, LAID = depths()
 # The line of sight is followed into the height map until it meets the surface (parallax occlusion mapping), then a second
 # line from there towards the sun tells whether a stone beside it throws its shadow there.  It gives the place in the
 # texture that is seen (x, y), its height (z) and how much sun it gets (w).  Far off it fades into the plain normal map.
@@ -149,7 +154,7 @@ float h = Col.SampleLevel(ColSampler, float3(at, slice), mip).a, lit = 1.0;
 [branch] if (deep > 0.0004 && V.z > 0.02)
 {
     float2 way = V.xy / max(V.z, 0.28) * deep;
-    int n = (int)ceil(lerp(Steps, 0.45 * Steps, V.z));
+    int n = (int)ceil(lerp(Steps, 0.45 * Steps, V.z) * lerp(1.0, 0.5, saturate((Far - 350.0) / 750.0)));
     float each = 1.0 / n, start = frac(52.9829189 * frac(dot(floor(Spot.xy), float2(0.06711056, 0.00583715)) + 0.61803 * Turn));
     float t = 0.0, before = max(0.0, 1.0 - h), seen = h;
     [loop] for (int i = 0; i < n; ++i)
@@ -162,7 +167,7 @@ float h = Col.SampleLevel(ColSampler, float3(at, slice), mip).a, lit = 1.0;
     }
     at = Uv - way * t;
     h = Col.SampleLevel(ColSampler, float3(at, slice), mip).a;
-    [branch] if (S.z > 0.04)
+    [branch] if (S.z > 0.04 && Far < 1100.0)
     {
         float2 up = S.xy / max(S.z, 0.2) * deep;
         float block = 0.0, rest = min(1.0 - h, 0.8);
@@ -171,7 +176,7 @@ float h = Col.SampleLevel(ColSampler, float3(at, slice), mip).a, lit = 1.0;
             float s = rest * (j - 0.5 * start) / 5.0;
             block = max(block, Col.SampleLevel(ColSampler, float3(at + up * s, slice), mip).a - h - s);
         }
-        lit = lerp(1.0, 1.0 - saturate(7.0 * block), saturate(deep * 250.0));
+        lit = lerp(1.0, 1.0 - saturate(7.0 * block), saturate(deep * 250.0) * saturate((1100.0 - Far) / 350.0));
     }
 }
 return float4(at, h, lit);
@@ -194,16 +199,16 @@ def depth_node(m, x, y, slice_code, share, colors, uv, inputs):
 # Colour, and in the fourth number how open to the sky the place is.  Big: a slow drift of light and dark over a wall, from
 # the height of the soil texture stretched wide.  Rock runs from grey into ochre with it, with thin dark veins, as the
 # photographs of weathered cliffs do.  A fresh break is lighter than the weathered face around it.
-# Moss grows in patches where it is damp, over the same stones: old brick, cut stone and slate each have a mossy double whose
-# joints lie in the same places.  On other masonry it starts in the joints and is
+# Moss grows in patches where it is damp, over the same stones: old brick, cut stone and red brick each have a mossy double, a
+# photograph, whose joints lie in the same places.  Photographs (`real`) keep the colours they were taken with.  On other masonry it starts in the joints and is
 # only a colour, and plaster gets a dull green stain.  The vertex colour's alpha says how damp (0 to 0.8), and 1 marks a crack.
 MOSS = """
 float id = round(Vc.r * 255.0), damp = Vc.a < 0.9 ? Vc.a / 0.8 : 0.0;
-float twin = id == 0.0 || id == 19.0 ? 16.0 : id == 2.0 ? 17.0 : id == 6.0 ? 20.0 : -1.0;
+float twin = id == 0.0 || id == 19.0 ? 16.0 : id == 2.0 ? 17.0 : id == 1.0 ? 20.0 : -1.0;
 if (damp <= 0.0 || Vc.b > 0.6) return 0.0;
 if (id == 3.0 || id == 4.0) return float2(-1.0, 0.6 * smoothstep(0.4, 1.25, damp + 1.2 * (Big - 0.5) + 0.35 * (0.5 - At.z)));
 if (twin < 0.0 || twin >= %d.0) return float2(-1.0, saturate((1.5 * damp - (id == 5.0 ? 0.95 : 0.8) + 2.2 * (Big - 0.5) + 0.9 * (0.55 - At.z)) * 2.6));      // no double: it creeps out of the joints
-return float2(twin, saturate((1.75 * damp - 0.62 + 1.9 * (Big - 0.5) + 0.35 * (0.5 - At.z)) * 3.5));
+return float2(twin, saturate((1.75 * damp - (id == 1.0 ? 1.02 : id == 2.0 ? 0.70 : 0.42) + 1.9 * (Big - 0.5) + 0.35 * (0.5 - At.z)) * 3.5));
 """
 READ = """
 float id = round(Vc.r * 255.0);
@@ -216,16 +221,46 @@ return c;
 # joints, whose lines the network draws only about where the lattice has them, and where it gets smaller than a few pixels.
 CELL = """
 static const float4 Units[32] = { %s };
+static const float2 Laid[32] = { %s };                                     // how much the stones differ in length; 1 where they come from a photograph
+struct FJoint
+{
+    // jointShift in VillageBreak.h
+    float Shift(int one, int row, int2 n)
+    {
+        uint h = (uint)(((one %% n.x) + n.x) %% n.x) * 374761393u + (uint)(((row %% n.y) + n.y) %% n.y) * 668265263u + 1013904223u;
+        h = (h ^ (h >> 13)) * 1274126177u;
+        h ^= h >> 16;
+        return (float)(h & 65535u) / 32767.5 - 1.0;
+    }
+} Joint;
 float id = round(Vc.r * 255.0);
 float4 u = Units[(int)min(id, 31.0)];
 float2 at = u.w > 0.5 ? At.yx : At.xy;
 float2 cell = float2(0.5, u.y > 0.0 ? at.y * u.y + 0.61 : 0.5);
+float vary = Laid[(int)min(id, 31.0)].x;
+bool photo = Laid[(int)min(id, 31.0)].y > 0.5;
 float row = u.y > 0.0 ? floor(cell.y) : 0.0;
+if (vary > 0.0)
+{
+    int2 n = int2(10000, (int)u.y);
+    float a = 0.55 * vary * Joint.Shift(7777, (int)row, n), b = 0.55 * vary * Joint.Shift(7777, (int)row + 1, n), f = cell.y - row;
+    if (f < a) { row -= 1.0; b = a; a = 0.55 * vary * Joint.Shift(7777, (int)row, n); }
+    else if (f >= 1.0 + b) { row += 1.0; a = b; b = 0.55 * vary * Joint.Shift(7777, (int)row + 1, n); }
+    cell.y = row + clamp((cell.y - row - a) / (1.0 + b - a), 0.0001, 0.9999);
+}
 if (u.x > 0.0) cell.x = at.x * u.x + 0.37 + frac(row * u.z);
 float one = u.x > 0.0 ? floor(cell.x) : 0.0;
-""" % UNITS
+if (vary > 0.0)
+{
+    int2 n = int2((int)u.x, (int)u.y);
+    float a = vary * Joint.Shift((int)one, (int)row, n), b = vary * Joint.Shift((int)one + 1, (int)row, n), f = cell.x - one;
+    if (f < a) { one -= 1.0; b = a; a = vary * Joint.Shift((int)one, (int)row, n); }
+    else if (f >= 1.0 + b) { one += 1.0; a = b; b = vary * Joint.Shift((int)one + 1, (int)row, n); }
+    cell.x = one + clamp((cell.x - one - a) / (1.0 + b - a), 0.0001, 0.9999);
+}
+""" % (UNITS, LAID)
 STONES = CELL + """
-if (u.x + u.y <= 0.0 || Vc.b > 0.6) return float4(0.0, 0.0, 0.0, 0.0);
+if (u.x + u.y <= 0.0 || Vc.b > 0.9) return float4(0.0, 0.0, 0.0, 0.0);
 float2 wide = fwidth(u.w > 0.5 ? Uv.yx : Uv) * u.xy;
 float4 h = frac(sin(float4(dot(float2(one, row), float2(12.9898, 78.233)), dot(float2(one, row), float2(39.346, 11.135)), dot(float2(one, row), float2(73.156, 52.235)), dot(float2(one, row), float2(26.651, 91.417)))) * 43758.5453) * 2.0 - 1.0;
 float2 edge = min(frac(cell), 1.0 - frac(cell));
@@ -235,21 +270,23 @@ return h * smoothstep(0.0, 0.10, min(edge.x, edge.y)) * saturate(1.6 - 3.0 * max
 # x how much lighter or darker, y cracks, z and w how it bends the normal.  Each stone takes it from another place, or one
 # would see the same crack on all of them.
 DETAIL = CELL + """
-float near = saturate((1500.0 - Far) / 1000.0) * step(Vc.a, 0.9);
+float near = saturate((1500.0 - Far) / 1000.0) * step(Vc.a, 0.9) * (photo && Vc.b < 0.9 ? 0.45 : 1.0);
 if (id >= 8.0 && id <= 11.0) near = 0.0;                                   // wood has its own grain
 float2 dx = ddx(Uv), dy = ddy(Uv);
 [branch] if (near <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
 float3 spot = float3(float2(-At.y, At.x) * 3.7 + frac(sin(float2(dot(float2(one, row), float2(45.164, 27.619)), dot(float2(one, row), float2(17.317, 63.121)))) * 24634.6345) * step(Vc.b, 0.6), 15.0);
 float4 c = Col.SampleGrad(ColSampler, spot, float2(-dx.y, dx.x) * 3.7, float2(-dy.y, dy.x) * 3.7);
 float2 n = Nor.SampleGrad(NorSampler, spot, float2(-dx.y, dx.x) * 3.7, float2(-dy.y, dy.x) * 3.7).rg * 2.0 - 1.004;
-return near * float4(clamp(dot(c.rgb, float3(0.3, 0.55, 0.15)) / 0.035, 0.3, 2.2) - 1.0, smoothstep(0.30, 0.10, c.a), n.y, -n.x);
+return near * float4(clamp(dot(c.rgb, float3(0.3, 0.55, 0.15)) / 0.035, 0.3, 2.2) - 1.0, photo && Vc.b < 0.9 ? 0.0 : smoothstep(0.30, 0.10, c.a), n.y, -n.x);      // stones in a photograph have cracks of their own
 """
 SKIN = """
-static const float Colourful[23] = { 0.80, 0.62, 0.55, 0.78, 0.90, 0.56, 0.45, 0.70, 1.0, 0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.85, 0.85, 0.80, 0.75, 0.75, 0.60, 0.60 };
+static const float Colourful[23] = { 0.80, 0.62, 0.55, 0.78, 0.90, 0.82, 0.45, 0.70, 1.0, 0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.85, 0.85, 0.80, 0.75, 0.75, 0.60, 0.60 };
 float id = round(Vc.r * 255.0);
-if (id == 30.0) id = 16.0; else if (id >= 16.0) id += 1.0;                // below, 16 is the inside of sandstone
+float real = id <= 2.0 || id == 6.0 || (id >= 16.0 && id <= 21.0) ? 1.0 : 0.0;      // from a photograph
+if (id == 30.0) id = 16.0; else if (id == 31.0) id = 24.0; else if (id == 32.0) id = 25.0; else if (id >= 16.0) id += 1.0;      // below, 16 is the inside of sandstone, 24 that of brick, 25 that of old walls
 float3 c = Tex.rgb;
 float h = At.z, big = saturate(1.6 * Big - 0.3);
+if (id == 3.0 || id == 4.0) c = lerp(id == 3.0 ? float3(0.375, 0.300, 0.228) : float3(0.295, 0.277, 0.238), c, 0.35);
 float fresh = smoothstep(0.75, 1.0, Vc.b);
 // Timber that has stood in the rain for years is grey; where it breaks, its own colour shows.
 float grey = dot(c, float3(0.3, 0.55, 0.15));
@@ -271,31 +308,45 @@ if (id == 15.0 || id == 16.0)
     if (id == 16.0) stone = lerp(float3(0.47, 0.355, 0.225), float3(0.50, 0.32, 0.155), smoothstep(0.3, 0.9, big + 0.35 * (h - 0.5)));      // inside sandstone
     c = stone * (0.35 + 6.0 * g) * lerp(0.55, 1.0, smoothstep(0.03, 0.16, abs(Big - 0.5) + 0.25 * h));
 }
-// Inside, brick is red, and patches of mortar stick to it.
+// Inside, brick is baked clay: red, darker where it burnt, full of pale and black grit, with pits.  Old mortar sticks to some of it.
+if (id == 24.0)
+{
+    float g = dot(c, float3(0.3, 0.55, 0.15)) * 6.0, grit = frac(sin(dot(floor(Uv * 1024.0), float2(12.9898, 78.233))) * 43758.5453), close = saturate(1.6 - 900.0 * max(fwidth(Uv.x), fwidth(Uv.y)));
+    c = lerp(float3(0.135, 0.040, 0.019), float3(0.275, 0.100, 0.049), saturate(0.75 * g + 0.6 * (Big - 0.5))) * (0.55 + 0.65 * h);
+    c = lerp(c, grit > 0.5 ? float3(0.34, 0.25, 0.17) : float3(0.05, 0.03, 0.022), close * step(0.93, abs(grit * 2.0 - 1.0)) * 0.7);
+    c = lerp(c, float3(0.25, 0.225, 0.185) * (0.55 + 0.7 * g), 0.8 * smoothstep(0.66, 0.74, Big + 0.35 * (h - 0.5)));
+}
+if (id == 25.0) { float g = dot(c, float3(0.3, 0.55, 0.15)) * 6.0; c = lerp(float3(0.155, 0.138, 0.115), float3(0.25, 0.205, 0.148), big) * (0.35 + 0.75 * g) * (0.7 + 0.5 * h); }
 if (id == 19.0 || id == 20.0) c = lerp(c, grey.xxx * float3(1.25, 1.17, 1.02), 0.75 * fresh);      // clean stone under the weathered skin
-if (id <= 1.0 || id == 22.0) c = lerp(c, lerp(float3(0.27, 0.245, 0.21), float3(0.30, 0.125, 0.075), smoothstep(0.2, 0.55, h)) * (0.35 + 1.5 * grey), 0.88 * fresh);
 if (id == 3.0 || id == 4.0) c *= lerp(1.0, float3(0.62, 0.62, 0.50), Moss.y);                 // plaster is only stained
 else if (Moss.x < 0.0 && (id < 8.0 || id > 16.0)) c = lerp(c, lerp(float3(0.034, 0.038, 0.018), float3(0.105, 0.112, 0.054), saturate(1.7 * grey + 0.5 * (h - 0.5))), 0.8 * Moss.y);
 // Weather takes the colour out, and leaves each stone its own: some lighter, some warmer, with stains of rust and ochre.
 bool wood = id >= 8.0 && id <= 11.0, plaster = id == 3.0 || id == 4.0;
 float g = dot(c, float3(0.3, 0.55, 0.15));
-c = lerp(g.xxx, c, lerp(Colourful[(int)min(id, 22.0)], 1.0, 0.5 * fresh));
-c *= 1.0 + (wood ? 0.18 : 0.27) * Stone.x;
-c *= lerp(1.0, Stone.y > 0.0 ? float3(1.16, 1.0, 0.78) : float3(0.93, 1.0, 1.09), (wood ? 0.4 : 0.9) * abs(Stone.y));
-if (!wood && !plaster) c = lerp(c, g * float3(1.28, 0.98, 0.64), 0.38 * smoothstep(0.5, 0.95, big + 0.3 * Stone.y) * (1.0 - fresh));
-c *= (1.0 + (plaster ? 0.22 : id == 5.0 ? 0.32 : 0.45) * Fine.x) * (1.0 - (plaster ? 0.2 : 0.42) * Fine.y);
+c = lerp(g.xxx, c, lerp(lerp(Colourful[(int)min(id, 22.0)], 1.0, 0.5 * fresh), 1.0, real));
+if (id == 5.0) c *= float3(1.02, 0.86, 0.62);                                // fired clay is orange: with less colour alone it turned pink
+if (id >= 24.0) real = 1.0;
+c *= 1.0 + (wood ? 0.18 : lerp(0.27, 0.12, real)) * Stone.x;
+c *= lerp(1.0, Stone.y > 0.0 ? float3(1.16, 1.0, 0.78) : float3(0.93, 1.0, 1.09), (wood ? 0.4 : lerp(0.9, 0.2, real)) * abs(Stone.y));
+if (!wood && !plaster) c = lerp(c, g * float3(1.28, 0.98, 0.64), 0.38 * smoothstep(0.5, 0.95, big + 0.3 * Stone.y) * (1.0 - fresh) * (1.0 - 0.8 * real));
+c *= (1.0 + (plaster ? 0.34 : id == 5.0 ? 0.32 : lerp(0.45, 0.25, real)) * Fine.x) * (1.0 - (plaster ? 0.34 : 0.42) * Fine.y);
 if (plaster) c *= float3(1.10, 0.985, 0.92);                                 // yellowish lime in the blue light of the shade would look green
-float dirt = plaster ? lerp(0.86, 1.05, big) : lerp(0.72, 1.12, big);
+float dirt = plaster ? lerp(0.66, 1.06, smoothstep(0.05, 0.62, big)) : lerp(0.72, 1.12, big);
+if (plaster) c = lerp(c * float3(0.92, 0.95, 0.90), c, smoothstep(0.05, 0.62, big));
+dirt = lerp(dirt, lerp(0.84, 1.08, big), real);
 c *= lerp(dirt, 1.0, fresh);
-c = lerp(c, c * 1.35 + 0.012, fresh);
+if (id < 24.0) c = lerp(c, c * 1.35 + 0.012, fresh);
+// The next leaf of a wall, where the first has fallen: the same stones, under what is left of the mortar between the two.
+if (!wood && !plaster && id < 24.0 && id != 15.0 && id != 16.0) c = lerp(c, float3(0.255, 0.230, 0.190) * (0.6 + 0.9 * h) * (1.0 + 0.4 * Fine.x), step(0.7, Vc.b) * step(Vc.b, 0.9) * (0.25 + 0.6 * smoothstep(0.40, 0.62, Big + 0.3 * (0.5 - h))));
 // Joints lie in shadow, both the sun's (At.w) and that of the stones around them, which leave them little sky.
 float deep = id == 3.0 || id == 4.0 ? 0.4 : id >= 8.0 && id <= 11.0 ? 0.6 : 1.0;
+deep *= 1.0 - (id == 2.0 || id == 18.0 ? 0.25 : 0.65) * real * (1.0 - fresh);   // cut stone was photographed in flat light
 float hollow = saturate(1.9 * (Round - h - 0.03)) * deep, ridge = saturate(1.6 * (h - Round - 0.04)) * deep;
 // Mortar lies in them, pale, where the weather has not washed it out.  Dry walls, cobbles and roofs have none.
-float filled = (id <= 2.0 || id == 17.0 || id == 18.0 || id == 20.0 || id == 22.0 ? 1.0 : 0.0) * smoothstep(0.30, 0.62, Big + 0.12 * Fine.x) * (1.0 - fresh);
+float filled = (id <= 2.0 || id == 17.0 || id == 18.0 || id == 20.0 || id == 22.0 ? 1.0 : 0.0) * smoothstep(0.30, 0.62, Big + 0.12 * Fine.x) * (1.0 - fresh) * (1.0 - real);
 c = lerp(c, float3(0.30, 0.272, 0.228) * (1.0 + 0.4 * Fine.x), 0.7 * hollow * filled);
 c *= (1.0 - lerp(0.40, 0.10, filled) * hollow) * (1.0 + 0.10 * ridge) * lerp(1.0, 0.52, (1.0 - At.w) * lerp(0.6, 1.0, deep) * (1.0 - 0.6 * filled));
-if (id == 0.0) c = lerp(dot(c, float3(0.3, 0.55, 0.15)).xxx * float3(1.08, 1.0, 0.88), c, lerp(0.72, 1.0, saturate(Moss.y)));      // old brick is dusty
+if (wood) c *= float3(1.0, 1.0, 0.90);
 float crack = step(0.9, Vc.a);
 c *= 1.0 - 0.88 * crack;
 return float4(saturate(c), Vc.g * (1.0 - lerp(0.62, 0.35, filled) * hollow) * (1.0 - 0.7 * crack));
@@ -310,7 +361,7 @@ return Col.SampleLevel(ColSampler, float3(At.xy, id < %d.0 ? id : 15.0), max(mip
 
 NORMAL = """
 float id = round(Vc.r * 255.0);
-float2 n = (Nor.rg * 2.0 - 1.004) * Much * (id == 3.0 || id == 4.0 ? 0.6 : 1.0);      // plaster is flat, whatever its colour says
+float2 n = (Nor.rg * 2.0 - 1.004) * Much * (id == 3.0 || id == 4.0 ? 0.28 : 1.0);      // plaster is flat, whatever its colour says
 n += (id >= 8.0 && id <= 11.0 ? 0.05 : 0.15) * Stone.zw + (id == 3.0 || id == 4.0 ? 0.35 : 0.75) * Fine.zw * (1.0 - 0.5 * Vc.b);
 float l = length(n);
 n *= min(1.0, 0.96 / max(l, 1e-3));
@@ -329,11 +380,11 @@ return Rgb * float3(1.0, 0.80, 0.58) * (0.30 * b * b * Ao * Ao);
 def make_skin(colors, normals):
     m = new_material("M_Village")
     vc, uv = vertex_color(m, -1500, 200), node(m, "TextureCoordinate", -1500, 0)
-    far = custom(m, "Wide", -1250, 250, 3, "return float3(Uv * 0.23 + 0.37, 13.0);", Uv=(uv, ""))
+    far = custom(m, "Wide", -1250, 250, 3, "return abs(Vc.r * 255.0 - 3.5) < 0.7 ? float3(Uv.x * 0.6 + 0.37, Uv.y * 0.10 + 0.2, 13.0) : float3(Uv * 0.23 + 0.37, 13.0);", Uv=(uv, ""), Vc=(vc, ""))
     big = sample(m, -950, 550, "Colors", colors, True, far)
     col, bumps = texture_object(m, -1900, 0, "Colors", colors, True), texture_object(m, -1900, 300, "Normals", normals, False)
     # A fresh break is a small face: its own shape is modelled, so the texture on it is not as deep.
-    at = depth_node(m, -1100, -500, f"(round(Vc.r * 255.0) < {SLICES}.0 ? round(Vc.r * 255.0) : 15.0)", "step(Vc.a, 0.9) * (1.0 - 0.6 * Vc.b)", col, uv, dict(Vc=(vc, "")))
+    at = depth_node(m, -1100, -500, f"(round(Vc.r * 255.0) < {SLICES}.0 ? round(Vc.r * 255.0) : 15.0)", "step(Vc.a, 0.9) * (1.0 - (Vc.r > 0.118 ? 0.25 : 0.6) * Vc.b) * (abs(Vc.r * 255.0 - 3.5) < 0.7 ? 0.3 : 1.0)", col, uv, dict(Vc=(vc, "")))
     moss = custom(m, "Moss", -900, 850, 2, MOSS % SLICES, Vc=(vc, ""), Big=(big, "A"), At=(at, ""))
     tex, nor = (custom(m, "Read" + n, -800, y, 4, READ % SLICES, Tex=(t, ""), Uv=(uv, ""), At=(at, ""), Vc=(vc, ""), Moss=(moss, "")) for n, t, y in (("Colour", col, 0), ("Normal", bumps, 300)))
     around = custom(m, "Around", -800, 150, 1, ROUND % SLICES, Col=(col, ""), Uv=(uv, ""), At=(at, ""), Vc=(vc, ""))
@@ -382,12 +433,21 @@ float3 ca = A.rgb, cb = B.rgb;
 float3 stone = lerp(float3(0.30, 0.29, 0.27), float3(0.42, 0.27, 0.13), smoothstep(0.35, 0.8, big));
 if (Mix.x == 15.0) ca = stone * (0.35 + 6.0 * dot(ca, float3(0.3, 0.55, 0.15)));
 if (Mix.y == 15.0) cb = stone * (0.35 + 6.0 * dot(cb, float3(0.3, 0.55, 0.15)));
-float3 straw = lerp(float3(0.42, 0.46, 0.20), float3(0.78, 0.70, 0.42), saturate(0.15 + 1.1 * big));      // greener where it is damp
+float3 straw = lerp(float3(0.30, 0.42, 0.13), float3(0.62, 0.62, 0.32), saturate(1.1 * big - 0.05));      // greener where it is damp
 if (Mix.x == 14.0) ca *= straw;
 if (Mix.y == 14.0) cb *= straw;
 float3 c = lerp(ca, cb, s) * lerp(0.70, 1.18, big);
 c = lerp(dot(c, float3(0.3, 0.55, 0.15)).xxx * float3(1.06, 1.0, 0.89), c, 0.6);               // sun and rain have bleached it
 float h = lerp(A.a, B.a, s);
+// Nobody has swept here for years: dirt fills the joints of the cobbles, in places up to their heads, and moss and weeds grow in it.
+float paved = Mix.x == 7.0 ? 1.0 - s : Mix.y == 7.0 ? s : 0.0;
+[branch] if (paved > 0.01)
+{
+    float lies = smoothstep(0.32, 0.72, Big), fill = lerp(0.36, 0.74, lies), cover = paved * smoothstep(fill + 0.07, fill - 0.07, h);
+    float3 dirt = lerp(float3(0.115, 0.092, 0.062), float3(0.17, 0.145, 0.105), saturate(1.5 * h)), moss = lerp(float3(0.045, 0.060, 0.016), float3(0.105, 0.135, 0.040), saturate(1.6 * h));
+    c = lerp(c, lerp(dirt, moss, smoothstep(0.42, 0.60, frac(Big * 3.7 + 0.2) * 0.5 + 0.5 * Big)), 0.92 * cover);
+    c *= lerp(1.0, 0.84, paved * lies);
+}
 float hollow = saturate(1.8 * (Round - h - 0.03)), ridge = saturate(1.5 * (h - Round - 0.04));
 return float4(saturate(c * (1.0 - 0.45 * hollow) * (1.0 + 0.14 * ridge) * lerp(0.55, 1.0, At.w)), s);
 """
@@ -443,12 +503,12 @@ struct F
 } f;
 float3 d = normalize(At - Eye);
 float z = max(d.z, 0.0), sun = saturate(dot(d, Sun));
-float3 c = lerp(float3(0.92, 0.87, 0.78), float3(0.24, 0.35, 0.54), pow(z, 0.5));
-c += float3(1.0, 0.70, 0.38) * (0.30 * pow(sun, 6.0) + 0.6 * pow(sun, 90.0));
+float3 c = lerp(float3(0.80, 0.84, 0.88), float3(0.17, 0.30, 0.56), pow(z, 0.5));
+c += float3(1.0, 0.82, 0.60) * (0.22 * pow(sun, 6.0) + 0.6 * pow(sun, 90.0));
 float2 p = d.xy / (z + 0.10) * 1.25 + float2(0.006, 0.003) * T;
 float n = f.cloud(p), lit = saturate(0.5 + 2.6 * (n - f.cloud(p + 0.22 * normalize(Sun.xy + 1e-3))));
 float cover = smoothstep(0.40, 0.68, n) * smoothstep(0.0, 0.16, z);
-float3 white = lerp(float3(0.42, 0.44, 0.49), float3(1.12, 1.03, 0.92), lit);
+float3 white = lerp(float3(0.46, 0.50, 0.57), float3(1.10, 1.07, 1.02), lit);
 return lerp(c, white, 0.85 * cover) * Bright;
 """
 
@@ -463,10 +523,38 @@ def make_sky(sun):
     return m
 
 
+def plants_picture():
+    """Tufts of grass and twigs with leaves, drawn by scripts/make_village_plants.py: Art/plants.png of the plugin."""
+    task = unreal.AssetImportTask()
+    path = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_plugins_dir()) + "Village/Art/plants.png"
+    for k, v in dict(filename=path, destination_path=FOLDER, destination_name="T_VillagePlants", automated=True, replace_existing=True, save=True).items():
+        task.set_editor_property(k, v)
+    tools.import_asset_tasks([task])
+    t = unreal.load_asset(f"{FOLDER}/T_VillagePlants")
+    if not t:
+        raise RuntimeError("could not import " + path)
+    for k, v in dict(srgb=False, compression_settings=unreal.TextureCompressionSettings.TC_DEFAULT, do_scale_mips_for_alpha_coverage=True, alpha_coverage_thresholds=unreal.Vector4(0, 0, 0, 0.4)).items():
+        t.set_editor_property(k, v)
+    assets.save_loaded_asset(t)
+    return t
+
+
+# Every card shows a whole tuft of grass (its y from 0 to 1) or a twig with leaves (2 to 3).  The whole part of x says which one.
+CARD_AT = """
+float2 f = float2(frac(Uv.x), saturate(Uv.y < 1.5 ? Uv.y : Uv.y - 2.0)) * 0.94 + 0.03;
+return float2((fmod(floor(Uv.x), 8.0) + f.x) / 8.0, (Uv.y < 1.5 ? 0.5 : 1.0) - 0.5 * f.y);
+"""
+
+
 def make_plant():
-    m = new_material("M_VillagePlant", two_sided=True)
+    m = new_material("M_VillagePlant", two_sided=True, blend_mode=unreal.BlendMode.BLEND_MASKED, opacity_mask_clip_value=0.4)
     vc = vertex_color(m, -900, 0)
-    mel.connect_material_property(custom(m, "Color", -600, 0, 3, "return Vc.rgb;", Vc=(vc, "")), "", P.MP_BASE_COLOR)
+    at = custom(m, "Where", -1000, 150, 2, CARD_AT, Uv=(node(m, "TextureCoordinate", -1200, 150), ""))
+    card = node(m, "TextureSample", -800, 150, texture=plants_picture(), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    connect(at, "", card, "UVs", "Coordinates", "")
+    rgb = custom(m, "Color", -450, 0, 3, "return lerp(Vc.rgb, float3(0.30, 0.245, 0.11), 0.75 * D) * 1.4 * L;", Vc=(vc, ""), L=(card, "R"), D=(card, "G"))
+    mel.connect_material_property(rgb, "", P.MP_BASE_COLOR)
+    mel.connect_material_property(card, "A", P.MP_OPACITY_MASK)
     # Both sides of a leaf are lit alike: the engine turns the normal of the far side round, and this turns it back.
     sign = node(m, "TwoSidedSign", -900, 300)
     mel.connect_material_property(custom(m, "Up", -600, 300, 3, "return float3(0.0, 0.0, S);", S=(sign, "")), "", P.MP_NORMAL)
@@ -480,13 +568,25 @@ def make_plant():
     return m
 
 
+SHINE = """
+float d = At.z + 0.75 * At.x + 0.35 * At.y - Shine;
+float band = exp(-d * d / 11.0), tail = d < 0 ? exp(d / 11.0) : 0;
+return Glow * (band * lerp(0.30, 0.95, M) + tail * lerp(0.05, 0.22, M)) * float3(1.0, 0.90, 0.72);
+"""
+
+
 def make_tool():
     m = new_material("M_VillageTool")
     vc = vertex_color(m, -700, 0)
-    mel.connect_material_property(custom(m, "Color", -400, 0, 3, "return Vc.rgb;", Vc=(vc, "")), "", P.MP_BASE_COLOR)
+    mel.connect_material_property(custom(m, "Color", -400, 0, 3, "return Vc.rgb * lerp(1.0, 0.50, Vc.a);", Vc=(vc, "")), "", P.MP_BASE_COLOR)
     metal = custom(m, "Metal", -400, 150, 1, "return Vc.a;", Vc=(vc, ""))
     mel.connect_material_property(metal, "", P.MP_METALLIC)
-    mel.connect_material_property(custom(m, "Roughness", -450, 350, 1, "return lerp(0.75, 0.42, M);", M=(metal, "")), "", P.MP_ROUGHNESS)
+    mel.connect_material_property(custom(m, "Roughness", -450, 350, 1, "return lerp(0.75, 0.50, M);", M=(metal, "")), "", P.MP_ROUGHNESS)
+    # A band of light that runs up the tool while its blow is worked out, with a fading tail.  "Shine": where it is, in cm along the handle.
+    at = node(m, "LocalPosition", -700, 520)
+    shine = node(m, "ScalarParameter", -700, 640, parameter_name="Shine", default_value=-100.0)
+    glow = node(m, "ScalarParameter", -700, 740, parameter_name="Glow", default_value=0.0)
+    mel.connect_material_property(custom(m, "Shines", -400, 550, 3, SHINE, At=(at, ""), Shine=(shine, ""), Glow=(glow, ""), M=(metal, "")), "", P.MP_EMISSIVE_COLOR)
     finish(m)
     return m
 
@@ -542,7 +642,7 @@ def make_level(skin, ground, plant, tool, crumb, dust, air):
             o.set_editor_property(k, v)
 
     sun = spawn("DirectionalLight", "Sun", (0, 0, 5000), (0, SUN[0], SUN[1])).get_component_by_class(unreal.DirectionalLightComponent)
-    put(sun, mobility=unreal.ComponentMobility.MOVABLE, intensity=9.5, light_color=unreal.Color(r=255, g=224, b=184), atmosphere_sun_light=False, dynamic_shadow_distance_movable_light=6500.0,
+    put(sun, mobility=unreal.ComponentMobility.MOVABLE, intensity=10.0, light_color=unreal.Color(r=255, g=238, b=214), atmosphere_sun_light=False, dynamic_shadow_distance_movable_light=6500.0,
         dynamic_shadow_cascades=3, cascade_distribution_exponent=2.6, light_source_angle=0.6, shadow_bias=0.4)
     dome = spawn("StaticMeshActor", "Dome", (0, 0, 0))
     dome.set_actor_scale3d(unreal.Vector(8000, 8000, 8000))
@@ -556,17 +656,17 @@ def make_level(skin, ground, plant, tool, crumb, dust, air):
     put(shape, cast_shadow=False)
     # The sky's light: the dome, and once a village stands the houses and the land as well (VillageActor takes it anew).
     sky = spawn("SkyLight", "Sky", (0, 0, 3000)).get_component_by_class(unreal.SkyLightComponent)
-    put(sky, mobility=unreal.ComponentMobility.MOVABLE, real_time_capture=False, intensity=0.95, lower_hemisphere_is_black=False, lower_hemisphere_color=unreal.LinearColor(0.16, 0.13, 0.10, 1.0))
+    put(sky, mobility=unreal.ComponentMobility.MOVABLE, real_time_capture=False, intensity=0.95, lower_hemisphere_is_black=False, lower_hemisphere_color=unreal.LinearColor(0.13, 0.125, 0.10, 1.0))
     # Haze up to the hills on the horizon, which end in the colour the sky has there.  The dome itself lies beyond it.
     fog = spawn("ExponentialHeightFog", "Haze", (0, 0, -300)).get_component_by_class(unreal.ExponentialHeightFogComponent)
-    put(fog, fog_density=0.017, fog_height_falloff=0.02, start_distance=1200.0, fog_max_opacity=0.97, fog_cutoff_distance=200000.0, fog_inscattering_luminance=unreal.LinearColor(0.74, 0.71, 0.66, 1.0),
-        directional_inscattering_luminance=unreal.LinearColor(0.30, 0.19, 0.09, 1.0), directional_inscattering_exponent=6.0, directional_inscattering_start_distance=3000.0)
+    put(fog, fog_density=0.017, fog_height_falloff=0.02, start_distance=1200.0, fog_max_opacity=0.97, fog_cutoff_distance=200000.0, fog_inscattering_luminance=unreal.LinearColor(0.64, 0.69, 0.75, 1.0),
+        directional_inscattering_luminance=unreal.LinearColor(0.26, 0.20, 0.13, 1.0), directional_inscattering_exponent=6.0, directional_inscattering_start_distance=3000.0)
     look = spawn("PostProcessVolume", "Look")
     put(look, unbound=True)
     s = look.get_editor_property("settings")
     for k, v in dict(auto_exposure_min_brightness=-1.3, auto_exposure_max_brightness=1.0, auto_exposure_bias=0.35, auto_exposure_speed_up=2.0, auto_exposure_speed_down=1.2, vignette_intensity=0.32, bloom_intensity=0.35,
-                     color_saturation=unreal.Vector4(0.95, 0.95, 0.95, 1.0), color_contrast=unreal.Vector4(1.08, 1.08, 1.08, 1.0),
-                     color_gain_shadows=unreal.Vector4(0.95, 0.99, 1.07, 1.0)).items():
+                     color_saturation=unreal.Vector4(1.0, 1.0, 1.0, 1.0), color_contrast=unreal.Vector4(1.10, 1.10, 1.10, 1.0),
+                     color_gain_shadows=unreal.Vector4(0.97, 1.0, 1.04, 1.0)).items():
         s.set_editor_property("override_" + k, True)
         s.set_editor_property(k, v)
     look.set_editor_property("settings", s)
@@ -581,8 +681,8 @@ def make_level(skin, ground, plant, tool, crumb, dust, air):
 
 
 colors_default, normals_default = default_array("T_DefaultColors", True), default_array("T_DefaultNormals", False)
-made = (make_skin(colors_default, normals_default), make_ground(colors_default, normals_default), make_plant(), make_tool(), make_crumb(), make_dust(), make_sky(towards))
-if not ONLY_MATERIALS:
+made = (make_tool(),) if WHAT == "tool" else (make_skin(colors_default, normals_default), make_ground(colors_default, normals_default), make_plant(), make_tool(), make_crumb(), make_dust(), make_sky(towards))
+if WHAT == "all":
     make_level(*made)
 assets.save_directory(FOLDER)
 log("finished")

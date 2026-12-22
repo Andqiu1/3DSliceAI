@@ -48,6 +48,11 @@ struct FVillageNews
 	std::vector<int> Touched;                     // panels whose neighbours may have lost their support
 	bool bMore = false;                           // something fell: look again
 	double Milliseconds = 0.0;
+	// Worked out ahead of a blow: the wall as it will be, and how often the village had changed until then.
+	bool bAhead = false;
+	uint64 Changes = 0;
+	Slab Wall;
+	Mesh WallMesh;
 	// A whole new village:
 	bool bNew = false;
 	TSharedPtr<FVillageWorld, ESPMode::ThreadSafe> World;
@@ -67,7 +72,7 @@ struct FVillageWorld
 	std::vector<int> GroupOf;
 	std::vector<std::vector<int>> Members;
 	std::vector<V3> Origins;
-	uint64 Blows = 0;
+	uint64 Blows = 0, Changes = 0;                // how often something was broken or fell
 
 	void Remesh(int P)
 	{
@@ -341,11 +346,11 @@ bool AVillageActor::IsBusy() const { return Running.IsValid() || Waiting.Num() >
 void AVillageActor::BeginPlay()
 {
 	Super::BeginPlay();
-	FString Error;
-	Textures = FVillageTextures::Load(Error);
-	if (!Textures.IsValid()) UE_LOG(LogVillage, Error, TEXT("No textures: %s."), *Error);
-	Net = FVillagePanelNet::Load(Error);
-	if (!Net.IsValid()) UE_LOG(LogVillage, Warning, TEXT("Breaking without its network: %s."), *Error);
+	FString Where;
+	bNetworksOnCard = FVillageTextures::IsCardBetter();
+	if (FParse::Value(FCommandLine::Get(), TEXT("VillageNetworks="), Where) || (GConfig && GConfig->GetString(TEXT("Village"), TEXT("Networks"), Where, GGameUserSettingsIni)))
+		bNetworksOnCard = Where == TEXT("Card");
+	LoadNetworks();
 	if (CrumbMesh) CrumbPart->SetStaticMesh(CrumbMesh);
 	if (CrumbMaterial) CrumbPart->SetMaterial(0, CrumbMaterial);
 	if (DustMesh) DustPart->SetStaticMesh(DustMesh);
@@ -357,6 +362,31 @@ void AVillageActor::BeginPlay()
 	if (FParse::Value(FCommandLine::Get(), TEXT("VillageSeed="), Asked)) Seed = FCString::Atoi64(*Asked);
 	FParse::Value(FCommandLine::Get(), TEXT("VillageTextureThreads="), TextureThreads);
 	Build(Seed);
+}
+
+void AVillageActor::LoadNetworks()
+{
+	FString Error;
+	FVillageTextures::SetOnCard(bNetworksOnCard);
+	const double Began = FPlatformTime::Seconds();
+	Textures = FVillageTextures::Load(Error);
+	if (!Textures.IsValid()) UE_LOG(LogVillage, Error, TEXT("No textures: %s."), *Error);
+	Net = FVillagePanelNet::Load(Error);
+	if (!Net.IsValid()) UE_LOG(LogVillage, Warning, TEXT("Breaking without its network: %s."), *Error);
+	UE_LOG(LogVillage, Log, TEXT("The networks run on the %s; reading them took %.1f s."), Textures.IsValid() && Textures->IsOnCard() ? TEXT("graphics card") : TEXT("processor"), FPlatformTime::Seconds() - Began);
+}
+
+void AVillageActor::SetNetworksOnCard(bool bOnCard)
+{
+	if (bOnCard == bNetworksOnCard || IsLoading() || Running.IsValid()) return;
+	bNetworksOnCard = bOnCard;
+	if (GConfig)
+	{
+		GConfig->SetString(TEXT("Village"), TEXT("Networks"), bOnCard ? TEXT("Card") : TEXT("Processor"), GGameUserSettingsIni);
+		GConfig->Flush(false, GGameUserSettingsIni);
+	}
+	DropAim();
+	LoadNetworks();
 }
 
 void AVillageActor::EndPlay(const EEndPlayReason::Type Reason)
@@ -379,6 +409,7 @@ void AVillageActor::Clear()
 	for (UVillageBody* C : Bodies) if (C) C->DestroyComponent();
 	Groups.Reset(); Grounds.Reset(); Loose.Reset(); Bodies.Reset();
 	Pieces.Reset(); Crumbs.Reset(); Puffs.Reset(); Waiting.Reset();
+	Ahead.Reset(); bAimed = false; StruckAt = 0.0;
 	NumLoose = 0; Held = INDEX_NONE;
 }
 
@@ -521,7 +552,7 @@ void AVillageActor::MakeTextures()
 	const int32 Total = TexturesDue;
 	TextureWork->AllParts = Total * Textures->PartsOfSlice();
 	// Nobody plays meanwhile, so they may have the whole processor.  Each works in about half a gigabyte.
-	const int32 Room = (int32)(FPlatformMemory::GetStats().AvailablePhysical / (700ull << 20)), Threads = FMath::Clamp(FMath::Min(TextureThreads, FPlatformMisc::NumberOfCores()), 1, FMath::Max(1, Room));
+	const int32 Room = (int32)(FPlatformMemory::GetStats().AvailablePhysical / (700ull << 20)), Threads = Textures->IsOnCard() ? 2 : FMath::Clamp(FMath::Min(TextureThreads, FPlatformMisc::NumberOfCores()), 1, FMath::Max(1, Room));      // one prepares while the card works for the other
 	for (int32 T = 0; T < Threads; ++T)
 		TextureWork->Threads.Add(UE::Tasks::Launch(UE_SOURCE_LOCATION, [W = TextureWork, Make = Textures, Total]
 		{
@@ -598,27 +629,74 @@ bool AVillageActor::Trace(const FVector& Eyes, const FVector& Way, double Reach,
 	return GetWorld()->LineTraceSingleByChannel(Hit, Eyes, Eyes + Way * Reach, ECC_Visibility, Q);
 }
 
-bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVector& Up, EVillageTool Tool, double Power, double Reach)
+bool AVillageActor::ReadBlow(const FVector& Eyes, const FVector& Way, const FVector& Up, EVillageTool Tool, double Power, double Reach, FHitResult& Hit, FWork& W) const
 {
-	FHitResult Hit;
 	if (!bReady || Tool == EVillageTool::Hands || !Trace(Eyes, Way, Reach, Hit)) return false;
-	FWork W;
 	W.Way = Way;
 	W.Hit = Hit.ImpactPoint;
 	W.Power = Power;
 	W.Tool = (village::Tool)Tool;
-	int32 Made = Soil;
-	if (const UVillageBody* B = Cast<UVillageBody>(Hit.GetComponent()); B && B->Panel != INDEX_NONE)
+	const UVillageBody* B = Cast<UVillageBody>(Hit.GetComponent());
+	if (!B || B->Panel == INDEX_NONE) return true;
+	const Panel& P = World3->ThePlan.panels[B->Panel];
+	const V3 In = Plain(Hit.ImpactPoint + Way * 1.0) - P.origin;
+	W.Panel = B->Panel;
+	W.U = FMath::Clamp(In.dot(P.U), 1.0, P.width - 1.0);
+	W.V = FMath::Clamp(In.dot(P.V), 1.0, P.height - 1.0);
+	W.bBack = Plain(Way).dot(P.N) > 0.0;
+	// An axe's edge runs up and down as it is held, a little aslant from the swing.
+	const FVector Edge = Up.RotateAngleAxis(32.0, Way);
+	W.Angle = FMath::Atan2(Plain(Edge).dot(P.V), Plain(Edge).dot(P.U));
+	return true;
+}
+
+namespace
+{
+	/** Near enough that nobody could tell the one blow from the other: within a cell or so, and from about the same side. */
+	template <class T> bool SameBlow(const T& A, const T& B)
 	{
-		const Panel& P = World3->ThePlan.panels[B->Panel];
-		const V3 In = Plain(Hit.ImpactPoint + Way * 1.0) - P.origin;
-		W.Panel = B->Panel;
-		W.U = FMath::Clamp(In.dot(P.U), 1.0, P.width - 1.0);
-		W.V = FMath::Clamp(In.dot(P.V), 1.0, P.height - 1.0);
-		W.bBack = Plain(Way).dot(P.N) > 0.0;
-		// An axe's edge runs up and down as it is held, a little aslant from the swing.
-		const FVector Edge = Up.RotateAngleAxis(32.0, Way);
-		W.Angle = FMath::Atan2(Plain(Edge).dot(P.V), Plain(Edge).dot(P.U));
+		return A.Panel != INDEX_NONE && A.Panel == B.Panel && A.bBack == B.bBack && A.Tool == B.Tool && A.Power == B.Power
+			&& FMath::Abs(A.U - B.U) < 5.0 && FMath::Abs(A.V - B.V) < 5.0 && FVector::DotProduct(A.Way, B.Way) > 0.985;
+	}
+}
+
+bool AVillageActor::IsAheadFor(const FWork& W) const
+{
+	return Ahead.IsValid() && !Running.IsValid() && Ahead->Changes == World3->Changes && SameBlow(AheadWork, W);
+}
+
+void AVillageActor::Aim(const FVector& Eyes, const FVector& Way, const FVector& Up, EVillageTool Tool, double Power, double Reach)
+{
+	static const bool bNever = FParse::Param(FCommandLine::Get(), TEXT("VillageNoAhead"));       // to compare
+	FHitResult Hit;
+	FWork W;
+	bAimed = !bNever && ReadBlow(Eyes, Way, Up, Tool, Power, Reach, Hit, W) && W.Panel != INDEX_NONE;
+	if (!bAimed) return;
+	Aimed = MoveTemp(W);
+	StartAhead();
+}
+
+bool AVillageActor::IsAimReady() const { return !bAimed || IsAheadFor(Aimed); }
+
+void AVillageActor::StartAhead()
+{
+	if (!bAimed || Running.IsValid() || Waiting.ContainsByPredicate([](const FWork& W) { return W.Panel != INDEX_NONE || W.Slab; }) || IsAheadFor(Aimed)) return;
+	FWork W = Aimed;
+	W.bAhead = true;
+	Ahead.Reset();
+	Begin(MoveTemp(W));
+}
+
+bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVector& Up, EVillageTool Tool, double Power, double Reach)
+{
+	FHitResult Hit;
+	FWork W;
+	bAimed = false;
+	if (!ReadBlow(Eyes, Way, Up, Tool, Power, Reach, Hit, W)) return false;
+	int32 Made = Soil;
+	if (W.Panel != INDEX_NONE)
+	{
+		const Panel& P = World3->ThePlan.panels[W.Panel];
 		Made = W.bBack ? P.back : P.front;
 	}
 	else if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Hit.GetComponent()); C && C->Debris != INDEX_NONE && Pieces.IsValidIndex(C->Debris))
@@ -654,8 +732,46 @@ bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVecto
 		return true;
 	}
 	OnBlow.Broadcast(Hit.ImpactPoint, Made, Power);
+	if (W.Panel != INDEX_NONE) { ++Tally.Blows; StruckAt = FPlatformTime::Seconds(); }
+	if (IsAheadFor(W))
+	{
+		// It is all worked out: the wall as it will be takes the place of the wall as it is.
+		FNewsPtr News = MoveTemp(Ahead);
+		World3->Parts.slabs[W.Panel] = MoveTemp(News->Wall);
+		World3->Meshes[W.Panel] = MoveTemp(News->WallMesh);
+		++World3->Blows;
+		++World3->Changes;
+		RunningWork = MoveTemp(W);
+		++Tally.AtOnce;
+		StruckAt = 0.0;
+		Finish(*News);
+		return true;
+	}
+	if (Running.IsValid() && RunningWork.bAhead && SameBlow(RunningWork, W)) { RunningWork.bAhead = false; return true; }      // see Tick
 	Begin(MoveTemp(W));
 	return true;
+}
+
+void AVillageActor::Finish(FVillageNews& News)
+{
+	WorkMs = News.Milliseconds;
+	Apply(News);
+	if (StruckAt > 0.0 && RunningWork.Panel != INDEX_NONE)
+	{
+		const double Late = 1000.0 * (FPlatformTime::Seconds() - StruckAt);
+		Tally.Sum += Late;
+		Tally.Longest = FMath::Max(Tally.Longest, Late);
+		StruckAt = 0.0;
+	}
+	// A part that lost its support holds for a moment, then comes down.
+	if (News.Touched.size() && (RunningWork.Panel != INDEX_NONE || News.bMore))
+	{
+		FWork Next;
+		Next.Touched = News.Touched;
+		Next.At = GetWorld()->GetTimeSeconds() + (RunningWork.Panel != INDEX_NONE ? 0.12 : 0.3);
+		Waiting.Add(MoveTemp(Next));
+	}
+	RunningWork = FWork();
 }
 
 void AVillageActor::Begin(FWork&& Work)
@@ -666,13 +782,26 @@ void AVillageActor::Begin(FWork&& Work)
 	{
 		const double Began = FPlatformTime::Seconds();
 		FNewsPtr News = MakeShared<FVillageNews, ESPMode::ThreadSafe>();
-		const uint64 Salt = hashOf(W->ThePlan.seed, 900, ++W->Blows);
+		const uint64 Salt = hashOf(W->ThePlan.seed, 900, W->Blows + 1);
+		if (!J.bAhead) ++W->Blows;
 		Outcome O;
 		if (J.Panel != INDEX_NONE)
 		{
 			const Network Ask = [&Net](const float* In, float* Out) { return Net.IsValid() && Net->Run(In, Out); };
+			Slab& Wall = W->Parts.slabs[J.Panel];
+			Mesh& Shape = W->Meshes[J.Panel];
+			if (J.bAhead) { News->Wall = Wall; News->WallMesh = Shape; }
 			W->Parts.strike(J.Panel, J.U, J.V, J.bBack, J.Tool, J.Angle, J.Power, Salt, Ask, O);
 			W->Report(O, J.Way, Salt, *News);
+			if (J.bAhead)
+			{
+				// Not struck yet: the village keeps the wall as it was, the news carry it as it will be.
+				std::swap(News->Wall, Wall);
+				std::swap(News->WallMesh, Shape);
+				News->bAhead = true;
+				News->Changes = W->Changes;
+			}
+			else ++W->Changes;
 		}
 		else if (J.Slab)
 		{
@@ -683,6 +812,7 @@ void AVillageActor::Begin(FWork&& Work)
 		else
 		{
 			W->Parts.settle(J.Touched, O);
+			if (O.changed.size()) ++W->Changes;
 			W->Report(O, FVector::DownVector, Salt, *News);
 			News->bMore = O.gone > 0;
 		}
@@ -865,10 +995,26 @@ void AVillageActor::LetGo(const FVector& Push)
 	Held = INDEX_NONE;
 }
 
+/** Crumbs and dust come and go all the time.  Were their part to have as many instances as there are just now, the engine would
+ *  build it anew every frame.  So it keeps a few more than it needs, those without use shrunk to nothing. */
+static void ShowInstances(UInstancedStaticMeshComponent* Part, TArray<FTransform>& Places)
+{
+	const int32 Shown = Places.Num(), Had = Part->GetInstanceCount();
+	if (Part->IsVisible() != (Shown > 0)) Part->SetVisibility(Shown > 0);
+	if (!Shown) return;
+	const int32 All = FMath::Max(Had, FMath::DivideAndRoundUp(Shown, 32) * 32);
+	for (int32 I = Shown; I < All; ++I) Places.Emplace(FQuat::Identity, Places[0].GetLocation(), FVector::ZeroVector);
+	if (All > Had)
+	{
+		TArray<FTransform> More(Places.GetData() + Had, All - Had);
+		Part->AddInstances(More, false, true);
+	}
+	Part->BatchUpdateInstancesTransforms(0, Places, true, false, true);
+}
+
 void AVillageActor::TickCrumbs(float DeltaTime)
 {
-	const int32 Had = CrumbPart->GetInstanceCount();
-	if (!Crumbs.Num() && !Had) return;
+	if (!Crumbs.Num() && !CrumbPart->IsVisible()) return;
 	TArray<FTransform> Places;
 	for (int32 I = Crumbs.Num() - 1; I >= 0; --I)
 	{
@@ -887,14 +1033,19 @@ void AVillageActor::TickCrumbs(float DeltaTime)
 		}
 	}
 	for (const FCrumb& C : Crumbs) Places.Emplace(C.Turn, C.At, C.Size * FMath::Min(1.0f, 3.0f * C.Life));
-	if (Had != Places.Num())
-	{
-		CrumbPart->ClearInstances();
-		CrumbPart->AddInstances(Places, false, true);
-		for (int32 I = 0; I < Crumbs.Num(); ++I) CrumbPart->SetCustomData(I, { Crumbs[I].Color.R, Crumbs[I].Color.G, Crumbs[I].Color.B }, false);
-		CrumbPart->MarkRenderStateDirty();
-	}
-	else if (Places.Num()) CrumbPart->BatchUpdateInstancesTransforms(0, Places, true, true, true);
+	ShowInstances(CrumbPart, Places);
+	for (int32 I = 0; I < Crumbs.Num(); ++I) CrumbPart->SetCustomData(I, { Crumbs[I].Color.R, Crumbs[I].Color.G, Crumbs[I].Color.B }, false);
+}
+
+static TAutoConsoleVariable<int32> RestPhysics(TEXT("Village.RestPhysics"), 1, TEXT("Stop working out physics while nothing moves."));
+
+/** Two thousand walls stand still nearly all the time, yet the engine would go through them every frame. */
+void AVillageActor::TickRest(double Now)
+{
+	if (World3->Changes != ChangesSeen || Running.IsValid() || Waiting.Num()) { ChangesSeen = World3->Changes; MovesUntil = Now + 1.5; }
+	bool bMoves = Held != INDEX_NONE || Now < MovesUntil || !RestPhysics.GetValueOnGameThread();
+	for (const FPiece& Q : Pieces) bMoves |= Q.Part.IsValid() && !Q.bFrozen;
+	GetWorld()->bShouldSimulatePhysics = bMoves;
 }
 
 void AVillageActor::Tick(float DeltaTime)
@@ -905,21 +1056,20 @@ void AVillageActor::Tick(float DeltaTime)
 	{
 		FNewsPtr News = Running.GetResult();
 		Running = {};
-		if (News->bNew) PlaceVillage(*News);
-		else
+		if (News->bNew) { PlaceVillage(*News); RunningWork = FWork(); }
+		else if (News->bAhead)
 		{
-			WorkMs = News->Milliseconds;
-			Apply(*News);
-			// A part that lost its support holds for a moment, then comes down.
-			if (News->Touched.size() && (RunningWork.Panel != INDEX_NONE || News->bMore))
+			if (RunningWork.bAhead) { AheadWork = MoveTemp(RunningWork); Ahead = News; RunningWork = FWork(); }
+			else                                               // the blow landed while this was being worked out
 			{
-				FWork Next;
-				Next.Touched = News->Touched;
-				Next.At = GetWorld()->GetTimeSeconds() + (RunningWork.Panel != INDEX_NONE ? 0.12 : 0.3);
-				Waiting.Add(MoveTemp(Next));
+				World3->Parts.slabs[RunningWork.Panel] = MoveTemp(News->Wall);
+				World3->Meshes[RunningWork.Panel] = MoveTemp(News->WallMesh);
+				++World3->Blows;
+				++World3->Changes;
+				Finish(*News);
 			}
 		}
-		RunningWork = FWork();
+		else Finish(*News);
 	}
 	if (IsLoading()) return;
 	if (bSkyDue)                                       // the light of the sky, with the finished houses in it
@@ -959,6 +1109,7 @@ void AVillageActor::Tick(float DeltaTime)
 					if (Waiting[K].Panel == INDEX_NONE && !Waiting[K].Slab) { W.Touched.insert(W.Touched.end(), Waiting[K].Touched.begin(), Waiting[K].Touched.end()); Waiting.RemoveAt(K); }
 			Begin(MoveTemp(W));
 		}
+		else StartAhead();
 	}
 	if (WarmUp > 0 && --WarmUp == 0)
 		if (const APlayerController* C = GetWorld()->GetFirstPlayerController())
@@ -971,6 +1122,7 @@ void AVillageActor::Tick(float DeltaTime)
 			FCrumb& B = Crumbs.AddDefaulted_GetRef();
 			B.At = P.At; B.Way = FVector::ZeroVector; B.Turn = B.Spin = FRotator::ZeroRotator; B.Size = FVector(0.0005); B.Color = FLinearColor::Black; B.Life = 0.4f;
 		}
+	TickRest(Now);
 	TickKnocks(Now);
 	TickCrumbs(DeltaTime);
 	TickDust(DeltaTime);
@@ -1019,8 +1171,7 @@ void AVillageActor::AddDust(const FVector& At, const FVector& Out, int32 Of, dou
 
 void AVillageActor::TickDust(float DeltaTime)
 {
-	const int32 Had = DustPart->GetInstanceCount();
-	if (!Puffs.Num() && !Had) return;
+	if (!Puffs.Num() && !DustPart->IsVisible()) return;
 	FVector Eyes = FVector::ZeroVector;
 	FRotator Look = FRotator::ZeroRotator;
 	if (const APlayerController* C = GetWorld()->GetFirstPlayerController()) C->GetPlayerViewPoint(Eyes, Look);
@@ -1038,19 +1189,13 @@ void AVillageActor::TickDust(float DeltaTime)
 		const double Size = P.Size + P.Grow * (1.0 - FMath::Exp(-2.4 * P.Age));
 		Places.Emplace(FQuat(To, FMath::DegreesToRadians(P.Turn + 9.0 * P.Age)) * FRotationMatrix::MakeFromZX(To, FVector::UpVector).ToQuat(), P.At, FVector(2.0 * Size / 100.0));
 	}
-	if (Had != Places.Num())
-	{
-		DustPart->ClearInstances();
-		if (Places.Num()) DustPart->AddInstances(Places, false, true);
-	}
-	else DustPart->BatchUpdateInstancesTransforms(0, Places, true, false, true);
+	ShowInstances(DustPart, Places);
 	for (int32 I = 0; I < Puffs.Num(); ++I)
 	{
 		const FPuff& P = Puffs[I];
 		const float T = P.Age / P.Life;
 		DustPart->SetCustomData(I, { P.Color.R, P.Color.G, P.Color.B, P.Thick * FMath::Min(1.0f, 9.0f * T) * FMath::Square(1.0f - T), P.Salt }, false);
 	}
-	DustPart->MarkRenderStateDirty();
 }
 
 void AVillageActor::TickKnocks(double Now)
