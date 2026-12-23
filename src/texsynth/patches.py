@@ -688,13 +688,28 @@ def _keep_lines(u_line, u_cell, a, b, lines, size, margin):
     (a row for horizontal lines), `u_cell` each cell's own. A strip whose shared start holds a line copies from that
     start in every cell, so the line runs through it; any other cell picks its own start, among those holding no
     line, so no line is cut short. Lines then come as often as in the photo."""
-    c_line = a + u_line * (b - a)
-    held = np.zeros(c_line.shape, bool)
-    for l in lines:
-        held |= (c_line - margin - LINE_MERGE <= l) & (l <= c_line + size + margin + LINE_MERGE)
+    groups = []             # lines this close are one feature (a seam's two stitches, a painted line's two edges)
+    for l in sorted(lines):
+        if groups and l - groups[-1][1] <= 2 * LINE_MERGE:
+            groups[-1][1] = l
+        else:
+            groups.append([l, l])
+    inner = size - 2 * (margin + LINE_MERGE)            # where a feature lies clear of the cross-fades
+    p_hold = float(np.clip(len(groups) * size / max(b - a + size, 1.0), 0.0, 0.6))  # as often as in the photo
+    t = u_line / max(p_hold, 1e-9) * len(groups)
+    g = np.clip(np.floor(t).astype(np.int64), 0, len(groups) - 1)
+    lo = np.array([q[0] for q in groups], np.float64)[g]
+    hi = np.array([q[1] for q in groups], np.float64)[g]
+    slack = np.maximum(inner - (hi - lo), 0.0)
+    c_line = lo - margin - LINE_MERGE - (t - np.floor(t)) * slack     # the feature somewhere in the strip's inside
+    held = (u_line < p_hold) & (inner > hi - lo) & (c_line >= a) & (c_line <= b)
+    for l in lines:         # ... and no other line in its fades
+        span = (c_line - margin - LINE_MERGE <= l) & (l <= c_line + size + margin + LINE_MERGE)
+        ins = (c_line + margin + LINE_MERGE <= l) & (l <= c_line + size - margin - LINE_MERGE)
+        held &= ~span | ins
     starts, lens = _line_free(a, b, lines, size, margin)
     if not len(lens):
-        return c_line                       # lines everywhere: every strip carries some
+        return np.where(held, c_line, a + u_cell * (b - a))      # lines everywhere: every strip carries some
     cum = np.concatenate([[0.0], np.cumsum(lens)])
     t = u_cell * cum[-1]
     k = np.clip(np.searchsorted(cum, t, side="right") - 1, 0, len(lens) - 1)

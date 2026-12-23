@@ -770,5 +770,10 @@ the leather seam became a stub, the denim seams and the running track's line bro
 is a lattice; layouts of long lines alone (asphalt_02, fabric_leather_01, running_track, concrete_wall_008,
 wooden_barrel, snow_04, denim_fabric) use the strips as before, which keep each line whole, and where lines are kept
 beside a lattice (roof_09, brick_floor, wooden_gate) every cell keeps its strip's source and only the seams are
-chosen. Still wrong: asphalt_02's big crack wanders, so it is not kept as a line and does not appear; the running
-track's painted line (found as its two edges, 18 px apart) comes out as two thin lines.
+chosen. Still wrong: asphalt_02's big crack wanders, so it is not kept as a line and does not appear.
+
+The running track's one painted line (found as its two edges, 18 px apart) came out twice: a strip counted as
+holding a line even when the line lay in its cross-fade, and the strip beside it could carry the same feature.
+Now lines this close are one feature, a strip holds a feature as often as the photo has one (its share of the
+photo's extent), and then holds it clear of the cross-fades, with no other line in them. The track now has one
+line; the seams of fabric_leather_01 and denim_fabric come once per photo width, whole.
