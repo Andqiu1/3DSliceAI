@@ -2110,7 +2110,10 @@ void AVillageController::DeedsTick(double Now)
 			for (const double Off : { 0.0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6, 3.14 })
 			{
 				const FVector P = Of + FVector(Far * FMath::Cos(Yaw + Off), Far * FMath::Sin(Yaw + Off), High);
-				const double Free = GetWorld()->LineTraceSingleByChannel(Hit, Of + FVector(0, 0, 25), P, ECC_Pawn, Not) ? Hit.Time : 1.0, Good = Free - 0.06 * FMath::Abs(Off) + (Off == Was0 && !bJump ? 0.25 : 0.0);
+				const double Free = GetWorld()->LineTraceSingleByChannel(Hit, Of + FVector(0, 0, 25), P, ECC_Pawn, Not) ? Hit.Time : 1.0, Clear = Free - 0.06 * FMath::Abs(Off) + (Off == Was0 && !bJump ? 0.25 : 0.0);
+				double Good = Clear;
+				for (int32 K = 0; K < Keeper->NumGolems(); ++K)            // nobody's back before the lens
+					if (const AVillageGolem* G = Keeper->Golem(K); G && K != Star && K != Other && FMath::PointDistToSegment(G->GetActorLocation(), P, Of) < 45.0) Good -= FVector::Dist2D(G->GetActorLocation(), Of) > 60.0 ? 0.45 : 0.1;
 				if (Good > Most) { Most = Good; Turned = Off; Q = Of + (P - Of) * FMath::Max(0.35, Free - 0.06); }
 			}
 			At0 = bJump ? Q : FMath::VInterpTo(At0, Q, Dt, 2.2f);
@@ -2140,7 +2143,7 @@ void AVillageController::DeedsTick(double Now)
 		if (Round == 1)                                                    // workers, each followed for a while
 		{
 			static const double Each = [] { double L = 24.0; FParse::Value(FCommandLine::Get(), TEXT("VillageWorkFor="), L); return L; }();
-			static const Stock Kinds[] = { Stock::Timber, Stock::FieldStone, Stock::RedBrick, Stock::Slate, Stock::OldBrick };
+			static const Stock Kinds[] = { Stock::Timber, Stock::FieldStone, Stock::RedBrick, Stock::ClayTile, Stock::OldBrick };
 			const int32 I = (int32)(T / Each);
 			if (Star < 0) for (int32 K = 0; K < 5; ++K) { Keeper->Credit(Kinds[K], WorkerKg); Keeper->Buy(Kinds[K], true, Mid + Side * (K - 2) * 60.0, S0.Rotator().Yaw + 180.0); }
 			if (I >= 5 || !Keeper->Golem(I)) { Say(FString::Printf(TEXT("%d blows, %.1f kg brought in"), Keeper->Did[GolemEvent::Blow], Keeper->Mined)); Next(); return; }
