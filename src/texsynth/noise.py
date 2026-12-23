@@ -165,6 +165,8 @@ def lattice_field(seed, x0, y0, w, h, stride=4, device=None):
 #   corner   (8th element, grid only, square or at 45 degrees, no bond) the half-diagonal in px of a small square
 #            turned 45 degrees at every corner of the grid, a piece of its own (octagon-and-square floors); the
 #            row-value channel is then +1 on the small squares and -1 on the tiles
+#   16       (layout bit) any periodic tiling: two repeat vectors and a map of the pieces of one repeat, in
+#            params[7:13] (see texsynth.tiling)
 #   mirror   grid: a chequerboard, whose row-value channel says which colour of tile the pixel is in (+1 or -1)
 #            instead of a random value per row; herringbone: its zigzag runs along the other diagonal of its axes;
 #            chevron: seams run along the first axis (horizontal) instead of the second
@@ -205,6 +207,9 @@ def transform_params(params, k=0, scale=1.0, flip=False):
     """Parameters of the same texture turned by k * 90 degrees, then mirrored left to right if `flip`, and resized
     by `scale`.  A plain grid does not change when mirrored; a 45-degree grid swaps its axes; a herringbone swaps
     the diagonal its zigzag runs along; a basketweave stays as it is."""
+    from .tiling import is_tiling, transform
+    if is_tiling(params):
+        return transform(params, k, scale, flip)
     px, py, bond, vert, sx, sy = params[:6]
     px, py = px * scale, py * scale
     kind, rot, mirror = layout_of(params)
@@ -313,7 +318,10 @@ def param_lattice_field(seed, x0, y0, w, h, params, stride=4, device=None):
         FA, FB = X[None, :] + Y[:, None], Y[:, None] - X[None, :]     # the integer diagonals
     else:
         FA, FB = X[None, :], Y[:, None]
-    if kind and Px and Py:
+    from .tiling import is_tiling, tiling_fill
+    if is_tiling(params):
+        tiling_fill(out, seed, X, Y, params, _hash_vals, _to_unit, _base)
+    elif kind and Px and Py:
         _pattern(out, seed, FA, FB, Px, Py, kind, mirror, sx, sy, k2, (h * stride, w * stride))
     elif kind == 0 and (Px or Py):
         if vert == 0:
