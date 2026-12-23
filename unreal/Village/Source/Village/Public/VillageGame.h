@@ -3,6 +3,9 @@
 //   left click  a blow with the tool in hand (held: blow after blow)     right click  a heavy one, slower
 //   1 hammer  2 pickaxe  3 axe  4 hands, or the wheel.  With the hands: left click picks a loose piece up or puts it down,
 //   opens and shuts doors, pulls loose bricks out of walls and takes boards off; right click pushes, or throws what is held
+//   F  takes a loose thing into the bank, for four fifths of its weight (held: one after another)
+//   B  the bank: 100 kg of one stuff make a golem, 500 kg a worker (VillageGolems.h)     G  the golems come along, or stay where they are
+//   With the hands on a golem: left click picks it up, right click pushes it; F while it is held turns it back into what it cost
 //   E or Esc  the menu: a village from a seed of your own or a random one, the mouse's speed, the graphics
 // With -VillageTour on the command line the game plays itself: it goes from house to house, breaks walls with every tool,
 // saves pictures and writes the frame times to the log (for tests, and for measuring a packaged game).  With -VillageDeeds
@@ -15,6 +18,7 @@
 #include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
 #include "VillageActor.h"
+#include "VillageGolems.h"
 #include "VillageScenery.h"
 #include "VillageGame.generated.h"
 
@@ -62,7 +66,16 @@ public:
 	/** Swings the tool.  A shine runs up it first, while the blow is worked out; it lands after 0.4 s (a hard one 0.7).  False while the last swing is still going. */
 	UFUNCTION(BlueprintCallable, Category = "Village") bool Swing(bool bHeavy);
 	UFUNCTION(BlueprintCallable, Category = "Village") void SetMenuOpen(bool bOpen);
-	UFUNCTION(BlueprintPure, Category = "Village") bool IsMenuOpen() const { return Menu.IsValid(); }
+	UFUNCTION(BlueprintPure, Category = "Village") bool IsMenuOpen() const { return Menu.IsValid() || BankMenu.IsValid(); }
+	/** The bank, and what can be made of what is in it. */
+	UFUNCTION(BlueprintCallable, Category = "Village") void SetBankOpen(bool bOpen);
+	/** Takes the loose thing in the hands, or the one looked at, into the bank.  False if there is none, or it is too heavy. */
+	UFUNCTION(BlueprintCallable, Category = "Village") bool Salvage();
+	AVillageGolemKeeper* GetKeeper() const { return Keeper.Get(); }
+	/** Lines of text that rise and fade: what came into the bank, and what the golems were told. */
+	struct FNote { FString Text; double At = 0.0; FLinearColor Color = FLinearColor::White; };
+	const TArray<FNote>& GetNotes() const { return Notes; }
+	double SinceBanked() const;
 	UFUNCTION(BlueprintCallable, Category = "Village") void NewVillage(int64 Seed);
 	UFUNCTION(BlueprintCallable, Category = "Village") void SetFastGraphics(bool bFast);
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsFastGraphics() const { return bFastGraphics; }
@@ -90,7 +103,16 @@ private:
 	FVillageMeshPtr ToolMeshes[3];
 	bool bArrived = false, bHeavy = false, bLanded = true, bFastGraphics = false;
 	double ArrivedAt = 0.0, SwingAt = -1.0, SwingTook = 0.5, Bob = 0.0, Stride = 0.0;
-	TSharedPtr<SWidget> Menu;
+	TSharedPtr<SWidget> Menu, BankMenu;
+	UPROPERTY(Transient) TObjectPtr<AVillageGolemKeeper> Keeper;
+	TArray<FNote> Notes;
+	double BankedAt = -99.0, SalvageNext = 0.0, EarnedNext = 0.0;
+	void Note(const FString& Text, const FLinearColor& Color);
+	void TellGolems();
+	bool MakeGolem(village::Stock Of, bool bWorker);
+	int32 GolemAhead(const FVector& Eyes, const FVector& Way) const;
+	TSharedRef<SWidget> MakeBank();
+	void OnGolem(const FVector& At, village::Stock Of, AVillageGolemKeeper::ESound What, double Mood);
 
 	// The loading screen: up until the village stands and its textures are made, and a few frames more, while the first ones are drawn behind it.
 	TSharedPtr<SWidget> Loading;
@@ -154,6 +176,7 @@ private:
 
 	// The tour of a test.
 	struct FTour { bool bOn = false; int32 Step = 0, House = 0, Blow = 0, Shots = 0; double Next = 0.0, Began = 0.0, ShotAt = -9.0; FVector4 Parts = FVector4(0, 0, 0, 0); TArray<float> Frames, Busy; FString Folder; FVector Eye = FVector::ZeroVector; FRotator Look = FRotator::ZeroRotator; } Tour;
+	bool bFilming = false;
 	void TourTick(float DeltaTime);
 	void TourLoading();
 	void FeetTick(double Now);

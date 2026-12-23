@@ -1,0 +1,92 @@
+# The salvage bank and the golems
+
+What you break in the village can be picked up, banked by weight, and turned into golems: small helpers about 0.8 m tall, built of the stuff they were paid with. This page says how it plays, how it is made, and how to train the golems' networks again.
+
+## How it plays
+
+1. Break something. Look at a loose piece and press **F** (or hold F to take one after another). It works with any tool in hand, and with a piece you are carrying.
+2. The piece goes into the bank for four fifths of its weight: a stone of 50 kg gives 40 kg. A piece above 120 kg has to be broken smaller first. Earth is worth nothing.
+3. The bank keeps eleven accounts, one for each stuff: old, red and white brick, sandstone, field stone, grey stone, slate, clay tile, plaster, timber and rotten wood. **B** opens it.
+4. **100 kg** of one stuff make a golem of it, **500 kg** a worker. Its parts lie on the ground for a moment and then put themselves together.
+5. Golems come along with you. **G** tells them to stay about where you stand, and G again to come along.
+6. With empty hands (**4**), a left click picks a golem up and puts it down again, and a right click throws it, or pushes one that stands. **F** while you hold one turns it back into **all** that it cost, 100 or 500 kg.
+
+At most 20 golems live at once, and at most 5 of them are workers. The bank and the golems are kept in `Saved/Village/golems.json` and come along into every village.
+
+**Workers** look for their own stuff within about 26 m of the others, walls and loose pieces alike, strike it and bring what comes off into the bank, for four fifths of its weight as with you. Their tool goes by the stuff:
+
+| Tool | Stuff |
+|---|---|
+| hammer | old, red and white brick, clay tile, plaster |
+| pickaxe | sandstone, field stone, grey stone, slate |
+| axe | timber, rotten wood |
+
+They wear a red neckerchief and a belt with a pouch. Breaking is worked out for one blow at a time, and yours come first; the blows in between only raise dust.
+
+## How they look
+
+`VillageGolemBody.cpp` lays each golem of single stones, bricks, slates, tiles or boards, in the village's own textures, so a golem of red brick shows the same bricks as a red brick wall. A number (its salt) moves every stone a little and knocks off other corners, so no two are alike. What is painted (iron, copper, leaves, flowers, mushrooms) has colours of its own, and the eyes shine.
+
+| Stuff | What it looks like |
+|---|---|
+| Old brick | courses of brick with a chimney, a leaded window in its breast, and ivy |
+| Red brick | the same courses, a diamond of bricks on its breast, a crack beside its eye |
+| White brick | a fan of bricks, a stepped hat, and a box of flowers on it |
+| Sandstone | carved blocks: a rose, fluted pilasters, a moustache and beard, battlements |
+| Field stone | a heap of boulders and pebbles, lichen, a beard of moss, grass and flowers on its head |
+| Grey stone | flat stones stacked like a cairn, wedged with small ones, signs cut into its breast |
+| Slate | thin layers, a crest, shoulder plates, copper nails and a chain |
+| Clay tile | a robe and a hat of roof tiles, a moustache of two more, a golden weathercock |
+| Plaster | round and soft, cracked, with beams and bricks where the plaster is gone |
+| Timber | a barrel with a chest for a head: iron corners, a lock for a mouth, a rope belt, a twig with leaves |
+| Rotten wood | bark, roots, splinters for teeth, mushrooms, hanging moss, antlers of twigs |
+
+Each is made twice, once in full (33,000 to 110,000 triangles) and once plainer, which is shown from 5.6 m on. That happens on another thread.
+
+## How they move
+
+A golem has a skeleton of 17 parts. From what it wants to what one sees, there are three steps:
+
+1. Its **mind**, a network of its own, says five times a second how much of each of 20 movements it makes, in what tone, how fast, how loud, where its hands go and what it attends to.
+2. One **body network**, shared by all (58 numbers in, 192 and 128 in the middle, 41 out), turns that into a posture: where hips, chest, head, hands and feet belong. It knows what one looks at, so a hand that claps, strikes or lifts goes to what it is meant for. It was trained on movements written in `src/texsynth/golem_body.py` and passes smoothly from any mix of them to any other.
+3. The **rig** (`VillageGolemRig.cpp`) brings the joints there: two-bone inverse kinematics for arms and legs, springs for the weight of each part, feet that stand on the real ground and step when they have to. A push goes through the springs too.
+
+There is no list of states. Nothing in the game says "these two are sparring".
+
+## How they think
+
+| | Golems | Workers |
+|---|---|---|
+| Networks | 88, eight for each stuff | 44, four for each stuff |
+| Each | 225 numbers in, 128 and 96 in the middle, 45 out | the same |
+
+A new golem gets a network that no other golem has while there are any left. It is told what it feels (strength, company, play, a change of place, fear, joy, boredom), what its three nearest do and where their hands are, how much it likes each, where you are, the nearest loose stone, the heap, what it knows, and for a worker where its stuff is.
+
+What comes of the answers is worked out from bodies alone (`GolemYard::touch` and `pass`):
+
+| It happens | when |
+|---|---|
+| a greeting | both raise a hand to each other within a while |
+| news is told | one speaks and the other is turned to it and listens; if both speak, nobody hears a word |
+| a blow, a parry, a dodge | a fast hand reaches the other's body, or a hand held before it, or passes over one that ducks |
+| hands are clapped | open palms meet half way |
+| an embrace | two slow hands lie on the other's back |
+| a stone is lifted | both hands reach it, low down |
+| a stone is broken off | a worker's tool lands on its stuff |
+
+A blow at one that was not ready for it hurts, and is remembered. What is told is real: where a stone lies, where it was fun, where it was dangerous.
+
+They are trained in small yards with one another (`src/texsynth/golems.py`). First each copies a guide (`src/texsynth/golem_guide.py`) in the temperament of its stuff, more and more on what follows from its own decisions; then it is on its own, and is paid only for what its kind enjoys (`TRAITS`). The game does not have the guide.
+
+Two things are not left to the networks: a golem more than 8 m from the others (a worker: 29 m), or one you have just called, walks back by a simple rule; and if it gets stuck on the way, or is left far behind, it falls to pieces and puts itself together near you.
+
+## Train them again
+
+```
+python scripts/train_golem_body.py --out models/golem_body --minutes 8 --device gpu
+python scripts/train_golems.py --body models/golem_body/body.pt --out models/golems --minutes 170 --teach 60 --device gpu
+```
+
+They write `golembody.bin` and `golems.bin`, which go to `models/village/`; `scripts/export_unreal_village.py` brings them into the game. `report.json` says how often each kind did what.
+
+The rules exist twice: in Python for the training and in `VillageGolemMind.cpp` for the game. Change both together. `python -m pytest tests/test_golems.py` compiles the C++, compares the two step by step, and lets the trained ones live together for ten minutes. A change of the body's movements needs the body network trained again, and then the minds, since they fight and lift with it.

@@ -100,6 +100,25 @@ public:
 	/** How far what is carried reaches from its middle along a direction, in cm. */
 	double CarriedReach(const FVector& Along) const;
 
+	// For the golems: things light enough for them, which they pick up, carry and put down, and what is coming down.
+	struct FLight { int32 Piece = INDEX_NONE; FVector At = FVector::ZeroVector; double Kg = 0.0; uint8 Of = 0; };
+	void FindLight(const FVector& Near, double Far, double LeastKg, double MostKg, TArray<FLight>& Out, bool bWood = false) const;
+	/** For a worker golem: something of its stuff that it can stand before and strike.  What is loose comes before what stands. */
+	struct FQuarry { int32 Panel = INDEX_NONE, Piece = INDEX_NONE, Rest = INDEX_NONE, Plant = INDEX_NONE; FVector At = FVector::ZeroVector, Stand = FVector::ZeroVector, Eave = FVector::ZeroVector, Down = FVector::ZeroVector; bool bEave = false; TArray<FVector> Way; };     // a roof is out of reach: its worker strikes the wall below, and the eave above comes loose
+	bool FindQuarry(uint8 Stock, const FVector& From, const FVector& Near, double Far, const TArray<FVector>& Not, FQuarry& Out) const;
+	bool IsQuarryThere(const FQuarry& Q) const;
+	/** A way for something small over the land, round walls and fences: the corners it goes by, the last of them where it ends.  False if there is none, or a very long one. */
+	bool FindWay(const FVector& From, const FVector& To, TArray<FVector>& Out) const;
+	bool IsWayFree(const FVector& From, const FVector& To) const;
+	/** Takes away a piece that a golem carries.  What it weighed, and what it was of. */
+	double RemoveTaken(int32 Piece, uint8& Of);
+	bool TakeUp(int32 Piece);
+	void MoveTaken(int32 Piece, const FTransform& Middle);
+	void PutDown(int32 Piece, const FVector& Speed);
+	void FindFalling(TArray<FVector>& Out) const;
+	/** Takes a loose thing out of the world, the one in the hands if there is one.  What it weighed, and what it was of. */
+	double Remove(const FVillageGrip& Grip, uint8& Of);
+
 	/** Whether a body fits in somewhere.  Given `Out`, loose pieces in its way are told to let it through, and `Out` gets the way out of the walls it is in. */
 	bool MakeRoom(const FVector& At, float Radius, float HalfHeight, FVector* Out, FString* What = nullptr);
 	/** Someone who pushes on but does not move: loose pieces that touch them let them through. */
@@ -158,6 +177,7 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+	friend class AVillageGolemKeeper;             // it takes loose pieces up and raises dust
 	struct FPiece
 	{
 		TWeakObjectPtr<UVillageMeshComponent> Part;
@@ -172,6 +192,8 @@ private:
 		FVector Speed = FVector::ZeroVector;       // a frame ago: a sudden change is a knock against something
 		bool bFrozen = false, bThrough = false;
 		bool bUnderfoot = false;                   // the person stands on it, or did until a moment ago: their shell does not push it
+		bool bTaken = false;                       // a golem carries it
+		double TakenKg = 0.0;                      // and what it weighs: the physics forget that of what cannot be touched
 		bool bPassing = false;                     // the person may pass through it until they are clear of it
 	};
 	/** A door on its way, in a part of its own.  At rest it belongs to its house. */

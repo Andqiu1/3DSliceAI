@@ -1,5 +1,8 @@
 #include "VillageGame.h"
 
+#include "Camera/CameraActor.h"
+#include "ImageUtils.h"
+#include "Tasks/Task.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "CanvasItem.h"
@@ -48,9 +51,10 @@ namespace
 		{ TEXT("r.MotionBlurQuality"), TEXT("0") }, { TEXT("r.BloomQuality"), TEXT("2") }, { TEXT("r.LensFlareQuality"), TEXT("0") }, { TEXT("r.DepthOfFieldQuality"), TEXT("0") },
 		{ TEXT("r.Shadow.MaxCSMResolution"), TEXT("1024") }, { TEXT("r.Shadow.CSM.MaxCascades"), TEXT("2") }, { TEXT("r.VolumetricFog"), TEXT("0") },
 		{ TEXT("r.LightShaftQuality"), TEXT("0") }, { TEXT("r.MaxAnisotropy"), TEXT("4") },
+		// (Not r.TemporalAA.Quality 0: what moves would let what is behind it show through.)
 		// Distance fields: nothing in the village has one, yet the engine would keep its scene of them up to date every frame.
 		{ TEXT("r.DistanceFieldAO"), TEXT("0") }, { TEXT("r.DistanceFieldShadowing"), TEXT("0") }, { TEXT("r.DynamicGlobalIlluminationMethod"), TEXT("0") }, { TEXT("r.ReflectionMethod"), TEXT("0") },
-		{ TEXT("r.TemporalAA.Quality"), TEXT("0") }, { TEXT("r.TranslucencyLightingVolume"), TEXT("0") },
+		{ TEXT("r.TemporalAA.Quality"), TEXT("2") }, { TEXT("r.TranslucencyLightingVolume"), TEXT("0") },
 	};
 	FName FastTag() { static const FName Tag(TEXT("VillageFast")); return Tag; }
 
@@ -192,6 +196,14 @@ void AVillageController::BeginPlay()
 		Village->OnHinge.AddUObject(this, &AVillageController::OnHinge);
 		Village->OnFell.AddUObject(this, &AVillageController::OnFell);
 	}
+	if (Village.IsValid())
+	{
+		FActorSpawnParameters How;
+		How.ObjectFlags |= RF_Transient;
+		Keeper = GetWorld()->SpawnActor<AVillageGolemKeeper>(How);
+		Keeper->Begin(Village.Get(), !Tour.bOn);                   // a tour neither spends nor keeps what the player has
+		Keeper->OnSound.AddUObject(this, &AVillageController::OnGolem);
+	}
 	else UE_LOG(LogVillage, Error, TEXT("There is no VillageActor in this level: make it with unreal/setup_village.py."));
 	for (int32 I = 0; I < 3; ++I)
 	{
@@ -208,6 +220,7 @@ void AVillageController::BeginPlay()
 void AVillageController::EndPlay(const EEndPlayReason::Type Reason)
 {
 	SetMenuOpen(false);
+	SetBankOpen(false);
 	Mouse->LetGo();
 	EndLoading();
 	RestoreGraphics();
@@ -286,6 +299,7 @@ void AVillageController::SetTool(EVillageTool New)
 {
 	if (New == Tool) return;
 	if (Village.IsValid()) Village->LetGo(FVector::ZeroVector);
+	if (Keeper) Keeper->PutDown(FVector::ZeroVector);
 	Tool = New;
 	if (Village.IsValid()) Village->DropAim();
 	SwingAt = -1.0;
@@ -298,6 +312,7 @@ bool AVillageController::Swing(bool bInHeavy)
 	if (Tool == EVillageTool::Hands || !bArrived || (SwingAt >= 0.0 && Now < SwingAt + SwingTook)) return false;
 	SwingAt = Now;
 	bHeavy = bInHeavy;
+	if (Keeper) Keeper->OnSwing();
 	SwingTook = bHeavy ? 1.1 : 0.66;
 	SwingHeld = 0.0;
 	bLanded = false;
@@ -321,6 +336,7 @@ void AVillageController::NewVillage(int64 Seed)
 	if (!Village.IsValid()) return;
 	bArrived = false;
 	ArrivedAt = 0.0;
+	if (Keeper) Keeper->Leave();
 	Village->Build(Seed);
 	SetMenuOpen(false);
 }
@@ -337,6 +353,7 @@ void AVillageController::Arrive()
 	bArrived = true;
 	Frees.Reset();
 	StuckSince = PressedSince = 0.0;
+	if (Keeper) Keeper->Arrive(At.GetLocation() + At.GetRotation().GetForwardVector() * 330.0);
 	ArrivedAt = FPlatformTime::Seconds();
 }
 
@@ -349,7 +366,7 @@ void AVillageController::Walk(float DeltaTime)
 	const float Aside = (IsInputKeyDown(EKeys::D) ? 1.0f : 0.0f) - (IsInputKeyDown(EKeys::A) ? 1.0f : 0.0f);
 	if (Ahead != 0.0f) Me->AddMovementInput(Facing.Vector(), Ahead);
 	if (Aside != 0.0f) Me->AddMovementInput(FRotationMatrix(Facing).GetUnitAxis(EAxis::Y), Aside);
-	const float Load = Village->IsCarrying() ? (float)FMath::Clamp(1.12 - Village->CarriedKg() / 220.0, 0.55, 1.0) : 1.0f;       // what is heavy slows down
+	const float Load = Keeper && Keeper->IsCarrying() ? 0.8f : Village->IsCarrying() ? (float)FMath::Clamp(1.12 - Village->CarriedKg() / 220.0, 0.55, 1.0) : 1.0f;       // what is heavy slows down
 	Move->MaxWalkSpeed = Load * (IsInputKeyDown(EKeys::LeftShift) ? 560.0f : 300.0f);
 	if (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::C)) Me->Crouch();
 	else Me->UnCrouch();
@@ -401,7 +418,8 @@ void AVillageController::PlayerTick(float DeltaTime)
 	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
 	if (bCaptureMouse && Mouse->Tick(GetWorld()->GetGameViewport(), !IsMenuOpen(), Now)) TakeMouse(true);
 	if (!Me || !Village.IsValid()) return;
-	if (WasInputKeyJustPressed(EKeys::E) || WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::Tab)) SetMenuOpen(!IsMenuOpen());
+	if (WasInputKeyJustPressed(EKeys::E) || WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::Tab)) { if (BankMenu.IsValid()) SetBankOpen(false); else SetMenuOpen(!Menu.IsValid()); }
+	if (WasInputKeyJustPressed(EKeys::B) && !Menu.IsValid() && !Village->IsLoading()) SetBankOpen(!BankMenu.IsValid());
 	TickLoading();
 	if (Village->IsLoading())
 	{
@@ -449,6 +467,9 @@ void AVillageController::PlayerTick(float DeltaTime)
 			if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) UseHands(Eyes, Way);
 			else if (WasInputKeyJustPressed(EKeys::RightMouseButton)) PushOrThrow(Eyes, Way);
 		}
+		if (WasInputKeyJustPressed(EKeys::F) || (IsInputKeyDown(EKeys::F) && GetWorld()->GetTimeSeconds() > SalvageNext)) Salvage();
+		if (WasInputKeyJustPressed(EKeys::G)) TellGolems();
+		if (Tool == EVillageTool::Hands) {}
 		else if (IsInputKeyDown(EKeys::LeftMouseButton)) Swing(false);
 		else if (IsInputKeyDown(EKeys::RightMouseButton)) Swing(true);
 	}
@@ -460,6 +481,20 @@ void AVillageController::PlayerTick(float DeltaTime)
 		const double Far = FMath::Clamp(52.0 + 1.1 * FMath::Max(Deep, 0.6 * Wide), 62.0, 130.0);
 		Village->Carry(Me->Eyes->GetComponentLocation() + Look.GetUnitAxis(EAxis::X) * Far - Look.GetUnitAxis(EAxis::Z) * (0.27 * Far), GetControlRotation(), DeltaTime);
 		HeldHalf = FMath::FInterpTo(HeldHalf, Wide / Far, DeltaTime, 9.0);        // as wide as it looks from here
+	}
+	if (Keeper && Keeper->IsCarrying())
+	{
+		// Held out before the eyes, under its arms; it looks at who holds it, and does with its hands what it likes.
+		const FVector Eyes = Me->Eyes->GetComponentLocation(), Ahead = FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector(), Way = GetControlRotation().Vector();
+		Keeper->Carry(Eyes, Eyes + Ahead * 74.0 + FVector(0, 0, FMath::Clamp(40.0 * Way.Z, -30.0, 24.0) - 26.0), GetControlRotation().Yaw + 180.0);
+		HeldHalf = FMath::FInterpTo(HeldHalf, 0.24, DeltaTime, 9.0);
+	}
+	if (Keeper && GetWorld()->GetTimeSeconds() > EarnedNext)
+	{
+		// What the workers bring in is told now and then, not stone by stone.
+		TArray<TPair<village::Stock, double>> In;
+		EarnedNext = GetWorld()->GetTimeSeconds() + 6.0;
+		if (Keeper->TakeEarned(In)) for (const TPair<village::Stock, double>& E : In) Note(FString::Printf(TEXT("Workers: +%.1f kg %s"), E.Value, *FString(village::nameOf(E.Key)).ToLower()), FLinearColor(0.80f, 0.95f, 0.66f));
 	}
 	FeelAhead(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector());
 	HoldTool(DeltaTime);
@@ -473,6 +508,8 @@ void AVillageController::UseHands(const FVector& Eyes, const FVector& Way)
 	TookAt = GetWorld()->GetTimeSeconds();
 	GripClock = 0.0;
 	if (Village->IsCarrying()) { Village->LetGo(FVector::ZeroVector); return; }
+	if (Keeper && Keeper->IsCarrying()) { Keeper->PutDown(FVector::ZeroVector); return; }
+	if (const int32 I = GolemAhead(Eyes, Way); I != INDEX_NONE) { Keeper->PickUp(I); return; }
 	const FVillageGrip G = Village->Feel(Eyes, Way, Reach);
 	const bool bDone = Village->Use(G, Way);
 	if (bDone && G.What != EVillageGrip::Open && G.What != EVillageGrip::Shut) SoundOfBlow(G.At, village::Soil, -0.7);
@@ -482,7 +519,9 @@ void AVillageController::PushOrThrow(const FVector& Eyes, const FVector& Way)
 {
 	PushedAt = GetWorld()->GetTimeSeconds();
 	GripClock = 0.0;
-	if (Village->IsCarrying()) Village->LetGo((Way * 720.0 + FVector(0, 0, 90)) * FMath::Clamp(FMath::Sqrt(22.0 / FMath::Max(1.0, Village->CarriedKg())), 0.3, 1.0));
+	if (Keeper && Keeper->IsCarrying()) Keeper->PutDown(Way * 380.0 + FVector(0, 0, 150));
+	else if (Village->IsCarrying()) Village->LetGo((Way * 720.0 + FVector(0, 0, 90)) * FMath::Clamp(FMath::Sqrt(22.0 / FMath::Max(1.0, Village->CarriedKg())), 0.3, 1.0));
+	else if (const int32 I = GolemAhead(Eyes, Way); I != INDEX_NONE) Keeper->Push(I, Way);
 	else Village->Shove(Eyes, Way, Reach);
 }
 
@@ -490,12 +529,35 @@ void AVillageController::PushOrThrow(const FVector& Eyes, const FVector& Way)
 void AVillageController::FeelAhead(const FVector& Eyes, const FVector& Way)
 {
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (Tool != EVillageTool::Hands) { Hint.Reset(); bCanGrip = false; return; }
 	if (Now < GripClock) return;
 	GripClock = Now + 0.1;
+	const auto Worth = [](double Kg) { return FString::Printf(TEXT("     F: into the bank (%.1f kg)"), Kg * village::Salvaged); };
+	if (const AVillageGolem* G = Keeper && Keeper->IsCarrying() ? Keeper->Golem(Keeper->CarriedOne()) : nullptr)
+	{
+		Hint = FString::Printf(TEXT("%s     left click: put down     right click: throw     F: back into the bank (%.0f kg %s)"), *G->Called, AVillageGolemKeeper::Price(G->bWorker), *FString(village::nameOf(G->Stock)).ToLower());
+		bCanGrip = true;
+		return;
+	}
+	if (const int32 I = Village->IsCarrying() ? INDEX_NONE : GolemAhead(Eyes, Way); I != INDEX_NONE)
+	{
+		Hint = Keeper->Describe(I);
+		if (Tool == EVillageTool::Hands) Hint += TEXT("     left click: pick up     right click: push");
+		bCanGrip = Tool == EVillageTool::Hands;
+		return;
+	}
+	if (Tool != EVillageTool::Hands)
+	{
+		Hint.Reset();
+		bCanGrip = false;
+		if (SwingAt >= 0.0 && Now < SwingAt + SwingTook) return;
+		const FVillageGrip Loose = Village->Feel(Eyes, Way, Reach);
+		if (Loose.What == EVillageGrip::PickUp) Hint = FString::Printf(TEXT("F: into the bank (%.1f kg)"), Loose.Kg * village::Salvaged);
+		else if (Loose.What == EVillageGrip::TooHeavy && (Loose.Piece != INDEX_NONE || Loose.Rest != INDEX_NONE)) Hint = FString::Printf(TEXT("%.0f kg: too heavy for the bank, break it smaller"), Loose.Kg);
+		return;
+	}
 	if (Village->IsCarrying())
 	{
-		Hint = FString::Printf(TEXT("%.0f kg     left click: put it down     right click: throw it"), Village->CarriedKg());
+		Hint = FString::Printf(TEXT("%.0f kg     left click: put it down     right click: throw it"), Village->CarriedKg()) + Worth(Village->CarriedKg());
 		bCanGrip = true;
 		return;
 	}
@@ -503,7 +565,7 @@ void AVillageController::FeelAhead(const FVector& Eyes, const FVector& Way)
 	bCanGrip = G.What != EVillageGrip::Nothing && G.What != EVillageGrip::TooHeavy;
 	switch (G.What)
 	{
-	case EVillageGrip::PickUp: Hint = FString::Printf(TEXT("Pick up (%.0f kg)"), FMath::Max(1.0, G.Kg)); break;
+	case EVillageGrip::PickUp: Hint = FString::Printf(TEXT("Pick up (%.0f kg)"), FMath::Max(1.0, G.Kg)) + Worth(G.Kg); break;
 	case EVillageGrip::TooHeavy: Hint = G.Piece != INDEX_NONE ? FString::Printf(TEXT("Too heavy to lift (%.0f kg)     right click: push"), G.Kg) : FString(TEXT("Too heavy to pull out")); break;
 	case EVillageGrip::Open: Hint = TEXT("Open"); break;
 	case EVillageGrip::Shut: Hint = TEXT("Shut"); break;
@@ -525,7 +587,7 @@ void AVillageController::HoldHands(float DeltaTime)
 		return;
 	}
 	const double Now = GetWorld()->GetTimeSeconds(), Pushing = (Now - PushedAt) / 0.42, Taking = (Now - TookAt) / 0.32;
-	const bool bCarries = Village->IsCarrying();
+	const bool bCarries = Village->IsCarrying() || (Keeper && Keeper->IsCarrying());
 	const double Walks = FMath::Clamp(Me->GetVelocity().Size2D() / 300.0, 0.0, 1.5);
 	for (int32 K = 0; K < 2; ++K)
 	{
@@ -691,7 +753,8 @@ void AVillageController::HoldTool(float DeltaTime)
 		bLanded = true;
 		const FRotationMatrix View(GetControlRotation());
 		bStriking = true;
-		Village->Strike(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector(), View.GetUnitAxis(EAxis::Z), Tool, Power, Reach);
+		if (const int32 I = GolemAhead(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector()); I != INDEX_NONE) Keeper->Push(I, GetControlRotation().Vector());        // it ducks the blow
+		else Village->Strike(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector(), View.GetUnitAxis(EAxis::Z), Tool, Power, Reach);
 		bStriking = false;
 	}
 	// The shine: up the handle, over the head and off it.
@@ -813,12 +876,311 @@ void AVillageController::OnFell(const FVector& At)
 	if (GetWorld()->GetAudioDeviceRaw()) PlayAt(At, Creak(1.9, 34.0, 230.0, 9.0), 0.85f);
 }
 
+// ---- The bank and the golems ------------------------------------------------------------------------------------------------
+
+/** Notes that are sung or knocked, one after the other: a golem's voice.  `Mood` above 0 rises, below 0 falls. */
+static TArray<int16> Voice(village::Stock Of, double Mood)
+{
+	// Heavy stones speak low and slowly, tiles high and quickly; wood hums, plaster is soft.
+	static const double Pitches[] = { 262, 294, 330, 220, 147, 165, 392, 494, 311, 208, 123 }, Rough[] = { 0.25, 0.2, 0.15, 0.2, 0.5, 0.35, 0.1, 0.05, 0.1, 0.12, 0.6 };
+	const int32 K = FMath::Clamp((int32)Of, 0, village::NumStocks - 1), Notes = 2 + FMath::RandHelper(2);
+	const double Each = 0.075 + 9.0 / Pitches[K], Base = Pitches[K] * FMath::FRandRange(0.96, 1.05);
+	static const double Steps[] = { 1.0, 1.125, 1.25, 1.5, 1.6667, 2.0 };
+	TArray<int16> S;
+	S.SetNumZeroed((int32)(22050 * (Each * Notes + 0.12)));
+	double Phase = 0.0;
+	int32 At = FMath::RandHelper(3) + (Mood < 0.0 ? 2 : 0);
+	for (int32 N = 0; N < Notes; ++N)
+	{
+		const double Tone = Base * Steps[FMath::Clamp(At, 0, 5)];
+		At += Mood > 0.0 ? 1 + FMath::RandHelper(2) : -1 - FMath::RandHelper(2);
+		const int32 From = (int32)(22050 * Each * N), Long = (int32)(22050 * (Each + 0.09));
+		for (int32 I = 0; I < Long && From + I < S.Num(); ++I)
+		{
+			const double T = I / 22050.0, F = (double)I / Long, Bend = 1.0 + (Mood > 0.0 ? 0.05 : -0.09) * F + 0.012 * FMath::Sin(UE_TWO_PI * 24.0 * T);
+			Phase += UE_TWO_PI * Tone * Bend / 22050.0;
+			const double Open = FMath::Sin(UE_PI * FMath::Min(1.0, F * 1.15)), Shell = FMath::Min(1.0, T / 0.012) * FMath::Square(1.0 - F);
+			double V = FMath::Sin(Phase) + (0.25 + 0.45 * Open) * FMath::Sin(2.0 * Phase) + 0.3 * Open * FMath::Sin(3.0 * Phase) + 0.1 * FMath::Sin(5.02 * Phase);
+			V *= 1.0 - Rough[K] * (0.5 + 0.5 * FMath::Sin(Phase * 0.5));
+			S[From + I] = (int16)FMath::Clamp(S[From + I] + 6800.0 * V * Shell, -32000.0, 32000.0);
+		}
+	}
+	return S;
+}
+
+/** A heap of stones that comes together: knocks, ever faster, and a last one. */
+static TArray<int16> Clatter(village::Stock Of)
+{
+	const bool bWood = Of == village::Stock::Timber || Of == village::Stock::RottenWood;
+	const double Tone = bWood ? 330.0 : Of == village::Stock::ClayTile || Of == village::Stock::Slate ? 2100.0 : 1150.0, Lasts = bWood ? 0.030 : 0.017;
+	TArray<double> V;
+	V.SetNumZeroed((int32)(22050 * 1.95));
+	double T = 0.05, Gap = 0.17;
+	while (T < 1.75)
+	{
+		const double F = Tone * FMath::FRandRange(0.7, 1.4), Loud = FMath::FRandRange(0.35, 0.8);
+		for (int32 I = 0, From = (int32)(22050 * T); I < 2400 && From + I < V.Num(); ++I)
+		{
+			const double X = I / 22050.0;
+			V[From + I] += Loud * (FMath::Sin(UE_TWO_PI * F * X) + 0.5 * FMath::Sin(UE_TWO_PI * 2.37 * F * X) + FMath::FRandRange(-0.7, 0.7) * FMath::Exp(-X / 0.004)) * FMath::Exp(-X / Lasts);
+		}
+		T += Gap * FMath::FRandRange(0.6, 1.3);
+		Gap = FMath::Max(0.045, Gap * 0.88);
+	}
+	TArray<int16> S;
+	S.SetNumUninitialized(V.Num());
+	for (int32 I = 0; I < V.Num(); ++I) S[I] = (int16)FMath::Clamp(9000.0 * V[I], -32000.0, 32000.0);
+	return S;
+}
+
+void AVillageController::OnGolem(const FVector& At, village::Stock Of, AVillageGolemKeeper::ESound What, double Mood)
+{
+	if (!GetWorld()->GetAudioDeviceRaw()) return;
+	using ESound = AVillageGolemKeeper::ESound;
+	switch (What)
+	{
+	case ESound::Voice: PlayAt(At, Voice(Of, Mood), (float)(0.55 * FMath::Abs(Mood))); break;
+	case ESound::Murmur: PlayAt(At, Voice(Of, Mood), (float)(0.4 * FMath::Abs(Mood))); break;
+	case ESound::Born: PlayAt(At, Clatter(Of), 0.7f); break;
+	case ESound::Clap: SoundOfBlow(At, (int32)village::skinOf(Of), -0.4); break;
+	case ESound::Stone: SoundOfBlow(At, (int32)village::skinOf(Of), -0.6); break;
+	default: break;
+	}
+}
+
+double AVillageController::SinceBanked() const { return GetWorld()->GetTimeSeconds() - BankedAt; }
+
+void AVillageController::Note(const FString& Text, const FLinearColor& Color)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	Notes.RemoveAll([&](const FNote& N) { return Now - N.At > 3.0; });
+	if (Notes.Num() > 5) Notes.RemoveAt(0);
+	Notes.Add({ Text, Now, Color });
+}
+
+int32 AVillageController::GolemAhead(const FVector& Eyes, const FVector& Way) const { return Keeper ? Keeper->Seen(Eyes, Way, Reach) : INDEX_NONE; }
+
+bool AVillageController::Salvage()
+{
+	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
+	if (!Me || !Keeper || !Village.IsValid()) return false;
+	SalvageNext = GetWorld()->GetTimeSeconds() + 0.22;
+	if (Keeper->IsCarrying())
+	{
+		// A golem gives back all that it cost.  Not while F is still held from salvaging.
+		if (!WasInputKeyJustPressed(EKeys::F) && !Tour.bOn) return false;
+		const int32 I = Keeper->CarriedOne();
+		const AVillageGolem* G = Keeper->Golem(I);
+		if (!G) return false;
+		const FString Called = G->Called, Name = FString(village::nameOf(G->Stock)).ToLower();
+		const double Much = Keeper->Reclaim(I);
+		TookAt = BankedAt = GetWorld()->GetTimeSeconds();
+		SalvageNext = BankedAt + 0.8;
+		GripClock = 0.0;
+		Note(FString::Printf(TEXT("%s is %.0f kg %s again"), *Called, Much, *Name), FLinearColor(0.80f, 0.95f, 0.66f));
+		return true;
+	}
+	FVillageGrip G;
+	if (!Village->IsCarrying())
+	{
+		G = Village->Feel(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector(), Reach);
+		if (G.What != EVillageGrip::PickUp)
+		{
+			if (G.What == EVillageGrip::TooHeavy && (G.Piece != INDEX_NONE || G.Rest != INDEX_NONE) && WasInputKeyJustPressed(EKeys::F)) Note(TEXT("Too heavy: break it smaller"), FLinearColor(1.0f, 0.75f, 0.55f));
+			return false;
+		}
+	}
+	village::Stock Of = village::Stock::Count;
+	const double Had = Keeper->TotalKg(), Kg = Keeper->Salvage(G, Of);
+	if (Kg <= 0.0) { if (WasInputKeyJustPressed(EKeys::F)) Note(TEXT("Earth is worth nothing"), FLinearColor(1.0f, 0.75f, 0.55f)); return false; }
+	TookAt = BankedAt = GetWorld()->GetTimeSeconds();
+	GripClock = 0.0;
+	const FString Name = FString(village::nameOf(Of)).ToLower();
+	Note(FString::Printf(TEXT("+%.1f kg %s"), Kg, *Name), FLinearColor(0.80f, 0.95f, 0.66f));
+	if (const double Now = Keeper->Kg(Of); Now >= village::GolemKg && Now - Kg < village::GolemKg) Note(FString::Printf(TEXT("Enough %s for a golem: B"), *Name), FLinearColor(1.0f, 0.88f, 0.55f));
+	else if (Had <= 0.0) Note(TEXT("B opens the bank: 100 kg of one stuff make a golem, 500 kg a worker"), FLinearColor(1.0f, 0.88f, 0.55f));
+	SoundOfBlow(Me->GetActorLocation(), (int32)village::skinOf(Of), -0.75);
+	return true;
+}
+
+void AVillageController::TellGolems()
+{
+	const ACharacter* Me = GetCharacter();
+	if (!Keeper || !Me) return;
+	if (!Keeper->NumGolems()) { Note(TEXT("You have no golems yet: B"), FLinearColor::White); return; }
+	Keeper->Call(Me->GetActorLocation());
+	Note(Keeper->IsFollowing() ? TEXT("Golems: come along") : TEXT("Golems: stay around here"), FLinearColor(1.0f, 0.88f, 0.55f));
+}
+
+bool AVillageController::MakeGolem(village::Stock Of, bool bWorker)
+{
+	const ACharacter* Me = GetCharacter();
+	if (!Me || !Keeper) return false;
+	const FVector Ahead = FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector();
+	const FVector Feet = Me->GetActorLocation() - FVector(0, 0, Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	AVillageGolem* G = Keeper->Buy(Of, bWorker, Feet + Ahead * 190.0, GetControlRotation().Yaw + 180.0);
+	if (!G) G = Keeper->Buy(Of, bWorker, Feet, GetControlRotation().Yaw + 180.0);
+	if (!G) { Note(TEXT("There is no room for a golem here"), FLinearColor(1.0f, 0.75f, 0.55f)); return false; }
+	BankedAt = GetWorld()->GetTimeSeconds();
+	Note(FString::Printf(TEXT("%s, a %s of %s"), *G->Called, bWorker ? TEXT("worker") : TEXT("golem"), *FString(village::nameOf(Of)).ToLower()), FLinearColor(1.0f, 0.88f, 0.55f));
+	// One looks at it as it comes together.
+	const AVillageWalker* W = Cast<AVillageWalker>(Me);
+	if (W && !Tour.bOn) SetControlRotation((G->GetActorLocation() - W->Eyes->GetComponentLocation()).Rotation());
+	return true;
+}
+
+void AVillageController::SetBankOpen(bool bOpen)
+{
+	UGameViewportClient* View = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
+	if (bOpen == BankMenu.IsValid() || !View || (bOpen && !Keeper)) return;
+	if (bOpen)
+	{
+		BankMenu = MakeBank();
+		View->AddViewportWidgetContent(BankMenu.ToSharedRef(), 20);
+	}
+	else
+	{
+		View->RemoveViewportWidgetContent(BankMenu.ToSharedRef());
+		BankMenu.Reset();
+	}
+	TakeMouse(!bOpen);
+}
+
+/** The colour a stuff is shown with in the bank. */
+static FLinearColor ColorOf(int32 S)
+{
+	static const uint32 Colors[] = { 0x9C8A72, 0xB5553C, 0xDDD8CC, 0xD0AE7C, 0x868A7A, 0x7F8488, 0x4E5664, 0xD8743F, 0xCDBBA0, 0xB98A55, 0x5E5A38 };
+	const uint32 C = Colors[FMath::Clamp(S, 0, village::NumStocks - 1)];
+	return FLinearColor::FromSRGBColor(FColor((uint8)(C >> 16), (uint8)(C >> 8), (uint8)C));
+}
+
+TSharedRef<SWidget> AVillageController::MakeBank()
+{
+	const FSlateFontInfo Big = FCoreStyle::GetDefaultFontStyle("Bold", 20), Font = FCoreStyle::GetDefaultFontStyle("Regular", 12), Small = FCoreStyle::GetDefaultFontStyle("Regular", 10);
+	const FLinearColor Ink(0.92f, 0.90f, 0.86f), Faint(0.62f, 0.60f, 0.56f);
+	const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
+	TWeakObjectPtr<AVillageController> Me(this);
+	const auto Text = [&](TFunction<FString(AVillageGolemKeeper&)> Say, const FSlateFontInfo& F, const FLinearColor& Color)
+	{
+		return SNew(STextBlock).Font(F).ColorAndOpacity(Color).AutoWrapText(true).Text_Lambda([Me, Say] { return FText::FromString(Me.IsValid() && Me->Keeper ? Say(*Me->Keeper) : FString()); });
+	};
+	const TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
+	for (int32 I = 0; I < village::NumStocks; ++I)
+	{
+		const village::Stock S = (village::Stock)I;
+		const auto Can = [Me, S] { return Me.IsValid() && Me->Keeper && Me->Keeper->CanMake(S, false); };
+		const auto CanWork = [Me, S] { return Me.IsValid() && Me->Keeper && Me->Keeper->CanMake(S, true); };
+		static const TCHAR* ToolNames[] = { TEXT("hammer"), TEXT("pickaxe"), TEXT("axe") };
+		const FString ToolName = ToolNames[(int32)village::toolOf(S)];
+		Rows->AddSlot().AutoHeight().Padding(FMargin(0, 2))
+		[
+			SNew(SBorder).BorderImage(White).BorderBackgroundColor_Lambda([Can] { return Can() ? FLinearColor(0.085f, 0.075f, 0.052f, 1.0f) : FLinearColor(0.055f, 0.051f, 0.045f, 1.0f); }).Padding(FMargin(10, 6))
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SBox).WidthOverride(22).HeightOverride(22)[SNew(SBorder).BorderImage(White).BorderBackgroundColor(ColorOf(I))]]
+				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(FMargin(12, 0))
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.0f)[SNew(STextBlock).Font(Font).ColorAndOpacity(Ink).Text(FText::FromString(FString(village::nameOf(S))))]
+						+ SHorizontalBox::Slot().AutoWidth()[SNew(STextBlock).Font(Font).ColorAndOpacity(Ink).Text_Lambda([Me, S] { return FText::FromString(Me.IsValid() && Me->Keeper ? FString::Printf(TEXT("%.1f kg"), Me->Keeper->Kg(S)) : FString()); })]
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 5, 0, 0))
+					[
+						// How far it is to the next golem.
+						SNew(SBox).HeightOverride(5)
+						[
+							SNew(SOverlay)
+							+ SOverlay::Slot()[SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0.012f, 0.011f, 0.010f, 1.0f))]
+							+ SOverlay::Slot().HAlign(HAlign_Left)
+							[
+								SNew(SBox).WidthOverride_Lambda([Me, S] { return FOptionalSize(Me.IsValid() && Me->Keeper ? (float)(250.0 * FMath::Clamp(Me->Keeper->Kg(S) / village::GolemKg, 0.0, 1.0)) : 0.0f); })
+								[SNew(SBorder).BorderImage(White).BorderBackgroundColor(ColorOf(I))]
+							]
+						]
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SBox).WidthOverride(172)
+					[
+						SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(8, 6)).IsEnabled_Lambda(Can)
+							.OnClicked_Lambda([Me, S] { if (Me.IsValid() && Me->MakeGolem(S, false)) Me->SetBankOpen(false); return FReply::Handled(); })
+							[Text([S](AVillageGolemKeeper& K) { FString Why; return K.CanMake(S, false, &Why) ? FString(TEXT("Golem: 100 kg")) : Why; }, Font, Ink)]
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8, 0, 0, 0))
+				[
+					SNew(SBox).WidthOverride(196)
+					[
+						SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(8, 6)).IsEnabled_Lambda(CanWork)
+							.ToolTipText(FText::FromString(FString::Printf(TEXT("Looks for %s by itself, breaks it with its %s and brings it into the bank"), *FString(village::nameOf(S)).ToLower(), *ToolName)))
+							.OnClicked_Lambda([Me, S] { if (Me.IsValid() && Me->MakeGolem(S, true)) Me->SetBankOpen(false); return FReply::Handled(); })
+							[Text([S, ToolName](AVillageGolemKeeper& K) { FString Why; return K.CanMake(S, true, &Why) ? FString::Printf(TEXT("Worker, %s: 500 kg"), *ToolName) : Why; }, Font, Ink)]
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(12, 0, 0, 0))
+				[
+					SNew(SBox).WidthOverride(120)
+					[
+						Text([S](AVillageGolemKeeper& K)
+						{
+							const int32 N = K.NumOf(S, false), M = K.NumOf(S, true);
+							FString T = N ? FString::Printf(TEXT("%d golem%s"), N, N > 1 ? TEXT("s") : TEXT("")) : FString();
+							if (M) T += FString::Printf(TEXT("%s%d worker%s"), N ? TEXT(", ") : TEXT(""), M, M > 1 ? TEXT("s") : TEXT(""));
+							return T;
+						}, Small, Ink)
+					]
+				]
+			]
+		];
+	}
+	const FMargin Gap(0, 6);
+	return SNew(SOverlay)
+		+ SOverlay::Slot()[SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0, 0, 0, 0.45f))]
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+		[
+			SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0.035f, 0.032f, 0.028f, 0.96f)).Padding(FMargin(26, 18))
+			[
+				SNew(SBox).WidthOverride(900)
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.0f)[SNew(STextBlock).Font(Big).ColorAndOpacity(Ink).Text(FText::FromString(TEXT("The bank")))]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)[Text([](AVillageGolemKeeper& K) { return FString::Printf(TEXT("%.0f kg in all     %d of %d golems, %d of %d workers"), K.TotalKg(), K.NumGolems(), AVillageGolemKeeper::Most, K.NumWorkers(), AVillageGolemKeeper::MostWorkers); }, Font, Faint)]
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Text([](AVillageGolemKeeper&) { return FString(TEXT("Break something, look at a loose piece and press F: four fifths of its weight go into the bank. 100 kg of one stuff make a golem of it, 500 kg a worker, which looks for more of its stuff by itself. With empty hands (4) a golem can be picked up; F then turns it back into all that it cost.")); }, Font, Faint)]
+					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Rows]
+					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(0, 0, 8, 0))
+						[
+							SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(12, 7)).OnClicked_Lambda([Me] { if (Me.IsValid()) Me->TellGolems(); return FReply::Handled(); })
+								[Text([](AVillageGolemKeeper& K) { return FString(K.IsFollowing() ? TEXT("Golems come along (G)") : TEXT("Golems stay where they are (G)")); }, Font, Ink)]
+						]
+						+ SHorizontalBox::Slot().FillWidth(1.0f)
+						[
+							SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(12, 7)).OnClicked_Lambda([Me] { if (Me.IsValid()) Me->SetBankOpen(false); return FReply::Handled(); })
+								[SNew(STextBlock).Font(Font).Text(FText::FromString(TEXT("Back (B)")))]
+						]
+					]
+				]
+			]
+		];
+}
+
 // ---- The menu --------------------------------------------------------------------------------------------------------------
 
 void AVillageController::SetMenuOpen(bool bOpen)
 {
 	UGameViewportClient* View = GetWorld() ? GetWorld()->GetGameViewport() : nullptr;
 	if (bOpen == Menu.IsValid() || !View) return;
+	SetBankOpen(false);
 	if (bOpen)
 	{
 		Menu = MakeMenu();
@@ -898,7 +1260,7 @@ TSharedRef<SWidget> AVillageController::MakeMenu()
 							.Text_Lambda([Me] { return FText::FromString(Me.IsValid() && Me->Village.IsValid() ? FString::Printf(TEXT("Networks run on the %s"), Me->Village->AreNetworksOnCard() ? TEXT("graphics card") : TEXT("processor")) : FString()); })]
 						+ SHorizontalBox::Slot().AutoWidth()[Button(TEXT("Change"), [Me] { if (Me.IsValid() && Me->Village.IsValid()) Me->Village->SetNetworksOnCard(!Me->Village->AreNetworksOnCard()); })]
 					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 16, 0, 6))[Line(TEXT("W A S D walk, Space jumps, Shift runs, Ctrl crouches. Left click strikes, right click strikes hard. 1 hammer, 2 pickaxe, 3 axe, 4 hands. With the hands, left click picks things up and puts them down, opens doors and pulls loose bricks out; right click pushes or throws."), Faint)]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 16, 0, 6))[Line(TEXT("W A S D walk, Space jumps, Shift runs, Ctrl crouches. Left click strikes, right click strikes hard. 1 hammer, 2 pickaxe, 3 axe, 4 hands. With the hands, left click picks things up and puts them down, opens doors and pulls loose bricks out; right click pushes or throws. F takes what is loose into the bank, B opens it, and G tells the golems to come along or to stay."), Faint)]
 					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
 					[
 						SNew(SHorizontalBox)
@@ -988,7 +1350,7 @@ TSharedRef<SWidget> AVillageController::MakeLoading()
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line(State, Font, Ink)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 26, 0, 7))[Line([](const AVillageActor&) { return FString(TEXT("The stones, bricks and boards of a new seed are made here, on this computer. They are kept, so the same seed opens at once next time.")); }, Font, Faint)]
-			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line([](const AVillageActor&) { return FString(TEXT("W A S D walk, Space jumps, left click strikes, right click strikes hard, 1 to 4 change tools. E opens the menu, also from here.")); }, Font, Faint)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line([](const AVillageActor&) { return FString(TEXT("W A S D walk, Space jumps, left click strikes, right click strikes hard, 1 to 4 change tools, F salvages, B is the bank. E opens the menu, also from here.")); }, Font, Faint)]
 		]
 	];
 }
@@ -1083,10 +1445,37 @@ void AVillageHUD::DrawHUD()
 		GetTextSize(Text, Tw, Th, Font, 1.25f * S);
 		DrawText(Text, bOn ? FLinearColor(0.05f, 0.04f, 0.03f) : Ink, X + 0.5f * (Bw - Tw), Y0 + 0.5f * (Bh - Th), Font, 1.25f * S);
 	}
+	// The bank: how much there is, and after something has come in, of what.
+	if (const AVillageGolemKeeper* K = C->GetKeeper(); K && (K->TotalKg() > 0.0 || K->NumGolems() > 0))
+	{
+		const float Fs = 1.2f * S, Line = 26.0f * S, Right = W - 24.0f * S;
+		float Y = Y0 + 0.5f * Bh;
+		const auto Row = [&](const FString& Text, const FLinearColor& Color, float A)
+		{
+			float Tw = 0.0f, Th = 0.0f;
+			GetTextSize(Text, Tw, Th, Font, Fs);
+			DrawRect(FLinearColor(0.03f, 0.03f, 0.03f, 0.5f * A), Right - Tw - 18.0f * S, Y - 0.5f * Line, Tw + 18.0f * S, Line);
+			DrawText(Text, FLinearColor(Color.R, Color.G, Color.B, A), Right - Tw - 9.0f * S, Y - 0.5f * Th, Font, Fs);
+			Y -= Line;
+		};
+		Row(K->NumGolems() ? FString::Printf(TEXT("Bank %.0f kg (B)     %d golem%s %s (G)"), K->TotalKg(), K->NumGolems(), K->NumGolems() > 1 ? TEXT("s") : TEXT(""), K->IsFollowing() ? TEXT("with you") : TEXT("staying")) : FString::Printf(TEXT("Bank %.0f kg (B)"), K->TotalKg()), Ink, 1.0f);
+		if (const double Ago = C->SinceBanked(); Ago < 5.0)
+			for (int32 I = village::NumStocks - 1; I >= 0; --I)
+				if (const double Kg = K->Kg((village::Stock)I); Kg >= 0.05) Row(FString::Printf(TEXT("%s  %.1f kg"), *FString(village::nameOf((village::Stock)I)), Kg), Kg >= village::GolemKg ? FLinearColor(1.0f, 0.88f, 0.55f) : Ink, (float)FMath::Clamp(5.0 - Ago, 0.0, 1.0));
+	}
+	float Up = Cy - 60.0f * S;
+	for (int32 I = C->GetNotes().Num() - 1; I >= 0; --I)
+	{
+		const AVillageController::FNote& N = C->GetNotes()[I];
+		const double Ago = GetWorld()->GetTimeSeconds() - N.At;
+		if (Ago > 2.6) continue;
+		Middle(N.Text, Up - (float)(22.0 * S * FMath::Min(1.0, Ago * 4.0)), 1.5f * S, FLinearColor(N.Color.R, N.Color.G, N.Color.B, (float)FMath::Clamp(FMath::Min(Ago / 0.1, (2.6 - Ago) / 0.6), 0.0, 1.0)), Font);
+		Up -= 30.0f * S;
+	}
 	// The keys, until one has had time to read them.
 	if (Here < 14.0)
 	{
-		const FString Keys = TEXT("W A S D walk     Space jump     Left click strike     Right click strike hard     1 to 4 or wheel: tools     E menu");
+		const FString Keys = TEXT("W A S D walk     Space jump     Left click strike     Right click strike hard     1 to 4 or wheel: tools     F salvage     B bank     E menu");
 		const float A = (float)FMath::Clamp(0.5 * (14.0 - Here), 0.0, 1.0);
 		float Tw = 0.0f, Th = 0.0f;
 		GetTextSize(Keys, Tw, Th, Font, 1.3f * S);
@@ -1222,9 +1611,9 @@ void AVillageController::FeetTick(double Now)
 void AVillageController::DeedsTick(double Now)
 {
 	using namespace village;
-	enum EDeed { Tree, Bush, Fence, GroundFloor, Fallen, Door, Pull, Push, Walls, Falling, Clip, Footing, Shutter, End };
-	static const TCHAR* Names[] = { TEXT("tree"), TEXT("bush"), TEXT("fence"), TEXT("ground_floor"), TEXT("fallen"), TEXT("door"), TEXT("pull"), TEXT("push"), TEXT("walls"), TEXT("falling"), TEXT("clip"), TEXT("footing"), TEXT("shutter") };
-	static const int32 Rounds[] = { 3, 2, 2, 3, 6, 2, 3, 2, 12, 4, 5, 4, 6 };
+	enum EDeed { Tree, Bush, Fence, GroundFloor, Fallen, Door, Pull, Push, Walls, Falling, Clip, Footing, Rubble, Shutter, Bank, Golems, Film, End };
+	static const TCHAR* Names[] = { TEXT("tree"), TEXT("bush"), TEXT("fence"), TEXT("ground_floor"), TEXT("fallen"), TEXT("door"), TEXT("pull"), TEXT("push"), TEXT("walls"), TEXT("falling"), TEXT("clip"), TEXT("footing"), TEXT("rubble"), TEXT("shutter"), TEXT("bank"), TEXT("golems"), TEXT("film") };
+	static const int32 Rounds[] = { 3, 2, 2, 3, 6, 2, 3, 2, 12, 4, 5, 4, 6, 6, 1, 1, 3 };
 	static int32 Deed = 0, Round = 0, Phase = 0, Was = 0, Bad = 0;
 	static FRotator Look;
 	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
@@ -1246,7 +1635,7 @@ void AVillageController::DeedsTick(double Now)
 	if (SwingAt >= 0.0 && Now < SwingAt + SwingTook) return;
 	// -VillageDeed=tree+fence: only these.
 	static const FString Only = [] { FString S; FParse::Value(FCommandLine::Get(), TEXT("VillageDeed="), S); return S; }();
-	while (Deed < End && Only.Len() && !Only.Contains(Names[Deed])) { ++Deed; Round = Phase = 0; }
+	while (Deed < End && (Only.Len() ? !Only.Contains(Names[Deed]) : Deed == Film)) { ++Deed; Round = Phase = 0; }
 	FTransform At;
 	switch (Deed)
 	{
@@ -1481,6 +1870,50 @@ void AVillageController::DeedsTick(double Now)
 		Next();
 		return;
 	}
+	case Rubble:                                                         // on a heap that has just come down: six seconds of walking about on it, then four of standing
+	{
+		static double Until, Turn, Walked, Fastest, Highest, Path;
+		static int32 Thrown, Frames, Dropped;
+		static FVector Last, Stood;
+		static FRotator Faced;
+		const FVector Spot = Village->GetStart().GetLocation() + FVector(260.0, 260.0 * Round - 650.0, 0.0);
+		const double Ground = Village->GroundAt(Spot);
+		if (Phase == 0) { Dropped = 0; Tour.Blow = 0; SetTool(EVillageTool::Hands); ++Phase; return; }
+		if (Phase == 1)
+		{
+			static const double Sides[] = { 40.0, 28.0, 60.0, 24.0, 48.0, 32.0, 72.0, 28.0, 36.0 };
+			if (Dropped < 9 && Tour.Blow++ < 90) { if (Village->DropOn(FVector(Spot.X + 34.0 * FMath::Cos(2.4 * Dropped), Spot.Y + 34.0 * FMath::Sin(2.4 * Dropped), Ground + 40.0 + 34.0 * Dropped), Sides[Dropped])) ++Dropped; return; }
+			Stand(FTransform(FRotator::ZeroRotator, FVector(Spot.X, Spot.Y, Ground + 400.0)), false);
+			Until = Now + 11.0; Turn = 0.0; Fastest = Highest = Path = Walked = 0.0; Thrown = Frames = 0; Last = Me->GetActorLocation(); Faced = GetControlRotation(); ++Phase;
+			return;
+		}
+		const FVector Here = Me->GetActorLocation(), V = Me->GetVelocity();
+		const double Left = Until - Now;
+		if (Left < 10.0)                                                     // it has landed
+		{
+			++Frames;
+			Fastest = FMath::Max(Fastest, V.Size2D());
+			Highest = FMath::Max(Highest, V.Z);
+			Thrown += V.Size2D() > 330.0 || V.Z > 330.0 || FVector::Dist2D(Here, Last) > 25.0;
+			if (Left > 4.0)
+			{
+				// To and fro over the heap, never far from it.
+				const FVector Out = (Spot - Here).GetSafeNormal2D();
+				const double A = 2.3 * FMath::FloorToDouble(Left / 0.7) + Round;
+				Me->AddMovementInput(FVector::Dist2D(Spot, Here) > 80.0 ? Out : FVector(FMath::Cos(A), FMath::Sin(A), 0.0), 1.0f);
+				Stood = Here;
+			}
+			else if (Left > 3.4) Stood = Here;                              // time to come to a stop
+			else { Path += FVector::Dist(Here, Last); Walked = FMath::Max(Walked, FVector::Dist(Here, Stood)); }
+			Turn = FMath::Max(Turn, FMath::Abs(FRotator::NormalizeAxis(GetControlRotation().Yaw - Faced.Yaw)));
+		}
+		Last = Here;
+		if (Left > 0.0) return;
+		Shot(Name);
+		Say(FString::Printf(TEXT("walking: at most %.0f cm/s along and %.0f up, thrown in %d of %d frames, turned %.1f degrees; standing: carried off %.0f cm, a way of %.0f cm in 3.4 s"), Fastest, Highest, Thrown, Frames, Turn, Walked, Path));
+		Next();
+		return;
+	}
 	case Shutter:                                                        // open shutters from near and from across the lane: do they flicker?
 		if (Phase == 0)
 		{
@@ -1493,6 +1926,258 @@ void AVillageController::DeedsTick(double Now)
 		Shot(Name);
 		Next();
 		return;
+	case Bank:                                                           // a garden wall is broken, what comes off is salvaged, and a golem made of it
+	{
+		static double Before, Taken;
+		static int32 Number;
+		if (Phase == 0)
+		{
+			if (!Village->FindPart((int32)Kind::Garden, -1, 150.0, At) && !Village->FindPart((int32)Kind::Wall, -1, 150.0, At)) { Say(TEXT("none found")); Next(); return; }
+			SetTool(EVillageTool::Pickaxe);
+			Stand(At, true);
+			Before = Keeper->TotalKg(); Taken = 0.0; Number = 0; Tour.Blow = 0;
+			Tour.Next = Now + 0.6;
+			++Phase;
+		}
+		else if (Phase <= 16) { SetControlRotation(Look + FRotator(9.0 * (Phase % 3 - 1), 9.0 * (Phase % 5 - 2.0), 0.0)); Swing(Phase % 2 == 0); Tour.Next = Now + 1.2; ++Phase; }
+		else if (Phase == 17)                                            // everything that lies about and can be lifted
+		{
+			TArray<AVillageActor::FLight> Loose;
+			Village->FindLight(Me->GetActorLocation(), 700.0, 0.0, AVillageActor::MostKg, Loose);
+			if (!Loose.Num() || Tour.Blow++ > 60) { ++Phase; Tour.Next = Now + 0.3; return; }
+			FVillageGrip G;
+			G.What = EVillageGrip::PickUp;
+			G.Piece = Loose[0].Piece;
+			Stock Of = Stock::Count;
+			const double Got = Keeper->Salvage(G, Of);
+			if (FMath::Abs(Got - Salvaged * Loose[0].Kg) > 0.01) { ++Bad; Say(FString::Printf(TEXT("BAD: %.2f kg gave %.2f"), Loose[0].Kg, Got)); }
+			Taken += Loose[0].Kg; ++Number;
+			BankedAt = Now;
+			if (Number == 3) Shot(TEXT("deed_bank_hud"));
+			Tour.Next = Now + 0.05;
+		}
+		else if (Phase == 18)
+		{
+			Say(FString::Printf(TEXT("%d pieces of %.1f kg gave %.1f kg"), Number, Taken, Keeper->TotalKg() - Before));
+			if (Number == 0 || FMath::Abs(Keeper->TotalKg() - Before - Salvaged * Taken) > 0.05) { ++Bad; Say(TEXT("BAD: the sums do not agree")); }
+			int32 Rich = 0;
+			for (int32 I = 1; I < NumStocks; ++I) if (Keeper->Kg((Stock)I) > Keeper->Kg((Stock)Rich)) Rich = I;
+			if (Keeper->Kg((Stock)Rich) < GolemKg) { if (MakeGolem((Stock)Rich, false)) { ++Bad; Say(TEXT("BAD: a golem for less than 100 kg")); } Keeper->Credit((Stock)Rich, GolemKg); }
+			Was = Rich;
+			Before = Keeper->Kg((Stock)Rich);
+			SetBankOpen(true);
+			Tour.Next = Now + 0.5;
+			++Phase;
+		}
+		else if (Phase == 19) { FScreenshotRequest::RequestScreenshot(Tour.Folder / TEXT("deed_bank_menu.png"), true, false); Tour.Next = Now + 0.8; ++Phase; }
+		else if (Phase == 20)
+		{
+			SetBankOpen(false);
+			Stand(Village->GetStart(), false);
+			SetControlRotation(FRotator(-28.0, Village->GetStart().Rotator().Yaw, 0.0));
+			Tour.Next = Now + 0.5;
+			++Phase;
+		}
+		else if (Phase == 21)
+		{
+			if (!MakeGolem((Stock)Was, false)) { ++Bad; Say(TEXT("BAD: no golem was made")); }
+			else if (FMath::Abs(Before - Keeper->Kg((Stock)Was) - GolemKg) > 0.01) { ++Bad; Say(TEXT("BAD: it did not cost 100 kg")); }
+			Tour.Next = Now + 0.75;
+			++Phase;
+		}
+		else if (Phase == 22) { Shot(TEXT("deed_bank_born")); Tour.Next = Now + 1.6; ++Phase; }
+		else { Shot(Name); Next(); }
+		return;
+	}
+	case Golems:                                                         // one of every kind, in a row, and then a minute of their life
+	{
+		static TArray<float> Frames;
+		static FVector Mid;
+		static int32 Shots = 0;
+		static double Began, Before0 = 0.0;
+		const FTransform S0 = Village->GetStart();
+		const FVector Ahead = S0.GetRotation().GetForwardVector(), Side = S0.GetRotation().GetRightVector(), Feet = S0.GetLocation() - FVector(0, 0, 90);
+		if (Phase == 0)
+		{
+			SetTool(EVillageTool::Hands);
+			while (Keeper->NumGolems()) Keeper->Reclaim(0);
+			Stand(S0, false);
+			SetControlRotation(FRotator(-17.0, Ahead.Rotation().Yaw, 0.0));
+			++Phase; Tour.Next = Now + 0.4; Tour.Blow = 0;
+			return;
+		}
+		if (Phase <= NumStocks)
+		{
+			const Stock Of = (Stock)(Phase - 1);
+			Keeper->Credit(Of, GolemKg);
+			const double Bought = FPlatformTime::Seconds();
+			if (!Keeper->Buy(Of, false, Feet + Ahead * (Phase % 2 ? 265.0 : 330.0) + Side * (Phase - 6) * 42.0, S0.Rotator().Yaw + 180.0)) { ++Bad; Say(FString::Printf(TEXT("BAD: no golem of %s"), *FString(nameOf(Of)))); }
+			else Say(FString::Printf(TEXT("%s made in %.1f ms"), *FString(nameOf(Of)), 1000.0 * (FPlatformTime::Seconds() - Bought)));
+			++Phase; Frames.Reset(); Shots = 0; Mid = Feet + Ahead * 300.0;
+			if (Phase == NumStocks + 1) Tour.Next = Now + 0.4;
+			return;
+		}
+		if (Phase <= NumStocks + 4 && Keeper->Golem(0)) { FVector Sum = FVector::ZeroVector; for (int32 I = 0; I < Keeper->NumGolems(); ++I) Sum += Keeper->Golem(I)->GetActorLocation(); SetControlRotation((Sum / Keeper->NumGolems() - Me->Eyes->GetComponentLocation()).Rotation()); }      // all of them
+		if (Phase == NumStocks + 1) { Shot(TEXT("deed_golems_row")); Tour.Next = Now + 1.7; ++Phase; return; }
+		if (Phase == NumStocks + 2)
+		{
+			// Something for them to carry.
+			for (int32 K = 0; K < 6; ++K) Village->DropOn(Mid + FVector(130.0 * FMath::Cos(K * 1.05), 130.0 * FMath::Sin(K * 1.05), 60.0), 15.0);
+			Shot(TEXT("deed_golems_whole")); Began = Now; ++Phase; return;
+		}
+		if (Phase == NumStocks + 3)
+		{
+			// Workers, as many as there can be, and golems up to the most there can be of all.
+			static const Stock Kinds[] = { Stock::RedBrick, Stock::FieldStone, Stock::Timber, Stock::Sandstone, Stock::OldBrick };
+			for (int32 K = 0; K < 5; ++K) { Keeper->Credit(Kinds[K], WorkerKg); if (!Keeper->Buy(Kinds[K], true, Mid + Side * (K - 2) * 60.0 - Ahead * 60.0, S0.Rotator().Yaw + 180.0)) { ++Bad; Say(TEXT("BAD: no worker")); } }
+			Keeper->Credit(Stock::RedBrick, 2000.0);
+			if (Keeper->CanMake(Stock::RedBrick, true)) { ++Bad; Say(TEXT("BAD: a sixth worker")); }
+			for (int32 K = 0; K < 4; ++K) Keeper->Buy(Stock::RedBrick, false, Mid + Side * (K - 2) * 70.0 + Ahead * 90.0, 0.0);
+			if (Keeper->NumGolems() != AVillageGolemKeeper::Most || Keeper->CanMake(Stock::RedBrick, false)) { ++Bad; Say(FString::Printf(TEXT("BAD: %d golems"), Keeper->NumGolems())); }
+			Tour.Next = Now + 2.6; ++Phase; return;
+		}
+		if (Phase == NumStocks + 4) { Shot(TEXT("deed_golems_workers")); ++Phase; Began = Now; Frames.Reset(); Keeper->Spent = AVillageGolem::Spent = 0.0; return; }
+		const double T = Now - Began;
+		Frames.Add(GetWorld()->GetDeltaSeconds() * 1000.0f);
+		// The eyes go round them, now here, now there.
+		static int32 Star = 0;
+		Star = (int32)(T / 5.0) % 2 ? NumStocks + (int32)(T / 10.0) % 5 : ((int32)(T / 5.0) * 3) % NumStocks;
+		if (const AVillageGolem* G = Keeper->Golem(Star))
+		{
+			const FVector To = G->GetActorLocation() + FVector(0, 0, 8.0), From = Me->Eyes->GetComponentLocation();
+			const FVector Want = To - (To - From).GetSafeNormal2D() * 210.0;
+			if (FVector::Dist2D(Want, From) > 60.0) Me->AddMovementInput((Want - From).GetSafeNormal2D(), 0.6f);
+			SetControlRotation(FMath::RInterpTo(GetControlRotation(), (To - From).Rotation(), GetWorld()->GetDeltaSeconds(), 5.0f));
+		}
+		if (T > 3.6 + 5.0 * Shots && Phase == NumStocks + 5) { Shot(FString::Printf(TEXT("deed_golems_life_%d"), Shots)); ++Shots; }
+		static const double Lasts = [] { double L = 75.0; FParse::Value(FCommandLine::Get(), TEXT("VillageGolemsFor="), L); return L; }();
+		if (T < Lasts) return;
+		static const TCHAR* Things[] = { TEXT("greeted"), TEXT("told"), TEXT("clapped"), TEXT("hugged"), TEXT("hit"), TEXT("rude"), TEXT("parried"), TEXT("ducked"), TEXT("lifted"), TEXT("heaped"), TEXT("dropped"), TEXT("gave"), TEXT("blows"), TEXT("hurt"), TEXT("hailed"), TEXT("smacked") };
+		FString All;
+		for (int32 K = 0; K < GolemEvent::Count; ++K) All += FString::Printf(TEXT(" %s %d,"), Things[K], Keeper->Did[K]);
+		Say(FString::Printf(TEXT("%d golems for %.0f s:%s %.1f kg brought in; they think %.2f ms, at most %.2f; a frame costs %.2f ms for their lives and %.2f for their bodies"), Keeper->NumGolems(), T, *All, Keeper->Mined, Keeper->ThoughtSum / FMath::Max(1, Keeper->Thoughts), Keeper->ThoughtMost, Keeper->Spent / FMath::Max(1, Frames.Num()), AVillageGolem::Spent / FMath::Max(1, Frames.Num())));
+		if (!Keeper->HasMinds() || Keeper->Did[GolemEvent::Greeted] + Keeper->Did[GolemEvent::Told] + Keeper->Did[GolemEvent::Hit] == 0) { ++Bad; Say(TEXT("BAD: they do not live together")); }
+		if (Phase == NumStocks + 5)
+		{
+			// One is picked up, held, and turned back into what it cost.
+			if (!Keeper->PickUp(0)) { ++Bad; Say(TEXT("BAD: it cannot be picked up")); }
+			Before0 = Keeper->Kg(Keeper->Golem(0)->Stock);
+			++Phase; Tour.Next = Now + 1.6;
+			return;
+		}
+		if (Phase == NumStocks + 6) { Shot(TEXT("deed_golems_held")); ++Phase; Tour.Next = Now + 0.4; return; }
+		{
+			const Stock Of = Keeper->Golem(0)->Stock;
+			const int32 Had = Keeper->NumGolems();
+			if (!Salvage() || Keeper->NumGolems() != Had - 1 || FMath::Abs(Keeper->Kg(Of) - Before0 - GolemKg) > 0.01) { ++Bad; Say(TEXT("BAD: a golem did not give back 100 kg")); }
+			for (int32 I = 0; I < Keeper->NumGolems(); ++I) if (Keeper->Golem(I)->bWorker) { const Stock Q = Keeper->Golem(I)->Stock; const double Kg = Keeper->Kg(Q); if (Keeper->Reclaim(I) != WorkerKg || FMath::Abs(Keeper->Kg(Q) - Kg - WorkerKg) > 0.01) { ++Bad; Say(TEXT("BAD: a worker did not give back 500 kg")); } break; }
+		}
+		while (Keeper->NumGolems()) Keeper->Reclaim(0);
+		Next();
+		return;
+	}
+	case Film:                                                           // only if asked for: every kind near by, workers at work, and company; -VillageFilm keeps every other frame
+	{
+		static TWeakObjectPtr<ACameraActor> Eye;
+		static double Began = 0.0, Cut = -9.0;
+		static FVector At0, To0;
+		static int32 Star = 0, Other = 0, Shots = 0;
+		const FTransform S0 = Village->GetStart();
+		const FVector Ahead = S0.GetRotation().GetForwardVector(), Side = S0.GetRotation().GetRightVector(), Mid = S0.GetLocation() - FVector(0, 0, 90) + Ahead * 330.0;
+		const double Dt = GetWorld()->GetDeltaSeconds(), T = Now - Began;
+		if (!Eye.IsValid())
+		{
+			Eye = GetWorld()->SpawnActor<ACameraActor>(Mid, FRotator::ZeroRotator);
+			Eye->GetCameraComponent()->SetFieldOfView(50.0f);
+			Eye->GetCameraComponent()->bConstrainAspectRatio = false;
+			SetViewTarget(Eye.Get());
+			if (MyHUD) MyHUD->bShowHUD = false;
+			SetTool(EVillageTool::Hands);
+			Me->SetActorHiddenInGame(true);
+		}
+		// The camera stands so far off a golem, at an angle, and is slow to follow.
+		const auto Watch = [&](const FVector& Of, double Yaw, double Far, double High, bool bJump)
+		{
+			FVector Q = Of;
+			FHitResult Hit;
+			static double Turned = 0.0;
+			FCollisionQueryParams Not(SCENE_QUERY_STAT(GolemFilm), false);
+			for (int32 K = 0; K < Keeper->NumGolems(); ++K) if (Keeper->Golem(K)) Not.AddIgnoredActor(Keeper->Golem(K));
+			Not.AddIgnoredActor(Me);
+			// From wherever nothing is in the way, and rather from where it has been.
+			double Most = -1.0;
+			const double Was0 = Turned;
+			for (const double Off : { 0.0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6, 3.14 })
+			{
+				const FVector P = Of + FVector(Far * FMath::Cos(Yaw + Off), Far * FMath::Sin(Yaw + Off), High);
+				const double Free = GetWorld()->LineTraceSingleByChannel(Hit, Of + FVector(0, 0, 25), P, ECC_Pawn, Not) ? Hit.Time : 1.0, Good = Free - 0.06 * FMath::Abs(Off) + (Off == Was0 && !bJump ? 0.25 : 0.0);
+				if (Good > Most) { Most = Good; Turned = Off; Q = Of + (P - Of) * FMath::Max(0.35, Free - 0.06); }
+			}
+			At0 = bJump ? Q : FMath::VInterpTo(At0, Q, Dt, 2.2f);
+			To0 = bJump ? Of : FMath::VInterpTo(To0, Of, Dt, 5.0f);
+			Eye->SetActorLocationAndRotation(At0, (To0 - At0).Rotation());
+		};
+		if (Phase == 0)
+		{
+			while (Keeper->NumGolems()) Keeper->Reclaim(0);
+			Stand(FTransform(S0.GetRotation(), S0.GetLocation() - Ahead * 60.0 + Side * 60.0), false);
+			++Phase; Shots = 0; Star = -1; Began = Now; Cut = -9.0;
+			return;
+		}
+		bFilming = true;
+		if (Round == 0)                                                    // one after another
+		{
+			constexpr double Each = 3.6;
+			const int32 I = (int32)(T / Each);
+			if (I >= NumStocks) { Next(); return; }
+			if (I != Star) { Star = I; while (Keeper->NumGolems()) Keeper->Reclaim(0); Keeper->Credit((Stock)I, GolemKg); Keeper->Buy((Stock)I, false, Mid, S0.Rotator().Yaw + 180.0); }
+			const AVillageGolem* G = Keeper->Golem(0);
+			const double U = T - I * Each;
+			if (G) Watch(G->GetActorLocation() + FVector(0, 0, 3), FMath::DegreesToRadians(G->GetActorRotation().Yaw) + 0.75 - 0.42 * U, 165.0, 28.0, U < 0.1);
+			if (U > 2.6 && Shots == I) { Shot(FString::Printf(TEXT("film_%02d"), I)); ++Shots; }
+			return;
+		}
+		if (Round == 1)                                                    // workers, each followed for a while
+		{
+			static const double Each = [] { double L = 24.0; FParse::Value(FCommandLine::Get(), TEXT("VillageWorkFor="), L); return L; }();
+			static const Stock Kinds[] = { Stock::Timber, Stock::FieldStone, Stock::RedBrick, Stock::Slate, Stock::OldBrick };
+			const int32 I = (int32)(T / Each);
+			if (Star < 0) for (int32 K = 0; K < 5; ++K) { Keeper->Credit(Kinds[K], WorkerKg); Keeper->Buy(Kinds[K], true, Mid + Side * (K - 2) * 60.0, S0.Rotator().Yaw + 180.0); }
+			if (I >= 5 || !Keeper->Golem(I)) { Say(FString::Printf(TEXT("%d blows, %.1f kg brought in"), Keeper->Did[GolemEvent::Blow], Keeper->Mined)); Next(); return; }
+			const AVillageGolem* G = Keeper->Golem(I);
+			const bool bNew = I != Star;
+			if (bNew) { Star = I; Cut = FMath::DegreesToRadians(G->GetActorRotation().Yaw) + 0.9; }
+			Cut += FMath::FindDeltaAngleRadians(Cut, FMath::DegreesToRadians(G->GetActorRotation().Yaw) + 0.9) * FMath::Min(1.0, 0.8 * Dt);
+			Watch(G->GetActorLocation(), Cut, 230.0, 60.0, bNew);
+			if (T > 3.0 + 6.0 * Shots) { Shot(FString::Printf(TEXT("film_work_%d"), Shots)); ++Shots; }
+			return;
+		}
+		static const double Lasts = [] { double L = 60.0; FParse::Value(FCommandLine::Get(), TEXT("VillageGolemsFor="), L); return L; }();
+		if (Star < 0) { while (Keeper->NumGolems()) Keeper->Reclaim(0); for (int32 K = 0; K < NumStocks; ++K) { Keeper->Credit((Stock)K, GolemKg); Keeper->Buy((Stock)K, false, Mid + Side * (K - 5) * 45.0 + Ahead * (K % 2) * 70.0, S0.Rotator().Yaw + 180.0); } Star = 0; }
+		if (T > Lasts) { Next(); bFilming = false; SetViewTarget(Me); Me->SetActorHiddenInGame(false); if (MyHUD) MyHUD->bShowHUD = true; if (Eye.IsValid()) Eye->Destroy(); while (Keeper->NumGolems()) Keeper->Reclaim(0); return; }
+		const bool bCut = Now > Cut + 6.0;
+		if (bCut && T > 1.0)                                               // the two that are most taken up with one another
+		{
+			double Best = 1e9;
+			for (int32 A = 0; A < Keeper->NumGolems(); ++A) for (int32 C = A + 1; C < Keeper->NumGolems(); ++C)
+			{
+				const AVillageGolem* G = Keeper->Golem(A), * H = Keeper->Golem(C);
+				if (!G || !H) continue;
+				const FVector D = (H->GetActorLocation() - G->GetActorLocation()).GetSafeNormal2D();
+				const double Far = FVector::Dist2D(G->GetActorLocation(), H->GetActorLocation()) - 60.0 * (G->GetActorForwardVector() | D) + 60.0 * (H->GetActorForwardVector() | D) + (A == Star && C == Other ? 80.0 : 0.0)
+					- 90.0 * (G->Wants.words[(int32)Move::Strike] + H->Wants.words[(int32)Move::Strike] + G->Wants.words[(int32)Move::Hug] + G->Wants.words[(int32)Move::Palms]);
+				if (Far < Best) { Best = Far; Star = A; Other = C; }
+			}
+			Cut = Now;
+		}
+		if (const AVillageGolem* G = Keeper->Golem(Star), * H = Keeper->Golem(Other); G && H)
+		{
+			const FVector D = H->GetActorLocation() - G->GetActorLocation();
+			Watch(0.5 * (G->GetActorLocation() + H->GetActorLocation()), FMath::Atan2(D.Y, D.X) + UE_HALF_PI, FMath::Clamp(140.0 + 0.9 * D.Size2D(), 180.0, 420.0), 55.0, bCut);
+		}
+		if (T > 3.0 + 6.0 * Shots) { Shot(FString::Printf(TEXT("film_life_%d"), Shots)); ++Shots; }
+		return;
+	}
 	default:
 		UE_LOG(LogVillage, Log, TEXT("[Deeds] all done, %d of them badly."), Bad);
 		Deed = Bad = 0;
@@ -1543,6 +2228,25 @@ void AVillageController::TourTick(float DeltaTime)
 		UE_LOG(LogVillage, Log, TEXT("[Tour] %s: %d frames, mean %.1f ms (%.0f a second), middle %.1f, slowest hundredth %.1f, longest %.1f, over 50 ms: %d."),
 			What, F.Num(), Sum / F.Num(), 1000.0 * F.Num() / Sum, F[F.Num() / 2], F[FMath::Min(F.Num() - 1, F.Num() * 99 / 100)], F.Last(), Slow);
 	};
+	// Pictures are packed and written on other threads: that takes far longer than the frame they show.
+	if (static bool bBound = false; !bBound)
+	{
+		bBound = true;
+		UGameViewportClient::OnScreenshotCaptured().AddLambda([](int32 W, int32 H, const TArray<FColor>& Pixels)
+		{
+			UE::Tasks::Launch(UE_SOURCE_LOCATION, [W, H, Pixels, File = FScreenshotRequest::GetFilename()]
+			{
+				TArray64<uint8> Packed;
+				if (FImageUtils::CompressImage(Packed, *FPaths::GetExtension(File), FImageView(Pixels.GetData(), W, H), File.EndsWith(TEXT("jpg")) ? 90 : 0)) FFileHelper::SaveArrayToFile(Packed, *File);
+			}, UE::Tasks::ETaskPriority::BackgroundNormal);
+		});
+	}
+	// -VillageFilm: every other frame of a film is kept, for a run with a fixed time step.
+	if (static const bool bFilm = FParse::Param(FCommandLine::Get(), TEXT("VillageFilm")); bFilm && bFilming && !FScreenshotRequest::IsScreenshotRequested())
+	{
+		static int32 Frame = 0;
+		if (++Frame % 2) FScreenshotRequest::RequestScreenshot(Tour.Folder / TEXT("Film") / FString::Printf(TEXT("%05d.jpg"), Frame / 2), false, false);
+	}
 	const auto Stand = [&](const FTransform& At)
 	{
 		Me->TeleportTo(At.GetLocation(), At.Rotator(), false, true);

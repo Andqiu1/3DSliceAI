@@ -122,6 +122,7 @@ GameThreadingOptions=(bUseGlobalThreadPool=False,IntraOpNumThreads=1,InterOpNumT
     # The networks and photographs lie outside Content, so the packager has to be told of them.
     "Config/DefaultGame.ini": """[/Script/UnrealEd.ProjectPackagingSettings]
 +MapsToCook=(FilePath="/Game/Village/VillageMap")
++DirectoriesToAlwaysCook=(Path="/Game/Village")
 +DirectoriesToAlwaysStageAsNonUFS=(Path="../VillageData")
 """,
     # In a window at first, whichever way the game is started.
@@ -268,6 +269,10 @@ def setup(a):
     level = a.project / "Content/Village/VillageMap.umap"
     if not level.exists() or level.stat().st_mtime < began - 2:
         failed("the editor ended without an error, but it did not make the level.", log)
+    # What is painted on the golems, and their eyes, have materials of their own.
+    run([editor, a.uproject, "-run=pythonscript", f"-script={(REPO / 'unreal/setup_golems.py').as_posix()}", "-unattended", "-nosplash", "-AllowCommandletRendering", f"-abslog={a.work / 'setup_golems.log'}"], a.work / "setup_golems.log", quiet=True)
+    if not all((a.project / "Content/Village" / f"{n}.uasset").exists() for n in ("M_GolemPaint", "M_GolemEyes")):
+        failed("the editor ended without an error, but it did not make the materials of the golems.", a.work / "setup_golems.log")
 
 
 def package(a):
@@ -297,7 +302,7 @@ def finish(a):
     inside = start / "Contents/UE" / NAME if MAC else a.game / NAME
     if not start.exists():
         stop(f"there is no {start}.  Run the step package first.")
-    missing = [n for n in ("panel.onnx", "textures.onnx", "textures.json", "photos.bin", "hands.bin") if not (inside / "VillageData" / n).exists()]
+    missing = [n for n in ("panel.onnx", "textures.onnx", "textures.json", "photos.bin", "hands.bin", "golems.bin", "golembody.bin") if not (inside / "VillageData" / n).exists()]
     if missing:
         stop(f"the game lacks {', '.join(missing)} in {inside / 'VillageData'}.  Run the steps data, package and finish again.")
     if MAC:
