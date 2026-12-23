@@ -85,7 +85,7 @@
   "surface": "rough"
  },
  "brick_wall_006": {
-  "kind": "R",
+  "kind": "S",
   "role": "train",
   "surface": "rough"
  },

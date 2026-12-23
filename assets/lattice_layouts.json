@@ -1,6 +1,7 @@
 {
- "_about": "Hand-set parametric lattices (texsynth.noise.param_lattice_field) for textures whose layout the photo estimator cannot describe: [px, py, bond, vert, sx, sy, layout], layout = kind + 4 * rot45 + 8 * mirror (kind 0 grid, with mirror a chequerboard, 1 herringbone px long and py wide, any length over the width, 2 basketweave squares px wide of px/py bricks, 3 chevron columns px wide of 45-degree planks py wide). Sizes in px of the 1024 px photo, fitted to its edges. All zeros = no lattice (semi-regular: cobblestones and the two slate roofs, whose stones vary in size). Used by train_universal.py --lattice-layouts.",
+ "_about": "Hand-set parametric lattices (texsynth.noise.param_lattice_field) for textures whose layout the photo estimator cannot describe: [px, py, bond, vert, sx, sy, layout], layout = kind + 4 * rot45 + 8 * mirror (kind 0 grid, with mirror a chequerboard, 1 herringbone px long and py wide, any length over the width, 2 basketweave squares px wide of px/py bricks, 3 chevron columns px wide of 45-degree planks py wide). Sizes in px of the 1024 px photo, fitted to its edges. All zeros = no lattice (semi-regular: cobblestones, the two slate roofs and brick_wall_006, whose stones vary in size). Used by train_universal.py --lattice-layouts.",
  "brick_floor": [250, 68, 0, 0, 1, 1, 13],
+ "brick_wall_006": [0, 0, 0, 0, 0, 0],
  "cobblestone_floor_01": [0, 0, 0, 0, 0, 0],
  "cobblestone_floor_02": [0, 0, 0, 0, 0, 0],
  "cobblestone_floor_04": [0, 0, 0, 0, 0, 0],
