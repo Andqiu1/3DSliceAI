@@ -254,3 +254,73 @@ def test_chequerboard_copies_along_diagonals():
     plain = (0.5 + 0.05 * rng.random((512, 512, 3))).astype(np.float32)
     plain[(x % 64 < 2) | (y % 64 < 2)] = 0.2                  # grout lines, all tiles alike
     assert _chequer(plain, ((64.0, 0.0), (0.0, 64.0))) == ((64.0, 0.0), (0.0, 64.0))
+
+
+TURNS = ((0, 0, 0), (1, 0, 0), (4, 0, 0), (6, 0, 0))
+
+
+@pytest.mark.parametrize("lattice", [(), BOND])
+@pytest.mark.parametrize("origin", [(0, 0), (1_000_007, -333), (2**40 + 3, -(2**39) + 11)])
+def test_turned_copies_and_wandering_borders_keep_seams_and_determinism(lattice, origin):
+    ex = _exemplar()
+    x0, y0 = origin
+    kw = dict(lattice=lattice, size=64, margin=12, turns=TURNS, warp=0.0 if lattice else 7.0)
+    big = patch_region(ex, 7, x0, y0, 200, 180, **kw)
+    part = patch_region(ex, 7, x0 + 37, y0 + 51, 90, 77, **kw)
+    assert np.array_equal(big[51:51 + 77, 37:37 + 90], part)
+    assert np.array_equal(big, patch_region(ex, 7, x0, y0, 200, 180, **kw))
+    parts = patch_region(ex, 7, x0 + 37, y0 + 51, 90, 77, parts=True, **kw)
+    assert np.array_equal(patch_region(ex, 7, x0, y0, 200, 180, parts=True, **kw)[2][:, 51:51 + 77, 37:37 + 90],
+                          parts[2])
+
+
+def test_wandering_borders_are_not_straight():
+    """With warp the seam map's ridges are no longer straight rows and columns."""
+    ex = _exemplar()
+    straight = patch_region(ex, 3, 0, 0, 256, 256, size=64, margin=12, seam=True)[1]
+    wander = patch_region(ex, 3, 0, 0, 256, 256, size=64, margin=12, seam=True, warp=8.0)[1]
+    rows = lambda s: (s >= 0.49).mean(1).max()      # a row along the middle of a cross-fade, all the way across
+    assert rows(straight) > 0.99 and rows(wander) < 0.6
+
+
+def _tiles(x, y, p=32):
+    """Square tiles, each symmetric under every turn and mirror about its centre, light and dark in a chequer."""
+    u, v = (x % p) - (p - 1) / 2, (y % p) - (p - 1) / 2
+    shade = np.where(((x // p) + (y // p)) % 2 == 0, 0.7, 0.35)
+    r = np.maximum(np.abs(u), np.abs(v))
+    img = np.where(r > p / 2 - 3, 0.95, shade - 0.15 * np.cos(r / 3.0) ** 2)
+    return np.repeat(img[..., None], 3, axis=2).astype(np.float32)
+
+
+@pytest.mark.parametrize("origin", [(5, 9), (1_000_003, 77), (2**40 + 3, -(2**39) + 11)])
+@pytest.mark.parametrize("err", [0.0, 0.2])
+def test_turned_tiles_stay_in_step(origin, err):
+    """symmetries_for finds the turns of a symmetric tiling and where they line up; copies turned that way still
+    continue the tiling exactly."""
+    from texsynth.patches import symmetries_for
+    y, x = np.mgrid[0:320, 0:320]
+    ex = _tiles(x + 11, y + 5)                     # the tile centres are not at the photo's centre
+    lat = ((32.0, 32.0), (32.0, -32.0))
+    turns = symmetries_for(ex, None, lat)
+    assert len(turns) == 8
+    x0, y0 = origin
+    lat = ((32.0 - err, 32.0 + err), (32.0 + err, -32.0 + err))     # a lattice measured a little off, as in photos
+    out = patch_region(ex, 5, x0, y0, 160, 160, lattice=lat, size=80, margin=12, preserve=0.0, turns=turns)
+    ident = patch_region(ex, 5, x0, y0, 160, 160, lattice=lat, size=80, margin=12, preserve=0.0)
+    if err == 0:
+        yy, xx = np.mgrid[0:160, 0:160]
+        assert np.allclose(out, _tiles(xx + x0 + 11, yy + y0 + 5), atol=1e-5)
+    # the turned copies keep the tiling where the unturned ones put it: the grout (bright) lies in the same places
+    assert ((out[..., 0] > 0.9) == (ident[..., 0] > 0.9)).mean() > 0.97
+
+
+def test_grain_and_baked_light_limit_the_turns():
+    from texsynth.patches import symmetries_for
+    rng = np.random.default_rng(0)
+    y, x = np.mgrid[0:256, 0:256]
+    stripes = 0.5 + 0.3 * np.sin(y / 3.0 + rng.random((256, 256)) * 0.5)          # horizontal grain
+    t = [s[0] for s in symmetries_for(np.repeat(stripes[..., None], 3, 2), None, ())]
+    assert set(t) == {0, 2, 4, 6}                    # mirrors and the half turn keep the grain horizontal
+    noise = rng.random((256, 256))
+    t = [s[0] for s in symmetries_for(np.repeat(noise[..., None], 3, 2), None, ())]
+    assert len(t) == 8

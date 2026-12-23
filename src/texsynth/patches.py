@@ -146,6 +146,85 @@ def _blur(a, sigma):
     return b[pad:-pad, pad:-pad]
 
 
+def _turn(a, t):
+    """The array turned by t quarter turns (np.rot90) and, for t >= 4, then mirrored left to right: the eight
+    symmetries of the square. A view, not a copy."""
+    a = np.rot90(a, t % 4)
+    return a[:, ::-1] if t >= 4 else a
+
+
+def _turn_matrix(t):
+    """2 x 2 matrix A with A @ (dx, dy) in the turned array = (dx, dy) in the original."""
+    yy, xx = np.mgrid[0:5, 0:7]
+    X, Y = _turn(xx, t), _turn(yy, t)
+    return np.array([[X[0, 1] - X[0, 0], X[1, 0] - X[0, 0]], [Y[0, 1] - Y[0, 0], Y[1, 0] - Y[0, 0]]], np.float64)
+
+
+def symmetries_for(rgb, height, lattice, lines=((), ())):
+    """The ways copies of this photo may be turned or mirrored, ((t, dx, dy), ...) with (0, 0, 0) first: `_turn`'s t
+    and, for a lattice, the shift (dx, dy) at which the turned photo lines up with the original (so its copies keep
+    the lattice in step). A lattice texture is turned only where the turned photo matches itself about as well as at
+    a lattice vector (tiles: every quarter turn; a running bond: the mirrors). Free copies are turned unless that
+    would show: grain is kept along its direction, and light baked into the photo from one side keeps its side.
+    Layouts with long lines are not turned."""
+    if (lines[0] or lines[1]) or rgb is None:
+        return ((0, 0, 0),)
+    lum = luminance(np.asarray(rgb, np.float32)).astype(np.float64)
+    L = lum - _blur(lum, SYM_HP)
+    n = min(L.shape)
+    L = L[:n, :n]
+    out = [(0, 0, 0)]
+    if lattice:
+        F = np.fft.rfft2(L)
+        auto = np.fft.irfft2(np.conj(F) * F, s=L.shape) / (L.size * L.var())
+        ref = min(auto[int(round(v[1])) % n, int(round(v[0])) % n] for v in lattice)
+        need = max(SYM_RATIO * ref, SYM_MIN)
+        for t in range(1, 8):
+            Lt = np.ascontiguousarray(_turn(L, t))
+            C = np.fft.irfft2(np.conj(F) * np.fft.rfft2(Lt), s=L.shape) / (L.size * L.std() * Lt.std())
+            oy, ox = np.unravel_index(int(np.argmax(C)), C.shape)
+            if C[oy, ox] >= need:
+                out.append((t, int((ox + n // 2) % n - n // 2), int((oy + n // 2) % n - n // 2)))
+        return tuple(out)
+    ly, lx = np.gradient(_blur(lum[:n, :n], 2.0))
+    jxx, jxy, jyy = (lx * lx).mean(), (lx * ly).mean(), (ly * ly).mean()
+    aniso = np.hypot(jxx - jyy, 2 * jxy) / (jxx + jyy)
+    axis = np.radians(0.5 * np.degrees(np.arctan2(2 * jxy, jxx - jyy)))      # direction of the brightness changes
+    light = None
+    if height is not None:
+        h = np.asarray(height, np.float64)[:n, :n]
+        h = h - _blur(h, SYM_HP)
+        gy, gx = np.gradient(_blur(h, 1.5))
+        c = np.array([np.corrcoef(L.ravel(), gx.ravel())[0, 1], np.corrcoef(L.ravel(), gy.ravel())[0, 1]])
+        if np.all(np.isfinite(c)) and np.hypot(*c) > LIGHT_MAX:
+            light = c / np.hypot(*c)
+    g = np.array([np.cos(axis), np.sin(axis)])
+    for t in range(1, 8):
+        Ai = np.linalg.inv(_turn_matrix(t))
+        if aniso > ANISO_MAX and abs(abs(float(g @ (Ai @ g))) - 1.0) > 1.0 - np.cos(np.radians(AXIS_TOL)):
+            continue
+        if light is not None and float(light @ (Ai @ light)) < np.cos(np.radians(AXIS_TOL)):
+            continue
+        out.append((t, 0, 0))
+    return tuple(out)
+
+
+def _warp(base, xs, ys, g, amp):
+    """Smooth hashed displacements (dx, dy), each (h, w) float64 in [-amp, amp], on a lattice of g px: value noise
+    of world position only, so every region agrees."""
+    gx, gy = np.floor_divide(xs, g), np.floor_divide(ys, g)
+    fx = _ramp((xs - gx * g) / float(g))[None, :]
+    fy = _ramp((ys - gy * g) / float(g))[:, None]
+    unit = lambda hv: (hv >> _U(11)).astype(np.float64) / float(1 << 53) * 2.0 - 1.0
+    out = []
+    for tag in (6, 7):
+        c = [[unit(_hash_vals(base, tag, gx[None, :] + di, gy[:, None] + dj)) for di in (0, 1)] for dj in (0, 1)]
+        top = c[0][0] + (c[0][1] - c[0][0]) * fx
+        bot = c[1][0] + (c[1][1] - c[1][0]) * fx
+        out.append(amp * (top + (bot - top) * fy))
+    return out
+
+
 def flatten_height(h, sigma):
     """The height with its slow swells (wavelengths well above `sigma` px) removed. Patches copied from different
     parts of a photo sit at different levels, and the normals turn every such step at a seam into a ridge."""
@@ -153,6 +232,13 @@ def flatten_height(h, sigma):
     return (h - _blur(h, sigma) + h.mean()).astype(np.float32)
 
 
+SYM_HP = 24.0              # px: the luminance's slower changes are left out when a photo is compared with its turns
+SYM_RATIO = 0.85           # a turned or mirrored photo matches itself (at its best shift) this nearly as well as at a
+SYM_MIN = 0.15             # lattice vector, and at least this well, for its copies to be turned that way
+ANISO_MAX = 0.15           # free copies: a photo whose grain is stronger than this is only turned in ways that keep it
+AXIS_TOL = 15.0            # degrees: grain this close to an axis is kept by the mirrors across it
+LIGHT_MAX = 0.2            # free copies: light baked into the photo (its brightness follows the slope this strongly)
+WARP = 0.6                 # free copies: their borders wander by this fraction of the cross-fade, on a lattice of half a cell
 HEIGHT_BLEND = 0.04         # height (stretched to [0, 1]) over which a higher patch takes over in a cross-fade
 FALLBACK_MIN_REPEATS = 5.0
 HALF_BOND_SNAP = 0.08       # a measured stagger this close to half a brick is taken as exactly half
@@ -346,10 +432,12 @@ def _weights(t, size, margin):
     return _ramp((t + margin) / (2.0 * margin)) * _ramp((size + margin - t) / (2.0 * margin))
 
 
-def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ())):
+def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ()), offset=(0, 0)):
     """Source origins (sx, sy) in the exemplar for cells (i, j) whose world origins are (ox, oy) (int64 arrays).
     `lines` are the exemplar's long lines (x of vertical ones, y of horizontal ones) to keep whole: columns i (rows j)
-    share their source x (y) where it holds one (`_keep_lines`)."""
+    share their source x (y) where it holds one (`_keep_lines`). With a two-vector lattice and no lines, a copy may
+    start anywhere in the exemplar that keeps the lattice in step, `offset` being where the exemplar's lattice
+    lies (`symmetries_for`)."""
     H, W = shape
     lo, hi_x, hi_y = margin, W - size - margin, H - size - margin
     vecs = [np.asarray(v, np.float64) for v in lattice]
@@ -364,11 +452,33 @@ def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ())):
     unit = lambda hv: (hv >> _U(11)).astype(np.float64) / float(1 << 53)
     hs = _hash_vals(base, 1, i, j)
     ux, uy = unit(hs), unit(_hash_vals(hs, 2))
+    if len(lattice) == 2 and not (lines[0] or lines[1]) and hi_x > lo and hi_y > lo:
+        (ax, ay), (bx, by) = [np.asarray(v, np.float64) for v in lattice]
+        det = ax * by - bx * ay
+        dx = lo + ux * (hi_x - lo) - ox.astype(np.float64) - offset[0]
+        dy = lo + uy * (hi_y - lo) - oy.astype(np.float64) - offset[1]
+        p0 = np.floor((dx * by - dy * bx) / det)
+        q0 = np.floor((dy * ax - dx * ay) / det)
+        cands, ok = [], []
+        for dp in (-1, 0, 1, 2):
+            for dq in (-1, 0, 1, 2):
+                p_, q_ = p0 + dp, q0 + dq
+                sx = np.round(ox.astype(np.float64) + offset[0] + p_ * ax + q_ * bx)
+                sy = np.round(oy.astype(np.float64) + offset[1] + p_ * ay + q_ * by)
+                cands.append((sx, sy)); ok.append((sx >= lo) & (sx <= hi_x) & (sy >= lo) & (sy <= hi_y))
+        ok = np.stack(ok)
+        count = ok.sum(0)                      # pick one of the copies that fit, evenly (each cell on its own)
+        k = (_hash_vals(hs, 3) % np.maximum(count, 1).astype(_U)).astype(np.int64)
+        sel = ok & (np.cumsum(ok, axis=0) - 1 == k)
+        full = (sum(np.where(sel[n], c[0], 0.0) for n, c in enumerate(cands)).astype(np.int64),
+                sum(np.where(sel[n], c[1], 0.0) for n, c in enumerate(cands)).astype(np.int64), count > 0)
+    else:
+        full = None
     ax, bx = lo + slack[0], hi_x - slack[0]
     ay, by = lo + slack[1], hi_y - slack[1]
     cx = _keep_lines(unit(_hash_vals(base, 3, i)), ux, ax, bx, lines[0], size, margin) if lines[0] else ax + ux * (bx - ax)
     cy = _keep_lines(unit(_hash_vals(base, 4, j)), uy, ay, by, lines[1], size, margin) if lines[1] else ay + uy * (by - ay)
-    dx, dy = cx - ox.astype(np.float64), cy - oy.astype(np.float64)
+    dx, dy = cx - ox.astype(np.float64) - offset[0], cy - oy.astype(np.float64) - offset[1]
     if len(vecs) == 2:
         (ax, ay), (bx, by) = vecs                          # d = p * v1 + q * v2, solved by hand (2 x 2)
         det = ax * by - bx * ay
@@ -379,13 +489,15 @@ def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ())):
         v = vecs[0]
         k = (dx * v[0] + dy * v[1]) / (v @ v)
         dx, dy = dx - (k - np.round(k)) * v[0], dy - (k - np.round(k)) * v[1]
-    sx = np.clip(np.round(ox.astype(np.float64) + dx), lo, hi_x).astype(np.int64)
-    sy = np.clip(np.round(oy.astype(np.float64) + dy), lo, hi_y).astype(np.int64)
+    sx = np.clip(np.round(ox.astype(np.float64) + offset[0] + dx), lo, hi_x).astype(np.int64)
+    sy = np.clip(np.round(oy.astype(np.float64) + offset[1] + dy), lo, hi_y).astype(np.int64)
+    if full is not None:
+        sx, sy = np.where(full[2], full[0], sx), np.where(full[2], full[1], sy)
     return sx, sy
 
 
 def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preserve=1.0, height_blend=0.0,
-                 level=PATCH_LEVEL, lines=((), ()), seam=False, parts=False):
+                 level=PATCH_LEVEL, lines=((), ()), seam=False, parts=False, turns=((0, 0, 0),), warp=0.0):
     """(h, w, C) float32: the region [x0, x0 + w) x [y0, y0 + h) of the texture made of exemplar patches.
 
     `ex` is the exemplar, (H, W, C) float (colour and height stacked). `lattice` comes from `find_lattice`.
@@ -405,7 +517,11 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     up to 0.75 where four cells cross-fade (where the copies show through each other).  With `parts` (implies
     `seam`), also the copies themselves: (4, h, w, C) float32, the values each of the (up to) four cells around a
     pixel would give it, in a fixed order that depends only on the pixel's world position, and (4, h, w) float32
-    their weights in the blend (the height decides too, with `height_blend`), summing to one."""
+    their weights in the blend (the height decides too, with `height_blend`), summing to one.
+
+    `turns` (from `symmetries_for`) are the ways a cell's copy may be turned or mirrored; each cell picks one by its
+    hash. `warp` > 0 (px) makes the cells' borders wander, so free copies do not meet along straight lines; the
+    copies need that much more room in the exemplar."""
     seam = seam or parts
     lines = (tuple(lines[0]), tuple(lines[1]))
     if lines[0] and not lines[1]:
@@ -423,6 +539,13 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     H, W, C = ex.shape
     if 2 * margin > size or size + 2 * margin > min(H, W):
         raise ValueError("patch size and margin do not fit the exemplar")
+    turns = tuple(turns) or ((0, 0, 0),)
+    if lines[0] or lines[1]:
+        turns, warp = ((0, 0, 0),), 0.0
+    pad = int(np.ceil(warp))
+    if size + 2 * (margin + pad) > min(H, W):
+        pad, warp = 0, 0.0
+    views = [(_turn(ex, t), (dx_, dy_)) for t, dx_, dy_ in turns]
     base = _base(seed, level)
     mean = ex.reshape(-1, C).mean(0)
     ys = np.int64(y0) + np.arange(h, dtype=np.int64)
@@ -432,28 +555,50 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     wmax = np.zeros((h, w), np.float64)
     want_parts, parts = parts, []
     pv, pw = [], []
-    j_lo = np.floor_divide(ys - margin, size)
+    if warp > 0:                                                # where the cells' borders are drawn
+        wdx, wdy = _warp(base, xs, ys, max(size // 2, 1), warp)
+        xw, yw = xs[None, :] + wdx, ys[:, None] + wdy
+        j_lo = np.floor((yw - margin) / size).astype(np.int64)
+    else:
+        xw, yw = xs[None, :], ys[:, None]
+        j_lo = np.floor_divide(yw - margin, size)
     for dj in (0, 1):
-        j = j_lo + dj                                          # (h,)
-        wy = _weights(ys - j * size, size, margin)             # (h,)
+        j = j_lo + dj                                          # (h, 1), or (h, w) with warp
+        wy = _weights(yw - j * size, size, margin)
         shift = np.zeros_like(j) if grid else (_hash_vals(base, 0, j) % _U(size)).astype(np.int64)
-        i_lo = np.floor_divide(xs[None, :] - shift[:, None] - margin, size)   # (h, w)
+        i_lo = np.floor((xw - shift - margin) / size).astype(np.int64) if warp > 0 else \
+            np.floor_divide(xw - shift - margin, size)        # (h, w)
         for di in (0, 1):
             i = i_lo + di
-            ox = i * size + shift[:, None]
-            wx = _weights(xs[None, :] - ox, size, margin)
-            wt = wy[:, None] * wx
+            ox = i * size + shift
+            wx = _weights(xw - ox, size, margin)
+            wt = wy * wx
             if not wt.any():
                 if want_parts:
                     pv.append(np.zeros((h, w, C), np.float32)); pw.append(np.zeros((h, w), np.float64))
                 continue
             np.maximum(wmax, wt, out=wmax)
-            jj = np.broadcast_to(j[:, None], i.shape)
+            jj = np.broadcast_to(j, i.shape)
             oy = jj * size
-            sx, sy = _sources(base, i, jj, ox, oy, (H, W), lattice, size, margin, lines)
-            px = sx + (xs[None, :] - ox)
-            py = sy + (ys[:, None] - oy)
-            vals = ex[np.clip(py, 0, H - 1), np.clip(px, 0, W - 1)]
+            pick = (_hash_vals(base, 5, i, jj) % _U(len(views))).astype(np.int64) if len(views) > 1 else None
+            vals = np.empty((h, w, C), np.float32)
+            sx0, sy0 = _sources(base, i, jj, ox, oy, (H, W), lattice, size, margin + pad, lines)
+            for n, (exv, off) in enumerate(views):
+                m = None if pick is None else pick == n
+                if m is not None and not m.any():
+                    continue
+                Hv, Wv = exv.shape[:2]
+                if n == 0:
+                    sx, sy = sx0, sy0
+                else:   # the turned photo is the photo shifted by `off` (on the same lattice): stay in step with the
+                    # unturned copy's source by a few lattice steps, so a lattice measured a little off cannot drift
+                    sx, sy = _sources(base, i, jj, sx0, sy0, (Hv, Wv), lattice, size, margin + pad, lines, off)
+                px = np.clip(sx + (xs[None, :] - ox), 0, Wv - 1)
+                py = np.clip(sy + (ys[:, None] - oy), 0, Hv - 1)
+                if m is None:
+                    vals = exv[py, px]
+                else:
+                    vals[m] = exv[py[m], px[m]]
             if want_parts:
                 pv.append(np.where(wt[..., None] > 0, vals, 0.0).astype(np.float32)); pw.append(wt)  # zero where unused:
                 # whether a cell is used anywhere in the region must not change a pixel
@@ -495,7 +640,8 @@ def extend(rgb, height, seed, x0, y0, w, h, lattice=None, size=0, lines=None):
     extended from a photo `rgb` (H, W, 3) float in [0, 1] and its height (H, W) in [0, 1], with this module's
     settings: copies along `lattice_for(rgb)` (or the given lattice) with a plain cross-fade, or free copies in which
     the higher surface wins; the height's slow swells removed (a quarter of a cell), and the colour's slowest ones
-    (half a cell: uneven light). Long lines the lattice does not line up are kept whole (`layout_for`)."""
+    (half a cell: uneven light). Long lines the lattice does not line up are kept whole (`layout_for`). Copies are
+    turned or mirrored where the photo allows (`symmetries_for`), and free copies meet along wandering borders."""
     rgb = np.asarray(rgb, np.float32)
     if lattice is None and lines is None:
         lat, lines = layout_for(rgb)
@@ -504,8 +650,9 @@ def extend(rgb, height, seed, x0, y0, w, h, lattice=None, size=0, lines=None):
         lines = lines_for(rgb, lat) if lines is None else lines
     size, margin = (size, size // 6) if size else cell_size(lat, rgb.shape[:2])
     eh = flatten_height(height, size / 4)
+    turns = symmetries_for(rgb, eh, lat, lines)
     # uneven light across the photo: copies from its bright and dark parts would show as blocks
     rgb = np.stack([flatten_height(rgb[..., c], size / 2) for c in range(3)], axis=2).clip(0.0, 1.0)
     return patch_region(np.concatenate([rgb, eh[..., None]], axis=2), seed, x0, y0, w, h, lattice=lat, size=size,
                         margin=margin, preserve=0.0 if lat else 1.0, height_blend=0.0 if lat else HEIGHT_BLEND,
-                        lines=lines)
+                        lines=lines, turns=turns, warp=0.0 if (lat or lines[0] or lines[1]) else WARP * margin)

@@ -680,3 +680,23 @@ regular). `scripts/extend_auto.py` runs it and sends a regular photo to the patc
 irregular one to the patches alone (decided for the demo: on marble, dark_rock, rock_wall_14, rocky_trail and bark
 they look more like the photo than any of the networks; `--irregular universal` still gives the universal generator).
 Sheet: `runs/refine/combined.jpg`.
+
+### Seams on free copies, and copies that repeat (2026-12-23, afternoon)
+
+Two problems seen at 1536 px: carved_layer_stack showed a square grid, and photos with few repeats (floor_tiles_06
+has 4 x 4 tiles) showed the same few tiles again and again. Sheet: `runs/refine/turns_warp.jpg` (photo, before,
+after, at x = 1,000,000).
+
+| Change | Why | Result |
+|---|---|---|
+| No clean-up network on free copies (no lattice) | it learned on lattice copies and cuts free ones along the square cells | carved_layer_stack and pine use the patches alone |
+| Wandering cell borders for free copies (`warp`, 0.6 of the cross-fade, value noise of world position) | straight cross-fades show as a grid | no straight seams on carved_layer_stack |
+| A lattice copy may start anywhere in the photo that keeps the lattice in step | the old rule kept copies half a lattice cell from every side: one tile position on floor_tiles_06 | many more distinct tiles |
+| Copies turned or mirrored where the photo allows (`symmetries_for`) | four times (tiles) to eight times the pieces | floor_tiles_06, linoleum, rock_wall_14: all 8; brick_wall_04: the mirrors and the half turn; carved_layer_stack, marble: those that keep the grain; bark (baked light), pine and layouts with lines: none |
+
+A turned copy is snapped to the lattice relative to the unturned copy's source (a few steps), not from the world
+origin: the lattice is measured to a fraction of a pixel, and at x = 1,000,000 the turned copies otherwise drifted
+off the tiling by hundreds of pixels (floor_tiles_06 swapped light and dark tiles; caught on the sheet, now a test).
+Still visible: on floor_tiles_06 the clean-up network sometimes joins two copies inside a tile, because the cells
+are a tile wide but not aligned with the tiles.
+
