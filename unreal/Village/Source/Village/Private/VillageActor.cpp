@@ -13,14 +13,17 @@
 #include "EngineUtils.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/ConfigCacheIni.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "VillageGolem.h"
 #include "VillageScenery.h"
 
 
 
+#include <algorithm>
 #include <map>
 
 using namespace village;
@@ -395,14 +398,15 @@ namespace
 {
 	using FNewsPtr = TSharedPtr<FVillageNews, ESPMode::ThreadSafe>;
 
-	FNewsPtr MakeVillage(uint64 Seed)
+	FNewsPtr MakeVillage(uint64 Seed, const TFunction<void(Plan&)>& Planner)
 	{
 		const double Began = FPlatformTime::Seconds();
 		FNewsPtr News = MakeShared<FVillageNews, ESPMode::ThreadSafe>();
 		News->bNew = true;
 		TSharedPtr<FVillageWorld, ESPMode::ThreadSafe> W = MakeShared<FVillageWorld, ESPMode::ThreadSafe>();
 		News->World = W;
-		W->ThePlan.make(Seed);
+		if (Planner) Planner(W->ThePlan);
+		else W->ThePlan.make(Seed);
 		const double Planned = Ms(Began);
 		Plan& P = W->ThePlan;
 		W->Parts.make(P, [](int N, const std::function<void(int)>& Do) { ParallelFor(N, Do); });
@@ -451,9 +455,15 @@ namespace
 		News->Rests.SetNum(NumG);
 		ParallelFor(NumG, [&](int32 G) { News->Groups[G] = { G, W->Join(G) }; News->Rests[G] = W->JoinRests(G); });
 		const double Raised = Ms(Began);
+		W->Felled.assign(P.plants.size(), 0);
+		if (Planner)
+		{
+			News->Milliseconds = Raised;
+			UE_LOG(LogVillage, Log, TEXT("A structure of %d parts.  Planned in %.0f ms, raised in %.0f."), (int)P.panels.size(), Planned, Raised - Planned);
+			return News;
+		}
 		// The land in squares of 32 m, with its grass, and the country around it.
 		constexpr int Step = FVillageWorld::Step, Across = FVillageWorld::Across;
-		W->Felled.assign(P.plants.size(), 0);
 		W->Squares.resize(Across * Across);
 		int32 Blades = 0, Leafage = 0;
 		News->Grounds.SetNum(Across * Across);
@@ -529,6 +539,7 @@ bool AVillageActor::IsBusy() const { return (Running.IsValid() && !RunningWork.S
 void AVillageActor::BeginPlay()
 {
 	Super::BeginPlay();
+	bLand = !GetPlanner();
 	FString Where;
 	bNetworksOnCard = FVillageTextures::IsCardBetter();
 	if (FParse::Value(FCommandLine::Get(), TEXT("VillageNetworks="), Where) || (GConfig && GConfig->GetString(TEXT("Village"), TEXT("Networks"), Where, GGameUserSettingsIni)))
@@ -542,13 +553,23 @@ void AVillageActor::BeginPlay()
 	if (GroundMaterial) GroundSkin = UMaterialInstanceDynamic::Create(GroundMaterial, this);
 	SetDepthSteps(DepthSteps);
 	FString Asked;
-	if (FParse::Value(FCommandLine::Get(), TEXT("VillageSeed="), Asked)) Seed = FCString::Atoi64(*Asked);
+	if (bLand && FParse::Value(FCommandLine::Get(), TEXT("VillageSeed="), Asked)) Seed = FCString::Atoi64(*Asked);
 	FParse::Value(FCommandLine::Get(), TEXT("VillageTextureThreads="), TextureThreads);
 	Build(Seed);
 }
 
+/** Another structure in this level whose networks are read, and whose textures are those of the same seed. */
+AVillageActor* AVillageActor::FindLender(bool bSameSeed) const
+{
+	if (!bLand)
+		for (TActorIterator<AVillageActor> It(GetWorld()); It; ++It)
+			if (AVillageActor* A = *It; A != this && !A->bLand && !A->IsActorBeingDestroyed() && A->Textures.IsValid() && A->Lender.IsExplicitlyNull() && (!bSameSeed || (A->Seed == Seed && A->Colors && A->Normals))) return A;
+	return nullptr;
+}
+
 void AVillageActor::LoadNetworks()
 {
+	if (const AVillageActor* Other = FindLender(false); Other && Other->bNetworksOnCard == bNetworksOnCard) { Textures = Other->Textures; Net = Other->Net; return; }
 	FString Error;
 	FVillageTextures::SetOnCard(bNetworksOnCard);
 	const double Began = FPlatformTime::Seconds();
@@ -615,7 +636,7 @@ void AVillageActor::Build(int64 NewSeed)
 	Running = {};
 	Clear();
 	StartTextures();
-	Running = UE::Tasks::Launch(UE_SOURCE_LOCATION, [S = (uint64)NewSeed] { return MakeVillage(S); }, UE::Tasks::ETaskPriority::High);
+	Running = UE::Tasks::Launch(UE_SOURCE_LOCATION, [S = (uint64)NewSeed, Planner = GetPlanner()] { return MakeVillage(S, Planner); }, UE::Tasks::ETaskPriority::High);
 }
 
 UVillageMeshComponent* AVillageActor::NewPart(UMaterialInterface* With)
@@ -703,21 +724,25 @@ void AVillageActor::PlaceVillage(FVillageNews& News)
 		}
 		SetGreen(Greens.FindOrAdd(G), News.GroundPlaces[G], Land.Wood, Land.Leaves);
 	}
-	UVillageMeshComponent* Far = NewPart(GroundSkin);
-	Far->SetMesh(News.Far);
-	Far->CastShadow = false;
-	Far->RegisterComponent();
-	Grounds.Add(Far);
-	UVillageBody* Edge = NewObject<UVillageBody>(this, NAME_None, RF_Transient);
-	Edge->SetupAttachment(Root);
-	Edge->SetBoxes(News.Edges);
-	Edge->RegisterComponent();
-	Bodies.Add(Edge);
-	EdgePart = Edge;
+	if (bLand)
+	{
+		UVillageMeshComponent* Far = NewPart(GroundSkin);
+		Far->SetMesh(News.Far);
+		Far->CastShadow = false;
+		Far->RegisterComponent();
+		Grounds.Add(Far);
+		UVillageBody* Edge = NewObject<UVillageBody>(this, NAME_None, RF_Transient);
+		Edge->SetupAttachment(Root);
+		Edge->SetBoxes(News.Edges);
+		Edge->RegisterComponent();
+		Bodies.Add(Edge);
+		EdgePart = Edge;
+	}
 	bReady = true;
 	WarmUp = 4;
-	bSkyDue = true;
+	bSkyDue = bLand;
 	MakeTextures();
+	Placed();
 	UE_LOG(LogVillage, Log, TEXT("Village placed in %.0f ms: %.0f to draw, %.0f to touch, %.0f land."), Ms(Began), Drawn, Bodied - Drawn, Ms(Began) - Bodied);
 }
 
@@ -743,7 +768,22 @@ void AVillageActor::StartTextures()
 		TextureWork.Reset();
 	}
 	TexturesDone = TexturesDue = 0;
+	Lender.Reset();
 	if (!Textures.IsValid()) return;
+	if (AVillageActor* Other = FindLender(true))
+	{
+		Colors = Other->Colors;
+		Normals = Other->Normals;
+		if (Skin)
+		{
+			Skin->SetTextureParameterValue(TEXT("Colors"), Colors);
+			Skin->SetTextureParameterValue(TEXT("Normals"), Normals);
+		}
+		if (Other->TexturesDone < Other->TexturesDue || !Other->bReady) Lender = Other;      // it is still making them, for both
+		TexturesDone = TexturesDue = Other->TexturesDue;
+		return;
+	}
+	if (!bLand) Colors = Normals = nullptr;               // others may still show those of the seed before
 	TexturesDue = FMath::Min(Textures->NumMaterials(), FVillageTextures::NumSlices);
 	TArray<FVillageSlice> Slices;
 	const bool bKept = Textures->ReadKept((uint64)Seed, Slices);
@@ -845,7 +885,9 @@ bool AVillageActor::Trace(const FVector& Eyes, const FVector& Way, double Reach,
 {
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(VillageBlow), false);
 	if (const APlayerController* C = GetWorld()->GetFirstPlayerController()) if (C->GetPawn()) Q.AddIgnoredActor(C->GetPawn());
-	return GetWorld()->LineTraceSingleByChannel(Hit, Eyes, Eyes + Way * Reach, ECC_Visibility, Q);
+	if (!GetWorld()->LineTraceSingleByChannel(Hit, Eyes, Eyes + Way * Reach, ECC_Visibility, Q)) return false;
+	// What belongs to somebody else is none of its business; a village still raises dust from other things that are struck.
+	return Hit.GetActor() == this || (bLand && !Cast<AVillageActor>(Hit.GetActor()));
 }
 
 bool AVillageActor::ReadBlow(const FVector& Eyes, const FVector& Way, const FVector& Up, EVillageTool Tool, double Power, double Reach, FHitResult& Hit, FWork& W) const
@@ -998,6 +1040,7 @@ void AVillageActor::Finish(FVillageNews& News)
 {
 	WorkMs = News.Milliseconds;
 	Apply(News);
+	if (News.Pieces.Num()) PiecesCameOff(News.Pieces.Num(), RunningWork.Panel != INDEX_NONE || RunningWork.Slab ? RunningWork.Hit : News.Pieces[0].Mesh.IsValid() ? News.Pieces[0].Origin + News.Pieces[0].Mesh->Bounds.GetCenter() : News.Pieces[0].Origin);
 	if (StruckAt > 0.0 && RunningWork.Panel != INDEX_NONE)
 	{
 		const double Late = 1000.0 * (FPlatformTime::Seconds() - StruckAt);
@@ -1652,7 +1695,7 @@ bool AVillageActor::MakeRoom(const FVector& At, float Radius, float HalfHeight, 
 	for (const FOverlapResult& O : Near)
 	{
 		UPrimitiveComponent* C = O.GetComponent();
-		if (!C || !O.bBlockingHit) continue;
+		if (!C || !O.bBlockingHit || C->GetOwner() != this) continue;
 		if (const UVillageMeshComponent* M = Cast<UVillageMeshComponent>(C); M && M->Debris != INDEX_NONE)
 		{
 			if (Out && M->Debris != Underfoot) LetThrough(M->Debris, (M->Bounds.Origin - At).GetSafeNormal2D());
@@ -2178,6 +2221,11 @@ void AVillageActor::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 	TickTextures();
+	if (!Lender.IsExplicitlyNull())
+	{
+		if (!Lender.IsValid() || Lender->IsActorBeingDestroyed()) { StartTextures(); MakeTextures(); }     // it went before it was done
+		else if (Lender->bReady && Lender->TexturesDone >= Lender->TexturesDue) Lender.Reset();
+	}
 	if (Running.IsValid() && Running.IsCompleted())
 	{
 		FNewsPtr News = Running.GetResult();
@@ -2197,7 +2245,7 @@ void AVillageActor::Tick(float DeltaTime)
 		}
 		else Finish(*News);
 	}
-	if (IsLoading()) return;
+	if (!bReady || (bLand && IsLoading())) return;               // a game with structures in it goes on while their textures come in
 	if (bSkyDue)                                       // the light of the sky, with the finished houses in it
 	{
 		bSkyDue = false;
@@ -2211,7 +2259,7 @@ void AVillageActor::Tick(float DeltaTime)
 			if (UVillageMeshComponent* C = Q.Part.Get()) C->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
 		}
 	// The land is a sheet without thickness: what falls fast can be past it between two frames.  It is set back on top.
-	for (FPiece& Q : Pieces)
+	if (bLand) for (FPiece& Q : Pieces)
 	{
 		UVillageMeshComponent* C = Q.Part.Get();
 		if (!C || Q.bFrozen) continue;
@@ -2250,7 +2298,7 @@ void AVillageActor::Tick(float DeltaTime)
 			FCrumb& B = Crumbs.AddDefaulted_GetRef();
 			B.At = P.At; B.Way = FVector::ZeroVector; B.Turn = B.Spin = FRotator::ZeroRotator; B.Size = FVector(0.0005); B.Color = FLinearColor::Black; B.Life = 0.4f;
 		}
-	TickRest(Now);
+	if (bLand) TickRest(Now);
 	TickBumps(Now);
 	TickKnocks(Now);
 	TickCrumbs(DeltaTime);
@@ -2297,7 +2345,7 @@ void AVillageActor::Tick(float DeltaTime)
 				C->SetPhysicsAngularVelocityInRadians(FVector::CrossProduct(FVector::UpVector, To) * 0.75);
 			}
 			if (Q.Still > 1.2) Freeze(I, true);
-			else if (C->GetComponentLocation().Z < GroundAt(C->GetComponentLocation()) - 300.0) { UE_LOG(LogVillage, Warning, TEXT("A piece fell out of the world.")); RemovePiece(I); }
+			else if (C->GetComponentLocation().Z < (bLand ? GroundAt(C->GetComponentLocation()) - 300.0 : GetWorld()->GetWorldSettings()->KillZ)) { UE_LOG(LogVillage, Warning, TEXT("A piece fell out of the world.")); RemovePiece(I); }
 		}
 		SleepClock = 0.0;
 	}
@@ -2392,7 +2440,7 @@ void AVillageActor::Crash(FPiece& Q, const FVector& Was, double Hit)
 	const UVillageBody* Best = nullptr;
 	FHitResult Where;
 	for (const FHitResult& H : On)
-		if (const UVillageBody* B = Cast<UVillageBody>(H.GetComponent()); B && B->Panel != INDEX_NONE && (!Best || H.Time < Where.Time)) { Best = B; Where = H; }
+		if (const UVillageBody* B = Cast<UVillageBody>(H.GetComponent()); B && B->GetOwner() == this && B->Panel != INDEX_NONE && (!Best || H.Time < Where.Time)) { Best = B; Where = H; }
 	if (!Best) return;
 	const Panel& P = World3->ThePlan.panels[Best->Panel];
 	const V3 In = Plain(Where.ImpactPoint) - P.origin;

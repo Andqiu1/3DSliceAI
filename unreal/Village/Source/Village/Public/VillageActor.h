@@ -176,8 +176,21 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
+	/** For actors that are something else than a village (SliceKit's ABreakableStructure): what makes their plan, on a worker thread.
+	 *  They have no land, leave the rest of the level alone, and share networks and textures with each other. */
+	virtual TFunction<void(village::Plan&)> GetPlanner() const { return nullptr; }
+	/** Something came off: how many pieces, and about where. */
+	virtual void PiecesCameOff(int32 Num, const FVector& At) {}
+	/** It stands. */
+	virtual void Placed() {}
+	/** Everything hangs on this, in the axes of the world. */
+	UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
+
 private:
 	friend class AVillageGolemKeeper;             // it takes loose pieces up and raises dust
+	bool bLand = true;                         // a village; not a structure of somebody's own
+	TWeakObjectPtr<AVillageActor> Lender;      // another structure, whose textures these are, while it still makes them
+	AVillageActor* FindLender(bool bSameSeed) const;
 	struct FPiece
 	{
 		TWeakObjectPtr<UVillageMeshComponent> Part;
@@ -241,7 +254,6 @@ private:
 	void TickRest(double Now);
 	void LoadNetworks();
 
-	UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageMeshComponent>> Groups;
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageBody>> Bodies;
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageMeshComponent>> Grounds;

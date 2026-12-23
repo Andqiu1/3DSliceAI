@@ -1,6 +1,7 @@
 #include "VillageMesh.h"
 
 #include "DynamicMeshBuilder.h"
+#include "Engine/CollisionProfile.h"
 #include "Interfaces/Interface_CollisionDataProvider.h"
 #include "LocalVertexFactory.h"
 #include "MaterialDomain.h"
