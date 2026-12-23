@@ -2095,13 +2095,15 @@ void AVillageController::DeedsTick(double Now)
 		if (Phase == NumStocks + 2)
 		{
 			// Something for them to carry.
-			for (int32 K = 0; K < 6; ++K) Village->DropOn(Mid + FVector(130.0 * FMath::Cos(K * 1.05), 130.0 * FMath::Sin(K * 1.05), 60.0), 15.0);
+			// Some for the workers, and some that the others can carry to their heap.
+			for (int32 K = 0; K < 12; ++K) Village->DropOn(Mid + FVector(130.0 * FMath::Cos(K * 0.52), 130.0 * FMath::Sin(K * 0.52), 60.0), K % 2 ? 8.5 : 15.0);
 			Shot(TEXT("deed_golems_whole")); Began = Now; ++Phase; return;
 		}
 		if (Phase == NumStocks + 3)
 		{
 			// Workers, as many as there can be, and golems up to the most there can be of all.
 			static const Stock Kinds[] = { Stock::RedBrick, Stock::FieldStone, Stock::Timber, Stock::Sandstone, Stock::OldBrick };
+			if (FParse::Param(FCommandLine::Get(), TEXT("VillageNoWorkers"))) { Tour.Next = Now + 2.6; ++Phase; return; }
 			for (int32 K = 0; K < 5; ++K) { Keeper->Credit(Kinds[K], WorkerKg); if (!Keeper->Buy(Kinds[K], true, Mid + Side * (K - 2) * 60.0 - Ahead * 60.0, S0.Rotator().Yaw + 180.0)) { ++Bad; Say(TEXT("BAD: no worker")); } }
 			Keeper->Credit(Stock::RedBrick, 2000.0);
 			if (Keeper->CanMake(Stock::RedBrick, true)) { ++Bad; Say(TEXT("BAD: a sixth worker")); }
