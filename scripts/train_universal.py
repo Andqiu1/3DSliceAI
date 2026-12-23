@@ -24,7 +24,7 @@ from texsynth import checkpoint
 from texsynth.data import map_path
 from texsynth.device import pick_device
 from texsynth.encoder import ExemplarEncoder
-from texsynth.loss import (piece_color_loss, piece_color_stats, line_loss, VGGSlicedLoss, fit_whiteners, multiscale_swd, spectrum_loss, patchiness_loss, color_stats_loss, coarse_color_loss, autocorr_loss,
+from texsynth.loss import (piece_color_loss, piece_color_stats, piece_shape_loss, piece_shape_stats, line_loss, VGGSlicedLoss, fit_whiteners, multiscale_swd, spectrum_loss, patchiness_loss, color_stats_loss, coarse_color_loss, autocorr_loss,
                            color_height_loss, slope_loss)
 from texsynth.model import Generator, GenConfig
 from texsynth.noise import param_lattice_field, transform_params
@@ -127,6 +127,9 @@ def main():
     ap.add_argument("--w-piece-color", type=float, default=0.0, help="weight of the colour piece by piece "
                     "(loss.piece_color_loss): colour spread inside a brick or tile, and the colours of whole pieces per "
                     "piece type, against the photo's own pieces (the lattice laid over the photo, layout_detect.place_lattice)")
+    ap.add_argument("--w-piece-shape", type=float, default=0.0, help="weight of loss.piece_shape_loss: joints as "
+                    "sharp as the photo's (colour and gradient against the distance from a joint) and the insides of pieces "
+                    "as smooth (no lumps), against the photo's own pieces; needs --w-piece-color")
     ap.add_argument("--w-line", type=float, default=0.0, help="weight of loss.line_loss: thin dark lines (cracks, "
                     "joints) as thin and dark as the photo's, and no light lumps it lacks")
     ap.add_argument("--cells-only", default="", help="with --cells: the textures that get the stone cells (the rest get "
@@ -298,9 +301,9 @@ def main():
             f = place_lattice(x.permute(1, 2, 0).numpy().astype(np.float64), p, a.seed)
             means, within, typed = piece_color_stats(x, f, typed=piece_typed(p))
             if sum(v.shape[0] for v in means.values()) >= 4:
-                pieces[n] = (means, within, typed)
+                pieces[n] = (means, within, typed, piece_shape_stats(x, f) if a.w_piece_shape else None)
         print(f"piece colours from the photo for {len(pieces)} textures: " + ", ".join(
-            f"{n} {sum(v.shape[0] for v in m.values())} pieces{' typed' if t else ''} within {w:.3f}" for n, (m, w, t) in sorted(pieces.items()))[:3000], flush=True)
+            f"{n} {sum(v.shape[0] for v in m.values())} pieces{' typed' if t else ''} within {w:.3f}" for n, (m, w, t, _) in sorted(pieces.items()))[:3000], flush=True)
     cfg = GenConfig(n_textures=1, out_ch=4 if a.height else 3, coarse=tuple(tuple(int(v) for v in c.split(":")) for c in a.coarse.split(",")),
                     widths=tuple(int(w) for w in a.widths.split(",")), lattice=a.lattice, plattice=a.plattice, plattice_stages=a.plattice_stages, noise_stages=a.noise_stages,
                     layout_ch=a.layout_ch, layout_width=a.layout_width,
@@ -414,12 +417,16 @@ def main():
         if pieces and not cfg.layout_ch:
             for k, (n, g) in enumerate(zip(idx, augs)):
                 if n in pieces:
-                    means, within, typed = pieces[n]
+                    means, within, typed, shape = pieces[n]
                     if g.M is not None:
                         means = {t: (m @ g.M.T * g.gain).clamp(0, 1) for t, m in means.items()}
                         within = within * g.gain
+                    # the joint profile is in px from the joint: only for samples shown at the photo's own scale
+                    if shape is not None:
+                        (pt, gpt), qt = shape
+                        shape = ((pt * g.gain, gpt * g.gain) if pt is not None else (None, None), qt * g.gain) if scales[k] == 1.0 else None
                     px, py = origins[k]
-                    pcs.append((k, param_lattice_field(a.seed, px, py, a.patch, a.patch, pls[k], stride=1), (means, within, typed)))
+                    pcs.append((k, param_lattice_field(a.seed, px, py, a.patch, a.patch, pls[k], stride=1), (means, within, typed), shape))
         return z, c, torch.stack(refs), torch.stack(encs), r, zl, lay, stages, idx, pcs
 
     from concurrent.futures import ThreadPoolExecutor
@@ -465,8 +472,10 @@ def main():
         l_col = color_stats_loss(gen, ref)
         l_ccol = coarse_color_loss(gen, ref) if a.w_coarse_color else zero
         l_pc = (sum(piece_color_loss(gen[k], f[:, oy:oy + n_out, ox:ox + n_out].to(a.device), (
-                    {t: m.to(a.device) for t, m in tg[0].items()}, tg[1], tg[2])) for k, f, tg in pcs) / len(idx)
+                    {t: m.to(a.device) for t, m in tg[0].items()}, tg[1], tg[2])) for k, f, tg, _ in pcs) / len(idx)
                 if a.w_piece_color and pcs else zero)
+        l_ps = (sum(piece_shape_loss(gen[k], f[:, oy:oy + n_out, ox:ox + n_out].to(a.device), sh) for k, f, _, sh in pcs) / len(idx)
+                if a.w_piece_shape and pcs else zero)
         l_line = line_loss(gen, ref) if a.w_line else zero
         if a.w_zoom:                          # crops enlarged 2x: a 1-2 px crack becomes 2-4 px to VGG
             zf = a.zoom_factor
@@ -486,7 +495,7 @@ def main():
             disc.requires_grad_(True)
         else:
             l_adv = zero
-        loss = (a.w_piece_color * l_pc + a.w_line * l_line + a.w_coarse_color * l_ccol + a.w_adv * l_adv + a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
+        loss = (a.w_piece_shape * l_ps + a.w_piece_color * l_pc + a.w_line * l_line + a.w_coarse_color * l_ccol + a.w_adv * l_adv + a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
                 + a.w_height * l_h + a.w_ac * l_hac + a.w_hcorr * l_hcor + l_hfine)
         if micro == 0:
             opt.zero_grad(set_to_none=True)
@@ -506,7 +515,7 @@ def main():
             opt_d.zero_grad(set_to_none=True); l_d.backward(); opt_d.step()
         if step % 100 == 0 or step == 1:
             print(f"step {step:6d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} col {l_col.item():.4f} "
-                  f"patch {l_patch.item():.3f} zoom {l_zoom.item():.4f}" + (f" ccol {l_ccol.item():.4f}" if a.w_coarse_color else "") + (f" piece {float(l_pc):.4f}" if a.w_piece_color else "") + (f" line {l_line.item():.4f}" if a.w_line else "") + f" spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
+                  f"patch {l_patch.item():.3f} zoom {l_zoom.item():.4f}" + (f" ccol {l_ccol.item():.4f}" if a.w_coarse_color else "") + (f" piece {float(l_pc):.4f}" if a.w_piece_color else "") + (f" pshape {float(l_ps):.4f}" if a.w_piece_shape else "") + (f" line {l_line.item():.4f}" if a.w_line else "") + f" spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
                   + (f" height {l_h.item():.4f} hac {l_hac.item():.3f} hcorr {l_hcor.item():.3f} hfine {l_hfine.item():.3f}" if a.height else "")
                   + (f" adv {l_adv.item():.3f} dacc {'/'.join(f'{v:.2f}' for v in dacc)}" if disc is not None else "") + f")  {time.time()-t0:6.0f}s", flush=True)
         if step % 500 == 0 or step == a.steps:

@@ -427,3 +427,68 @@ def piece_color_stats(rgb, field, interior_px=3.0, min_px=200, typed=False):
         sel = ok & ((ptype - t).abs() < 0.05)
         means[float(t)] = mean[:, sel].T.float()
     return means, within, typed
+
+
+PROFILE_BINS = 8        # px from a joint: 0-1, 1-2, ... 7-8
+LUMP_Q = (0.5, 0.75, 0.9, 0.97)
+
+
+def _grad_mag(L):
+    """|dL/dx| + |dL/dy| (H, W), forward differences, the last row and column repeated."""
+    gx = F.pad((L[:, 1:] - L[:, :-1]).abs()[None], (0, 1, 0, 0), mode="replicate")[0]
+    gy = F.pad((L[1:, :] - L[:-1, :]).abs()[None, None], (0, 0, 0, 1), mode="replicate")[0, 0]
+    return gx + gy
+
+
+def _lump_maps(L):
+    """(H, W) maps whose upper quantiles inside a piece rise with lumps: the gradient of the luminance averaged over
+    4 x 4 px, and how much lighter and darker each px is than the 15 x 15 px around it."""
+    Lp = L[None, None]
+    s4 = F.avg_pool2d(F.pad(Lp, (2, 1, 2, 1), mode="reflect"), 4, stride=1)[0, 0]
+    m15 = F.avg_pool2d(F.pad(Lp, (7,) * 4, mode="reflect"), 15, stride=1)[0, 0]
+    return [_grad_mag(s4), F.relu(L - m15), F.relu(m15 - L)]
+
+
+def piece_shape_stats(rgb, field, interior_px=4.0, max_pix=400000, min_step=0.02):
+    """How the joints and the insides of pieces look, from (3, H, W) colour and its lattice (N_PL, H, W):
+    (profile (B,): mean luminance at 0-1, 1-2, ... px from a joint minus the mean inside pieces, or None where the
+    photo shows no clear step at its joints (the lattice only roughly on them); gprofile (B,): mean gradient there (a
+    sharp joint has a spike at its edge, a blurred one a low ramp); lumps (3 Q,): quantiles inside pieces, from
+    `interior_px` px of a joint, of the `_lump_maps`)."""
+    L = rgb[:3].mean(0)
+    d = torch.minimum(field[4], field[5]) * 12
+    g = _grad_mag(L)
+    inner = d >= interior_px
+    if inner.sum() < 50:
+        return None
+    base = L[inner].mean()
+    prof, gprof = [], []
+    for b in range(PROFILE_BINS):
+        m = (d >= b) & (d < b + 1)
+        if m.sum() < 20:
+            return None
+        prof.append(L[m].mean() - base)
+        gprof.append(g[m].mean())
+    sel = torch.nonzero(inner.flatten()).flatten()
+    if sel.numel() > max_pix:
+        sel = sel[torch.randint(0, sel.numel(), (max_pix,), device=sel.device)]
+    qs = torch.tensor(LUMP_Q, device=L.device, dtype=torch.float32)
+    q = torch.cat([torch.quantile(mp.flatten()[sel].float(), qs) for mp in _lump_maps(L)]).to(L.dtype)
+    prof, gprof = torch.stack(prof), torch.stack(gprof)
+    return (prof, gprof) if (prof[0] - prof[-1]).abs() >= min_step else (None, None), q
+
+
+def piece_shape_loss(gen, field, target):
+    """Joints as sharp and as dark (or light) as the photo's, and the insides of pieces as smooth (no lumps): L1
+    between `piece_shape_stats` of the generated sample and of the photo (target, already in the sample's colours),
+    each part over its own scale.  Zero if the window has too few joints or insides."""
+    st = piece_shape_stats(gen, field, min_step=0.0)
+    if st is None or target is None:
+        return gen.new_zeros(())
+    (p, gp), q = st
+    (pt, gpt), qt = target
+    loss = (q - qt.to(gen)).abs().mean() / (qt.mean().to(gen) + 0.005)
+    if pt is not None:
+        pt, gpt = pt.to(gen), gpt.to(gen)
+        loss = loss + (p - pt).abs().mean() / (pt.abs().mean() + 0.01) + (gp - gpt).abs().mean() / (gpt.mean() + 0.005)
+    return loss
