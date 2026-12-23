@@ -526,6 +526,8 @@ HALF_BOND_SNAP = 0.08       # a measured stagger this close to half a brick is t
 LINE_Z = 6.0                # a long line: its mean across the photo stands this many robust deviations out
 LINE_PARTS = 4              # ... and it shows (at half that) in all but one of this many lengths of the photo
 LINE_TOL = 4                # px a line may wander between those lengths
+LINE_OFTEN = 1.5           # a long line comes this many times as often as in the photo (a window the photo's size
+                           # should show its seam or crack)
 LINE_MERGE = 18             # px: weaker lines this close to a found one are its blur's side lobes, or its twin
 LINE_BORDER = 8             # px at the photo's edges where lines are not trusted  # a 1-D pitch used when no 2-D lattice is found must repeat this often
 
@@ -695,7 +697,12 @@ def _keep_lines(u_line, u_cell, a, b, lines, size, margin):
         else:
             groups.append([l, l])
     inner = size - 2 * (margin + LINE_MERGE)            # where a feature lies clear of the cross-fades
-    p_hold = float(np.clip(len(groups) * size / max(b - a + size, 1.0), 0.0, 0.6))  # as often as in the photo
+    groups = [q for q in groups if q[1] - q[0] < inner and q[0] - margin - LINE_MERGE - (inner - (q[1] - q[0])) <= b
+              and q[0] - margin - LINE_MERGE >= a]      # only features a strip can hold inside it
+    if not groups:
+        groups = [[-1e9, -1e9]]
+    p_hold = float(np.clip(LINE_OFTEN * len(groups) * size / max(b - a + size, 1.0), 0.0, 0.6))  # about as often
+    # as in the photo
     t = u_line / max(p_hold, 1e-9) * len(groups)
     g = np.clip(np.floor(t).astype(np.int64), 0, len(groups) - 1)
     lo = np.array([q[0] for q in groups], np.float64)[g]

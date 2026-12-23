@@ -776,4 +776,9 @@ The running track's one painted line (found as its two edges, 18 px apart) came 
 holding a line even when the line lay in its cross-fade, and the strip beside it could carry the same feature.
 Now lines this close are one feature, a strip holds a feature as often as the photo has one (its share of the
 photo's extent), and then holds it clear of the cross-fades, with no other line in them. The track now has one
-line; the seams of fabric_leather_01 and denim_fabric come once per photo width, whole.
+line; the seams of fabric_leather_01 and denim_fabric come once per photo width, whole. Only features a strip can
+hold inside it count (denim's line at x = 947, by the photo's edge, never could, which halved its seams), and they
+come 1.5 times as often as in the photo (LINE_OFTEN), so a window the photo's size shows one. Sheet:
+runs/refine/special.jpg. Still off on the special photos: climbing_wall shows mostly the small holds (best matches
+favour plain wall; a wider tolerance shows more holds but fuses cobbles elsewhere), asphalt_02's wandering crack,
+wooden_barrel's hoops and the tyre tracks of snow_04 and snow_05 come out broken.
