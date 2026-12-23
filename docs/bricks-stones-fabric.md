@@ -763,3 +763,12 @@ finds herringbone's (-0.6, 257), which find_lattice rejects, and keeps the copie
 is used only there. By eye: herringbone_concrete_tile_03 becomes an unbroken herringbone (before, close tiles merged
 where copies out of step met), the cobbles of stone_tiles_03 come out whole and in step, grey_roof_tiles and roof_09
 rows line up better. Grain photos (planks, fabric) get a grain-length second vector; harmless there.
+
+**Special photos (one or a few long features: docs/texture-catalogue.md) keep their cross-faded strips.** With
+seams there, the best-match copies ignored the shared source of each strip and the horizontal seams cut the lines:
+the leather seam became a stub, the denim seams and the running track's line broke. So seams apply only where there
+is a lattice; layouts of long lines alone (asphalt_02, fabric_leather_01, running_track, concrete_wall_008,
+wooden_barrel, snow_04, denim_fabric) use the strips as before, which keep each line whole, and where lines are kept
+beside a lattice (roof_09, brick_floor, wooden_gate) every cell keeps its strip's source and only the seams are
+chosen. Still wrong: asphalt_02's big crack wanders, so it is not kept as a line and does not appear; the running
+track's painted line (found as its two edges, 18 px apart) comes out as two thin lines.

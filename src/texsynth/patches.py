@@ -1109,7 +1109,8 @@ def _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0,
         positions by hash. Each choice depends on a bounded set of cells, so regions made apart agree."""
         if (i, j) in cache:
             return cache[(i, j)]
-        if j % 2 == 0 and i % 2 == 0:
+        if (j % 2 == 0 and i % 2 == 0) or lines[0] or lines[1]:     # long lines: each row (column) of cells
+            # shares its source height (x) to keep them whole, so only the seams are chosen
             cache[(i, j)] = cand(i, j, 0)
             return cache[(i, j)]
         ox, oy = i * sw + shift(j), j * sh

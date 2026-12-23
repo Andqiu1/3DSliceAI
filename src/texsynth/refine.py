@@ -89,7 +89,8 @@ def prepare(rgb, height):
     flat = np.stack([flatten_height(rgb[..., c], size / 2) for c in range(3)], axis=2).clip(0.0, 1.0)
     joints = joints_for(rgb, lat, lines, target=size)
     laid = bool(lat or lines[0] or lines[1])
-    quilt = laid and joints is None
+    quilt = bool(lat) and joints is None        # long lines alone (a seam, a crack, a painted line: the special
+    # photos) keep their cross-faded strips, which keep each line whole; seams would cut them
     second = second_vector(rgb, lat[0]) if quilt and len(lat) == 1 else None
     return dict(ex=np.concatenate([flat, eh[..., None]], axis=2).astype(np.float32), lattice=lat, lines=lines,
                 size=size, margin=margin, turns=symmetries_for(rgb, eh, lat, lines),
