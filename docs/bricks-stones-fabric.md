@@ -676,5 +676,7 @@ A logistic regression on pooled VGG features and the patch method's layout finde
 (92 regular or semi-regular, 90 irregular): 80 % cross-validated, the same as the layout finder alone. About half of
 its errors are labels that are themselves wrong (castle_brick_broken_06, cobblestone_floor_001, marble_mosaic_tiles,
 mixed_stone_tiles and diagonal_parquet labelled irregular; snow_04, lacquered_cherry_wood and blue_plaster_wall labelled
-regular). `scripts/extend_auto.py` runs it and sends a photo to the patches with `models/refine` or to the universal
-generator.
+regular). `scripts/extend_auto.py` runs it and sends a regular photo to the patches with `models/refine`, and an
+irregular one to the patches alone (decided for the demo: on marble, dark_rock, rock_wall_14, rocky_trail and bark
+they look more like the photo than any of the networks; `--irregular universal` still gives the universal generator).
+Sheet: `runs/refine/combined.jpg`.

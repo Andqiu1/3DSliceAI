@@ -1,8 +1,11 @@
 """Extend any texture photo, choosing the extender by the kind of texture (texsynth.texture_kind):
 
 - regular or semi-regular (tiles, bricks, planks, pavers, cobblestones): the exemplar patches with their clean-up
-  network (texsynth.refine), which copy real pieces of the photo along its lattice;
-- irregular (rock, soil, bark, marble, sand): the universal generator (scripts/render_maps.py).
+  network (texsynth.refine), which copy real pieces of the photo along its lattice and choose one copy where cells
+  overlap;
+- irregular (rock, soil, bark, marble, sand): the exemplar patches alone, free copies where the higher surface wins
+  in a cross-fade (the clean-up network only adds square cuts there, and the universal generator looks less like the
+  photo); `--irregular universal` uses the universal generator (scripts/render_maps.py) instead.
 
 Writes <out>_diff.png (8-bit RGB), <out>_disp.png (16-bit) and <out>_nor.png (OpenGL), and prints the choice.
 
@@ -43,6 +46,8 @@ def main():
     ap.add_argument("--kind", default="auto", choices=["auto", "regular", "irregular"])
     ap.add_argument("--detector", default="models/texture_kind/texture_kind.pt")
     ap.add_argument("--refine", default="models/refine/model.pt", help="clean-up network; 'none' for the patches alone")
+    ap.add_argument("--irregular", default="patches", choices=["patches", "universal"],
+                    help="extender for irregular textures")
     ap.add_argument("--universal", default="models/universal_height/model.pt")
     ap.add_argument("--device", default="auto")
     ap.add_argument("-o", "--out", default="maps")
@@ -56,7 +61,7 @@ def main():
         kind = "regular" if p > 0.5 else "irregular"
         print(f"detector: {kind} (probability of regular {p:.2f})")
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
-    if kind == "irregular":
+    if kind == "irregular" and a.irregular == "universal":
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "render_maps.py"), a.universal,
                "--exemplar", a.photo, "--x", str(a.x), "--y", str(a.y), "--w", str(a.w), "--h", str(h), "-o", a.out,
                "--device", a.device]
@@ -70,7 +75,7 @@ def main():
             eh = np.asarray(Image.fromarray(eh, mode="F").resize(rgb.shape[1::-1], Image.BILINEAR))
     else:
         eh = np.full(rgb.shape[:2], 0.5, np.float32)
-    model = None if a.refine == "none" else load_refiner(a.refine).to(dev)
+    model = None if a.refine == "none" or kind == "irregular" else load_refiner(a.refine).to(dev)
     prep = prepare(rgb, eh)
     out = refine_region(model, prep, a.seed, a.x, a.y, a.w, h, device=dev)
     # normals: the height with a 1 px border, as the rest of the project does, so tiles agree at their edges
