@@ -799,7 +799,7 @@ def _shift_into(sx, sy, lattice, lo, hi_x, hi_y, lo_y=None):
 
 def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preserve=1.0, height_blend=0.0,
                  level=PATCH_LEVEL, lines=((), ()), seam=False, parts=False, turns=((0, 0, 0),), warp=0.0,
-                 joints=None):
+                 joints=None, quilt=False):
     """(h, w, C) float32: the region [x0, x0 + w) x [y0, y0 + h) of the texture made of exemplar patches.
 
     `ex` is the exemplar, (H, W, C) float (colour and height stacked). `lattice` comes from `find_lattice`.
@@ -826,13 +826,16 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     copies need that much more room in the exemplar.
 
     `joints` (from `joints_for`) makes the cells whole tiles of a grid: each copy starts on a joint of the photo and
-    neighbouring copies meet on the grout (then `size` and `margin` come from it, and lines and warp are unused)."""
+    neighbouring copies meet on the grout (then `size` and `margin` come from it, and lines and warp are unused).
+
+    `quilt` makes neighbouring copies of the plain layout (no `joints`, no warp, no height blend, no `parts`) meet
+    along the path where they differ least, not a straight cross-fade (`_quilt_region`)."""
     seam = seam or parts
     lines = (tuple(lines[0]), tuple(lines[1]))
     if lines[0] and not lines[1]:
         tr = tuple((v[1], v[0]) for v in lattice)
         out = patch_region(np.swapaxes(np.asarray(ex), 0, 1), seed, y0, x0, h, w, tr, size, margin, preserve,
-                           height_blend, level, lines=((), lines[0]), parts=parts)
+                           height_blend, level, lines=((), lines[0]), seam=seam, parts=parts, quilt=quilt)
         if parts:
             return (np.ascontiguousarray(np.swapaxes(out[0], 0, 1)), np.ascontiguousarray(out[1].T),
                     np.ascontiguousarray(np.swapaxes(out[2], 1, 2)), np.ascontiguousarray(np.swapaxes(out[3], 1, 2)))
@@ -867,6 +870,12 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
         pad, warp = 0, 0.0
     views = [(_turn(ex, t), (dx_, dy_)) for t, dx_, dy_ in turns]
     base = _base(seed, level)
+    if quilt and joints is None and not rows and warp <= 0 and not parts:
+        wide = int(QUILT_BAND * min(sw, sh))
+        if max(sw, sh) + 2 * (wide + pad) <= min(H, W) - 2:
+            margin = my = max(margin, wide)
+        out, wq = _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0, w, h, (H, W), pad, C)
+        return (out, (1.0 - wq).astype(np.float32)) if seam else out
     mean = ex.reshape(-1, C).mean(0)
     ys = np.int64(y0) + np.arange(h, dtype=np.int64)
     xs = np.int64(x0) + np.arange(w, dtype=np.int64)
@@ -977,6 +986,142 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     if want_parts:
         return out, (1.0 - wmax).astype(np.float32), np.stack(pv).astype(np.float32), np.stack(pw).astype(np.float32)
     return (out, (1.0 - wmax).astype(np.float32)) if seam else out
+
+
+QUILT_FEATHER = 2.0        # px either side of a min-cost seam over which the two copies cross-fade
+QUILT_BAND = 0.25          # quilted cells overlap by this fraction of their size either side (room to go round a stone)
+
+
+def _cost(a, b):
+    """Where two copies differ, smoothed over 5 px so a seam does not slip through a gap in a stone."""
+    e = ((a - b) ** 2).sum(-1)
+    return _blur(e, 1.5) if min(e.shape) > 8 else e
+
+
+def _dp_path(E, start=None, end=None):
+    """Index into each row of cost E (n, m) of the cheapest path from the first row to the last that moves at most
+    one column per row (optionally starting and ending at given columns). Ties go to the lower index."""
+    n, m = E.shape
+    M = E[0].astype(np.float64).copy()
+    if start is not None:
+        M = np.where(np.arange(m) == start, M, np.inf)
+    back = np.zeros((n, m), np.int64)
+    cols = np.arange(m)
+    for r in range(1, n):
+        cand = np.stack([np.r_[np.inf, M[:-1]], M, np.r_[M[1:], np.inf]])
+        k = np.argmin(cand, 0)
+        back[r] = k - 1
+        M = E[r] + cand[k, cols]
+    c = int(np.argmin(M)) if end is None else int(end)
+    path = np.empty(n, np.int64)
+    path[-1] = c
+    for r in range(n - 1, 0, -1):
+        c = c + back[r, c]
+        path[r - 1] = c
+    return path
+
+
+def _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0, w, h, shape, pad, C):
+    """The plain layout of `patch_region` (rows of cells, shifted per row), but neighbouring copies meet along the
+    path where they differ least (image quilting's minimum-error cut) instead of a straight cross-fade, so a seam
+    runs along a joint or through grout rather than through a brick or a tile.
+
+    Each seam is found over its whole length, which depends only on the two copies, never on the region asked
+    for: a vertical seam over its row's height, a horizontal one in pieces `sw` long whose ends sit at the
+    cheapest point of the band there. So regions made apart still agree exactly."""
+    H, W = shape
+    f = QUILT_FEATHER
+    cf = int(np.ceil(f))
+    one = lambda v: np.array([v], np.int64)
+    shift = lambda j: 0 if grid else int(_hash_vals(base, 0, one(j))[0] % _U(sw))
+    phase = lambda j: int(_hash_vals(base, 6, one(j))[0] % _U(sw))
+    cache, vcache, ecache = {}, {}, {}
+
+    def src(i, j):
+        if (i, j) not in cache:
+            ia, ja = one(i), one(j)
+            ox, oy = i * sw + shift(j), j * sh
+            sx, sy = _sources(base, ia, ja, one(ox), one(oy), (H, W), lattice, sw, margin + pad, lines, size_y=sh,
+                              margin_y=my + pad)
+            n = int(_hash_vals(base, 5, ia, ja)[0] % _U(len(views))) if len(views) > 1 else 0
+            exv, off = views[n]
+            if n:
+                sx, sy = _sources(base, ia, ja, sx, sy, exv.shape[:2], lattice, sw, margin + pad, lines, off,
+                                  size_y=sh, margin_y=my + pad)
+            cache[(i, j)] = (exv, int(sx[0]), int(sy[0]), ox, oy)
+        return cache[(i, j)]
+
+    def vals(i, j, X, Y):
+        exv, sx, sy, ox, oy = src(i, j)
+        px = np.clip(sx + X - ox, 0, exv.shape[1] - 1)
+        py = np.clip(sy + Y - oy, 0, exv.shape[0] - 1)
+        return exv[py[:, None], px[None, :]].astype(np.float64)
+
+    def vseam(i, j):            # x of the seam between cells i - 1 and i of row j, for y in [j sh - my, (j + 1) sh + my)
+        if (i, j) not in vcache:
+            ox = i * sw + shift(j)
+            X = np.arange(ox - margin + cf, ox + margin - cf, dtype=np.int64)
+            Y = np.arange(j * sh - my, (j + 1) * sh + my, dtype=np.int64)
+            E = _cost(vals(i - 1, j, X, Y), vals(i, j, X, Y))
+            vcache[(i, j)] = X[0] + _dp_path(E)
+        return vcache[(i, j)]
+
+    def row(j, X, Y):           # row j alone, its cells meeting on their seams; Y within its band
+        s = shift(j)
+        out = np.zeros((len(Y), len(X), C))
+        yi = Y - (j * sh - my)
+        top = np.zeros((len(Y), len(X)))
+        for i in range(int((X.min() - s - margin) // sw), int((X.max() - s + margin) // sw) + 1):
+            wl = _ramp((X[None, :] - vseam(i, j)[yi][:, None] + f) / (2 * f))
+            wr = 1.0 - _ramp((X[None, :] - vseam(i + 1, j)[yi][:, None] + f) / (2 * f))
+            wt = wl * wr
+            if wt.any():
+                out += wt[..., None] * vals(i, j, X, Y)
+                np.maximum(top, wt, out=top)
+        return out, top
+
+    def band(j):
+        return np.arange(j * sh - my + cf, j * sh + my - cf, dtype=np.int64)
+
+    def hend(j, k):             # where the seam between rows j - 1 and j crosses x = phase + k sw
+        if (j, k) not in ecache:
+            x = phase(j) + k * sw
+            X, Y = np.arange(x - 2, x + 3, dtype=np.int64), band(j)
+            E = ((row(j - 1, X, Y)[0] - row(j, X, Y)[0]) ** 2).sum(-1).sum(1)
+            ecache[(j, k)] = int(np.argmin(E))
+        return ecache[(j, k)]
+
+    def hseam(j, X):            # y of the seam between rows j - 1 and j, at each x of X
+        Y, ph = band(j), phase(j)
+        ys = np.empty(len(X), np.int64)
+        for k in range(int((X.min() - ph) // sw), int((X.max() - ph) // sw) + 1):
+            a = ph + k * sw
+            Xs = np.arange(a, a + sw + 1, dtype=np.int64)
+            E = _cost(row(j - 1, Xs, Y)[0], row(j, Xs, Y)[0])
+            path = Y[0] + _dp_path(E.T, hend(j, k), hend(j, k + 1))
+            sel = (X >= a) & (X <= a + sw)
+            ys[sel] = path[X[sel] - a]
+        return ys
+
+    X = np.int64(x0) + np.arange(w, dtype=np.int64)
+    Yr = np.int64(y0) + np.arange(h, dtype=np.int64)
+    out = np.zeros((h, w, C))
+    wmax = np.zeros((h, w))
+    j_lo, j_hi = int((y0 - my) // sh), int((y0 + h - 1 + my) // sh)
+    seams = {j: hseam(j, X) for j in range(j_lo, j_hi + 2)}
+    for j in range(j_lo, j_hi + 1):
+        sel = (Yr >= j * sh - my) & (Yr < (j + 1) * sh + my)
+        if not sel.any():
+            continue
+        Y = Yr[sel]
+        wt = _ramp((Y[:, None] - seams[j][None, :] + f) / (2 * f)) * \
+            (1.0 - _ramp((Y[:, None] - seams[j + 1][None, :] + f) / (2 * f)))
+        if not wt.any():
+            continue
+        v, top = row(j, X, Y)
+        out[sel] += wt[..., None] * v
+        wmax[sel] = np.maximum(wmax[sel], wt * top)
+    return np.clip(out, 0.0, 1.0).astype(np.float32), wmax
 
 
 def cell_size(lattice, shape):

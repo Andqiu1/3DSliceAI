@@ -734,3 +734,16 @@ brick length), not read off the lattice: brick_wall_04's lattice said 0 because 
 while its courses are shifted by half a brick (99 of 198 px). With that it gets staircase cells and whole bricks,
 and so do red_slate_roof_tiles_01 and patterned_paving.
 
+
+**Min-cost seams for semi-regular photos.** 57 of the 192 photos have a lattice or long lines but no joints the
+grid, course or bond cells can use (roof tiles, cobbles, herringbone, pavers, sandstone blocks, parquet). Their
+cells met on straight cross-fades that cut tiles and stones in half. Now (`patch_region(quilt=True)`, set by
+`refine.prepare` when there is a layout but no joints) neighbouring copies meet along the path where they differ
+least (image quilting's minimum-error cut, smoothed over 5 px, with a 2 px feather), in an overlap widened to a
+quarter of a cell so the path can go round a stone. A vertical seam is found over its row's whole height; a
+horizontal one in pieces one cell long whose ends sit at the cheapest point of the band there. Both depend only on
+the two copies, so regions made apart still agree exactly (tested at 0, 10^6 and 2^40, with two-vector, one-vector
+and line layouts). The clean-up network is not run on these (each pixel already comes from one copy; it was trained
+on cross-faded copies). By eye: brick_floor, herringbone_concrete_tile_03, brick_pavement_03, brick_wall_005,
+patterned_brick_floor_02, grey_roof_tiles, white_sandstone_bricks, rectangular_parquet, oak_wood_planks lose their
+straight cuts; stone_tiles_03 (cobbles out of step from copy to copy) and roof_09 still show a few cut pieces.

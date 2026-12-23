@@ -86,10 +86,12 @@ def prepare(rgb, height):
     size, margin = cell_size(lat, rgb.shape[:2])
     eh = flatten_height(np.asarray(height, np.float32), size / 4)
     flat = np.stack([flatten_height(rgb[..., c], size / 2) for c in range(3)], axis=2).clip(0.0, 1.0)
+    joints = joints_for(rgb, lat, lines, target=size)
+    laid = bool(lat or lines[0] or lines[1])
     return dict(ex=np.concatenate([flat, eh[..., None]], axis=2).astype(np.float32), lattice=lat, lines=lines,
                 size=size, margin=margin, turns=symmetries_for(rgb, eh, lat, lines),
-                warp=0.0 if (lat or lines[0] or lines[1]) else WARP * margin,
-                joints=joints_for(rgb, lat, lines, target=size))
+                warp=0.0 if laid else WARP * margin, joints=joints,
+                quilt=laid and joints is None)      # no joints to cut on: copies meet on min-cost seams
 
 
 def patch_input(prep, seed, x0, y0, w, h, parts=False):
@@ -100,7 +102,7 @@ def patch_input(prep, seed, x0, y0, w, h, parts=False):
     r = patch_region(prep["ex"], seed, x0, y0, w, h, lattice=lat, size=prep["size"], margin=prep["margin"],
                      preserve=0.0 if lat else 1.0, height_blend=0.0 if lat else HEIGHT_BLEND,
                      lines=prep["lines"], seam=True, parts=parts, turns=prep.get("turns", ((0, 0, 0),)),
-                     warp=prep.get("warp", 0.0), joints=prep.get("joints"))
+                     warp=prep.get("warp", 0.0), joints=prep.get("joints"), quilt=prep.get("quilt", False) and not parts)
     out = [r[0], (r[1] * (4.0 / 3.0))[..., None]]
     if parts:
         out += [r[2].transpose(1, 2, 0, 3).reshape(h, w, -1), r[3].transpose(1, 2, 0)]
@@ -110,8 +112,9 @@ def patch_input(prep, seed, x0, y0, w, h, parts=False):
 @torch.no_grad()
 def refine_region(model, prep, seed, x0, y0, w, h, device="cpu"):
     """(h, w, 4) float32 colour and height of the region [x0, x0 + w) x [y0, y0 + h): the patch method over the
-    region plus the halo, cleaned up by `model` (None gives the patch method alone)."""
-    if model is None:
+    region plus the halo, cleaned up by `model` (None gives the patch method alone). Where the copies meet on
+    min-cost seams (`prep["quilt"]`) each pixel already comes from one copy, so the model is not used."""
+    if model is None or prep.get("quilt"):
         return patch_input(prep, seed, x0, y0, w, h)[..., :4]
     k = model.halo
     x = patch_input(prep, seed, int(x0) - k, int(y0) - k, w + 2 * k, h + 2 * k, parts=getattr(model, "parts", False))

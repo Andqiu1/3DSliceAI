@@ -77,7 +77,9 @@ def main():
         eh = np.full(rgb.shape[:2], 0.5, np.float32)
     prep = prepare(rgb, eh)
     # the clean-up network learned on copies along a lattice; free copies (no lattice) are left as the patches give them
-    model = None if a.refine == "none" or kind == "irregular" or not prep["lattice"] else load_refiner(a.refine).to(dev)
+    # min-cost seams (prep["quilt"]) already put one copy at each pixel, which is what the network would choose
+    model = None if (a.refine == "none" or kind == "irregular" or not prep["lattice"] or prep.get("quilt")) \
+        else load_refiner(a.refine).to(dev)
     out = refine_region(model, prep, a.seed, a.x, a.y, a.w, h, device=dev)
     # normals: the height with a 1 px border, as the rest of the project does, so tiles agree at their edges
     border = refine_region(model, prep, a.seed, a.x - 1, a.y - 1, a.w + 2, h + 2, device=dev)[..., 3]

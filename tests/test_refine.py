@@ -7,7 +7,7 @@ import torch
 from texsynth.refine import Refiner, prepare, refine_region
 
 
-def _exemplar(kind):
+def _exemplar(kind, quilt=False):
     rng = np.random.default_rng(0)
     H = W = 256
     y, x = np.mgrid[:H, :W]
@@ -23,7 +23,8 @@ def _exemplar(kind):
         f = (f - f.min()) / (f.max() - f.min())
         rgb = np.stack([f, f * 0.8, 1 - f], 2)
         h = f
-    return prepare(rgb.astype(np.float32).clip(0, 1), h.astype(np.float32).clip(0, 1))
+    p = prepare(rgb.astype(np.float32).clip(0, 1), h.astype(np.float32).clip(0, 1))
+    return dict(p, quilt=p["quilt"] and quilt)     # the networks' tests: cross-faded copies, as they were trained on
 
 
 @pytest.fixture(scope="module")
@@ -87,6 +88,18 @@ def test_selector_seam(selector, kind, x0):
 
 def test_selector_starts_as_patches():
     from texsynth.refine import Selector
-    p = _exemplar("bricks")
+    p = _exemplar("bricks")                                # cross-faded copies: what the selector chooses among
     m = Selector(4, 16, dilations=(1, 2, 1)).eval()
     np.testing.assert_allclose(refine_region(m, p, 3, 5, 9, 48, 40)[..., :3], refine_region(None, p, 3, 5, 9, 48, 40)[..., :3], atol=1e-5)
+
+
+def test_quilted_patches_skip_the_selector():
+    """Copies on min-cost seams are already one copy per pixel: the selector is not run on them."""
+    from texsynth.refine import Selector
+    p = _exemplar("bricks", quilt=True)
+    assert p["quilt"]
+    m = Selector(4, 16, dilations=(1, 2, 1)).eval()
+    a = refine_region(m, p, 3, 1_000_005, 9, 48, 40)
+    assert np.array_equal(a, refine_region(None, p, 3, 1_000_005, 9, 48, 40))
+    q = dict(p, quilt=False)
+    assert not np.array_equal(a, refine_region(None, q, 3, 1_000_005, 9, 48, 40))     # the seams changed something

@@ -414,3 +414,31 @@ def test_a_regular_bond_is_cut_along_its_joints(origin):
         for a, b in zip(starts[:-1], starts[1:]):
             inner = out[r, a + 14:b - 11, 0]
             assert abs(inner[:8].mean() - inner[-8:].mean()) < 0.03
+
+
+@pytest.mark.parametrize("lattice,lines", [(((64.0, 0.0), (32.0, 26.6)), ((), ())), (((64.0, 0.0),), ((), ())),
+                                           ((), ((), (24, 51, 77))), ((), ((40, 104), ()))])
+@pytest.mark.parametrize("origin", [(3, 7), (1_000_003, -999_983), (2 ** 40 + 5, 2 ** 40 - 9)])
+def test_quilted_copies_keep_seams_and_determinism(lattice, lines, origin):
+    """Copies that meet on min-cost seams: overlapping regions made apart agree exactly, at any distance."""
+    y, x = np.mgrid[0:400, 0:400]
+    ex = np.concatenate([_courses(x + 7, y + 4), (0.5 + 0.3 * np.sin(x * 0.1) * np.cos(y * 0.07))[..., None]], -1)
+    ex = ex.astype(np.float32)
+    kw = dict(lattice=lattice, lines=lines, size=96, margin=16, preserve=0.0, quilt=True)
+    x0, y0 = origin
+    a = patch_region(ex, 11, x0, y0, 230, 190, **kw)
+    b = patch_region(ex, 11, x0 + 77, y0 + 51, 230, 190, **kw)
+    assert np.array_equal(a[51:, 77:], b[:-51, :-77])
+    assert np.array_equal(a, patch_region(ex, 11, x0, y0, 230, 190, **kw))
+    c = patch_region(ex, 11, x0 + 1, y0 + 1, 1, 1, **kw)            # a single pixel agrees too
+    assert np.array_equal(c[0, 0], a[1, 1])
+
+
+def test_quilted_seams_follow_the_copies():
+    """A min-cost seam is not a straight line: where the copies meet varies along it."""
+    y, x = np.mgrid[0:400, 0:400]
+    ex = np.repeat(_courses(x + 7, y + 4)[..., :1], 4, -1).astype(np.float32)
+    _, seam = patch_region(ex, 3, 0, 0, 300, 300, lattice=((64.0, 0.0),), size=96, margin=16, preserve=0.0,
+                           quilt=True, seam=True)
+    cols = [int(np.argmax(seam[r, 80:200])) for r in range(10, 90, 4)]   # the first vertical seam, row by row
+    assert len(set(cols)) > 2
