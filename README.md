@@ -175,7 +175,7 @@ The exponent says how fast the bumps shrink with their size, and ours is inside 
 
 ## The village game
 
-`unreal/Village` is a small Unreal 5.9 game: an abandoned village to walk through and break with a hammer, a pickaxe or an axe. One seed decides the land, the lanes, the houses, their furniture and every texture. Brick, plaster, roof tiles, sound wood and rotten wood each break in their own way, with a network that learned from a simulation where a blow makes cracks. The textures come from the generator above, computed on the processor while the game runs. It runs on a laptop without a graphics card; [its README](unreal/Village/README.md) says how to set it up, how it works and how fast it is.
+`unreal/Village` is a small Unreal 5.9 game: an abandoned village to walk through and break with a hammer, a pickaxe or an axe. One seed decides the land, the lanes, the houses, their furniture and every texture. Brick, plaster, roof tiles, sound wood and rotten wood each break in their own way, with a network that learned from a simulation where a blow makes cracks. Plaster, roof tiles, wood, cobbles and the ground come from the generator above, computed on the processor while the game runs. Walls of brick and stone are laid from CC0 photographs, stone by stone. It runs on a laptop without a graphics card; `python unreal/make_village_game.py` makes the game on Windows or on a Mac. [Its README](unreal/Village/README.md) says what that needs, how the game works and how fast it is.
 
 ## Layout
 

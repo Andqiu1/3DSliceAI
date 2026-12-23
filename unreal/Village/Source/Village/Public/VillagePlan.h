@@ -90,8 +90,10 @@ namespace village
 		double raggedTop = 0;                  // how far the upper edge has crumbled down, at most
 		double moss = 0;                       // how damp it is at its foot, 0 to 1: moss grows there, less towards the top
 		bool grounded = false;                 // stands on the ground or on a foundation along v = 0
-		bool fixed = false;                    // cannot be broken (foundations)
+		bool fixed = false;                    // the earth is behind it: only its near half can be broken off (foundations, what floors lie on)
 		uint32_t salt = 0;                     // its own random number, for the texture's offset and flaws
+		V3 shut, swing;                        // a door or shutter hangs on its origin: where U points when it is shut, and the way it opens
+		double open = 0;                       // how far it stands open, in radians
 
 		V3 at(double u, double v, double w = 0) const { return origin + U * u + V * v - N * w; }
 		double topAt(double u) const;

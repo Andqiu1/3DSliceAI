@@ -49,6 +49,7 @@ public:
 	void SetFloor(TArray<FVector3f>&& Vertices, TArray<uint32>&& Indices);
 
 	int32 Debris = INDEX_NONE;                 // its place among the village's broken pieces
+	int32 Plant = INDEX_NONE;                  // the tree it is what still stands of
 
 	virtual FPrimitiveSceneProxy* CreateSceneProxy() override;
 	virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
@@ -71,6 +72,7 @@ class VILLAGE_API UVillageBody : public UPrimitiveComponent
 public:
 	UVillageBody();
 	int32 Panel = INDEX_NONE;
+	int32 Rest = INDEX_NONE;                   // or its place among what fell long before the player came
 	void SetBoxes(const TArray<FVillageBox>& Boxes);
 	virtual UBodySetup* GetBodySetup() override { return Body; }
 	virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;

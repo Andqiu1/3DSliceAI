@@ -136,6 +136,8 @@ namespace village
 		int level(uint8_t state, bool back) const;       // 0 whole, 1 its layer is gone, 2 its leaf is
 		double depth(int level) const;                   // how far behind the face a level lies
 		Frame frame(Material m, bool back) const;
+		int64_t unitOf(int i, int j, Material m) const;  // the same in a layer of some material, such as the tiles on a roof
+		void slideTiles();                               // tiles that have lost part of what they lay on are gone too
 		int64_t unitOf(int i, int j) const;              // the brick, block, tile or plank a cell belongs to
 
 		/** Strength across the border to the next cell on the right (or above). */
@@ -145,6 +147,10 @@ namespace village
 		void outline(const std::function<bool(int, int)>& in, std::vector<Loop>& out) const;
 		/** Its surface, with `origin` at zero. */
 		void mesh(const V3& origin, bool inside, Mesh& out) const;
+		/** For whoever stands close by: every whole stone, brick and tile of one of its faces as a shape of its own, which stands out of
+		 *  the surface above, some more and some less.  What is cut through or cracked stays flush. */
+		void raise(const V3& origin, bool inside, bool back, Mesh& out) const;
+		bool raises(bool back) const;                    // whether that face has any
 		/** Upright boxes over its solid cells, for collision. */
 		void boxes(std::vector<BoxShape>& out, int most) const;
 		/** Splits a set of cells into about n parts along weak borders.  label: -1 outside the set. */
@@ -153,6 +159,9 @@ namespace village
 		double volume() const { return solids * Cell * Cell * panel->thick; }   // cubic cm
 	private:
 		friend class Structure;
+		void lights(bool inside, uint8_t& front, uint8_t& back) const;      // how much sky its two sides see
+		bool onGround(int i, int j) const;               // whether a cell stands on the ground
+		uint8_t damp(double v) const;                    // moss at this height: thick at the foot of a wall, thinner above; on a roof it is the eaves that stay wet.  255 is kept for cracks
 		Family family() const { return stuffOf(panel->core == Rock ? panel->front : panel->core).family; }
 		uint64_t salt = 0;
 		double flaw(double u, double v) const;
@@ -202,6 +211,10 @@ namespace village
 		void strike(int panel, double u, double v, bool back, Tool tool, double angle, double power, uint64_t salt, const Network& net, Outcome& out);
 		/** A blow on a piece that lies about: it splits along its weak lines.  Gives the parts, or nothing if it holds. */
 		void split(Slab& piece, double u, double v, Tool tool, double power, uint64_t salt, Outcome& out);
+		/** What bare hands can take at (u, v): a brick or stone of which a good part of the rim is free (the near half of a thick wall
+		 *  first), or a light board, sill or rail as a whole.  Gives its weight in kg, 0 if it holds fast.  With `out` it comes off,
+		 *  unless it weighs more than `most`. */
+		double pull(int panel, double u, double v, bool back, double most, uint64_t salt, Outcome* out);
 		/** What is left without support, one step of it: call again until nothing comes. */
 		void settle(const std::vector<int>& panels, Outcome& out);
 		/** Panels that touch these, for settle. */

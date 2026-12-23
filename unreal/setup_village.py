@@ -337,7 +337,7 @@ dirt = lerp(dirt, lerp(0.84, 1.08, big), real);
 c *= lerp(dirt, 1.0, fresh);
 if (id < 24.0) c = lerp(c, c * 1.35 + 0.012, fresh);
 // The next leaf of a wall, where the first has fallen: the same stones, under what is left of the mortar between the two.
-if (!wood && !plaster && id < 24.0 && id != 15.0 && id != 16.0) c = lerp(c, float3(0.255, 0.230, 0.190) * (0.6 + 0.9 * h) * (1.0 + 0.4 * Fine.x), step(0.7, Vc.b) * step(Vc.b, 0.9) * (0.25 + 0.6 * smoothstep(0.40, 0.62, Big + 0.3 * (0.5 - h))));
+if (!wood && !plaster && id < 24.0 && id != 15.0 && id != 16.0) c = lerp(c, float3(0.150, 0.130, 0.103) * (0.6 + 0.9 * h) * (1.0 + 0.4 * Fine.x), step(0.7, Vc.b) * step(Vc.b, 0.9) * (0.12 + 0.62 * smoothstep(0.46, 0.66, Big + 0.3 * (0.5 - h))));
 // Joints lie in shadow, both the sun's (At.w) and that of the stones around them, which leave them little sky.
 float deep = id == 3.0 || id == 4.0 ? 0.4 : id >= 8.0 && id <= 11.0 ? 0.6 : 1.0;
 deep *= 1.0 - (id == 2.0 || id == 18.0 ? 0.25 : 0.65) * real * (1.0 - fresh);   // cut stone was photographed in flat light

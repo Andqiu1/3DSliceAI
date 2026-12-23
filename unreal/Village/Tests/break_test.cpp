@@ -1,6 +1,7 @@
 // Checks how slabs break, without the engine.
 //   cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public break_test.cpp ..\Source\Village\Private\VillagePlan.cpp ..\Source\Village\Private\VillageBreak.cpp
 //   break_test               random blows all over a few villages: outlines, surfaces and cells must add up
+//   break_test seed 3        the same for one village, so that several can run at once
 //   break_test show out.txt  one wall, roof and floor of each material before and after blows, for Tests/break_view.py
 #include "VillageBreak.h"
 
@@ -45,6 +46,78 @@ static int wrongWay(const Mesh& m)
 		n += c.length() > 0.05 && c.unit().dot({ p.nx, p.ny, p.nz }) * (WindingOut ? -1 : 1) < 0;
 	}
 	return n;
+}
+
+/** The stones that stand out of a slab: turned the right way, over cells that are there, and never far from its faces. */
+static void checkRaised(const Slab& s, const Mesh& m)
+{
+	const Panel& p = *s.panel;
+	check(wrongWay(m) * 200 <= (int)m.indices.size() / 3, "raised triangles turned the wrong way", wrongWay(m), (double)m.indices.size() / 3);
+	int astray = 0, far = 0;
+	for (const Vertex& v : m.vertices)
+	{
+		if (!std::isfinite(v.x + v.y + v.z + v.nx + v.s)) { check(false, "a raised vertex that is not a number"); break; }
+		const V3 d = V3{ v.x, v.y, v.z } - p.origin;
+		const double u = d.dot(p.U), w = d.dot(p.V), t = -d.dot(p.N);
+		bool there = false;
+		for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) there |= s.solid((int)std::floor(u / Cell + 0.6 * i), (int)std::floor(w / Cell + 0.6 * j));
+		astray += !there;
+		far += t < -7 || t > p.thick + 7;
+	}
+	check(!astray, "raised vertices where nothing is", astray, (double)m.vertices.size());
+	check(!far, "raised vertices far from the face", far, (double)m.vertices.size());
+}
+
+/** Out of doors: a rail hangs on its posts.  Take one post after the other away and see what is still up. */
+static void checkFences(const Plan& plan, Structure& s)
+{
+	int rails = 0, up = 0, posts = 0, floors = 0;
+	const auto standing = [&](int p) { return s.slabs[p].solids > 0; };
+	for (size_t k = 0; k < plan.panels.size(); ++k)
+	{
+		const Panel& p = plan.panels[k];
+		if (p.kind != Kind::Fence || p.building >= 0 || p.grounded || !standing((int)k)) continue;
+		for (int round = 0; round < 6; ++round) { Outcome o; s.settle({ (int)k }, o); if (!o.gone) break; }
+		if (!standing((int)k)) continue;
+		++rails;
+		std::vector<int> on;
+		for (const Contact& c : plan.contacts) if (c.held == (int)k) on.push_back(c.by);
+		check(on.size() == 2, "a rail that does not lie on two posts", (double)on.size(), p.width);
+		for (const int q : on)
+		{
+			if (!standing(q)) continue;
+			Slab& post = s.slabs[q];
+			for (uint8_t& c : post.cell) c &= ~Slab::Solid;
+			post.solids = 0; post.touched = true; ++posts;
+			for (int round = 0; round < 6; ++round) { Outcome o; s.settle({ q }, o); if (!o.gone) break; }
+		}
+		if (standing((int)k) && ++up == 1)
+		{
+			const Slab& q = s.slabs[k];
+			printf("  rail %d: %.0f by %.0f, %d of %d cells, touched %d, held by", (int)k, p.width, p.height, q.solids, q.w * q.h, q.touched);
+			for (const int o : on) printf(" %d (%d cells)", o, s.slabs[o].solids);
+			Outcome o; s.settle({ (int)k }, o); printf("; asked alone %d fall\n", o.gone);
+		}
+	}
+	check(!up, "rails that hang in the air", up, rails);
+	// A floor on the ground breaks, and what is under it does not.
+	int under = 0;
+	for (size_t k = 0; k < plan.panels.size(); ++k)
+	{
+		const Panel& p = plan.panels[k];
+		if (p.kind != Kind::Floor || !p.grounded || !standing((int)k)) continue;
+		Outcome o;
+		const int before = s.slabs[k].solids;
+		for (int blow = 0; blow < 25 && s.slabs[k].solids == before; ++blow) s.strike((int)k, 0.5 * p.width, 0.5 * p.height, false, Tool::Pickaxe, 0.3, 1.3, k * 10 + blow, nullptr, o);
+		if (p.fixed) { under += s.slabs[k].solids != before; continue; }
+		++floors;
+		check(s.slabs[k].solids < before, "a floor that does not break", (double)p.front);
+		if (s.slabs[k].solids == before) printf("  floor %d of house %d, %.0f by %.0f, %d of %d cells, its middle there: %d\n", (int)k, p.building, p.width, p.height, before, s.slabs[k].w * s.slabs[k].h, (int)s.slabs[k].solid((int)(0.5 * p.width / Cell), (int)(0.5 * p.height / Cell)));
+		Outcome after; s.settle({ (int)k }, after);
+		check(after.gone == 0, "a floor on the ground that falls", after.gone);
+	}
+	check(!under, "earth that broke", under);
+	printf("  %d rails, all down after %d posts were taken away; %d ground floors broken\n", rails, posts, floors);
 }
 
 int main(int argc, char** argv)
@@ -120,7 +193,8 @@ int main(int argc, char** argv)
 		}
 	double strikeMs = 0, settleMs = 0, meshMs = 0, worstMesh = 0, makeMs = 0; int strikes = 0, pieces = 0, meshes = 0, collapsed = 0; size_t vertices = 0, whole = 0;
 	std::map<int, std::pair<int, int>> byFamily;
-	for (int seed = 1; seed <= 4; ++seed)
+	const int only = argc > 2 && !strcmp(argv[1], "seed") ? atoi(argv[2]) : 0;
+	for (int seed = only ? only : 1; seed <= (only ? only : 4); ++seed)
 	{
 		Plan plan; plan.make(seed);
 		double t0 = now();
@@ -140,12 +214,46 @@ int main(int argc, char** argv)
 		}
 		for (auto& k : kinds) printf("  kind %d: %.0f panels (%.0f damaged), %.0f vertices, %.0f ms\n", k.first, k.second[0], k.second[3], k.second[1], k.second[2]);
 		printf("seed %d: %d panels, %d pieces fell before; all meshes %.0f ms, %.0f thousand vertices so far\n", seed, (int)plan.panels.size(), fallen, now() - t0, vertices / 1000.0);
+		t0 = now();
+		size_t raised = 0, corners = 0, most = 0;
+		for (int b = 0; b < (int)plan.buildings.size(); ++b)
+		{
+			Mesh m;
+			for (int k = 0; k < 2 * plan.buildings[b].numPanels; ++k) s.slabs[plan.buildings[b].firstPanel + k / 2].raise({ 0, 0, 0 }, true, k & 1, m);
+			raised += m.indices.size() / 3; corners += m.vertices.size(); most = std::max(most, m.indices.size() / 3);
+		}
+		printf("  raised stones: %.0f thousand triangles and %.0f thousand vertices in %d houses, at most %.0f thousand triangles in one, %.1f ms a house\n", raised / 1000.0, corners / 1000.0, (int)plan.buildings.size(), most / 1000.0, (now() - t0) / plan.buildings.size());
+		for (size_t k = 0; k < s.slabs.size(); ++k) { Mesh m; for (const bool side : { false, true }) s.slabs[k].raise({ 0, 0, 0 }, true, side, m); checkRaised(s.slabs[k], m); }
 		Random r(seed * 77);
+		// By hand: what comes off leaves its place, and nothing else does.
+		int asked = 0, loosened = 0, taken = 0; double weights = 0;
+		for (int k = 0; k < 3000; ++k)
+		{
+			const int p = r.pick((int)plan.panels.size());
+			Slab& b = s.slabs[p];
+			if (!b.solids) continue;
+			std::vector<int> solid; for (int c = 0; c < b.w * b.h; ++c) if (b.cell[c] & Slab::Solid) solid.push_back(c);
+			const int c = solid[r.pick((int)solid.size())], before = b.solids;
+			const double u = (c % b.w + r.unit()) * Cell, v = (c / b.w + r.unit()) * Cell;
+			const bool back = r.chance(0.5);
+			const double kg = s.pull(p, u, v, back, 45, k, nullptr);
+			++asked;
+			if (kg <= 0) continue;
+			++loosened;
+			check(b.solids == before, "asking took something");
+			Outcome o;
+			check(s.pull(p, u, v, back, 45, k, &o) == kg, "a weight that changed");
+			if (kg > 45) { check(o.pieces.empty() && b.solids == before, "too heavy, yet taken", kg); continue; }
+			check(before - b.solids == o.gone && (!plan.panels[p].fixed || !o.gone), "cells taken and cells counted", before - b.solids, o.gone);
+			taken += !o.pieces.empty(); weights += kg;
+			Mesh m; for (const bool side : { false, true }) b.raise({ 0, 0, 0 }, true, side, m); checkRaised(b, m);
+		}
+		printf("  by hand: %d of %d places were loose, %d things came off, %.1f kg each\n", loosened, asked, taken, weights / std::max(1, taken));
 		for (int k = 0; k < 500; ++k)
 		{
 			const int p = r.pick((int)plan.panels.size());
 			Slab& b = s.slabs[p];
-			if (!b.solids || plan.panels[p].fixed) continue;
+			if (!b.solids) continue;
 			std::vector<int> solid; for (int c = 0; c < b.w * b.h; ++c) if (b.cell[c] & Slab::Solid) solid.push_back(c);
 			const int c = solid[r.pick((int)solid.size())];
 			const int before = b.solids;
@@ -167,6 +275,7 @@ int main(int argc, char** argv)
 				collapsed += (int)fall.pieces.size();
 				for (Piece& q : fall.pieces) o.pieces.push_back(q);
 			}
+			{ Mesh m; for (const bool side : { false, true }) b.raise({ 0, 0, 0 }, true, side, m); checkRaised(b, m); }
 			for (int q = -1; q < (int)std::min<size_t>(o.pieces.size(), 12); ++q)
 			{
 				const Slab& t = q < 0 ? b : *o.pieces[q].slab;
@@ -183,6 +292,7 @@ int main(int argc, char** argv)
 				check(std::fabs(want - t.solids * 16.0) < 0.35 * t.solids * 16.0 + 60, "area of the outline and of the cells", want, t.solids * 16.0);
 			}
 		}
+		checkFences(plan, s);
 	}
 	printf("%d blows: %.2f ms each, support %.2f ms, a mesh %.2f ms (longest %.1f), %.1f pieces a blow, %d more fell; making the slabs %.0f ms a village\n", strikes, strikeMs / strikes, settleMs / strikes, meshMs / meshes, worstMesh, (double)pieces / strikes, collapsed, makeMs / 4);
 	for (auto& f : byFamily) printf("family %d: %d of %d blows broke something off\n", f.first, f.second.first, f.second.second);

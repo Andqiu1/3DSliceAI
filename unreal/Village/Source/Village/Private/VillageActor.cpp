@@ -1,6 +1,7 @@
 #include "VillageActor.h"
 
 #include "Async/ParallelFor.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/CollisionProfile.h"
@@ -8,7 +9,9 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2DArray.h"
 #include "Engine/World.h"
+#include "Engine/OverlapResult.h"
 #include "EngineUtils.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -16,6 +19,8 @@
 #include "VillageScenery.h"
 
 
+
+#include <map>
 
 using namespace village;
 
@@ -36,6 +41,29 @@ struct FVillageNewPiece
 	double Volume = 0.0;
 	int32 Panel = INDEX_NONE;
 	bool bThrough = false;                        // knocked out of its wall, which must not hold it back
+	std::shared_ptr<TreePart> Tree;               // or a part of a tree
+	FVillageMeshPtr Leaves;
+	FVector Spin = FVector::ZeroVector;           // radians a second
+	FVector Along = FVector::ZeroVector;          // the way its trunk points
+};
+inline double KgOf(const FVillageNewPiece& N) { return FMath::Clamp(N.Volume * (N.Tree ? 0.7 : stuffOf(N.Part->panel->core).density) / 1000.0, 0.4, 900.0); }
+
+/** A piece that fell long before the player came, where it lies.  Only the game thread touches it once the village stands. */
+struct FVillageRest
+{
+	FVillageNewPiece Piece;
+	Mesh Shape;                                   // about its origin, as it was in the wall
+	FTransform Place;
+	int32 Group = 0;
+	bool bGone = false;                           // it has become a loose piece
+};
+/** What still stands of a tree that has been struck. */
+struct FVillageStump
+{
+	int32 Plant = INDEX_NONE;
+	FVector At = FVector::ZeroVector;
+	FVillageMeshPtr Wood, Leaves;
+	TArray<FVillageBox> Boxes;
 };
 
 /** What a piece of work changed, for the game thread to put in place. */
@@ -48,6 +76,15 @@ struct FVillageNews
 	std::vector<int> Touched;                     // panels whose neighbours may have lost their support
 	bool bMore = false;                           // something fell: look again
 	double Milliseconds = 0.0;
+	TArray<TPair<int32, FVillageMeshPtr>> Stones; // the stones that stand out of a face near by (2 x panel, + 1 for the back)
+	FVillageMeshPtr Door;                         // a door that leaves its house to swing
+	TArray<FVillageBox> DoorBoxes;
+	TArray<FVillageStump> Stumps;
+	struct FGreen { int32 Square; FVillageMeshPtr Wood, Leaves; };
+	TArray<FGreen> Greens;                        // squares of the land that have lost a tree
+	bool bEdges = false, bFell = false;
+	std::shared_ptr<TreePart> Tree;               // what is left of the struck part of a tree: it is drawn anew
+	FVillageNewPiece Rest;
 	// Worked out ahead of a blow: the wall as it will be, and how often the village had changed until then.
 	bool bAhead = false;
 	uint64 Changes = 0;
@@ -57,6 +94,7 @@ struct FVillageNews
 	bool bNew = false;
 	TSharedPtr<FVillageWorld, ESPMode::ThreadSafe> World;
 	TArray<FVector> GroupPlaces, GroundPlaces;
+	TArray<FVillageMeshPtr> Rests;                // of every group, what lies about since long ago
 	struct FGround { FVillageMeshPtr Mesh, Wood, Leaves, Grass; TArray<FVector3f> Vertices; TArray<uint32> Indices; };
 	TArray<FGround> Grounds;
 	FVillageMeshPtr Far;
@@ -68,23 +106,58 @@ struct FVillageWorld
 {
 	Plan ThePlan;
 	Structure Parts;
-	std::vector<Mesh> Meshes, Rubble;             // of every panel, and what lies about in every group since long ago
+	std::vector<Mesh> Meshes;                     // of every panel
+	std::vector<FVillageRest> Rests;              // what lies about since long ago
 	std::vector<int> GroupOf;
 	std::vector<std::vector<int>> Members;
 	std::vector<V3> Origins;
 	uint64 Blows = 0, Changes = 0;                // how often something was broken or fell
+	std::vector<uint8_t> Shown;                   // of every panel, the faces whose stones are shown: 1 the front, 2 the back.  Set while no work is going on.
+	std::map<int, TreePart> Standing;             // trees that have been struck, as far as they still stand
+	std::vector<uint8_t> Felled;                  // plants that no longer belong to their square of the land
+	std::vector<V3> Squares;                      // where the squares' zeros lie
+	static constexpr int Step = 32, Across = (Plan::Nodes - 1) / Step;     // the land goes in squares of 32 m
+	/** Boxes that follow a wall: with fewer, a gable's windows and the holes in a broken wall are not where they are seen. */
+	static constexpr int MostBoxes = 160;
 
 	void Remesh(int P)
 	{
 		Meshes[P].clear();
 		Parts.slabs[P].mesh(Origins[GroupOf[P]], ThePlan.panels[P].building >= 0, Meshes[P]);
 	}
+	FVillageMeshPtr StonesOf(int Face) const
+	{
+		Mesh M;
+		Parts.slabs[Face / 2].raise(Origins[GroupOf[Face / 2]], ThePlan.panels[Face / 2].building >= 0, (Face & 1) != 0, M);
+		return FVillageMeshData::From(M);
+	}
 	FVillageMeshPtr Join(int G) const
 	{
 		TArray<const Mesh*> All;
 		for (const int P : Members[G]) All.Add(&Meshes[P]);
-		All.Add(&Rubble[G]);
 		return FVillageMeshData::From(All);
+	}
+	/** All that still lies about in a group since long ago. */
+	FVillageMeshPtr JoinRests(int G) const
+	{
+		Mesh M;
+		for (const FVillageRest& R : Rests)
+		{
+			if (R.Group != G || R.bGone) continue;
+			const uint32_t First = (uint32_t)M.vertices.size();
+			const FVector To = R.Place.GetLocation() - Vec(Origins[G]);
+			const auto Turn = [&](float& X, float& Y, float& Z, const FVector& Off) { const FVector P = R.Place.TransformVectorNoScale(FVector(X, Y, Z)) + Off; X = (float)P.X; Y = (float)P.Y; Z = (float)P.Z; };
+			for (Vertex V : R.Shape.vertices)
+			{
+				Turn(V.x, V.y, V.z, To);
+				Turn(V.nx, V.ny, V.nz, FVector::ZeroVector);
+				Turn(V.ax, V.ay, V.az, FVector::ZeroVector);
+				Turn(V.bx, V.by, V.bz, FVector::ZeroVector);
+				M.vertices.push_back(V);
+			}
+			for (const uint32_t I : R.Shape.indices) M.indices.push_back(First + I);
+		}
+		return FVillageMeshData::From(M);
 	}
 	static TArray<FVillageBox> BoxesOf(const Slab& S, const V3& Origin, int Most, double Shrink)
 	{
@@ -108,6 +181,123 @@ struct FVillageWorld
 		}
 		return Out;
 	}
+	static TArray<FVillageBox> BoxesOf(const std::vector<Timber::Bone>& Bones, double Share, double Least)
+	{
+		TArray<FVillageBox> Out;
+		for (const Timber::Bone& B : Bones)
+		{
+			const FVector A = Vec(B.a), D = Vec(B.b) - A;
+			const double Half = FMath::Max(Least, 0.5 * Share * (B.ra + B.rb));
+			FVillageBox N;
+			N.Center = A + 0.5 * D;
+			N.Half = FVector(FMath::Max(1.0, 0.5 * D.Size() - 0.4), Half, Half);
+			N.Turn = FRotationMatrix::MakeFromX(D).ToQuat();
+			Out.Add(N);
+		}
+		return Out;
+	}
+	/** All trunks up to where nobody reaches, and the rim of the map: what one runs into out of doors. */
+	TArray<FVillageBox> Edges() const
+	{
+		TArray<FVillageBox> Out;
+		TArray<TArray<FVillageBox>> Each;
+		Each.SetNum((int32)ThePlan.plants.size());
+		ParallelFor(Each.Num(), [&](int32 K)
+		{
+			const Plant& Q = ThePlan.plants[K];
+			if (Q.type == PlantType::Bush || Felled[K]) return;
+			Timber Shape;
+			growPlant(ThePlan, K, Q.at, nullptr, nullptr, nullptr, &Shape);
+			Shape.trunk.resize(2);
+			Each[K] = BoxesOf(Shape.trunk, 0.88, 2.0);
+		});
+		for (const TArray<FVillageBox>& E : Each) Out.Append(E);
+		for (int K = 0; K < 4; ++K)
+		{
+			FVillageBox B;
+			const double Rim = Plan::Half - 250.0;
+			B.Center = FVector(K == 0 ? Rim : K == 1 ? -Rim : 0.0, K == 2 ? Rim : K == 3 ? -Rim : 0.0, 0.0);
+			B.Half = K < 2 ? FVector(50.0, Rim, 20000.0) : FVector(Rim, 50.0, 20000.0);
+			Out.Add(B);
+		}
+		return Out;
+	}
+	/** A part of a tree as a loose piece, its zero at the tree's foot. */
+	FVillageNewPiece PieceOf(const TreePart& T, FVector& Middle) const
+	{
+		const Plant& P = ThePlan.plants[T.plant];
+		FVillageNewPiece N;
+		N.Tree = std::make_shared<TreePart>(T);
+		N.Origin = Vec(P.at);
+		Mesh Wood, Leaves;
+		Timber Shape;
+		growPlant(ThePlan, T.plant, { 0, 0, 0 }, &T, &Wood, &Leaves, &Shape);
+		N.Mesh = FVillageMeshData::From(Wood);
+		N.Leaves = FVillageMeshData::From(Leaves);
+		// The outer half of a limb bends or snaps: were it stiff, a tree would come to stand on its twigs.
+		if (T.limb < 0 && !Shape.trunk.empty())
+		{
+			bonesOf(Shape, T, true, &N.Volume);
+			for (Timber::Limb& L : Shape.limbs) if (L.bones.size() > 1) L.bones.resize(1);
+			N.Along = Vec(Shape.middle(T.to) - Shape.middle(T.from)).GetSafeNormal();
+		}
+		double Rest;
+		const std::vector<Timber::Bone> Bones = bonesOf(Shape, T, true, N.Volume > 0.0 ? &Rest : &N.Volume);
+		N.Boxes = BoxesOf(Bones, 0.86, 1.6);
+		double All = 0.0;
+		Middle = FVector::ZeroVector;
+		for (const FVillageBox& B : N.Boxes) { const double V = B.Half.X * B.Half.Y * B.Half.Z; Middle += V * B.Center; All += V; }
+		Middle /= FMath::Max(All, 1.0e-9);
+		return N;
+	}
+	/** A blow on a tree that stands: chips, a deeper notch, and in the end it falls. */
+	void Fell(int P, const V3& At, const V3& Way, Tool With, double Power, uint64 Salt, FVillageNews& News)
+	{
+		const Plant& Q = ThePlan.plants[P];
+		auto Found = Standing.find(P);
+		if (Found == Standing.end())
+		{                                                                    // the first blow: it leaves its square of the land
+			TreePart Whole;
+			Whole.plant = P;
+			Found = Standing.emplace(P, Whole).first;
+			Felled[P] = 1;
+			const int X = FMath::Clamp((int)((Q.at.x + Plan::Half) / (Step * Plan::Spacing)), 0, Across - 1), Y = FMath::Clamp((int)((Q.at.y + Plan::Half) / (Step * Plan::Spacing)), 0, Across - 1), S = Y * Across + X;
+			Mesh Wood, Leaves;
+			growPlants(ThePlan, X * Step, Y * Step, Step, Squares[S], &Felled, Wood, Leaves);
+			News.Greens.Add({ S, FVillageMeshData::From(Wood), FVillageMeshData::From(Leaves) });
+			if (Q.type != PlantType::Bush) { News.Edges = Edges(); News.bEdges = true; }
+		}
+		TreePart& Left = Found->second;
+		std::vector<TreePart> Off;
+		std::vector<Crumb> Chips;
+		chop(ThePlan, Left, At - Q.at, Way, With, Power, Salt, Off, Chips);
+		for (Crumb& C : Chips) { C.at = C.at + Q.at; News.Crumbs.push_back(C); }
+		FVillageStump& Stump = News.Stumps.AddDefaulted_GetRef();
+		Stump.Plant = P;
+		Stump.At = Vec(Q.at);
+		Mesh Wood, Leaves;
+		Timber Shape;
+		growPlant(ThePlan, P, { 0, 0, 0 }, &Left, &Wood, &Leaves, &Shape);
+		Stump.Wood = FVillageMeshData::From(Wood);
+		Stump.Leaves = FVillageMeshData::From(Leaves);
+		if (Q.type != PlantType::Bush) Stump.Boxes = BoxesOf(bonesOf(Shape, Left, false), 0.86, 2.0);
+		for (const TreePart& T : Off)
+		{
+			FVector Middle;
+			FVillageNewPiece N = PieceOf(T, Middle);
+			if (T.limb < 0 && Q.type != PlantType::Bush)
+			{
+				// Away from whoever struck it, and to the side it leans to: it turns about the cut.
+				const FVector Foot = Vec(Shape.middle(T.from)), Lean = Middle - Foot;
+				const FVector To = (Vec(Way).GetSafeNormal2D() * 0.28 + FVector(Lean.X, Lean.Y, 0.0) / FMath::Max(1.0, Lean.Size())).GetSafeNormal2D();
+				N.Spin = FVector::CrossProduct(FVector::UpVector, To) * 0.42;
+				N.Speed = FVector::CrossProduct(N.Spin, Lean);
+				News.bFell = true;
+			}
+			else { N.Spin = FVector(0.4, 0.3, 0.2); N.Speed = Vec(Way).GetSafeNormal2D() * 70.0 + FVector(0.0, 0.0, 25.0); }
+			News.Pieces.Add(MoveTemp(N));
+		}
+	}
 	/** The pieces, cracks and holes of an outcome as things to show. */
 	void Report(const Outcome& O, const FVector& Way, uint64 Salt, FVillageNews& News)
 	{
@@ -119,7 +309,8 @@ struct FVillageWorld
 		{
 			Remesh(P);
 			Dirty.push_back(GroupOf[P]);
-			News.Bodies.Emplace(P, BoxesOf(Parts.slabs[P], { 0, 0, 0 }, 24, 0.0));
+			News.Bodies.Emplace(P, BoxesOf(Parts.slabs[P], { 0, 0, 0 }, MostBoxes, 0.0));
+			for (int Side = 0; Side < 2; ++Side) if (Shown[P] & (1 << Side)) News.Stones.Emplace(2 * P + Side, StonesOf(2 * P + Side));
 		}
 		std::sort(Dirty.begin(), Dirty.end());
 		Dirty.erase(std::unique(Dirty.begin(), Dirty.end()), Dirty.end());
@@ -128,28 +319,37 @@ struct FVillageWorld
 		AddPieces(O, Way, Salt, News);
 		News.Crumbs.insert(News.Crumbs.end(), O.crumbs.begin(), O.crumbs.end());
 	}
+	static FVillageNewPiece PieceFrom(const Piece& Q, Mesh& M, bool& Leaf)
+	{
+		const Panel& P = *Q.slab->panel;
+		Leaf = false;
+		for (const uint8_t C : Q.slab->cell) if (C & Slab::Solid) { Leaf = (C & (Slab::HalfFront | Slab::HalfBack)) != 0; break; }
+		FVillageNewPiece N;
+		N.Part = Q.slab;
+		N.Panel = Q.panel;
+		const V3 Origin = P.at(Q.middle.x, Q.middle.y, 0.5 * P.thick);
+		N.Origin = Vec(Origin);
+		Q.slab->mesh(Origin, false, M);
+		N.Mesh = FVillageMeshData::From(M);
+		N.Boxes = BoxesOf(*Q.slab, Origin, 5, 0.6);
+		N.Volume = Q.slab->volume() * (Leaf ? 0.5 : 1.0);
+		return N;
+	}
 	static void AddPieces(const Outcome& O, const FVector& Way, uint64 Salt, FVillageNews& News)
 	{
 		Random R(hashOf(Salt, 31));
 		for (const Piece& Q : O.pieces)
 		{
 			const Panel& P = *Q.slab->panel;
-			bool Leaf = false;
-			for (const uint8_t C : Q.slab->cell) if (C & Slab::Solid) { Leaf = (C & (Slab::HalfFront | Slab::HalfBack)) != 0; break; }
-			FVillageNewPiece N;
-			N.Part = Q.slab;
-			N.Panel = Q.panel;
-			const V3 Origin = P.at(Q.middle.x, Q.middle.y, 0.5 * P.thick);
-			N.Origin = Vec(Origin);
 			Mesh M;
-			Q.slab->mesh(Origin, false, M);
-			N.Mesh = FVillageMeshData::From(M);
-			N.Boxes = BoxesOf(*Q.slab, Origin, 5, 0.6);
-			N.Volume = Q.slab->volume() * (Leaf ? 0.5 : 1.0);
+			bool Leaf;
+			FVillageNewPiece N = PieceFrom(Q, M, Leaf);
 			const FVector Loose3(R.range(-1, 1), R.range(-1, 1), R.range(-0.4, 1));
 			// What goes through the wall flies on; the near leaf falls back towards whoever struck it.
 			N.Speed = Q.speed > 0 ? (Leaf ? Way * -FMath::Max(110.0, 0.4 * Q.speed) : Way * FMath::Max(90.0, Q.speed)) + Loose3 * (0.22 * Q.speed) : Loose3 * 14.0;
 			N.bThrough = Q.speed > 0;
+			// The floor of a ground floor has nowhere to go but up: its boards and stones jump out of their bed.
+			if (P.kind == Kind::Floor && P.grounded && Q.speed > 0) N.Speed = FVector(R.range(-55, 55), R.range(-55, 55), R.range(110, 210)) * (Leaf ? 0.6 : 1.0);
 			News.Pieces.Add(MoveTemp(N));
 		}
 	}
@@ -177,19 +377,13 @@ struct FVillageWorld
 			V3 Y = Up.cross(X);
 			if (P.U.cross(P.V).dot(P.N) < 0) Y = Y * -1;
 			const auto Turn = [&](double A, double B, double C) { return V3{ 0, 0, 0 } + X * (A * P.U.x + B * P.U.y + C * P.U.z) + Y * (A * P.V.x + B * P.V.y + C * P.V.z) + Up * (A * P.N.x + B * P.N.y + C * P.N.z); };
-			const int G = Q.panel >= 0 ? GroupOf[Q.panel] : 0;
-			const V3 Place = V3{ At.x, At.y, Floor + 0.5 * P.thick - 1.0 } - Origins[G];
-			Mesh M;
-			Q.slab->mesh(From, false, M);
-			const uint32_t First = (uint32_t)Rubble[G].vertices.size();
-			for (Vertex V : M.vertices)
-			{
-				const V3 At3 = Place + Turn(V.x, V.y, V.z), N = Turn(V.nx, V.ny, V.nz), A = Turn(V.ax, V.ay, V.az), B = Turn(V.bx, V.by, V.bz);
-				V.x = (float)At3.x; V.y = (float)At3.y; V.z = (float)At3.z; V.nx = (float)N.x; V.ny = (float)N.y; V.nz = (float)N.z;
-				V.ax = (float)A.x; V.ay = (float)A.y; V.az = (float)A.z; V.bx = (float)B.x; V.by = (float)B.y; V.bz = (float)B.z;
-				Rubble[G].vertices.push_back(V);
-			}
-			for (const uint32_t I : M.indices) Rubble[G].indices.push_back(First + I);
+			FVillageRest Rest;
+			bool Leaf;
+			Rest.Piece = PieceFrom(Q, Rest.Shape, Leaf);
+			if (!Rest.Piece.Boxes.Num() || !Rest.Shape.indices.size()) continue;
+			Rest.Group = Q.panel >= 0 ? GroupOf[Q.panel] : 0;
+			Rest.Place = FTransform(FMatrix(Vec(Turn(1, 0, 0)), Vec(Turn(0, 1, 0)), Vec(Turn(0, 0, 1)), FVector::ZeroVector).ToQuat(), FVector(At.x, At.y, Floor + 0.5 * P.thick - 1.0));
+			Rests.push_back(MoveTemp(Rest));
 		}
 	}
 };
@@ -232,7 +426,6 @@ namespace
 		}
 		const int NumG = (int)W->Origins.size();
 		W->Members.assign(NumG, {});
-		W->Rubble.assign(NumG, {});
 		for (size_t K = 0; K < P.panels.size(); ++K) W->Members[W->GroupOf[K]].push_back((int)K);
 		// What the decay left without support fell long ago.
 		std::vector<int> All;
@@ -245,19 +438,22 @@ namespace
 			W->LayRubble(O, Seed + Round);
 		}
 		W->Meshes.assign(P.panels.size(), {});
+		W->Shown.assign(P.panels.size(), 0);
 		News->Bodies.SetNum((int32)P.panels.size());
 		ParallelFor((int32)P.panels.size(), [&](int32 K)
 		{
 			W->Remesh(K);
-			News->Bodies[K] = { K, FVillageWorld::BoxesOf(W->Parts.slabs[K], { 0, 0, 0 }, 24, 0.0) };
+			News->Bodies[K] = { K, FVillageWorld::BoxesOf(W->Parts.slabs[K], { 0, 0, 0 }, FVillageWorld::MostBoxes, 0.0) };
 		});
 		for (int G = 0; G < NumG; ++G) News->GroupPlaces.Add(Vec(W->Origins[G]));
 		News->Groups.SetNum(NumG);
-		ParallelFor(NumG, [&](int32 G) { News->Groups[G] = { G, W->Join(G) }; });
+		News->Rests.SetNum(NumG);
+		ParallelFor(NumG, [&](int32 G) { News->Groups[G] = { G, W->Join(G) }; News->Rests[G] = W->JoinRests(G); });
 		const double Raised = Ms(Began);
 		// The land in squares of 32 m, with its grass, and the country around it.
-		constexpr int Step = 32;
-		constexpr int Across = (Plan::Nodes - 1) / Step;
+		constexpr int Step = FVillageWorld::Step, Across = FVillageWorld::Across;
+		W->Felled.assign(P.plants.size(), 0);
+		W->Squares.resize(Across * Across);
 		int32 Blades = 0, Leafage = 0;
 		News->Grounds.SetNum(Across * Across);
 		News->GroundPlaces.SetNum(Across * Across);
@@ -267,6 +463,7 @@ namespace
 				Mesh M, Wood, Leaves, Grass;
 				const V3 Origin = makeGround(P, At % Across * Step, At / Across * Step, Step, M, Wood, Leaves, Grass);
 				News->GroundPlaces[At] = Vec(Origin);
+				W->Squares[At] = Origin;
 				G.Mesh = FVillageMeshData::From(M);
 				G.Wood = FVillageMeshData::From(Wood);
 				G.Leaves = FVillageMeshData::From(Leaves);
@@ -278,22 +475,7 @@ namespace
 		Mesh Far;
 		makeCountry(P, Far);
 		News->Far = FVillageMeshData::From(Far);
-		for (const Plant& Q : P.plants)
-			if (Q.type != PlantType::Bush)
-			{
-				FVillageBox B;
-				B.Center = Vec(Q.at) + FVector(0, 0, 0.25 * Q.height);
-				B.Half = FVector(0.022 * Q.height, 0.022 * Q.height, 0.27 * Q.height);
-				News->Edges.Add(B);
-			}
-		for (int K = 0; K < 4; ++K)
-		{
-			FVillageBox B;
-			const double Rim = Plan::Half - 250.0;
-			B.Center = FVector(K == 0 ? Rim : K == 1 ? -Rim : 0.0, K == 2 ? Rim : K == 3 ? -Rim : 0.0, 0.0);
-			B.Half = K < 2 ? FVector(50.0, Rim, 20000.0) : FVector(Rim, 50.0, 20000.0);
-			News->Edges.Add(B);
-		}
+		News->Edges = W->Edges();
 		News->Milliseconds = Ms(Began);
 		UE_LOG(LogVillage, Log, TEXT("Village %llu, %hs: %d buildings, %d parts, %d draw groups.  %d thousand triangles of grass, %d of trees.  Planned in %.0f ms, raised in %.0f, land in %.0f."),
 			Seed, P.name.c_str(), NumB, (int)P.panels.size(), NumG, Blades / 1000, Leafage / 1000, Planned, Raised - Planned, News->Milliseconds - Raised);
@@ -341,7 +523,7 @@ AVillageActor::~AVillageActor() = default;
 
 int32 AVillageActor::NumBuildings() const { return World3.IsValid() ? (int32)World3->ThePlan.buildings.size() : 0; }
 double AVillageActor::GroundAt(const FVector& P) const { return World3.IsValid() ? World3->ThePlan.groundAt({ P.X, P.Y }) : 0.0; }
-bool AVillageActor::IsBusy() const { return Running.IsValid() || Waiting.Num() > 0 || !bReady; }
+bool AVillageActor::IsBusy() const { return (Running.IsValid() && !RunningWork.Stones.Num()) || Waiting.Num() > 0 || Swings.Num() > 0 || !bReady; }
 
 void AVillageActor::BeginPlay()
 {
@@ -407,7 +589,18 @@ void AVillageActor::Clear()
 	for (UVillageMeshComponent* C : Grounds) if (C) C->DestroyComponent();
 	for (UVillageMeshComponent* C : Loose) if (C) C->DestroyComponent();
 	for (UVillageBody* C : Bodies) if (C) C->DestroyComponent();
-	Groups.Reset(); Grounds.Reset(); Loose.Reset(); Bodies.Reset();
+	for (UVillageBody* C : RestBodies) if (C) C->DestroyComponent();
+	for (UVillageMeshComponent* C : RestParts) if (C) C->DestroyComponent();
+	RestBodies.Reset(); RestParts.Reset();
+	for (const TPair<int32, TObjectPtr<UVillageMeshComponent>>& C : Stones) if (C.Value) C.Value->DestroyComponent();
+	for (const FSwing& S : Swings) if (S.Part.IsValid()) S.Part->DestroyComponent();
+	for (TMap<int32, FStanding>* All : { &Standing, &Greens })
+		for (const TPair<int32, FStanding>& S : *All)
+			for (const TWeakObjectPtr<UVillageMeshComponent>& C : { S.Value.Wood, S.Value.Leaves }) if (C.IsValid()) C->DestroyComponent();
+	for (const FPiece& Q : Pieces) if (Q.Leaves.IsValid()) Q.Leaves->DestroyComponent();
+	Standing.Reset(); Greens.Reset(); Bared.Reset();
+	Groups.Reset(); Grounds.Reset(); Loose.Reset(); Bodies.Reset(); Stones.Reset(); Swings.Reset();
+	Felt = FVillageGrip();
 	Pieces.Reset(); Crumbs.Reset(); Puffs.Reset(); Waiting.Reset();
 	Ahead.Reset(); bAimed = false; StruckAt = 0.0;
 	NumLoose = 0; Held = INDEX_NONE;
@@ -461,6 +654,31 @@ void AVillageActor::PlaceVillage(FVillageNews& News)
 		C->RegisterComponent();
 		Bodies[B.Key] = C;
 	}
+	RestParts.SetNum(News.Rests.Num());
+	for (int32 G = 0; G < News.Rests.Num(); ++G)
+		if (News.Rests[G].IsValid() && News.Rests[G]->NumTriangles)
+		{
+			UVillageMeshComponent* C = NewPart(Skin);
+			C->SetRelativeLocation(News.GroupPlaces[G]);
+			C->SetMesh(News.Rests[G]);
+			C->bUseAsOccluder = false;
+			C->SetCachedMaxDrawDistance(9000.0f);
+			C->RegisterComponent();
+			RestParts[G] = C;
+		}
+	RestBodies.SetNum((int32)World3->Rests.size());
+	for (int32 I = 0; I < RestBodies.Num(); ++I)
+	{
+		const FVillageRest& R = World3->Rests[I];
+		UVillageBody* C = NewObject<UVillageBody>(this, NAME_None, RF_Transient);
+		C->Rest = I;
+		C->SetupAttachment(Root);
+		C->SetRelativeTransform(R.Place);
+		C->SetBoxes(R.Piece.Boxes);
+		if (R.Piece.Volume < 9000.0) C->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);      // as with loose pieces
+		C->RegisterComponent();
+		RestBodies[I] = C;
+	}
 	const double Bodied = Ms(Began);
 	for (int32 G = 0; G < News.Grounds.Num(); ++G)
 	{
@@ -471,19 +689,18 @@ void AVillageActor::PlaceVillage(FVillageNews& News)
 		C->RegisterComponent();
 		Grounds.Add(C);
 		const FVillageNews::FGround& Land = News.Grounds[G];
-		for (int32 K = 0; K < 3; ++K)
+		if (const FVillageMeshPtr& M = Land.Grass; M->NumTriangles)
 		{
-			const FVillageMeshPtr& M = K == 0 ? Land.Wood : K == 1 ? Land.Leaves : Land.Grass;
-			if (!M->NumTriangles) continue;
-			UVillageMeshComponent* D = NewPart(K ? PlantMaterial.Get() : (UMaterialInterface*)Skin);
+			UVillageMeshComponent* D = NewPart(PlantMaterial.Get());
 			D->SetRelativeLocation(News.GroundPlaces[G]);
 			D->SetMesh(M);
-			D->CastShadow = K == 0;
+			D->CastShadow = false;
 			D->bUseAsOccluder = false;
-			if (K == 2) D->SetCullDistance(6200.0f);
+			D->SetCullDistance(6200.0f);
 			D->RegisterComponent();
 			Grounds.Add(D);
 		}
+		SetGreen(Greens.FindOrAdd(G), News.GroundPlaces[G], Land.Wood, Land.Leaves);
 	}
 	UVillageMeshComponent* Far = NewPart(GroundSkin);
 	Far->SetMesh(News.Far);
@@ -495,6 +712,7 @@ void AVillageActor::PlaceVillage(FVillageNews& News)
 	Edge->SetBoxes(News.Edges);
 	Edge->RegisterComponent();
 	Bodies.Add(Edge);
+	EdgePart = Edge;
 	bReady = true;
 	WarmUp = 4;
 	bSkyDue = true;
@@ -680,7 +898,7 @@ bool AVillageActor::IsAimReady() const { return !bAimed || IsAheadFor(Aimed); }
 
 void AVillageActor::StartAhead()
 {
-	if (!bAimed || Running.IsValid() || Waiting.ContainsByPredicate([](const FWork& W) { return W.Panel != INDEX_NONE || W.Slab; }) || IsAheadFor(Aimed)) return;
+	if (!bAimed || Running.IsValid() || Waiting.ContainsByPredicate([](const FWork& W) { return W.IsDeed(); }) || IsAheadFor(Aimed)) return;
 	FWork W = Aimed;
 	W.bAhead = true;
 	Ahead.Reset();
@@ -692,9 +910,22 @@ bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVecto
 	FHitResult Hit;
 	FWork W;
 	bAimed = false;
-	if (!ReadBlow(Eyes, Way, Up, Tool, Power, Reach, Hit, W)) return false;
+	if (!ReadBlow(Eyes, Way, Up, Tool, Power, Reach, Hit, W))
+	{
+		if (FVector Where; Tool == EVillageTool::Hands || !bReady || PlantAt(Eyes, Way, Reach, nullptr, Where) == INDEX_NONE) return false;
+		Hit = FHitResult();
+	}
+	WakeHit(Hit);
 	int32 Made = Soil;
-	if (W.Panel != INDEX_NONE)
+	if (FVector Where; (W.Plant = PlantAt(Eyes, Way, Reach, &Hit, Where)) != INDEX_NONE)
+	{
+		W.Panel = INDEX_NONE;
+		W.Hit = Where;
+		W.Local = Plain(Where);
+		W.LocalWay = Plain(Way);
+		Made = RottenWood;
+	}
+	else if (W.Panel != INDEX_NONE)
 	{
 		const Panel& P = World3->ThePlan.panels[W.Panel];
 		Made = W.bBack ? P.back : P.front;
@@ -702,13 +933,23 @@ bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVecto
 	else if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Hit.GetComponent()); C && C->Debris != INDEX_NONE && Pieces.IsValidIndex(C->Debris))
 	{
 		const FPiece& Q = Pieces[C->Debris];
-		const Panel& P = *Q.Slab->panel;
-		const V3 In = Plain(C->GetComponentTransform().InverseTransformPosition(Hit.ImpactPoint) + Q.Origin) - P.origin;
 		W.Piece = C->Debris;
-		W.Slab = Q.Slab;
-		W.U = In.dot(P.U);
-		W.V = In.dot(P.V);
-		Made = P.core;
+		if (Q.Tree)
+		{
+			W.Tree = Q.Tree;
+			W.Local = Plain(C->GetComponentTransform().InverseTransformPosition(Hit.ImpactPoint));
+			W.LocalWay = Plain(C->GetComponentTransform().InverseTransformVectorNoScale(Way));
+			Made = RottenWood;
+		}
+		else
+		{
+			const Panel& P = *Q.Slab->panel;
+			const V3 In = Plain(C->GetComponentTransform().InverseTransformPosition(Hit.ImpactPoint) + Q.Origin) - P.origin;
+			W.Slab = Q.Slab;
+			W.U = In.dot(P.U);
+			W.V = In.dot(P.V);
+			Made = P.core;
+		}
 		// It flies off, and what lies loose around it is shaken too.
 		for (int32 K = 0; K < Pieces.Num(); ++K)
 		{
@@ -722,7 +963,7 @@ bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVecto
 	}
 	else
 	{
-		// The ground, or a tree: only dust.
+		// The ground: only dust.
 		OnBlow.Broadcast(Hit.ImpactPoint, Hit.ImpactNormal.Z > 0.5 ? Soil : RottenWood, Power);
 		FVillageNews Dust;
 		Random R(hashOf(++World3->Blows, 77));
@@ -778,14 +1019,49 @@ void AVillageActor::Begin(FWork&& Work)
 {
 	if (Running.IsValid()) { Waiting.Add(MoveTemp(Work)); return; }
 	RunningWork = MoveTemp(Work);
+	if (RunningWork.Door != INDEX_NONE && RunningWork.bHome)
+	{
+		Panel& P = World3->ThePlan.panels[RunningWork.Door];
+		const double A = RunningWork.Angle;
+		P.open = A;
+		P.U = P.shut * std::cos(A) + P.swing * std::sin(A);
+		P.N = P.swing * -std::cos(A) + P.shut * std::sin(A);
+	}
+	for (const int32 Face : RunningWork.Stones) World3->Shown[Face / 2] |= 1 << (Face & 1);
 	Running = UE::Tasks::Launch(UE_SOURCE_LOCATION, [W = World3, Net = Net, J = RunningWork]() mutable
 	{
 		const double Began = FPlatformTime::Seconds();
 		FNewsPtr News = MakeShared<FVillageNews, ESPMode::ThreadSafe>();
 		const uint64 Salt = hashOf(W->ThePlan.seed, 900, W->Blows + 1);
-		if (!J.bAhead) ++W->Blows;
+		if (!J.bAhead && !J.Stones.Num()) ++W->Blows;
 		Outcome O;
-		if (J.Panel != INDEX_NONE)
+		if (J.Stones.Num())
+			for (const int32 Face : J.Stones) News->Stones.Emplace(Face, W->StonesOf(Face));
+		else if (J.Door != INDEX_NONE)
+		{
+			const int G = W->GroupOf[J.Door];
+			const Slab& Leaf = W->Parts.slabs[J.Door];
+			if (J.bHome) W->Remesh(J.Door);
+			else
+			{
+				Mesh M;
+				Leaf.mesh(Leaf.panel->origin, Leaf.panel->building >= 0, M);
+				News->Door = FVillageMeshData::From(M);
+				News->DoorBoxes = FVillageWorld::BoxesOf(Leaf, Leaf.panel->origin, 24, 0.5);
+				W->Meshes[J.Door].clear();
+			}
+			News->Bodies.Emplace(J.Door, J.bHome ? FVillageWorld::BoxesOf(Leaf, { 0, 0, 0 }, FVillageWorld::MostBoxes, 0.0) : TArray<FVillageBox>());
+			News->Groups.Emplace(G, W->Join(G));
+			++W->Changes;
+		}
+		else if (J.bPull)
+		{
+			W->Parts.pull(J.Panel, J.U, J.V, J.bBack, AVillageActor::MostPull, Salt, &O);
+			++W->Changes;
+			W->Report(O, J.Way, Salt, *News);
+			for (FVillageNewPiece& N : News->Pieces) { N.Speed = FVector::ZeroVector; N.bThrough = true; }
+		}
+		else if (J.Panel != INDEX_NONE)
 		{
 			const Network Ask = [&Net](const float* In, float* Out) { return Net.IsValid() && Net->Run(In, Out); };
 			Slab& Wall = W->Parts.slabs[J.Panel];
@@ -802,6 +1078,21 @@ void AVillageActor::Begin(FWork&& Work)
 				News->Changes = W->Changes;
 			}
 			else ++W->Changes;
+		}
+		else if (J.Plant != INDEX_NONE)
+		{
+			W->Fell(J.Plant, J.Local, J.LocalWay, J.Tool, J.Power, Salt, *News);
+			++W->Changes;
+		}
+		else if (J.Tree)
+		{
+			TreePart Left = *J.Tree;
+			std::vector<TreePart> Off;
+			chop(W->ThePlan, Left, J.Local, J.LocalWay, J.Tool, J.Power, Salt, Off, News->Crumbs);
+			News->Tree = std::make_shared<TreePart>(Left);
+			FVector Middle;
+			News->Rest = W->PieceOf(Left, Middle);
+			for (const TreePart& T : Off) News->Pieces.Add(W->PieceOf(T, Middle));
 		}
 		else if (J.Slab)
 		{
@@ -825,6 +1116,25 @@ void AVillageActor::Apply(FVillageNews& News)
 {
 	const double Began = FPlatformTime::Seconds();
 	for (TPair<int32, FVillageMeshPtr>& G : News.Groups) if (Groups.IsValidIndex(G.Key)) Groups[G.Key]->SetMesh(G.Value);
+	for (TPair<int32, FVillageMeshPtr>& S : News.Stones) SetStones(S.Key, S.Value);
+	for (const TPair<int32, TArray<FVillageBox>>& B : News.Bodies) DropSwing(B.Key);       // it is home, or something broke it on its way
+	if (News.Door.IsValid() && News.Door->NumTriangles)
+	{
+		const Panel& P = World3->ThePlan.panels[RunningWork.Door];
+		UVillageMeshComponent* C = NewPart(Skin);
+		C->SetRelativeLocation(Vec(P.origin));
+		C->SetMesh(News.Door);
+		C->SetBoxes(News.DoorBoxes);
+		C->SetCollisionProfileName(UCollisionProfile::BlockAllDynamic_ProfileName);
+		C->RegisterComponent();
+		FSwing& S = Swings.AddDefaulted_GetRef();
+		S.Panel = RunningWork.Door;
+		S.Part = C;
+		S.Start = S.From = S.Now = P.open;
+		S.To = RunningWork.Aim;
+		S.Took = RunningWork.Took;
+		OnHinge.Broadcast(Vec(P.at(0.5 * P.width, 0.5 * P.height)), S.Took);
+	}
 	for (TPair<int32, TArray<FVillageBox>>& B : News.Bodies)
 		if (Bodies.IsValidIndex(B.Key) && Bodies[B.Key])
 		{
@@ -849,10 +1159,51 @@ void AVillageActor::Apply(FVillageNews& News)
 			}
 		}
 	}
+	else if (News.Tree && Pieces.IsValidIndex(RunningWork.Piece) && Pieces[RunningWork.Piece].Tree == RunningWork.Tree && Pieces[RunningWork.Piece].Part.IsValid())
+	{
+		// A trunk or limb that lies about: its parts lie where it lay.
+		const UVillageMeshComponent* C = Pieces[RunningWork.Piece].Part.Get();
+		const FTransform Now = C->GetComponentTransform();
+		const FVector Speed = C->GetPhysicsLinearVelocity(), Spin = C->GetPhysicsAngularVelocityInRadians();
+		for (Crumb& Q : News.Crumbs) { Q.at = Plain(Now.TransformPosition(Vec(Q.at))); Q.way = Plain(Now.TransformVectorNoScale(Vec(Q.way))); }
+		if (News.Pieces.Num() || News.Tree->empty())
+		{
+			RemovePiece(RunningWork.Piece);
+			News.Pieces.Insert(News.Rest, 0);
+			for (FVillageNewPiece& N : News.Pieces) { N.Spin = Spin; AddPiece(N, Now, Speed + FVector(0.0, 0.0, 12.0)); }
+		}
+		else
+		{                                                                     // only a deeper notch
+			Pieces[RunningWork.Piece].Tree = News.Tree;
+			Pieces[RunningWork.Piece].Part->SetMesh(News.Rest.Mesh);
+		}
+	}
 	else if (RunningWork.Piece == INDEX_NONE)
-		for (const FVillageNewPiece& N : News.Pieces) AddPiece(N, FTransform(N.Origin), N.Speed);
+		for (const FVillageNewPiece& N : News.Pieces)
+			if (const int32 I = AddPiece(N, FTransform(N.Origin), N.Speed); RunningWork.bPull && I != INDEX_NONE && Held == INDEX_NONE) Hold(I);
+	for (const FVillageNews::FGreen& G : News.Greens) if (FStanding* S = Greens.Find(G.Square)) SetGreen(*S, FVector::ZeroVector, G.Wood, G.Leaves);
+	if (News.bEdges && EdgePart.IsValid()) EdgePart->SetBoxes(News.Edges);
+	for (const FVillageStump& S : News.Stumps)
+	{
+		FStanding& T = Standing.FindOrAdd(S.Plant);
+		SetGreen(T, S.At, S.Wood, S.Leaves);
+		if (UVillageMeshComponent* C = T.Wood.Get())
+		{
+			C->Plant = S.Plant;
+			C->SetBoxes(S.Boxes);
+			if (S.Boxes.Num()) C->SetCollisionProfileName(UCollisionProfile::BlockAllDynamic_ProfileName);
+		}
+		if (News.Pieces.Num() && World3->ThePlan.plants[S.Plant].type == PlantType::Bush) Bared.Add(S.Plant);
+	}
+	if (News.bFell) OnFell.Broadcast(RunningWork.Hit);
 	double Floor = -1.0e9;
-	if (RunningWork.Panel != INDEX_NONE || RunningWork.Slab)
+	if (RunningWork.Plant != INDEX_NONE || RunningWork.Tree)
+	{
+		AddDust(RunningWork.Hit - RunningWork.Way * 4.0, -RunningWork.Way, Pine, 0.35);
+		Floor = GroundAt(RunningWork.Hit);
+	}
+	else if (RunningWork.bPull) AddDust(RunningWork.Hit, -RunningWork.Way, Soil, 0.25);
+	else if (RunningWork.Panel != INDEX_NONE || RunningWork.Slab)
 	{
 		const village::Material Of = RunningWork.Slab ? RunningWork.Slab->panel->core : RunningWork.bBack ? World3->ThePlan.panels[RunningWork.Panel].back : World3->ThePlan.panels[RunningWork.Panel].front;
 		AddDust(RunningWork.Hit - RunningWork.Way * 4.0, -RunningWork.Way, Of, RunningWork.Power * (News.Pieces.Num() ? 1.0 : 0.45));
@@ -900,21 +1251,33 @@ int32 AVillageActor::AddPiece(const FVillageNewPiece& New, const FTransform& Fro
 	if (New.Volume < 9000.0) C->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 	if (New.bThrough) C->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Ignore);
 	C->CastShadow = New.Volume > 2500.0;
-	const Panel& P = *New.Part->panel;
-	C->BodyInstance.SetMassOverride(FMath::Clamp(New.Volume * stuffOf(P.core).density / 1000.0, 0.4, 900.0));
-	C->BodyInstance.LinearDamping = 0.08f;
-	C->BodyInstance.AngularDamping = 0.6f;
+	C->BodyInstance.SetMassOverride(KgOf(New));
+	C->BodyInstance.LinearDamping = New.Tree ? 0.03f : 0.08f;
+	C->BodyInstance.AngularDamping = New.Tree ? 0.15f : 0.6f;
 	C->BodyInstance.SetMaxDepenetrationVelocity(120.0f);
 	C->BodyInstance.bSimulatePhysics = true;
 	C->RegisterComponent();
 	C->SetPhysicsLinearVelocity(Speed);
-	C->SetPhysicsAngularVelocityInDegrees(FMath::VRand() * FMath::Min(Speed.Size() * 0.8, 260.0));
+	if (New.Tree) C->SetPhysicsAngularVelocityInRadians(New.Spin);
+	else C->SetPhysicsAngularVelocityInDegrees(FMath::VRand() * FMath::Min(Speed.Size() * 0.8, 260.0));
 	int32 I = Pieces.IndexOfByPredicate([](const FPiece& Q) { return !Q.Part.IsValid(); });
 	if (I == INDEX_NONE) { I = Pieces.AddDefaulted(); Loose.AddDefaulted(); }
 	FPiece& Q = Pieces[I];
 	Q = FPiece();
 	Q.Part = C;
 	Q.Slab = New.Part;
+	Q.Tree = New.Tree;
+	Q.Along = New.Along;
+	if (New.Leaves.IsValid() && New.Leaves->NumTriangles)
+	{
+		UVillageMeshComponent* L = NewPart(PlantMaterial.Get());
+		L->SetupAttachment(C);
+		L->SetMesh(New.Leaves);
+		L->CastShadow = false;
+		L->bUseAsOccluder = false;
+		L->RegisterComponent();
+		Q.Leaves = L;
+	}
 	Q.Origin = New.Origin;
 	Q.Volume = New.Volume;
 	Q.Born = GetWorld()->GetTimeSeconds();
@@ -929,6 +1292,7 @@ void AVillageActor::RemovePiece(int32 I)
 {
 	if (!Pieces.IsValidIndex(I) || !Pieces[I].Part.IsValid()) return;
 	const FBox Was = Pieces[I].Part->Bounds.GetBox();
+	if (Pieces[I].Leaves.IsValid()) Pieces[I].Leaves->DestroyComponent();
 	Pieces[I].Part->DestroyComponent();
 	Pieces[I] = FPiece();
 	WakeOn(Was);
@@ -944,6 +1308,42 @@ void AVillageActor::WakeOn(const FBox& Was)
 	for (int32 I = 0; I < Pieces.Num(); ++I)
 		if (const UVillageMeshComponent* C = Pieces[I].Part.Get(); C && Pieces[I].bFrozen)
 			if (const FBox B = C->Bounds.GetBox(); Near.Intersect(B) && B.Min.Z > FMath::Min(Was.Min.Z + 8.0, Was.Max.Z - 4.0)) Freeze(I, false);
+	// What has lain there since long ago only moves if nothing is left under its middle.
+	for (int32 I = 0; I < RestBodies.Num(); ++I)
+		if (const UVillageBody* C = RestBodies[I])
+			if (const FBox B = C->Bounds.GetBox(); Near.Intersect(B) && B.Min.Z > FMath::Min(Was.Min.Z + 8.0, Was.Max.Z - 6.0))
+			{
+				FHitResult Under;
+				FCollisionQueryParams Q(SCENE_QUERY_STAT(VillageRest), false);
+				Q.AddIgnoredComponent(C);
+				if (!GetWorld()->LineTraceSingleByChannel(Under, B.GetCenter(), FVector(B.GetCenter().X, B.GetCenter().Y, B.Min.Z - 7.0), ECC_Visibility, Q)) WakeRest(I);
+			}
+}
+
+/** Something that has lain there since long ago is touched: it becomes a loose piece.  Its place among them. */
+int32 AVillageActor::WakeRest(int32 I)
+{
+	if (!World3.IsValid() || I < 0 || I >= (int32)World3->Rests.size() || World3->Rests[I].bGone) return INDEX_NONE;
+	FVillageRest& R = World3->Rests[I];
+	R.bGone = true;
+	if (RestBodies.IsValidIndex(I) && RestBodies[I]) { RestBodies[I]->DestroyComponent(); RestBodies[I] = nullptr; }
+	if (RestParts.IsValidIndex(R.Group) && RestParts[R.Group]) RestParts[R.Group]->SetMesh(World3->JoinRests(R.Group));
+	FTransform At = R.Place;
+	At.AddToTranslation(FVector(0.0, 0.0, 1.2));      // it lay a little sunk in
+	return AddPiece(R.Piece, At, FVector::ZeroVector);
+}
+
+void AVillageActor::WakeHit(FHitResult& Hit)
+{
+	if (const UVillageBody* B = Cast<UVillageBody>(Hit.GetComponent()); B && B->Rest != INDEX_NONE)
+		if (const int32 I = WakeRest(B->Rest); I != INDEX_NONE) Hit.Component = Pieces[I].Part.Get();
+}
+
+int32 AVillageActor::NumRests() const
+{
+	int32 N = 0;
+	for (const TObjectPtr<UVillageBody>& B : RestBodies) N += B != nullptr;
+	return N;
 }
 
 void AVillageActor::Freeze(int32 I, bool bOn)
@@ -963,18 +1363,373 @@ int32 AVillageActor::NumMoving() const
 	return N;
 }
 
-bool AVillageActor::Grab(const FVector& Eyes, const FVector& Way, double Reach)
+// ---- By hand ------------------------------------------------------------------------------------------------------------
+
+FVillageGrip AVillageActor::Feel(const FVector& Eyes, const FVector& Way, double Reach) const
+{
+	FVillageGrip G;
+	FHitResult Hit;
+	if (!bReady || Held != INDEX_NONE || !Trace(Eyes, Way, Reach, Hit)) return G;
+	G.At = Hit.ImpactPoint;
+	if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Hit.GetComponent()); C && C->Debris != INDEX_NONE)
+	{
+		G.Piece = C->Debris;
+		G.Kg = C->BodyInstance.GetBodyMass();                                 // the part itself complains when it is asked while it lies still
+		G.What = G.Kg > MostKg ? EVillageGrip::TooHeavy : EVillageGrip::PickUp;
+		return G;
+	}
+	const UVillageBody* B = Cast<UVillageBody>(Hit.GetComponent());
+	if (B && B->Rest != INDEX_NONE)
+	{
+		G.Rest = B->Rest;
+		G.Kg = KgOf(World3->Rests[B->Rest].Piece);
+		G.What = G.Kg > MostKg ? EVillageGrip::TooHeavy : EVillageGrip::PickUp;
+		return G;
+	}
+	if (!B || B->Panel == INDEX_NONE) return G;
+	const Panel& P = World3->ThePlan.panels[B->Panel];
+	G.Panel = B->Panel;
+	if (P.kind == Kind::Door) { G.What = P.open > 0.5 ? EVillageGrip::Shut : EVillageGrip::Open; return G; }
+	const V3 In = Plain(Hit.ImpactPoint + Way * 1.0) - P.origin;
+	G.U = FMath::Clamp(In.dot(P.U), 1.0, P.width - 1.0);
+	G.V = FMath::Clamp(In.dot(P.V), 1.0, P.height - 1.0);
+	G.bBack = Plain(Way).dot(P.N) > 0.0;
+	// The walls belong to the work that is going on, if there is any: what was felt last still holds for a moment.
+	if (Running.IsValid()) { if (Felt.Panel == G.Panel) { G.What = Felt.What; G.Kg = Felt.Kg; } return G; }
+	G.Kg = World3->Parts.pull(G.Panel, G.U, G.V, G.bBack, MostPull, 0, nullptr);
+	if (G.Kg > 0.0) G.What = G.Kg > MostPull ? EVillageGrip::TooHeavy : P.kind == Kind::Wall || P.kind == Kind::Garden || P.kind == Kind::Chimney ? EVillageGrip::PullOut : EVillageGrip::Take;
+	Felt = G;
+	return G;
+}
+
+void AVillageActor::Hold(int32 I)
+{
+	FPiece& Q = Pieces[I];
+	UVillageMeshComponent* C = Q.Part.Get();
+	if (!C) return;
+	Held = I;
+	Freeze(I, false);
+	WakeOn(C->Bounds.GetBox());
+	// In the hands it neither lifts the person nor holds them up.
+	Q.bPassing = true;
+	C->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	C->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Ignore);
+	const APlayerController* Who = GetWorld()->GetFirstPlayerController();
+	HeldTurn = FRotator(0.0, Who ? Who->GetControlRotation().Yaw : 0.0, 0.0).Quaternion().Inverse() * C->GetComponentQuat();
+}
+
+double AVillageActor::CarriedKg() const
+{
+	const UVillageMeshComponent* C = Pieces.IsValidIndex(Held) ? Pieces[Held].Part.Get() : nullptr;
+	return C ? C->GetMass() : 0.0;
+}
+
+bool AVillageActor::Use(const FVillageGrip& G, const FVector& Way)
+{
+	switch (G.What)
+	{
+	case EVillageGrip::PickUp:
+	{
+		const int32 I = G.Rest != INDEX_NONE ? WakeRest(G.Rest) : G.Piece;
+		if (!Pieces.IsValidIndex(I) || !Pieces[I].Part.IsValid()) return false;
+		Hold(I);
+		return true;
+	}
+	case EVillageGrip::Open: return SwingDoor(G.Panel, World3->ThePlan.panels[G.Panel].height > 175.0 ? 1.66 : 2.9, 1.0);
+	case EVillageGrip::Shut: return SwingDoor(G.Panel, 0.0, 1.0);
+	case EVillageGrip::PullOut:
+	case EVillageGrip::Take:
+	{
+		FWork W;
+		W.Panel = G.Panel;
+		W.U = G.U; W.V = G.V;
+		W.bBack = G.bBack;
+		W.Way = Way;
+		W.Hit = G.At;
+		W.bPull = true;
+		Begin(MoveTemp(W));
+		return true;
+	}
+	default: return false;
+	}
+}
+
+bool AVillageActor::Shove(const FVector& Eyes, const FVector& Way, double Reach)
 {
 	FHitResult Hit;
-	if (Held != INDEX_NONE || !Trace(Eyes, Way, Reach, Hit)) return false;
-	const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Hit.GetComponent());
-	if (!C || C->Debris == INDEX_NONE || C->GetMass() > 120.0f) return false;
-	Held = C->Debris;
-	Freeze(Held, false);
-	WakeOn(C->Bounds.GetBox());
-	HeldTurn = Way.Rotation().Quaternion().Inverse() * C->GetComponentQuat();
+	if (!bReady || Held != INDEX_NONE || !Trace(Eyes, Way, Reach, Hit)) return false;
+	WakeHit(Hit);
+	if (UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Hit.GetComponent()); C && C->Debris != INDEX_NONE)
+	{
+		// A hand's push moves a brick far and a block of wall by a step.
+		const FBox Was = C->Bounds.GetBox();
+		Freeze(C->Debris, false);
+		WakeOn(Was);
+		const double Mass = C->GetMass(), Speed = FMath::Clamp(430.0 * FMath::Pow(FMath::Min(1.0, 30.0 / Mass), 0.65), 45.0, 430.0);
+		C->AddImpulseAtLocation((Way * FVector(1.0, 1.0, 0.4) + FVector(0.0, 0.0, 0.18)) * (Speed * Mass), FMath::Lerp(C->GetCenterOfMass(), Hit.ImpactPoint, 0.35));
+		OnBlow.Broadcast(Hit.ImpactPoint, Soil, 0.1);
+		return true;
+	}
+	const UVillageBody* B = Cast<UVillageBody>(Hit.GetComponent());
+	if (!B || B->Panel == INDEX_NONE) return true;
+	const Panel& P = World3->ThePlan.panels[B->Panel];
+	if (P.kind == Kind::Door)
+	{
+		// It flies the way it is pushed.
+		const double Ahead = Plain(Way).dot(P.swing * std::cos(P.open) - P.shut * std::sin(P.open));
+		const double Most = P.height > 175.0 ? 1.75 : 2.95;
+		if (SwingDoor(B->Panel, Ahead > 0.0 ? Most : 0.0, 0.38)) { OnBlow.Broadcast(Hit.ImpactPoint, PaintedPlanks, 0.5); return true; }
+	}
+	const village::Material Of = Plain(Way).dot(P.N) > 0.0 ? P.back : P.front;
+	if (stuffOf(P.core == Rock ? P.front : P.core).family == Family::Rotten)          // rotten wood gives way
+	{
+		FWork W;
+		FHitResult Again;
+		if (ReadBlow(Eyes, Way, FVector::UpVector, EVillageTool::Hammer, 0.7, Reach, Again, W) && W.Panel != INDEX_NONE) { OnBlow.Broadcast(Hit.ImpactPoint, Of, 0.4); Begin(MoveTemp(W)); return true; }
+	}
+	OnBlow.Broadcast(Hit.ImpactPoint, Of, -0.4);
 	return true;
 }
+
+// ---- Doors and shutters ----------------------------------------------------------------------------------------------------
+
+bool AVillageActor::SwingDoor(int32 Door, double To, double Took)
+{
+	const Panel& P = World3->ThePlan.panels[Door];
+	if (FMath::Abs(P.open - To) < 0.08 || Swings.ContainsByPredicate([Door](const FSwing& S) { return S.Panel == Door; })
+		|| RunningWork.Door == Door || Waiting.ContainsByPredicate([Door](const FWork& W) { return W.Door == Door; })) return false;
+	FWork W;
+	W.Door = Door;
+	W.Aim = To;
+	W.Took = Took * FMath::Lerp(0.6, 1.0, FMath::Min(1.0, FMath::Abs(P.open - To) / 1.6));
+	Begin(MoveTemp(W));
+	return true;
+}
+
+void AVillageActor::DropSwing(int32 Door)
+{
+	for (int32 K = Swings.Num() - 1; K >= 0; --K)
+		if (Swings[K].Panel == Door) { if (Swings[K].Part.IsValid()) Swings[K].Part->DestroyComponent(); Swings.RemoveAt(K); }
+}
+
+void AVillageActor::TickSwings(float DeltaTime)
+{
+	FVector Body = FVector::ZeroVector;
+	float Radius = 0.0f, Half = 0.0f;
+	const bool bPerson = Swings.Num() && BodyOfPerson(Body, Radius, Half);
+	for (FSwing& S : Swings)
+	{
+		if (S.bDone || !S.Part.IsValid()) continue;
+		const Panel& P = World3->ThePlan.panels[S.Panel];
+		const double T = FMath::Min(1.0, (S.Time + DeltaTime) / S.Took), Next = FMath::Lerp(S.From, S.To, S.Took < 0.5 ? 1.0 - FMath::Square(1.0 - T) : T * T * (3.0 - 2.0 * T));
+		// Someone in its way stops it: it leans on them until they step aside, and after a while stays where it is.
+		if (bPerson && Body.Z + Half > P.origin.z && Body.Z - Half < P.origin.z + P.height)
+		{
+			const auto Gap = [&](double A)
+			{
+				const V3 U = P.shut * std::cos(A) + P.swing * std::sin(A);
+				const FVector2D O(P.origin.x, P.origin.y), E = O + FVector2D(U.x, U.y) * P.width, C(Body.X, Body.Y);
+				return FVector2D::Distance(C, FMath::ClosestPointOnSegment2D(C, O, E));
+			};
+			if (const double Now = Gap(S.Now), Then = Gap(Next); Then < Radius + P.thick + 2.0 && Then < Now + 0.01)
+			{
+				if ((S.Waited += DeltaTime) < 1.2) continue;
+				S.To = S.Now;
+				S.Time = S.Took;
+			}
+		}
+		if (S.Time < S.Took)
+		{
+			S.Time += DeltaTime;
+			S.Now = Next;
+			const double Sign = P.shut.x * P.swing.y - P.shut.y * P.swing.x > 0.0 ? 1.0 : -1.0;
+			S.Part->SetWorldRotation(FQuat(FVector::UpVector, Sign * (S.Now - S.Start)));
+			if (T < 1.0) continue;
+			OnBlow.Broadcast(Vec(P.at(0.0, 0.5 * P.height)), PaintedPlanks, S.Took < 0.5 ? 0.2 : -0.75);
+		}
+		// At rest it goes back to its house.
+		S.bDone = true;
+		FWork W;
+		W.Door = S.Panel;
+		W.bHome = true;
+		W.Angle = S.Now;
+		Waiting.Add(MoveTemp(W));
+	}
+}
+
+// ---- Room for the person ---------------------------------------------------------------------------------------------------
+
+bool AVillageActor::BodyOfPerson(FVector& At, float& Radius, float& HalfHeight) const
+{
+	const APlayerController* C = GetWorld()->GetFirstPlayerController();
+	const ACharacter* Me = C ? C->GetCharacter() : nullptr;
+	if (!Me) return false;
+	At = Me->GetCapsuleComponent()->GetComponentLocation();
+	Me->GetCapsuleComponent()->GetScaledCapsuleSize(Radius, HalfHeight);
+	return true;
+}
+
+bool AVillageActor::MeetsBody(const FVector& At, float Radius, float HalfHeight, const UPrimitiveComponent* Part) const
+{
+	const FBoxSphereBounds& B = Part->Bounds;
+	if (FMath::Abs(B.Origin.X - At.X) > B.BoxExtent.X + Radius || FMath::Abs(B.Origin.Y - At.Y) > B.BoxExtent.Y + Radius || FMath::Abs(B.Origin.Z - At.Z) > B.BoxExtent.Z + HalfHeight) return false;
+	return const_cast<UPrimitiveComponent*>(Part)->OverlapComponent(At, FQuat::Identity, FCollisionShape::MakeCapsule(Radius, HalfHeight));
+}
+
+/** A piece the person is caught in: it gives way to them, and is pushed off. */
+void AVillageActor::LetThrough(int32 I, const FVector& Away)
+{
+	if (!Pieces.IsValidIndex(I)) return;
+	FPiece& Q = Pieces[I];
+	UVillageMeshComponent* C = Q.Part.Get();
+	if (!C || I == Held) return;
+	if (!Q.bPassing) { Q.bPassing = true; C->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore); }
+	if (Q.bFrozen) { const FBox Was = C->Bounds.GetBox(); Freeze(I, false); WakeOn(Was); }
+	const FVector Is = C->GetPhysicsLinearVelocity();
+	if (const double Off = Is | Away; Off < 60.0) C->SetPhysicsLinearVelocity(Is + Away * (60.0 - Off));
+}
+
+bool AVillageActor::MakeRoom(const FVector& At, float Radius, float HalfHeight, FVector* Out, FString* What)
+{
+	if (!bReady) return true;
+	TArray<FOverlapResult> Near;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(VillageRoom), false);
+	if (const APlayerController* C = GetWorld()->GetFirstPlayerController()) if (C->GetPawn()) Q.AddIgnoredActor(C->GetPawn());
+	const FCollisionShape Body = FCollisionShape::MakeCapsule(Radius, HalfHeight);
+	GetWorld()->OverlapMultiByChannel(Near, At, FQuat::Identity, ECC_Pawn, Body, Q);
+	bool bFree = true;
+	FVector Sum = FVector::ZeroVector;
+	for (const FOverlapResult& O : Near)
+	{
+		UPrimitiveComponent* C = O.GetComponent();
+		if (!C || !O.bBlockingHit) continue;
+		if (const UVillageMeshComponent* M = Cast<UVillageMeshComponent>(C); M && M->Debris != INDEX_NONE)
+		{
+			if (Out) LetThrough(M->Debris, (M->Bounds.Origin - At).GetSafeNormal2D());
+			continue;
+		}
+		if (const UVillageBody* B = Cast<UVillageBody>(C); B && B->Rest != INDEX_NONE)
+		{
+			if (const int32 I = Out ? WakeRest(B->Rest) : INDEX_NONE; I != INDEX_NONE) LetThrough(I, (Pieces[I].Part->Bounds.Origin - At).GetSafeNormal2D());
+			continue;
+		}
+		if (!Cast<UVillageBody>(C) && !Swings.ContainsByPredicate([C](const FSwing& S) { return S.Part == C; })) continue;       // the land has its own way of keeping people above it
+		bFree = false;
+		if (What && What->IsEmpty()) *What = Describe(C);
+		FMTDResult Way;
+		if (Out && C->ComputePenetration(Way, Body, At, FQuat::Identity)) Sum += Way.Direction * (Way.Distance + 0.3);
+	}
+	if (Out) *Out = Sum;
+	return bFree;
+}
+
+void AVillageActor::LetThroughNear(const FVector& At, float Radius, float HalfHeight)
+{
+	for (int32 I = 0; I < RestBodies.Num(); ++I)
+		if (const UVillageBody* B = RestBodies[I]; B && World3->Rests[I].Piece.Volume >= 9000.0 && MeetsBody(At, Radius, HalfHeight, B)) WakeRest(I);
+	for (int32 I = 0; I < Pieces.Num(); ++I)
+		if (const UVillageMeshComponent* C = Pieces[I].Part.Get(); C && !Pieces[I].bPassing && Pieces[I].Volume >= 9000.0 && MeetsBody(At, Radius, HalfHeight, C))
+			LetThrough(I, (C->Bounds.Origin - At).GetSafeNormal2D());
+}
+
+bool AVillageActor::FindGrip(EVillageGrip What, int32 Skip, FTransform& View) const
+{
+	if (!bReady || Running.IsValid()) return false;
+	const Plan& P = World3->ThePlan;
+	for (size_t K = 0; K < P.panels.size(); ++K)
+	{
+		const Panel& Q = P.panels[K];
+		const Slab& S = World3->Parts.slabs[K];
+		const bool bDoor = Q.kind == Kind::Door;
+		if (!S.solids || bDoor != (What == EVillageGrip::Open || What == EVillageGrip::Shut) || (What == EVillageGrip::PullOut && Q.kind != Kind::Garden && Q.kind != Kind::Wall) || FMath::Abs(Q.N.z) > 0.3) continue;
+		for (int32 Try = 0; Try < (bDoor ? 2 : 24); ++Try)
+		{
+			const double U = Q.width * (bDoor ? 0.6 : FMath::Frac(0.31 + 0.618 * Try)), V = bDoor ? 0.6 * Q.height : FMath::Min(Q.height - 4.0, 40.0 + 9.0 * Try);
+			const FVector Out = Vec(Q.N) * (Try % 2 ? -1.0 : 1.0), Eye = Vec(Q.at(U, V, 0.5 * Q.thick)) + Out * (0.5 * Q.thick + 110.0);
+			if (Eye.Z < GroundAt(Eye) + 60.0 || Eye.Z > GroundAt(Eye) + 230.0) continue;
+			const FVillageGrip G = Feel(Eye, -Out, 200.0);
+			if (G.What != What || G.Panel != (int32)K || --Skip >= 0) continue;
+			View = FTransform((-Out).Rotation(), Eye);
+			return true;
+		}
+		if (Skip < -1) return false;
+	}
+	return false;
+}
+
+// ---- Stones that stand out of their walls ------------------------------------------------------------------------------------
+
+static TAutoConsoleVariable<float> StonesReach(TEXT("Village.Stones"), 11.0f, TEXT("How near, in metres, the stones of a wall stand out of it as shapes of their own.  0: never."));
+
+void AVillageActor::SetStones(int32 Face, const FVillageMeshPtr& Mesh)
+{
+	TObjectPtr<UVillageMeshComponent>& C = Stones.FindOrAdd(Face);
+	if (C) { C->SetMesh(Mesh); return; }
+	C = NewPart(Skin);
+	C->SetRelativeLocation(Vec(World3->Origins[World3->GroupOf[Face / 2]]));
+	C->SetMesh(Mesh);
+	C->CastShadow = false;
+	C->bUseAsOccluder = false;
+	C->RegisterComponent();
+}
+
+/** A few faces at a time, and never while a tool is in the air: what a blow does must be ready when it lands. */
+void AVillageActor::TickStones(double Now)
+{
+	if (bAimed || Running.IsValid() || Now < StonesClock) return;
+	const APlayerController* Who = GetWorld()->GetFirstPlayerController();
+	if (!Who) return;
+	FVector Eyes;
+	FRotator Look;
+	Who->GetPlayerViewPoint(Eyes, Look);
+	const Plan& P = World3->ThePlan;
+	const double Reach = 100.0 * StonesReach.GetValueOnGameThread(), Leave = 1.25 * Reach + 100.0;
+	const V3 E = Plain(Eyes);
+	/** How far a face is from the eyes, and whether they see it at all. */
+	const auto Far = [&](int32 Face, bool& bFacing)
+	{
+		const Panel& Q = P.panels[Face / 2];
+		const V3 D = E - Q.origin;
+		const double U = D.dot(Q.U), V = D.dot(Q.V), N = D.dot(Q.N);
+		bFacing = Face & 1 ? N < -Q.thick + 25.0 : N > -25.0;
+		const double A = U - FMath::Clamp(U, 0.0, Q.width), B = V - FMath::Clamp(V, 0.0, Q.height), C = Face & 1 ? N + Q.thick : N;
+		return FMath::Sqrt(A * A + B * B + C * C);
+	};
+	for (auto It = Stones.CreateIterator(); It; ++It)
+	{
+		bool bFacing;
+		if (Far(It.Key(), bFacing) < Leave && bFacing && Reach > 0.0) continue;
+		if (It.Value()) It.Value()->DestroyComponent();
+		World3->Shown[It.Key() / 2] &= ~(1 << (It.Key() & 1));
+		It.RemoveCurrent();
+	}
+	TArray<TPair<double, int32>> Want;
+	if (Reach > 0.0)
+		for (int32 K = 0; K < (int32)P.panels.size(); ++K)
+		{
+			const Slab& S = World3->Parts.slabs[K];
+			if (!S.solids || (P.panels[K].origin - E).length() > Reach + P.panels[K].width + P.panels[K].height) continue;
+			for (int32 Side = 0; Side < 2; ++Side)
+			{
+				const int32 Face = 2 * K + Side;
+				bool bFacing;
+				if (World3->Shown[K] & (1 << Side) || !S.raises(Side != 0)) continue;
+				if (const double D = Far(Face, bFacing); D < Reach && bFacing) Want.Emplace(D, Face);
+			}
+		}
+	if (!Want.Num()) { StonesClock = Now + 0.15; return; }
+	Want.Sort([](const TPair<double, int32>& A, const TPair<double, int32>& B) { return A.Key < B.Key; });
+	FWork W;
+	double Area = 0.0;
+	for (const TPair<double, int32>& F : Want)
+	{
+		W.Stones.Add(F.Value);
+		Area += P.panels[F.Value / 2].width * P.panels[F.Value / 2].height;
+		if (Area > 2.5e5) break;                       // 25 square metres, a few milliseconds
+	}
+	Begin(MoveTemp(W));
+}
+
 void AVillageActor::Carry(const FVector& To, const FRotator& Turn, float DeltaTime)
 {
 	UVillageMeshComponent* C = Pieces.IsValidIndex(Held) ? Pieces[Held].Part.Get() : nullptr;
@@ -989,9 +1744,17 @@ void AVillageActor::Carry(const FVector& To, const FRotator& Turn, float DeltaTi
 	C->SetPhysicsAngularVelocityInRadians(Axis * FMath::Clamp(Angle * 7.0, 0.0, 8.0));
 	Pieces[Held].Still = 0.0;
 }
+double AVillageActor::CarriedReach(const FVector& Along) const
+{
+	const UVillageMeshComponent* C = Pieces.IsValidIndex(Held) ? Pieces[Held].Part.Get() : nullptr;
+	if (!C) return 0.0;
+	const FVector Half = C->CalcBounds(FTransform::Identity).BoxExtent, Way = C->GetComponentQuat().UnrotateVector(Along);
+	return FMath::Abs(Half.X * Way.X) + FMath::Abs(Half.Y * Way.Y) + FMath::Abs(Half.Z * Way.Z);
+}
 void AVillageActor::LetGo(const FVector& Push)
 {
 	if (UVillageMeshComponent* C = Pieces.IsValidIndex(Held) ? Pieces[Held].Part.Get() : nullptr) C->SetPhysicsLinearVelocity(C->GetPhysicsLinearVelocity() * 0.35 + Push);
+	if (Held != INDEX_NONE) HeldAt = GetWorld()->GetTimeSeconds();
 	Held = INDEX_NONE;
 }
 
@@ -1042,8 +1805,8 @@ static TAutoConsoleVariable<int32> RestPhysics(TEXT("Village.RestPhysics"), 1, T
 /** Two thousand walls stand still nearly all the time, yet the engine would go through them every frame. */
 void AVillageActor::TickRest(double Now)
 {
-	if (World3->Changes != ChangesSeen || Running.IsValid() || Waiting.Num()) { ChangesSeen = World3->Changes; MovesUntil = Now + 1.5; }
-	bool bMoves = Held != INDEX_NONE || Now < MovesUntil || !RestPhysics.GetValueOnGameThread();
+	if (World3->Changes != ChangesSeen || (Running.IsValid() && !RunningWork.Stones.Num()) || Waiting.Num()) { ChangesSeen = World3->Changes; MovesUntil = Now + 1.5; }
+	bool bMoves = Held != INDEX_NONE || Swings.Num() || Now < MovesUntil || !RestPhysics.GetValueOnGameThread();
 	for (const FPiece& Q : Pieces) bMoves |= Q.Part.IsValid() && !Q.bFrozen;
 	GetWorld()->bShouldSimulatePhysics = bMoves;
 }
@@ -1098,19 +1861,20 @@ void AVillageActor::Tick(float DeltaTime)
 	if (!Running.IsValid())
 	{
 		// Blows first; then whatever may fall, all of it at once.
-		int32 I = Waiting.IndexOfByPredicate([](const FWork& W) { return W.Panel != INDEX_NONE || W.Slab; });
+		int32 I = Waiting.IndexOfByPredicate([](const FWork& W) { return W.IsDeed(); });
 		if (I == INDEX_NONE) I = Waiting.IndexOfByPredicate([Now](const FWork& W) { return W.At <= Now; });
 		if (I != INDEX_NONE)
 		{
 			FWork W = MoveTemp(Waiting[I]);
 			Waiting.RemoveAt(I);
-			if (W.Panel == INDEX_NONE && !W.Slab)
+			if (!W.IsDeed())
 				for (int32 K = Waiting.Num() - 1; K >= 0; --K)
-					if (Waiting[K].Panel == INDEX_NONE && !Waiting[K].Slab) { W.Touched.insert(W.Touched.end(), Waiting[K].Touched.begin(), Waiting[K].Touched.end()); Waiting.RemoveAt(K); }
+					if (!Waiting[K].IsDeed()) { W.Touched.insert(W.Touched.end(), Waiting[K].Touched.begin(), Waiting[K].Touched.end()); Waiting.RemoveAt(K); }
 			Begin(MoveTemp(W));
 		}
-		else StartAhead();
+		else { StartAhead(); TickStones(Now); }
 	}
+	TickSwings(DeltaTime);
 	if (WarmUp > 0 && --WarmUp == 0)
 		if (const APlayerController* C = GetWorld()->GetFirstPlayerController())
 		{
@@ -1123,12 +1887,29 @@ void AVillageActor::Tick(float DeltaTime)
 			B.At = P.At; B.Way = FVector::ZeroVector; B.Turn = B.Spin = FRotator::ZeroRotator; B.Size = FVector(0.0005); B.Color = FLinearColor::Black; B.Life = 0.4f;
 		}
 	TickRest(Now);
+	TickBumps(Now);
 	TickKnocks(Now);
 	TickCrumbs(DeltaTime);
 	TickDust(DeltaTime);
 	SleepClock += DeltaTime;
 	if (SleepClock > 0.25)
 	{
+		FVector Body;
+		float Radius, Half;
+		const bool bPerson = BodyOfPerson(Body, Radius, Half);
+		for (int32 I = 0; I < Pieces.Num(); ++I)
+		{
+			FPiece& Q = Pieces[I];
+			UVillageMeshComponent* C = Q.Part.Get();
+			if (!C || I == Held) continue;
+			// Clear of the person again, it is as solid to them as before.
+			if (Q.bPassing && GetWorld()->GetTimeSeconds() - HeldAt > 0.5 && !(bPerson && MeetsBody(Body, Radius + 4.0f, Half + 2.0f, C)))
+			{
+				Q.bPassing = false;
+				C->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Block);
+				if (Q.Volume >= 9000.0) C->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+			}
+		}
 		for (int32 I = 0; I < Pieces.Num(); ++I)
 		{
 			FPiece& Q = Pieces[I];
@@ -1136,6 +1917,16 @@ void AVillageActor::Tick(float DeltaTime)
 			if (!C || Q.bFrozen || I == Held) continue;
 			const double Speed = C->GetPhysicsLinearVelocity().Size(), Spin = C->GetPhysicsAngularVelocityInDegrees().Size();
 			Q.Still = Speed < 6.0 && Spin < 14.0 ? Q.Still + SleepClock : 0.0;
+			if (Q.Still > 0.35 && Q.Leaned < 14 && FMath::Abs(C->GetComponentTransform().TransformVectorNoScale(Q.Along).Z) > 0.5)
+			{
+				// A felled tree does not stay leaning on its stump or its neighbours: it slides on, foot and crown apart.
+				++Q.Leaned;
+				Q.Still = 0.0;
+				const FVector Up = C->GetComponentTransform().TransformVectorNoScale(Q.Along), Out = (Up * FMath::Sign(Up.Z)).GetSafeNormal2D();
+				const FVector To = Out.IsNearlyZero() ? FVector(1.0, 0.0, 0.0) : Out.RotateAngleAxis(FMath::FRandRange(-50.0f, 50.0f), FVector::UpVector);
+				C->SetPhysicsLinearVelocity(To * 55.0 + FVector(0.0, 0.0, 25.0));
+				C->SetPhysicsAngularVelocityInRadians(FVector::CrossProduct(FVector::UpVector, To) * 0.75);
+			}
 			if (Q.Still > 1.2) Freeze(I, true);
 			else if (C->GetComponentLocation().Z < GroundAt(C->GetComponentLocation()) - 300.0) { UE_LOG(LogVillage, Warning, TEXT("A piece fell out of the world.")); RemovePiece(I); }
 		}
@@ -1210,10 +2001,195 @@ void AVillageActor::TickKnocks(double Now)
 		if (Hit < 230.0 || Is.Size() > Was.Size() || Now - Q.Born < 0.12 || Now - Q.Knock < 0.35) continue;
 		Q.Knock = Now;
 		const double Weight = FMath::Clamp(Q.Volume / 9000.0, 0.05, 1.0) * FMath::Min(Hit / 500.0, 1.5);
-		const int32 Of = Q.Slab->panel->core == Rock ? Q.Slab->panel->front : Q.Slab->panel->core;
+		const int32 Of = Q.Tree ? RottenWood : Q.Slab->panel->core == Rock ? Q.Slab->panel->front : Q.Slab->panel->core;
+		Crash(Q, Was, Hit);
 		if (Weight > 0.08) AddDust(FVector(C->Bounds.Origin.X, C->Bounds.Origin.Y, C->Bounds.GetBox().Min.Z + 3.0), FVector::UpVector * 0.3, Of, 0.7 * Weight);
 		if (++Heard <= 2 && Now - KnockClock > 0.05) { KnockClock = Now; OnBlow.Broadcast(C->Bounds.Origin, Of, FMath::Clamp(Weight, 0.1, 1.0) - 1.05); }
 	}
+}
+
+/** What is heavy and falls from high breaks what it lands on: a tree goes through a fence, a chimney through a floor. */
+void AVillageActor::Crash(FPiece& Q, const FVector& Was, double Hit)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	UVillageMeshComponent* C = Q.Part.Get();
+	const double Mass = C->GetMass();
+	if (Mass < 55.0 || Hit < 380.0 || Q.Blows >= 4 || Now < CrashClock || Waiting.Num() > 3) return;
+	TArray<FHitResult> On;
+	FComponentQueryParams Q2(SCENE_QUERY_STAT(VillageCrash));
+	Q2.AddIgnoredComponent(C);
+	const FVector Way = Was.GetSafeNormal(), At = C->GetComponentLocation();
+	GetWorld()->ComponentSweepMulti(On, C, At - Way * 4.0, At + Way * 22.0, C->GetComponentQuat(), Q2);
+	const UVillageBody* Best = nullptr;
+	FHitResult Where;
+	for (const FHitResult& H : On)
+		if (const UVillageBody* B = Cast<UVillageBody>(H.GetComponent()); B && B->Panel != INDEX_NONE && (!Best || H.Time < Where.Time)) { Best = B; Where = H; }
+	if (!Best) return;
+	const Panel& P = World3->ThePlan.panels[Best->Panel];
+	const V3 In = Plain(Where.ImpactPoint) - P.origin;
+	FWork W;
+	W.Panel = Best->Panel;
+	W.U = FMath::Clamp(In.dot(P.U), 1.0, P.width - 1.0);
+	W.V = FMath::Clamp(In.dot(P.V), 1.0, P.height - 1.0);
+	W.bBack = Plain(Way).dot(P.N) > 0.0;
+	W.Way = Way;
+	W.Hit = Where.ImpactPoint;
+	W.Power = FMath::Clamp(FMath::Sqrt(Mass / 150.0) * Hit / 480.0, 0.5, 2.6);
+	++Q.Blows;
+	CrashClock = Now + 0.12;
+	UE_LOG(LogVillage, Verbose, TEXT("%.0f kg fell on %s."), Mass, *Describe(Best));
+	Begin(MoveTemp(W));
+}
+
+/** Loose pieces that run into the person: they bounce off the body's own shape (AVillageWalker::Shell), and it is felt. */
+void AVillageActor::TickBumps(double Now)
+{
+	FVector Body;
+	float Radius, Half;
+	if (!OnBumped.IsBound() || !BodyOfPerson(Body, Radius, Half)) return;
+	const bool bWalks = GetWorld()->GetFirstPlayerController()->GetCharacter()->GetVelocity().SizeSquared2D() > 900.0;
+	const FVector Feet = Body + FVector(0.0, 0.0, 7.0);
+	if (bWalks)
+		for (int32 I = 0; I < RestBodies.Num(); ++I)                          // and so is what has lain there since long ago
+			if (const UVillageBody* B = RestBodies[I]; B && FVector::DistSquared(B->Bounds.Origin, Body) < FMath::Square(Half + 60.0) && World3->Rests[I].Piece.Volume < 9000.0
+				&& B->Bounds.GetBox().Max.Z > Body.Z - Half + 13.0 && MeetsBody(Feet, Radius + 2.0f, Half - 6.0f, B)) WakeRest(I);
+	for (int32 I = 0; I < Pieces.Num(); ++I)
+	{
+		FPiece& Q = Pieces[I];
+		const UVillageMeshComponent* C = Q.Part.Get();
+		if (!C || I == Held) continue;
+		if (Q.bFrozen)
+		{                                                                     // small ones that lie in the way are kicked aside
+			if (bWalks && Q.Volume < 9000.0 && C->Bounds.GetBox().Max.Z > Body.Z - Half + 13.0 && MeetsBody(Body + FVector(0.0, 0.0, 7.0), Radius + 2.0f, Half - 6.0f, C)) { const FBox Was = C->Bounds.GetBox(); Freeze(I, false); WakeOn(Was); }
+			continue;
+		}
+		if (Q.bPassing || Now - Q.Bump < 0.8 || Now - LastBump < 0.22 || GetWorld()->GetTimeSeconds() - Q.Born < 0.3) continue;      // what the own blow throws up is no surprise
+		const FVector Speed = Q.Speed;                                        // a frame ago, before it bounced
+		const FVector Off = Body - C->Bounds.Origin;
+		if (Speed.SizeSquared() < 260.0 * 260.0 || (Speed | Off) <= 0.0 || C->Bounds.GetBox().Max.Z < Body.Z - Half + 35.0 || !MeetsBody(Body, Radius + 5.0f, Half + 5.0f, C)) continue;
+		Q.Bump = LastBump = Now;
+		OnBumped.Broadcast(C->Bounds.Origin, Speed, C->GetMass());
+	}
+}
+
+// ---- Trees ---------------------------------------------------------------------------------------------------------------
+
+void AVillageActor::SetGreen(FStanding& Parts, const FVector& At, const FVillageMeshPtr& Wood, const FVillageMeshPtr& Leaves)
+{
+	for (const bool bWood : { true, false })
+	{
+		TWeakObjectPtr<UVillageMeshComponent>& C = bWood ? Parts.Wood : Parts.Leaves;
+		const FVillageMeshPtr& M = bWood ? Wood : Leaves;
+		if (C.IsValid()) { C->SetMesh(M); continue; }
+		if (!M.IsValid() || !M->NumTriangles) continue;
+		C = NewPart(bWood ? (UMaterialInterface*)Skin : PlantMaterial.Get());
+		C->SetRelativeLocation(At);
+		C->SetMesh(M);
+		C->CastShadow = bWood;
+		C->bUseAsOccluder = false;
+		C->RegisterComponent();
+	}
+}
+
+/** The tree or bush a blow meets, if it is nearer than what else was hit. */
+int32 AVillageActor::PlantAt(const FVector& Eyes, const FVector& Way, double Reach, const FHitResult* Hit, FVector& At) const
+{
+	const std::vector<Plant>& All = World3->ThePlan.plants;
+	const UPrimitiveComponent* On = Hit ? Hit->GetComponent() : nullptr;
+	if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(On); C && C->Plant != INDEX_NONE) { At = Hit->ImpactPoint; return C->Plant; }
+	double Best = Hit && On ? Hit->Distance : Reach;
+	int32 Is = INDEX_NONE;
+	if (On && On == EdgePart.Get())
+	{
+		double Near = 160.0;
+		for (int32 K = 0; K < (int32)All.size(); ++K)
+			if (const double D = FVector::Dist2D(Vec(All[K].at), Hit->ImpactPoint); All[K].type != PlantType::Bush && D < Near) { Near = D; Is = K; At = Hit->ImpactPoint; }
+	}
+	// Bushes are walked through, so nothing but this finds them: a ball around their middle.
+	for (int32 K = 0; K < (int32)All.size(); ++K)
+	{
+		const Plant& P = All[K];
+		if (P.type != PlantType::Bush || Bared.Contains(K)) continue;
+		const double Ball = 0.36 * P.height + 8.0;
+		const FVector Off = Vec(P.at) + FVector(0.0, 0.0, 0.45 * P.height) - Eyes;
+		const double Along = Off | Way;
+		if (Along < 0.0 || Along - Ball > Best || (Off - Way * Along).SizeSquared() > Ball * Ball) continue;
+		const double D = FMath::Max(10.0, Along - 0.5 * Ball);
+		if (D < Best) { Best = D; Is = K; At = Eyes + Way * D; }
+	}
+	return Is;
+}
+
+bool AVillageActor::FindPlant(bool bBush, int32 Skip, const FVector& From, FTransform& View) const
+{
+	if (!World3.IsValid()) return false;
+	TArray<TPair<double, int32>> All;
+	const std::vector<Plant>& P = World3->ThePlan.plants;
+	for (int32 K = 0; K < (int32)P.size(); ++K) if ((P[K].type == PlantType::Bush) == bBush && !Standing.Contains(K)) All.Emplace(FVector::Dist2D(Vec(P[K].at), From), K);
+	All.Sort([](const TPair<double, int32>& A, const TPair<double, int32>& B) { return A.Key < B.Key; });
+	if (!All.IsValidIndex(Skip)) return false;
+	Timber Shape;
+	growPlant(World3->ThePlan, All[Skip].Value, P[All[Skip].Value].at, nullptr, nullptr, nullptr, &Shape);
+	FVector Foot = Vec(P[All[Skip].Value].at);
+	if (!bBush && Shape.length > 0.0) { const FVector Trunk = Vec(Shape.middle(95.0 / Shape.length)); Foot = FVector(Trunk.X, Trunk.Y, Foot.Z); }
+	const FVector Out = (From - Foot).GetSafeNormal2D();
+	const FVector Eye = FVector(Foot.X, Foot.Y, 0.0) + Out * 125.0;
+	const FVector Stand(Eye.X, Eye.Y, GroundAt(Eye) + 164.0), Aim = Foot + FVector(0.0, 0.0, bBush ? 0.45 * P[All[Skip].Value].height : 95.0);
+	View = FTransform((Aim - Stand).Rotation(), Stand);
+	return true;
+}
+
+bool AVillageActor::FindFallen(bool bLongAgo, int32 Skip, FTransform& View)
+{
+	if (!bReady) return false;
+	const int32 Num = bLongAgo ? RestBodies.Num() : Pieces.Num();
+	for (int32 I = 0; I < Num; ++I)
+	{
+		const UPrimitiveComponent* C = bLongAgo ? (const UPrimitiveComponent*)RestBodies[I] : Pieces[I].bThrough || Pieces[I].Tree || !Pieces[I].bFrozen ? nullptr : Pieces[I].Part.Get();
+		if (!C) continue;
+		for (int32 K = 0; K < 8; ++K)
+		{
+			const FVector To = C->Bounds.Origin, Eye = To + FVector(75.0 * FMath::Cos(K * UE_PI / 4), 75.0 * FMath::Sin(K * UE_PI / 4), 172.0), Way = (To - Eye).GetSafeNormal();
+			const FVillageGrip G = Feel(Eye, Way, 240.0);
+			if (G.What != EVillageGrip::PickUp || (bLongAgo ? G.Rest : G.Piece) != I || !MakeRoom(Eye - FVector(0.0, 0.0, 75.0), 32.0f, 88.0f, nullptr)) continue;
+			if (--Skip >= 0) break;
+			View = FTransform(Way.Rotation(), Eye);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool AVillageActor::DropOn(const FVector& At, double Side)
+{
+	// A square cut out of some wall, as a blow would have knocked it out.
+	if (!bReady || Running.IsValid()) return false;
+	const Structure& S = World3->Parts;
+	for (size_t K = 0; K < S.slabs.size(); ++K)
+	{
+		const Panel& P = World3->ThePlan.panels[K];
+		if (P.kind != Kind::Wall || P.fixed || S.slabs[K].touched || P.width < Side + 60.0 || P.height < Side + 60.0 || !stuffOf(P.core).density) continue;
+		std::shared_ptr<Slab> Q = std::make_shared<Slab>(S.slabs[K]);
+		Q->loose = Q->touched = true;
+		Q->solids = 0;
+		const int N = (int)(Side / Cell), I0 = 5, J0 = Q->h / 2 - N / 2;
+		for (int J = 0; J < Q->h; ++J) for (int I = 0; I < Q->w; ++I)
+		{
+			uint8_t& C = Q->cell[(size_t)J * Q->w + I];
+			if (I < I0 || I >= I0 + N || J < J0 || J >= J0 + N) C &= ~Slab::Solid;
+			Q->solids += (C & Slab::Solid) != 0;
+		}
+		if (Q->solids < N * N) continue;
+		Outcome O;
+		Piece One;
+		One.slab = Q; One.panel = (int)K; One.speed = 0; One.middle = Q->middle();
+		O.pieces.push_back(One);
+		FVillageNews News;
+		FVillageWorld::AddPieces(O, FVector::DownVector, K, News);
+		for (const FVillageNewPiece& N1 : News.Pieces) AddPiece(N1, FTransform(FRotator(12.0, 40.0, 25.0), At), FVector::ZeroVector);
+		return News.Pieces.Num() > 0;
+	}
+	return false;
 }
 
 bool AVillageActor::FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View) const
@@ -1230,7 +2206,7 @@ bool AVillageActor::FindPart(int32 KindOf, int32 Front, double Distance, FTransf
 		for (const double F : { 0.5, 0.3, 0.7 })
 		{
 			const double U = F * Q.width, V = Q.kind == Kind::Wall ? FMath::Min(140.0, 0.5 * Q.height) : 0.5 * Q.height;
-			int32 Around = 0;
+			int32 Around = S.solid((int32)(U / Cell), (int32)(V / Cell));          // a rail is three cells high
 			for (int32 J = -14; J <= 14; J += 4) for (int32 I = -14; I <= 14; I += 4) Around += S.solid((int32)(U / Cell) + I, (int32)(V / Cell) + J);
 			const FVector Spot = Vec(Q.at(U, V)), Out = Vec(Q.N), Eye = Spot + Out * Distance;
 			if (Around <= Best || Eye.Z < GroundAt(Eye) + 40.0) continue;
@@ -1252,6 +2228,7 @@ FString AVillageActor::Describe(const UPrimitiveComponent* Part) const
 		const Panel& P = World3->ThePlan.panels[B->Panel];
 		return FString::Printf(TEXT("%s %d of house %d, %.0f by %.0f by %.0f cm, %.0f%% left"), Kinds[(int32)P.kind], B->Panel, P.building, P.width, P.height, P.thick, 100.0 * World3->Parts.slabs[B->Panel].solids / FMath::Max(1, World3->Parts.slabs[B->Panel].w * World3->Parts.slabs[B->Panel].h));
 	}
+	if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Part); C && C->Plant != INDEX_NONE) return TEXT("a tree");
 	if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Part); C && C->Debris != INDEX_NONE) return FString::Printf(TEXT("a loose piece of %.0f kg"), C->GetMass());
 	return Part->GetName();
 }

@@ -130,7 +130,7 @@ namespace village
 		return panel->thick >= 24 && (panel->kind == Kind::Wall || panel->kind == Kind::Garden) && (f == Family::Brick || f == Family::Stone);
 	}
 	int Slab::level(uint8_t c, bool back) const { return c & (back ? HalfBack : HalfFront) ? 2 : (c & (back ? BareBack : BareFront)) && layered(back) ? 1 : 0; }
-	double Slab::depth(int l) const { return l == 2 ? 0.5 * panel->thick : l == 1 ? (panel->kind == Kind::Roof ? std::min(6.0, 0.4 * panel->thick) : std::min(1.8, 0.25 * panel->thick)) : 0; }
+	double Slab::depth(int l) const { return l == 2 ? 0.5 * panel->thick : l == 1 ? (panel->kind == Kind::Roof ? std::min(3.2, 0.34 * panel->thick) : std::min(1.8, 0.25 * panel->thick)) : 0; }
 	Frame Slab::frame(Material m, bool) const
 	{
 		const Stuff& s = stuffOf(m);
@@ -143,9 +143,9 @@ namespace village
 		if (built(s.family) && !s.upright && std::fabs(panel->V.z) > 0.99) f.v0 = fraction(-panel->origin.z / s.tile);
 		return f;
 	}
-	int64_t Slab::unitOf(int i, int j) const
+	int64_t Slab::unitOf(int i, int j) const { return unitOf(i, j, bulkOf(*panel)); }
+	int64_t Slab::unitOf(int i, int j, Material m) const
 	{
-		const Material m = bulkOf(*panel);
 		const V2 t = frame(m, false).at((i + oi + 0.5) * Cell, (j + oj + 0.5) * Cell);
 		int64_t row, unit;
 		joints->unitAt(m, t.x, t.y, row, unit);
@@ -267,8 +267,29 @@ namespace village
 				}
 			}
 			for (int c = 0; c < w * h; ++c) if (gone[c]) { cell[c] &= ~Solid; touched = true; }
+			slideTiles();
 		}
 		for (const uint8_t c : cell) solids += (c & Solid) != 0;
+	}
+
+	void Slab::slideTiles()
+	{
+		if (panel->kind != Kind::Roof || !layered(false) || stuffOf(layer(false)).family != Family::Tile) return;
+		const Material m = layer(false);
+		std::vector<int64_t> over;                                             // tiles over a place where there is no board
+		for (int c = 0; c < w * h; ++c)
+		{
+			if ((cell[c] & (Shape | Solid)) != Shape) continue;
+			const int i = c % w, j = c / w;
+			bool rim = false;
+			for (int k = 0; k < 4; ++k) rim |= solid(i + (k == 0) - (k == 1), j + (k == 2) - (k == 3));
+			if (rim) over.push_back(unitOf(i, j, m));
+		}
+		if (over.empty()) return;
+		std::sort(over.begin(), over.end());
+		over.erase(std::unique(over.begin(), over.end()), over.end());
+		for (int c = 0; c < w * h; ++c)
+			if ((cell[c] & Solid) && !(cell[c] & BareFront) && std::binary_search(over.begin(), over.end(), unitOf(c % w, c / w, m))) { cell[c] |= BareFront; touched = true; }
 	}
 
 	V2 Slab::middle() const
@@ -772,25 +793,35 @@ namespace village
 
 	// ---- Surfaces ---------------------------------------------------------------------------------------------------
 
+	/** Along its lower edge; the beam under a stair only at its foot. */
+	bool Slab::onGround(int i, int j) const { return panel->grounded && j < 3 && (std::fabs(panel->U.z) < 0.2 || std::fabs(panel->U.z) > 0.98 || i < 6 || panel->kind != Kind::Beam); }
+
+	void Slab::lights(bool inside, uint8_t& front, uint8_t& back) const
+	{
+		const Panel& P = *panel;
+		front = back = 255;
+		if (P.building >= 0 && inside)
+			switch (P.kind)
+			{
+			case Kind::Wall: back = 95; if (P.thick < 20 && P.front == GreyPlaster) front = 95; break;
+			case Kind::Roof: back = 80; break;
+			case Kind::Floor: front = 110; back = 80; break;
+			case Kind::Beam: case Kind::Prop: front = back = 100; break;
+			case Kind::Step: if (P.front != Cobble && P.front != Ashlar) front = back = 110; break;
+			case Kind::Door: front = 200; back = 150; break;
+			default: break;
+			}
+	}
+	uint8_t Slab::damp(double v) const { return (uint8_t)(204 * clamp(panel->moss * (1.12 - 0.5 * v / std::max(1.0, panel->height)), 0.0, 1.0)); }
+
 	void Slab::mesh(const V3& origin, bool inside, Mesh& out) const
 	{
 		if (!solids) return;
 		const Panel& P = *panel;
 		const double T = P.thick;
 		const bool lf = layered(false), lb = layered(true);
-		// How much sky each side sees.
-		uint8_t frontLight = 255, backLight = 255;
-		if (P.building >= 0 && inside)
-			switch (P.kind)
-			{
-			case Kind::Wall: backLight = 95; if (P.thick < 20 && P.front == GreyPlaster) frontLight = 95; break;
-			case Kind::Roof: backLight = 80; break;
-			case Kind::Floor: frontLight = 110; backLight = 80; break;
-			case Kind::Beam: case Kind::Prop: frontLight = backLight = 100; break;
-			case Kind::Step: if (P.front != Cobble && P.front != Ashlar) frontLight = backLight = 110; break;
-			case Kind::Door: frontLight = 200; backLight = 150; break;
-			default: break;
-			}
+		uint8_t frontLight, backLight;
+		lights(inside, frontLight, backLight);
 		const uint8_t sideLight = (uint8_t)((frontLight + backLight) / 2);
 		// What a break shows is not what the weathered face shows (SKIN in unreal/setup_village.py): 30 is rock in the colour of
 		// sandstone, 31 baked clay full of grit, 32 the grey stone of the oldest walls.
@@ -808,8 +839,6 @@ namespace village
 			out.vertices.push_back({ (float)p.x, (float)p.y, (float)p.z, (float)n.x, (float)n.y, (float)n.z, (float)a.x, (float)a.y, (float)a.z, (float)b.x, (float)b.y, (float)b.z,
 				(float)tex.x, (float)tex.y, shown(m, broken), light, broken, crack });
 		};
-		// Moss: thick at the foot of a wall, thinner above; on a roof it is the eaves that stay wet.  255 is kept for cracks.
-		const auto damp = [&](double v) { return (uint8_t)(204 * clamp(P.moss * (1.12 - 0.5 * v / std::max(1.0, P.height)), 0.0, 1.0)); };
 		// Which way the texture grows on a face spanned by U and V.
 		const auto axes = [](const Frame& f, const V3& u, const V3& v, V3& a, V3& b) { if (f.turned) { a = v; b = u; } else { a = u; b = v * -1; } };
 
@@ -956,7 +985,13 @@ namespace village
 				const uint8_t c = cell[a.cell];
 				const bool broken = a.side == Broken;
 				const Material m = broken ? core : P.kind == Kind::Roof ? core : lf ? P.front : core == Rock ? P.front : core;
-				edge(z, a, b, depth(level(c, false)), T - depth(level(c, true)), broken, V2{ b.u - a.u, b.v - a.v }, m, broken ? 255 : 0);
+				double t0 = depth(level(c, false));
+				if (P.kind == Kind::Roof && lf && !level(c, false))
+				{                                                             // the tiles, and the boards they lie on
+					edge(z, a, b, 0, depth(1), broken, V2{ b.u - a.u, b.v - a.v }, P.front, broken ? 40 : 0);
+					t0 = depth(1);
+				}
+				edge(z, a, b, t0, T - depth(level(c, true)), broken, V2{ b.u - a.u, b.v - a.v }, m, broken ? 255 : 0);
 			}
 		}
 
@@ -1023,6 +1058,179 @@ namespace village
 						}
 					}
 				}
+	}
+
+	namespace
+	{
+		/** How a stone of a material stands out of its wall: how far (cm), how wide the joint beside it is, and how much of its corners is worn off. */
+		struct Stand { double out, joint, round; };
+		Stand standOf(Material m)
+		{
+			switch (m)
+			{
+			case OldBrick: case MossyStone: return { 1.3, 0.75, 0.10 };
+			case RedBrick: case MossyBrick: case WhiteBrick: return { 0.75, 0.5, 0 };
+			case Ashlar: case MossyAshlar: return { 1.7, 0.8, 0.06 };
+			case GreyStone: return { 1.9, 0.8, 0.13 };
+			case FieldStone: return { 2.7, 1.0, 0.18 };
+			case Cobble: return { 1.0, 0.9, 0.2 };
+			case ClayTile: return { 2.0, 0.35, 0 };
+			case SlateTile: return { 1.3, 0.25, 0 };
+			default: return { 0, 0, 0 };
+			}
+		}
+	}
+
+	bool Slab::raises(bool back) const
+	{
+		const Panel& P = *panel;
+		if (loose || (P.kind != Kind::Wall && P.kind != Kind::Garden && P.kind != Kind::Chimney && P.kind != Kind::Step && P.kind != Kind::Roof)) return false;
+		if (P.kind == Kind::Roof) return !back && stuffOf(P.front).family == Family::Tile;
+		return standOf(layer(back)).out > 0 || standOf(P.core).out > 0;
+	}
+
+	void Slab::raise(const V3& origin, bool inside, bool back, Mesh& out) const
+	{
+		const Panel& P = *panel;
+		if (!solids || !raises(back)) return;
+		uint8_t frontLight, backLight;
+		lights(inside, frontLight, backLight);
+		const bool mirrored = (P.U.cross(P.V).dot(P.N) < 0) != WindingOut;
+		for (int l = 0; l < 3; ++l)
+		{
+			if (l && !touched && !layered(back)) continue;
+			const Material m = l == 0 ? layer(back) : l == 1 ? under() : P.core;
+			const Stuff& s = stuffOf(m);
+			const Stand how = standOf(m);
+			if (how.out <= 0 || !s.across || !s.down || (P.kind == Kind::Roof) != (s.family == Family::Tile) || (s.family == Family::Tile && (back || l))) continue;
+			const Frame f = frame(m, back);
+			const double k = 1.0 / s.tile, sink = depth(l), W = P.width, H = P.height;
+			const V3 n = back ? P.N * -1 : P.N, a = f.turned ? P.V : P.U, b = f.turned ? P.U : P.V * -1;
+			const uint8_t light = back ? backLight : frontLight, broken = l == 0 ? 0 : l == 1 ? 60 : 200;
+			const bool dry = back && P.kind == Kind::Wall && P.building >= 0;
+			/** A place on the slab from one in the texture. */
+			const auto place = [&](double x, double y) { return f.turned ? V2{ (y - f.v0) / k, (x - f.u0) / k } : V2{ (x - f.u0) / k, (f.v0 - y) / k }; };
+			const V2 corner[4] = { f.at(0, 0), f.at(W, 0), f.at(0, H), f.at(W, H) };
+			double r0 = 1e18, r1 = -1e18;
+			for (const V2& c : corner) { const double r = joints->rowAt(m, c.x, c.y); r0 = std::min(r0, r); r1 = std::max(r1, r); }
+			for (int64_t row = (int64_t)std::floor(r0) - 1; row <= (int64_t)std::floor(r1) + 1; ++row)
+			{
+				double c0 = 1e18, c1 = -1e18;
+				for (const V2& c : corner) { const double o = joints->alongAt(m, c.x, c.y, row); c0 = std::min(c0, o); c1 = std::max(c1, o); }
+				const double low = (joints->levelOf(m, row) - joints->shiftV[m]) / s.down, high = (joints->levelOf(m, row + 1) - joints->shiftV[m]) / s.down;
+				const double shift = joints->shiftU[m] + fraction(row * s.bond);
+				for (int64_t unit = (int64_t)std::floor(c0) - 1; unit <= (int64_t)std::floor(c1) + 1; ++unit)
+				{
+					const double from = (joints->jointOf(m, row, unit) - shift) / s.across, to = (joints->jointOf(m, row, unit + 1) - shift) / s.across;
+					const V2 p = s.upright ? place(low, from) : place(from, low), q = s.upright ? place(high, to) : place(to, high);
+					double u0 = std::min(p.x, q.x), u1 = std::max(p.x, q.x), v0 = std::min(p.y, q.y), v1 = std::max(p.y, q.y);
+					if (u1 < 2 || v1 < 2 || u0 > W - 2 || v0 > H - 2) continue;
+					// Its cells: all of them there, or a straight part of them.
+					const int i0 = (int)std::ceil(u0 / Cell - 0.5), i1 = (int)std::ceil(u1 / Cell - 0.5) - 1, j0 = (int)std::ceil(v0 / Cell - 0.5), j1 = (int)std::ceil(v1 / Cell - 0.5) - 1;
+					int a0 = 1 << 30, a1 = -1, b0 = 1 << 30, b1 = -1, here = 0;
+					bool torn = false;
+					for (int j = std::max(0, j0); j <= std::min(h - 1, j1); ++j)
+						for (int i = std::max(0, i0); i <= std::min(w - 1, i1); ++i)
+						{
+							const size_t c = (size_t)j * w + i;
+							if (!(cell[c] & Shape)) continue;
+							if (!(cell[c] & Solid) || level(cell[c], back) != l) { torn = true; continue; }
+							++here; a0 = std::min(a0, i); a1 = std::max(a1, i); b0 = std::min(b0, j); b1 = std::max(b1, j);
+						}
+					if (!here || here != (a1 - a0 + 1) * (b1 - b0 + 1)) continue;
+					if (touched)
+						for (int j = b0; j <= b1 && !torn; ++j)
+							for (int i = a0; i <= a1 && !torn; ++i) torn = (i < a1 && crackRight[(size_t)j * w + i]) || (j < b1 && crackUp[(size_t)j * w + i]);
+					if (torn) continue;
+					// Where it is cut by an opening or the end of the wall it reaches up to there, without a joint.
+					const bool endL = a0 > i0 || u0 < 0, endR = a1 < i1 || u1 > W, endB = b0 > j0 || v0 < 0, endT = b1 < j1 || v1 > H;
+					if (endL) u0 = std::max(0.0, a0 * Cell);
+					if (endR) u1 = std::min(W, (a1 + 1) * Cell);
+					if (endB) v0 = std::max(0.0, b0 * Cell);
+					if (endT) v1 = std::min(H, (b1 + 1) * Cell);
+					if (!P.top.empty() && v1 > std::min(P.topAt(u0), P.topAt(u1)) - 1) continue;
+					const uint64_t name = hashOf(salt, 90 + back, (uint64_t)row, (uint64_t)unit);
+					const auto chance = [&](int which) { return unitHash(mix(name + (uint64_t)which * 0x9E3779B97F4A7C15ull)); };
+					const auto put = [&](double u, double v, double up, const V3& way)
+					{
+						const V3 at = P.at(u, v, back ? P.thick - sink + up : sink - up) - origin;
+						const V2 t = f.at(u, v);
+						out.vertices.push_back({ (float)at.x, (float)at.y, (float)at.z, (float)way.x, (float)way.y, (float)way.z, (float)a.x, (float)a.y, (float)a.z, (float)b.x, (float)b.y, (float)b.z,
+							(float)t.x, (float)t.y, (uint8_t)m, light, broken, dry ? (uint8_t)0 : damp(v) });
+					};
+					const auto tri = [&](uint32_t x, uint32_t y, uint32_t z) { out.indices.push_back(x); out.indices.push_back(back != mirrored ? z : y); out.indices.push_back(back != mirrored ? y : z); };
+					const uint32_t first = (uint32_t)out.vertices.size();
+					const double wide = u1 - u0, tall = v1 - v0;
+					if (s.family == Family::Tile)
+					{
+						// It lies on the tile below it: its lower edge stands off by the thickness of that one, its upper edge is under the next.
+						if (wide < 4 || tall < 5) continue;
+						const double g = how.joint, lift = how.out * (0.75 + 0.5 * chance(1)), skew = 0.5 * (chance(2) - 0.5), arch = m == ClayTile ? 1.9 : 0;
+						constexpr int Steps = 4;
+						const int steps = arch > 0 ? Steps : 1;
+						for (int row2 = 0; row2 < 2; ++row2)
+							for (int c = 0; c <= steps; ++c)
+							{
+								const double x = (double)c / steps, bend = arch * (1 - (2 * x - 1) * (2 * x - 1)), turn = arch * (2 * x - 1) * 4 / wide;
+								put(u0 + g + (wide - 2 * g) * x, row2 ? v1 : v0 + 0.3, (row2 ? 0.15 : lift + skew * (x - 0.5)) + bend, (n + P.U * turn - P.V * (-lift / tall)).unit());
+							}
+						for (int c = 0; c < steps; ++c) { const uint32_t o = first + c, t = o + steps + 1; tri(o, o + 1, t + 1); tri(o, t + 1, t); }
+						// its lower edge
+						const uint32_t lip = (uint32_t)out.vertices.size();
+						const V3 down = (P.V * -1 + n * 0.25).unit();
+						for (int row2 = 0; row2 < 2; ++row2)
+							for (int c = 0; c <= steps; ++c)
+							{
+								const double x = (double)c / steps, bend = arch * (1 - (2 * x - 1) * (2 * x - 1));
+								put(u0 + g + (wide - 2 * g) * x, v0 + 0.3, row2 ? lift + skew * (x - 0.5) + bend : -0.2, down);
+							}
+						for (int c = 0; c < steps; ++c) { const uint32_t o = lip + c, t = o + steps + 1; tri(o, o + 1, t + 1); tri(o, t + 1, t); }
+						// and its sides
+						for (const bool right : { false, true })
+						{
+							const uint32_t o = (uint32_t)out.vertices.size();
+							const V3 way = (P.U * (right ? 1 : -1) + n * 0.25).unit();
+							const double u = right ? u1 - g : u0 + g;
+							put(u, v0 + 0.3, -0.2, way); put(u, v1, -0.2, way); put(u, v1, 0.15, way); put(u, v0 + 0.3, lift + skew * (right ? 0.5 : -0.5), way);
+							if (right) { tri(o, o + 1, o + 2); tri(o, o + 2, o + 3); } else { tri(o, o + 2, o + 1); tri(o, o + 3, o + 2); }
+						}
+						continue;
+					}
+					const double stand = how.out * (0.45 + 1.1 * chance(1)) * (l == 2 ? 0.8 : 1), slope = 0.45 + 0.75 * stand;
+					const auto gap = [&](bool end, int which) { return end ? 0.15 : how.joint * (0.6 + 0.8 * chance(which)); };
+					const double x0 = u0 + gap(endL, 2), x1 = u1 - gap(endR, 3), y0 = v0 + gap(endB, 4), y1 = v1 - gap(endT, 5);
+					if (x1 - x0 < 2 * slope + 2.5 || y1 - y0 < 2 * slope + 1.8) continue;
+					// It leans a little, as nobody lays two alike.
+					const double leanU = (chance(6) - 0.5) * 0.5 * stand / (x1 - x0), leanV = (chance(7) - 0.5) * 0.7 * stand / (y1 - y0);
+					const V3 top = (n - P.U * leanU - P.V * leanV).unit();
+					const double um = 0.5 * (x0 + x1), vm = 0.5 * (y0 + y1);
+					V2 rim[8]; int count = 0;
+					const double worn = how.round * std::min(x1 - x0, y1 - y0);
+					const V2 at[4] = { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };
+					const bool cut[4] = { endL || endB, endR || endB, endR || endT, endL || endT };
+					for (int c = 0; c < 4; ++c)
+					{
+						const V2 p2 = at[c], before = at[(c + 3) % 4], after = at[(c + 1) % 4];
+						if (worn < 0.4 || cut[c]) { rim[count++] = p2; continue; }
+						const double r = worn * (0.5 + chance(8 + c)), t = worn * (0.5 + chance(12 + c));
+						rim[count++] = p2 + (before - p2).unit() * r;
+						rim[count++] = p2 + (after - p2).unit() * t;
+					}
+					for (int ring = 0; ring < 2; ++ring)
+						for (int c = 0; c < count; ++c)
+						{
+							const V2 p2 = rim[c], in{ um - p2.x, vm - p2.y };
+							const V2 side = V2{ -in.x / (x1 - x0), -in.y / (y1 - y0) }.unit();
+							if (!ring) { put(p2.x, p2.y, -0.15, (P.U * side.x + P.V * side.y + n * 0.45).unit()); continue; }
+							const double x = p2.x + clamp(in.x, -slope, slope), y = p2.y + clamp(in.y, -slope, slope);
+							put(x, y, stand + leanU * (x - um) + leanV * (y - vm), (top + (P.U * side.x + P.V * side.y) * 0.22).unit());
+						}
+					const uint32_t upper = first + count;
+					for (int c = 0; c < count; ++c) { const uint32_t o = first + c, e = first + (c + 1) % count; tri(o, e, e + count); tri(o, e + count, o + count); }
+					for (int c = 1; c + 1 < count; ++c) tri(upper, upper + c, upper + c + 1);
+				}
+			}
+		}
 	}
 
 	void Slab::boxes(std::vector<BoxShape>& out, int most) const
@@ -1135,11 +1343,16 @@ namespace village
 		};
 		for (const Link& l : links[panel])
 		{
+			if (s.panel->kind == Kind::Floor)
+			{                                                             // what stands on a floor does not hold it, and one on the ground is held at its rim at most
+				const int i = (int)std::floor(l.here.x / Cell), j = (int)std::floor(l.here.y / Cell);
+				if (!l.rests || (s.panel->grounded && i > 3 && j > 3 && i < s.w - 4 && j < s.h - 4)) continue;
+			}
 			bool there = false;
 			near(slabs[l.other], l.there, [&](int) { there = true; });
 			if (there) near(s, l.here, [&](int c) { held[c] = 1; });
 		}
-		if (s.panel->grounded) for (int j = 0; j < std::min(3, s.h); ++j) for (int i = 0; i < s.w; ++i) if (s.solid(i, j)) held[(size_t)j * s.w + i] = 1;
+		if (s.panel->grounded) for (int j = 0; j < std::min(3, s.h); ++j) for (int i = 0; i < s.w; ++i) if (s.solid(i, j) && s.onGround(i, j)) held[(size_t)j * s.w + i] = 1;
 	}
 
 	void Structure::features(int panel, double u, double v, Tool tool, double angle, double power, float* out, int& i0, int& j0) const
@@ -1254,6 +1467,7 @@ namespace village
 					}
 			}
 		}
+		s.slideTiles();
 		s.touched = true;
 		out.changed.push_back(panel);
 	}
@@ -1288,7 +1502,7 @@ namespace village
 				out.crumbs.push_back({ spot + side * d + out3 * 2, out3 * r.range(60, 260) + side * r.range(20, 170) + V3{ 0, 0, r.range(0, 120) }, (float)r.range(0.6, big), (uint8_t)m });
 			}
 		};
-		if (P.fixed || !s.solids) { dust(4, P.front, 1.6); return; }
+		if ((P.fixed && !s.leaves()) || !s.solids) { dust(4, P.front, 1.6); return; }
 		if (P.kind == Kind::Door) { s.shaken += power; if (!s.hung(s.solids)) out.changed.push_back(panel); }      // see settle
 
 		// The face first: plaster lets go of the wall, tiles slide off their boards.
@@ -1309,7 +1523,7 @@ namespace village
 					if (!(c & Slab::Solid) || (c & bare)) continue;
 					const double d = std::hypot((double)i - hi, (double)j - hj) / reach;
 					if (sf != Family::Tile) { if (d < 1 + 0.45 * noise(s.salt + 51, i / 3.5, j / 3.5)) { c |= bare; ++fell; } }
-					else if (d < 0.8) units.push_back(s.unitOf(i, j));
+					else if (d < 0.8) units.push_back(s.unitOf(i, j, skin));
 				}
 			if (sf == Family::Tile)
 			{
@@ -1318,7 +1532,7 @@ namespace village
 					for (int i = std::max(0, hi - n - 8); i <= std::min(s.w - 1, hi + n + 8); ++i)
 					{
 						uint8_t& c = s.cell[(size_t)j * s.w + i];
-						if (!(c & Slab::Solid) || (c & bare) || !std::binary_search(units.begin(), units.end(), s.unitOf(i, j))) continue;
+						if (!(c & Slab::Solid) || (c & bare) || !std::binary_search(units.begin(), units.end(), s.unitOf(i, j, skin))) continue;
 						c |= bare; ++fell;
 					}
 			}
@@ -1399,7 +1613,7 @@ namespace village
 		std::vector<int> label(s.cell.size(), -1);
 		std::vector<int> loose;
 		for (int j = loJ; j <= hiJ; ++j) for (int i = lo; i <= hiI; ++i) { const int c = j * s.w + i; if (s.solid(i, j) && !reach[c]) { label[c] = 0; loose.push_back(c); } }
-		if (!anythingHeld && (int)loose.size() > 40) { loose.clear(); std::fill(label.begin(), label.end(), -1); }      // settle brings it down whole
+		if (!anythingHeld && (int)loose.size() > 40 && !(P.kind == Kind::Floor && P.grounded)) { loose.clear(); std::fill(label.begin(), label.end(), -1); }      // settle brings it down whole
 
 		// Masonry and tiles go mostly by whole units, which leaves the wall in steps.
 		const Stuff& stuff = stuffOf(mat);
@@ -1575,10 +1789,12 @@ namespace village
 				std::vector<uint8_t> goes(count, 0);
 				std::vector<int> open(count, 0), all(count, 0);
 				for (const int c : loose) { ++all[label[c]]; open[label[c]] += (s.cell[c] & any) != 0; }
-				for (int k = 0; k < count; ++k) goes[k] = near[k] < through || 2 * open[k] > all[k];
+				for (int k = 0; k < count; ++k) goes[k] = !P.fixed && (near[k] < through || 2 * open[k] > all[k]);
 				std::vector<int> leaf(label.size(), -1);
 				bool some = false;
-				for (const int c : loose) if (!goes[label[c]] && !(s.cell[c] & any)) { leaf[c] = label[c]; label[c] = -1; some = true; }
+				for (const int c : loose)
+					if (!goes[label[c]] && !(s.cell[c] & any)) { leaf[c] = label[c]; label[c] = -1; some = true; }
+					else if (P.fixed) label[c] = -1;
 				bool rest = false;
 				for (const int c : loose) rest |= label[c] >= 0;
 				if (rest) take(panel, label, count, speed, out, false, r);
@@ -1683,6 +1899,51 @@ namespace village
 		}
 	}
 
+	double Structure::pull(int panel, double u, double v, bool back, double most, uint64_t salt, Outcome* out)
+	{
+		Slab& s = slabs[panel];
+		const Panel& P = *s.panel;
+		if ((P.fixed && !s.leaves()) || !s.solids) return 0;
+		int ci = (int)std::floor(u / Cell), cj = (int)std::floor(v / Cell);
+		if (!s.solid(ci, cj))
+		{
+			double best = 1e9; const int i0 = ci, j0 = cj;
+			for (int j = j0 - 2; j <= j0 + 2; ++j) for (int i = i0 - 2; i <= i0 + 2; ++i)
+				if (const double d = std::hypot(u - (i + 0.5) * Cell, v - (j + 0.5) * Cell); s.solid(i, j) && d < best) { best = d; ci = i; cj = j; }
+			if (best > 1e8) return 0;
+		}
+		const Material m = bulkOf(P);
+		const double each = Cell * Cell * P.thick / 1000 * stuffOf(P.core).density;       // kg of a cell
+		const bool board = !P.grounded && (P.kind == Kind::Prop || P.kind == Kind::Trim || P.kind == Kind::Fence || P.kind == Kind::Beam) && s.solids * each <= most;
+		if (!board && ((P.kind != Kind::Wall && P.kind != Kind::Garden && P.kind != Kind::Chimney) || !built(stuffOf(m).family) || !stuffOf(m).across)) return 0;
+		const int64_t unit = board ? 0 : s.unitOf(ci, cj);
+		std::vector<int> label(s.cell.size(), -1), cells{ cj * s.w + ci };
+		label[cells[0]] = 0;
+		const uint8_t near = back ? Slab::HalfBack : Slab::HalfFront;
+		double free = 0; int rim = 0;
+		for (size_t k = 0; k < cells.size(); ++k)
+		{
+			const int c = cells[k], i = c % s.w, j = c / s.w;
+			for (int d = 0; d < 4; ++d)
+			{
+				const int x = i + (d == 0) - (d == 1), y = j + (d == 2) - (d == 3);
+				if (s.solid(x, y) && (board || s.unitOf(x, y) == unit)) { if (int& l = label[(size_t)y * s.w + x]; l < 0) { l = 0; cells.push_back(y * s.w + x); } continue; }
+				++rim;
+				if (!s.shape(x, y)) free += d == 2 ? 1 : 0.2;                   // nothing lies on the top course; a window's edge was built to hold
+				else if (!s.solid(x, y) || (s.cell[(size_t)y * s.w + x] & near)) free += 1;
+				else if (d == 0 ? s.crackRight[c] : d == 1 ? s.crackRight[c - 1] : d == 2 ? s.crackUp[c] : s.crackUp[c - s.w]) free += 0.7;
+			}
+		}
+		if (!board && free < 0.33 * rim) return 0;
+		const bool halved = (s.cell[cells[0]] & (Slab::HalfFront | Slab::HalfBack)) != 0, half = !board && s.leaves() && !halved;
+		if (P.fixed && !half) return 0;
+		const double weight = cells.size() * each * (half || halved ? 0.5 : 1);
+		if (!out || weight > most) return weight;
+		Random r(hashOf(s.salt, 17, salt));
+		take(panel, label, 1, {}, *out, false, r, half ? near : 0);
+		return weight;
+	}
+
 	void Structure::settle(const std::vector<int>& panels, Outcome& out)
 	{
 		// Whole buildings: a beam may lose its last support two rooms away.
@@ -1690,7 +1951,14 @@ namespace village
 		for (const int p : panels)
 		{
 			const int b = plan->panels[p].building;
-			if (b < 0) { todo.push_back(p); continue; }
+			if (b < 0)
+			{                                                                 // a fence as far as its rails reach
+				size_t next = todo.size();
+				todo.push_back(p);
+				for (; next < todo.size(); ++next)
+					for (const Link& l : links[todo[next]]) if (std::find(todo.begin(), todo.end(), l.other) == todo.end()) todo.push_back(l.other);
+				continue;
+			}
 			for (int k = 0; k < plan->buildings[b].numPanels; ++k) todo.push_back(plan->buildings[b].firstPanel + k);
 		}
 		std::sort(todo.begin(), todo.end());
@@ -1729,7 +1997,7 @@ namespace village
 					const int a = stack.back(), i = a % s.w, j = a / s.w; stack.pop_back();
 					const double u = (i + 0.5) * Cell, v = (j + 0.5) * Cell;
 					++q.cells; q.u += u; q.v += v; q.u0 = std::min(q.u0, u); q.u1 = std::max(q.u1, u); q.v0 = std::min(q.v0, v); q.v1 = std::max(q.v1, v);
-					if (s.panel->grounded && j < 3) ++q.ground;
+					if (s.onGround(i, j)) ++q.ground;
 					for (int k = 0; k < 4; ++k)
 					{
 						const int x = i + (k == 0) - (k == 1), y = j + (k == 2) - (k == 3);
@@ -1780,6 +2048,7 @@ namespace village
 				load += h.below ? 1.6 : 0.45; ++n;
 				u0 = std::min(u0, h.at.x); u1 = std::max(u1, h.at.x); v0 = std::min(v0, h.at.y); v1 = std::max(v1, h.at.y);
 			}
+			if (P.kind == Kind::Floor && P.grounded) return true;                // it lies on the earth
 			switch (P.kind)
 			{
 			case Kind::Wall: case Kind::Chimney: case Kind::Garden: return load * 0.6 + q.ground * 0.5 >= area;
@@ -1797,6 +2066,9 @@ namespace village
 				// A board that lies on others needs them on both sides of its middle.
 				if (P.N.z > 0.9 && !q.ground) return n > 0 && q.u > u0 - 0.1 * P.width - 3 && q.u < u1 + 0.1 * P.width + 3 && q.v > v0 - 0.1 * P.height - 3 && q.v < v1 + 0.1 * P.height + 3;
 				return n > 0 || q.ground > 0;
+			case Kind::Fence:
+				// A rail needs a post on either side of its middle; a short end hangs on by its nails.
+				return q.ground > 0 || (n && ((q.u > u0 - 12 && q.u < u1 + 12) || std::min(std::fabs(q.u - u0), std::fabs(q.u - u1)) < 34));
 			default: return n > 0 || q.ground > 0;
 			}
 		};

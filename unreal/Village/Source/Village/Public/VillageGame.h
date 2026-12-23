@@ -1,11 +1,12 @@
 // Walking about the village, with a hammer, a pickaxe and an axe.
 //   W A S D walk   Space jumps   Shift runs   Ctrl or C crouches   the mouse looks around
 //   left click  a blow with the tool in hand (held: blow after blow)     right click  a heavy one, slower
-//   1 hammer  2 pickaxe  3 axe  4 hands, or the wheel.  With the hands: left click takes hold of a loose piece and lets
-//   it go again, right click throws it
+//   1 hammer  2 pickaxe  3 axe  4 hands, or the wheel.  With the hands: left click picks a loose piece up or puts it down,
+//   opens and shuts doors, pulls loose bricks out of walls and takes boards off; right click pushes, or throws what is held
 //   E or Esc  the menu: a village from a seed of your own or a random one, the mouse's speed, the graphics
 // With -VillageTour on the command line the game plays itself: it goes from house to house, breaks walls with every tool,
-// saves pictures and writes the frame times to the log (for tests, and for measuring a packaged game).
+// saves pictures and writes the frame times to the log (for tests, and for measuring a packaged game).  With -VillageDeeds
+// too it fells trees, breaks fences, floors and roofs, uses its hands, and is put into walls and under falling stones.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -14,11 +15,14 @@
 #include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
 #include "VillageActor.h"
+#include "VillageScenery.h"
 #include "VillageGame.generated.h"
 
 class UCameraComponent;
+class UCapsuleComponent;
 class USoundAttenuation;
 class SWidget;
+class FVillageMouse;
 
 UCLASS()
 class VILLAGE_API AVillageWalker : public ACharacter
@@ -29,6 +33,9 @@ public:
 	static constexpr float Tall = 175.0f;
 	UPROPERTY(VisibleAnywhere, Category = "Village") TObjectPtr<UCameraComponent> Eyes;
 	UPROPERTY(VisibleAnywhere, Category = "Village") TObjectPtr<UVillageMeshComponent> InHand;
+	UPROPERTY(VisibleAnywhere, Category = "Village") TObjectPtr<UVillageMeshComponent> OffHand;
+	/** What falling pieces bounce off.  The walker's own capsule lets small ones pass, or rubble would stop every step. */
+	UPROPERTY(VisibleAnywhere, Category = "Village") TObjectPtr<UCapsuleComponent> Shell;
 	virtual void Tick(float DeltaTime) override;
 private:
 	double EyesLag = 0.0, LastZ = 0.0;            // steps of a stair are smoothed for the eyes
@@ -68,6 +75,8 @@ public:
 	struct FGlint { FVector At = FVector::ZeroVector; float Bright = 0.0f, Size = 1.0f, Turn = 0.0f; };
 	const FGlint& GetHeadGlint() const { return HeadGlint; }
 	const FGlint& GetBlowGlint() const { return BlowGlint; }
+	/** What the hands can do with the thing in the middle of the screen, in words; empty with a tool in hand. */
+	const FString& GetHint() const { return Hint; }
 	double SinceArrival() const { return ArrivedAt > 0.0 ? FPlatformTime::Seconds() - ArrivedAt : 0.0; }
 	void KeepSettings() const;
 
@@ -91,10 +100,35 @@ private:
 	void EndLoading();
 	TSharedRef<SWidget> MakeLoading();
 
+	// Bare hands, right and left.  They pass from one pose to the next: a new mesh in every frame in which the fingers move.
+	village::HandScan Scan;
+	struct FHand { FVector At = FVector(40.0, 16.0, -34.0); FRotator Turn = FRotator::ZeroRotator; double Share[village::HandScan::Poses] = { 0.0, 1.0, 0.0, 0.0 }; bool bDrawn = false; };
+	FHand Hands[2];
+	FString Hint;
+	double GripClock = 0.0, PushedAt = -9.0, TookAt = -9.0, HeldHalf = 0.2;
+	bool bCanGrip = false;
+	void UseHands(const FVector& Eyes, const FVector& Way);
+	void PushOrThrow(const FVector& Eyes, const FVector& Way);
+	void HoldHands(float DeltaTime);
+	void FeelAhead(const FVector& Eyes, const FVector& Way);
+
+	// Nobody stays inside a wall: out of it by the shortest way, or back to where there was room.
+	TArray<FVector> Frees;                        // where the feet were free, the last one last
+	double StuckSince = 0.0, PressedSince = 0.0;
+	int32 TimesStuck = 0, TimesBack = 0;
+	void KeepFree(double Now, float DeltaTime);
+	// Something ran into the person: the head jerks, and comes back.
+	FVector2D Jerk = FVector2D::ZeroVector, Jerked = FVector2D::ZeroVector;
+	int32 TimesBumped = 0;
+	void OnBumped(const FVector& From, const FVector& Speed, double Kg);
+	void OnHinge(const FVector& At, double Seconds);
+	void OnFell(const FVector& At);
+
 	void Arrive();
 	void Walk(float DeltaTime);
 	void HoldTool(float DeltaTime);
 	void TakeMouse(bool bTake);
+	TSharedPtr<FVillageMouse> Mouse;              // held in the middle of the window while it turns the head
 	TSharedRef<SWidget> MakeMenu();
 
 	struct FKept { FString Name, Was; };
@@ -123,6 +157,7 @@ private:
 	void TourTick(float DeltaTime);
 	void TourLoading();
 	void FeetTick(double Now);
+	void DeedsTick(double Now);
 	void Shot(const FString& Name);
 };
 

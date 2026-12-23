@@ -15,6 +15,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "RHI.h"
 #include "RenderTimer.h"
@@ -23,7 +24,7 @@
 #include "Styling/CoreStyle.h"
 #include "TextureResource.h"
 #include "UnrealClient.h"
-#include "VillageScenery.h"
+#include "VillageMouse.h"
 #include "VillageTextures.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -109,6 +110,20 @@ AVillageWalker::AVillageWalker()
 	InHand->SetupAttachment(Eyes);
 	InHand->SetRelativeScale3D(FVector(HandScale));
 	InHand->CastShadow = false;
+	OffHand = CreateDefaultSubobject<UVillageMeshComponent>(TEXT("OffHand"));
+	OffHand->SetupAttachment(Eyes);
+	OffHand->SetRelativeScale3D(FVector(HandScale));
+	OffHand->CastShadow = false;
+	Shell = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Shell"));
+	Shell->SetupAttachment(GetCapsuleComponent());
+	Shell->InitCapsuleSize(27.0f, 0.5f * Tall - 6.0f);
+	Shell->SetRelativeLocation(FVector(0.0, 0.0, 6.0));              // it ends 12 cm above the feet, which step over rubble
+	Shell->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	Shell->SetCollisionObjectType(ECC_Vehicle);
+	Shell->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Shell->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Block);
+	Shell->SetGenerateOverlapEvents(false);
+	Shell->CanCharacterStepUpOn = ECB_No;
 	bUseControllerRotationYaw = true;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	Move->MaxWalkSpeed = 300.0f;
@@ -134,6 +149,7 @@ void AVillageWalker::Tick(float DeltaTime)
 	EyesLag = FMath::FInterpTo(EyesLag, 0.0, DeltaTime, 11.0);
 	LastZ = Z;
 	Eyes->SetRelativeLocation(FVector(0.0, 0.0, GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() - 11.0 + EyesLag));
+	if (const float Half = GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() - 6.0f; !FMath::IsNearlyEqual(Half, Shell->GetUnscaledCapsuleHalfHeight(), 0.1f)) Shell->SetCapsuleSize(27.0f, Half);
 }
 
 // ---- The controller -------------------------------------------------------------------------------------------------------
@@ -141,6 +157,7 @@ void AVillageWalker::Tick(float DeltaTime)
 AVillageController::AVillageController()
 {
 	bShowMouseCursor = false;
+	Mouse = MakeShared<FVillageMouse>();
 	Fading = CreateDefaultSubobject<USoundAttenuation>(TEXT("Fading"));
 	Fading->Attenuation.bAttenuate = true;
 	Fading->Attenuation.bSpatialize = true;
@@ -168,6 +185,9 @@ void AVillageController::BeginPlay()
 	{
 		Village->OnBlow.AddUObject(this, &AVillageController::SoundOfBlow);
 		Village->OnBlow.AddUObject(this, &AVillageController::OnStruck);
+		Village->OnBumped.AddUObject(this, &AVillageController::OnBumped);
+		Village->OnHinge.AddUObject(this, &AVillageController::OnHinge);
+		Village->OnFell.AddUObject(this, &AVillageController::OnFell);
 	}
 	else UE_LOG(LogVillage, Error, TEXT("There is no VillageActor in this level: make it with unreal/setup_village.py."));
 	for (int32 I = 0; I < 3; ++I)
@@ -176,12 +196,16 @@ void AVillageController::BeginPlay()
 		village::makeTool((village::Tool)I, M);
 		ToolMeshes[I] = FVillageMeshData::From(M);
 	}
+	TArray<uint8> Bytes;
+	if (!FFileHelper::LoadFileToArray(Bytes, *(FVillageTextures::DataFolder() / TEXT("hands.bin")), FILEREAD_Silent) || !Scan.read(Bytes.GetData(), Bytes.Num()))
+		UE_LOG(LogVillage, Warning, TEXT("There is no hands.bin in %s, so the hands are not seen: run scripts/export_unreal_village.py again."), *FVillageTextures::DataFolder());
 	TakeMouse(true);
 }
 
 void AVillageController::EndPlay(const EEndPlayReason::Type Reason)
 {
 	SetMenuOpen(false);
+	Mouse->LetGo();
 	EndLoading();
 	RestoreGraphics();
 	Super::EndPlay(Reason);
@@ -308,6 +332,8 @@ void AVillageController::Arrive()
 	Me->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	SetControlRotation(FRotator(0.0, At.Rotator().Yaw, 0.0));
 	bArrived = true;
+	Frees.Reset();
+	StuckSince = PressedSince = 0.0;
 	ArrivedAt = FPlatformTime::Seconds();
 }
 
@@ -320,7 +346,8 @@ void AVillageController::Walk(float DeltaTime)
 	const float Aside = (IsInputKeyDown(EKeys::D) ? 1.0f : 0.0f) - (IsInputKeyDown(EKeys::A) ? 1.0f : 0.0f);
 	if (Ahead != 0.0f) Me->AddMovementInput(Facing.Vector(), Ahead);
 	if (Aside != 0.0f) Me->AddMovementInput(FRotationMatrix(Facing).GetUnitAxis(EAxis::Y), Aside);
-	Move->MaxWalkSpeed = IsInputKeyDown(EKeys::LeftShift) ? 560.0f : 300.0f;
+	const float Load = Village->IsCarrying() ? (float)FMath::Clamp(1.12 - Village->CarriedKg() / 220.0, 0.55, 1.0) : 1.0f;       // what is heavy slows down
+	Move->MaxWalkSpeed = Load * (IsInputKeyDown(EKeys::LeftShift) ? 560.0f : 300.0f);
 	if (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::C)) Me->Crouch();
 	else Me->UnCrouch();
 	if (IsInputKeyDown(EKeys::SpaceBar) && !Move->IsFalling()) Me->Jump();
@@ -369,6 +396,7 @@ void AVillageController::PlayerTick(float DeltaTime)
 	const double Now = FPlatformTime::Seconds();
 	if (++FrameCount; Now - FrameClock > 0.5) { FramesPerSecond = FrameCount / (Now - FrameClock); FrameClock = Now; FrameCount = 0; }
 	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
+	if (bCaptureMouse && Mouse->Tick(GetWorld()->GetGameViewport(), !IsMenuOpen(), Now)) TakeMouse(true);
 	if (!Me || !Village.IsValid()) return;
 	if (WasInputKeyJustPressed(EKeys::E) || WasInputKeyJustPressed(EKeys::Escape) || WasInputKeyJustPressed(EKeys::Tab)) SetMenuOpen(!IsMenuOpen());
 	TickLoading();
@@ -389,6 +417,15 @@ void AVillageController::PlayerTick(float DeltaTime)
 		Me->GetCharacterMovement()->StopMovementImmediately();
 		Me->TeleportTo(FVector(At.X, At.Y, Ground + 110.0), Me->GetActorRotation(), false, true);
 	}
+	if (!Tour.bOn || Tour.Step == 8 || Tour.Step == 9) KeepFree(Now, DeltaTime);
+	if (!Jerk.IsNearlyZero(0.01) || !Jerked.IsNearlyZero(0.01))
+	{
+		// Out within a tenth of a second, and back within half of one.
+		const FVector2D To = FMath::Vector2DInterpTo(Jerked, Jerk, DeltaTime, 26.0f);
+		LookBy(To.X - Jerked.X, To.Y - Jerked.Y);
+		Jerked = To;
+		Jerk *= FMath::Exp(-7.0 * DeltaTime);
+	}
 	if (Tour.bOn) TourTick(DeltaTime);
 	else if (!IsMenuOpen())
 	{
@@ -406,18 +443,198 @@ void AVillageController::PlayerTick(float DeltaTime)
 		if (Tool == EVillageTool::Hands)
 		{
 			const FVector Eyes = Me->Eyes->GetComponentLocation(), Way = GetControlRotation().Vector();
-			if (WasInputKeyJustPressed(EKeys::LeftMouseButton))
-			{
-				if (Village->IsCarrying()) Village->LetGo(FVector::ZeroVector);
-				else Village->Grab(Eyes, Way, Reach);
-			}
-			else if (WasInputKeyJustPressed(EKeys::RightMouseButton)) Village->LetGo(Way * 720.0 + FVector(0, 0, 90));
+			if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) UseHands(Eyes, Way);
+			else if (WasInputKeyJustPressed(EKeys::RightMouseButton)) PushOrThrow(Eyes, Way);
 		}
 		else if (IsInputKeyDown(EKeys::LeftMouseButton)) Swing(false);
 		else if (IsInputKeyDown(EKeys::RightMouseButton)) Swing(true);
 	}
-	if (Village->IsCarrying()) Village->Carry(Me->Eyes->GetComponentLocation() + GetControlRotation().Vector() * 125.0, GetControlRotation(), DeltaTime);
+	if (Village->IsCarrying())
+	{
+		// Small things close by, between the hands; large ones at arm's length, low enough to look over.
+		const FRotationMatrix Look(GetControlRotation());
+		const double Deep = Village->CarriedReach(Look.GetUnitAxis(EAxis::X)), Wide = Village->CarriedReach(Look.GetUnitAxis(EAxis::Y));
+		const double Far = FMath::Clamp(52.0 + 1.1 * FMath::Max(Deep, 0.6 * Wide), 62.0, 130.0);
+		Village->Carry(Me->Eyes->GetComponentLocation() + Look.GetUnitAxis(EAxis::X) * Far - Look.GetUnitAxis(EAxis::Z) * (0.27 * Far), GetControlRotation(), DeltaTime);
+		HeldHalf = FMath::FInterpTo(HeldHalf, Wide / Far, DeltaTime, 9.0);        // as wide as it looks from here
+	}
+	FeelAhead(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector());
 	HoldTool(DeltaTime);
+	HoldHands(DeltaTime);
+}
+
+// ---- The hands ------------------------------------------------------------------------------------------------------------
+
+void AVillageController::UseHands(const FVector& Eyes, const FVector& Way)
+{
+	TookAt = GetWorld()->GetTimeSeconds();
+	GripClock = 0.0;
+	if (Village->IsCarrying()) { Village->LetGo(FVector::ZeroVector); return; }
+	const FVillageGrip G = Village->Feel(Eyes, Way, Reach);
+	const bool bDone = Village->Use(G, Way);
+	if (bDone && G.What != EVillageGrip::Open && G.What != EVillageGrip::Shut) SoundOfBlow(G.At, village::Soil, -0.7);
+}
+
+void AVillageController::PushOrThrow(const FVector& Eyes, const FVector& Way)
+{
+	PushedAt = GetWorld()->GetTimeSeconds();
+	GripClock = 0.0;
+	if (Village->IsCarrying()) Village->LetGo((Way * 720.0 + FVector(0, 0, 90)) * FMath::Clamp(FMath::Sqrt(22.0 / FMath::Max(1.0, Village->CarriedKg())), 0.3, 1.0));
+	else Village->Shove(Eyes, Way, Reach);
+}
+
+/** Ten times a second: what is in front of the hands, and what they would do with it. */
+void AVillageController::FeelAhead(const FVector& Eyes, const FVector& Way)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Tool != EVillageTool::Hands) { Hint.Reset(); bCanGrip = false; return; }
+	if (Now < GripClock) return;
+	GripClock = Now + 0.1;
+	if (Village->IsCarrying())
+	{
+		Hint = FString::Printf(TEXT("%.0f kg     left click: put it down     right click: throw it"), Village->CarriedKg());
+		bCanGrip = true;
+		return;
+	}
+	const FVillageGrip G = Village->Feel(Eyes, Way, Reach);
+	bCanGrip = G.What != EVillageGrip::Nothing && G.What != EVillageGrip::TooHeavy;
+	switch (G.What)
+	{
+	case EVillageGrip::PickUp: Hint = FString::Printf(TEXT("Pick up (%.0f kg)"), FMath::Max(1.0, G.Kg)); break;
+	case EVillageGrip::TooHeavy: Hint = G.Piece != INDEX_NONE ? FString::Printf(TEXT("Too heavy to lift (%.0f kg)     right click: push"), G.Kg) : FString(TEXT("Too heavy to pull out")); break;
+	case EVillageGrip::Open: Hint = TEXT("Open"); break;
+	case EVillageGrip::Shut: Hint = TEXT("Shut"); break;
+	case EVillageGrip::PullOut: Hint = TEXT("Pull it out"); break;
+	case EVillageGrip::Take: Hint = TEXT("Take it off"); break;
+	default: Hint.Reset();
+	}
+}
+
+/** Both hands in view: at rest, reaching for what they can take, holding it, pushing. */
+void AVillageController::HoldHands(float DeltaTime)
+{
+	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
+	UVillageMeshComponent* Parts[] = { Me->InHand, Me->OffHand };
+	if (Tool != EVillageTool::Hands)
+	{
+		if (Me->OffHand->GetMesh().IsValid()) Me->OffHand->SetMesh(FVillageMeshPtr());
+		for (int32 K = 0; K < 2; ++K) { Hands[K].At = FVector(38.0, K ? -20.0 : 20.0, -44.0); Hands[K].bDrawn = false; }      // they come up from below
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds(), Pushing = (Now - PushedAt) / 0.42, Taking = (Now - TookAt) / 0.32;
+	const bool bCarries = Village->IsCarrying();
+	const double Walks = FMath::Clamp(Me->GetVelocity().Size2D() / 300.0, 0.0, 1.5);
+	for (int32 K = 0; K < 2; ++K)
+	{
+		const double Side = K ? -1.0 : 1.0;
+		FHand Want;
+		int32 Pose = village::HandScan::Loose;
+		if (Pushing < 1.0)                                                       // palms forward, out and back
+		{
+			const double Out = FMath::Sin(UE_PI * FMath::Clamp(Pushing, 0.0, 1.0));
+			Want.At = FVector(34.0 + 26.0 * Out, Side * 12.0, -21.0 + 9.0 * Out);
+			Want.Turn = FRotator(18.0 + 50.0 * Out, 0.0, Side * -10.0);
+			Pose = village::HandScan::Open;
+		}
+		else if (bCarries) { Want.At = FVector(47.0, Side * FMath::Clamp(47.0 * HeldHalf + 3.5, 8.0, 21.0), -17.5); Want.Turn = FRotator(18.0, Side * -14.0, Side * 62.0); Pose = village::HandScan::Hold; }
+		else if (Taking < 1.0 && K == 0) { Want.At = FVector(56.0, 5.0, -16.0); Want.Turn = FRotator(16.0, -8.0, 22.0); Pose = village::HandScan::Shut; }
+		else if (bCanGrip && K == 0) { Want.At = FVector(47.0, 12.0, -20.0); Want.Turn = FRotator(16.0, -10.0, 26.0); Pose = village::HandScan::Open; }
+		else { Want.At = FVector(41.0, Side * 17.0, -23.0); Want.Turn = FRotator(17.0, Side * -12.0, Side * 34.0); }
+		FHand& H = Hands[K];
+		const float Quick = Pushing < 1.0 || Taking < 1.0 ? 24.0f : 11.0f;
+		H.At = FMath::VInterpTo(H.At, Want.At, DeltaTime, Quick);
+		H.Turn = FMath::RInterpTo(H.Turn, Want.Turn, DeltaTime, Quick);
+		if (Scan.colors.size() && (!H.bDrawn || H.Share[Pose] < 1.0))
+		{
+			const double Step = H.Share[Pose] > 0.985 ? 1.0 : 1.0 - FMath::Exp(-1.1 * Quick * DeltaTime);
+			for (int32 I = 0; I < village::HandScan::Poses; ++I) H.Share[I] += ((I == Pose ? 1.0 : 0.0) - H.Share[I]) * Step;
+			village::Mesh M;
+			village::makeHand(Scan, K == 1, H.Share, M);
+			if (Village->ToolMaterial) Parts[K]->SetMaterial(0, Village->ToolMaterial);
+			Parts[K]->SetMesh(FVillageMeshData::From(M));
+			H.bDrawn = true;
+		}
+		// In step with the feet, one against the other.
+		const FVector Sway(1.3 * Walks * Side * FMath::Sin(0.5 * Bob), 0.4 * Walks * FMath::Sin(0.5 * Bob), (0.25 + 0.8 * Walks) * FMath::Sin(Bob + (K ? 1.2 : 0.0)));
+		Parts[K]->SetRelativeLocationAndRotation((H.At + Sway) * HandScale, H.Turn);
+	}
+}
+
+// ---- The person among walls and falling things -----------------------------------------------------------------------------
+
+/** Walls appear where there were none: a village is broken and falls about the person's ears.  Whoever is inside something solid
+ *  is moved out by the shortest way; if that does not work within a moment, back to where there was room. */
+void AVillageController::KeepFree(double Now, float DeltaTime)
+{
+	ACharacter* Me = GetCharacter();
+	UCharacterMovementComponent* Move = Me->GetCharacterMovement();
+	float Radius, Half;
+	Me->GetCapsuleComponent()->GetScaledCapsuleSize(Radius, Half);
+	const FVector At = Me->GetActorLocation(), Feet = At - FVector(0.0, 0.0, Half);
+	// Someone who pushes on and gets nowhere may be caught between loose pieces: those let them through.
+	const bool bPressed = Me->GetLastMovementInputVector().SizeSquared() > 0.1 && Me->GetVelocity().Size2D() < 25.0;
+	if (!bPressed) PressedSince = Now;
+	else if (Now - PressedSince > 0.7) { Village->LetThroughNear(At, Radius + 3.0f, Half - 4.0f); PressedSince = Now - 0.4; }
+	FVector Out;
+	FString What;
+	if (Village->MakeRoom(At, Radius - 3.0f, Half - 3.0f, &Out, &What))
+	{
+		StuckSince = 0.0;
+		if (Move->IsFalling() || (Frees.Num() && FVector::DistSquared(Frees.Last(), Feet) < 35.0 * 35.0) || !Village->MakeRoom(At, Radius, Half, nullptr)) return;
+		if (Frees.Num() >= 8) Frees.RemoveAt(0, 1, EAllowShrinking::No);
+		Frees.Add(Feet);
+		return;
+	}
+	if (StuckSince <= 0.0)
+	{
+		StuckSince = Now;
+		++TimesStuck;
+		UE_LOG(LogVillage, Log, TEXT("The person is inside %s at %s; moved out (%d times so far)."), *What, *At.ToCompactString(), TimesStuck);
+	}
+	if (Now - StuckSince < 0.4 && Out.SizeSquared() > 0.01)
+	{
+		Me->SetActorLocation(At + Out.GetClampedToMaxSize(12.0), false, nullptr, ETeleportType::TeleportPhysics);
+		return;
+	}
+	const auto Go = [&](const FVector& To)
+	{
+		if (!Village->MakeRoom(To + FVector(0.0, 0.0, Half + 1.0), Radius, Half, nullptr)) return false;
+		Move->StopMovementImmediately();
+		Me->SetActorLocation(To + FVector(0.0, 0.0, Half + 1.0), false, nullptr, ETeleportType::TeleportPhysics);
+		StuckSince = 0.0;
+		++TimesBack;
+		UE_LOG(LogVillage, Log, TEXT("There was no short way out: the person is back at %s (%d times so far)."), *To.ToCompactString(), TimesBack);
+		return true;
+	};
+	// Where one stood a moment ago, else somewhere close by, and only then a place farther back.
+	const auto Around = [&](double From, double Until)
+	{
+		for (double Far = From; Far < Until; Far *= 1.35)
+			for (int32 K = 0; K < 12; ++K)
+			{
+				const FVector To = Feet + FVector(FMath::Cos(K * UE_TWO_PI / 12), FMath::Sin(K * UE_TWO_PI / 12), 0.0) * Far;
+				if (Go(To) || Go(FVector(To.X, To.Y, Village->GroundAt(To)))) return true;
+			}
+		return false;
+	};
+	for (int32 I = Frees.Num() - 1; I >= 0; --I) if (FVector::DistSquared(Frees[I], Feet) < 400.0 * 400.0 && Go(Frees[I])) return;
+	if (Around(40.0, 400.0)) return;
+	for (int32 I = Frees.Num() - 1; I >= 0; --I) if (Go(Frees[I])) return;
+	Around(400.0, 1500.0);
+}
+
+void AVillageController::OnBumped(const FVector& From, const FVector& Speed, double Kg)
+{
+	ACharacter* Me = GetCharacter();
+	if (!Me || !bArrived) return;
+	++TimesBumped;
+	const double Hard = FMath::Clamp(Speed.Size() / 500.0 * FMath::Pow(Kg / 12.0, 0.35), 0.15, 2.2);
+	const FVector Way = Speed.GetSafeNormal(), In = FRotationMatrix(FRotator(0.0, GetControlRotation().Yaw, 0.0)).InverseTransformVector(Way);
+	Jerk = FVector2D(3.0 * In.Y, 2.6 * In.Z - 1.2 * In.X) * Hard;
+	Me->GetCharacterMovement()->AddImpulse(Way.GetSafeNormal2D() * FMath::Min(170.0, 90.0 * Hard), true);
+	const FVector Ear = Me->GetPawnViewLocation();
+	SoundOfBlow(Ear + (From - Ear).GetClampedToMaxSize(60.0), village::Soil, 0.9 * Hard);
+	UE_LOG(LogVillage, Log, TEXT("%.1f kg hit the person at %.1f m/s (%d times so far)."), Kg, Speed.Size() / 100.0, TimesBumped);
 }
 
 void AVillageController::HoldTool(float DeltaTime)
@@ -425,7 +642,7 @@ void AVillageController::HoldTool(float DeltaTime)
 	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
 	UVillageMeshComponent* Hand = Me->InHand;
 	const FVillageMeshPtr Want = Tool == EVillageTool::Hands ? FVillageMeshPtr() : ToolMeshes[(int32)Tool];
-	if (Hand->GetMesh() != Want)
+	if (Want.IsValid() && Hand->GetMesh() != Want)
 	{
 		if (!Shiny && Village->ToolMaterial) Shiny = UMaterialInstanceDynamic::Create(Village->ToolMaterial, this);
 		if (Shiny) Hand->SetMaterial(0, Shiny);
@@ -465,7 +682,7 @@ void AVillageController::HoldTool(float DeltaTime)
 	Bob += DeltaTime * (3.0 + 7.0 * Walks);
 	const FVector Sway(0.0, 0.9 * Walks * FMath::Sin(0.5 * Bob), (0.25 + 1.1 * Walks) * FMath::Sin(Bob));
 	const FVector At(FMath::Lerp(A.X, B.X, F), FMath::Lerp(A.Y, B.Y, F), FMath::Lerp(A.Z, B.Z, F));
-	Hand->SetRelativeLocationAndRotation((At + Sway) * HandScale, FRotator(FMath::Lerp(A.Pitch, B.Pitch, F), FMath::Lerp(A.Yaw, B.Yaw, F), FMath::Lerp(A.Roll, B.Roll, F)));
+	if (Want.IsValid()) Hand->SetRelativeLocationAndRotation((At + Sway) * HandScale, FRotator(FMath::Lerp(A.Pitch, B.Pitch, F), FMath::Lerp(A.Yaw, B.Yaw, F), FMath::Lerp(A.Roll, B.Roll, F)));
 	if (!bLanded && T >= Hit)
 	{
 		bLanded = true;
@@ -557,6 +774,42 @@ void AVillageController::SoundOfBlow(const FVector& At, int32 Material, double P
 	PlayAt(At, S, (float)FMath::Clamp(Material < 0 ? 0.10 * Power : 0.35 + 0.3 * Power, 0.03, 1.0));
 }
 
+/** Old wood that moves: many small slips, one after the other, that ring in the board. */
+static TArray<int16> Creak(double Seconds, double Pitch, double Tone, double Cracks)
+{
+	TArray<int16> S;
+	S.SetNumUninitialized((int32)(22050 * Seconds));
+	const double Off = FMath::FRandRange(0.0, 100.0);
+	double Next = 0.0, Ring = 0.0, Phase = 0.0, Snap = 0.0;
+	for (int32 I = 0; I < S.Num(); ++I)
+	{
+		const double T = I / 22050.0, F = T / Seconds;
+		if (I >= Next)                                                           // a slip: the next one follows sooner where the door moves faster
+		{
+			const double Rate = Pitch * (0.55 + 0.9 * FMath::Sin(UE_PI * FMath::Min(1.0, F * 1.1))) * (1.0 + 0.45 * FMath::PerlinNoise1D((float)(Off + 5.0 * T)));
+			Next = I + 22050.0 / FMath::Max(12.0, Rate) * FMath::FRandRange(0.88, 1.12);
+			Ring = FMath::Clamp(0.45 + 0.9 * FMath::PerlinNoise1D((float)(Off + 40.0 + 9.0 * T)), 0.0, 1.0);
+			Phase = 0.0;
+		}
+		if (FMath::FRand() < Cracks / 22050.0) Snap = 1.0;
+		Snap *= 0.9965;
+		Phase += UE_TWO_PI * Tone / 22050.0;
+		const double V = Ring * (FMath::Sin(Phase) + 0.5 * FMath::Sin(2.63 * Phase) + 0.3 * FMath::Sin(4.1 * Phase)) * FMath::Exp(-Phase / 9.0) + 0.9 * Snap * FMath::FRandRange(-1.0, 1.0);
+		S[I] = (int16)(FMath::Clamp(0.5 * V * FMath::Min(1.0, FMath::Min(F / 0.08, (1.0 - F) / 0.2)), -1.0, 1.0) * 24000.0);
+	}
+	return S;
+}
+
+void AVillageController::OnHinge(const FVector& At, double Seconds)
+{
+	if (GetWorld()->GetAudioDeviceRaw()) PlayAt(At, Creak(FMath::Clamp(Seconds, 0.3, 1.4), FMath::FRandRange(48.0, 80.0), FMath::FRandRange(520.0, 760.0), 0.0), 0.32f);
+}
+
+void AVillageController::OnFell(const FVector& At)
+{
+	if (GetWorld()->GetAudioDeviceRaw()) PlayAt(At, Creak(1.9, 34.0, 230.0, 9.0), 0.85f);
+}
+
 // ---- The menu --------------------------------------------------------------------------------------------------------------
 
 void AVillageController::SetMenuOpen(bool bOpen)
@@ -642,7 +895,7 @@ TSharedRef<SWidget> AVillageController::MakeMenu()
 							.Text_Lambda([Me] { return FText::FromString(Me.IsValid() && Me->Village.IsValid() ? FString::Printf(TEXT("Networks run on the %s"), Me->Village->AreNetworksOnCard() ? TEXT("graphics card") : TEXT("processor")) : FString()); })]
 						+ SHorizontalBox::Slot().AutoWidth()[Button(TEXT("Change"), [Me] { if (Me.IsValid() && Me->Village.IsValid()) Me->Village->SetNetworksOnCard(!Me->Village->AreNetworksOnCard()); })]
 					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 16, 0, 6))[Line(TEXT("W A S D walk, Space jumps, Shift runs, Ctrl crouches. Left click strikes, right click strikes hard. 1 hammer, 2 pickaxe, 3 axe, 4 hands."), Faint)]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 16, 0, 6))[Line(TEXT("W A S D walk, Space jumps, Shift runs, Ctrl crouches. Left click strikes, right click strikes hard. 1 hammer, 2 pickaxe, 3 axe, 4 hands. With the hands, left click picks things up and puts them down, opens doors and pulls loose bricks out; right click pushes or throws."), Faint)]
 					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
 					[
 						SNew(SHorizontalBox)
@@ -808,6 +1061,13 @@ void AVillageHUD::DrawHUD()
 	DrawRect(Dark, Cx - 0.5f * T - 1, Cy - L - 1, T + 2, 2 * L + 2);
 	DrawRect(Cross, Cx - L, Cy - 0.5f * T, 2 * L, T);
 	DrawRect(Cross, Cx - 0.5f * T, Cy - L, T, 2 * L);
+	if (!C->GetHint().IsEmpty())                                                   // what the hands would do
+	{
+		float Tw = 0.0f, Th = 0.0f;
+		GetTextSize(C->GetHint(), Tw, Th, Font, 1.3f * S);
+		DrawRect(FLinearColor(0.03f, 0.03f, 0.03f, 0.5f), Cx - 0.5f * Tw - 9.0f * S, Cy + 30.0f * S, Tw + 18.0f * S, Th + 8.0f * S);
+		Middle(C->GetHint(), Cy + 34.0f * S, 1.3f * S, Ink, Font);
+	}
 	static const TCHAR* Names[] = { TEXT("Hammer"), TEXT("Pickaxe"), TEXT("Axe"), TEXT("Hands") };
 	const float Bw = 128.0f * S, Bh = 44.0f * S, Gap = 6.0f * S, X0 = 0.5f * (W - 4 * Bw - 3 * Gap), Y0 = H - Bh - 22.0f * S;
 	for (int32 I = 0; I < 4; ++I)
@@ -842,7 +1102,7 @@ void AVillageController::Shot(const FString& Name)
 	static const bool bPlain = FParse::Param(FCommandLine::Get(), TEXT("VillagePlain"));       // without the tool and the lines of text
 	if (bPlain)
 	{
-		if (AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter())) Me->InHand->SetVisibility(false, true);
+		if (AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter())) { Me->InHand->SetVisibility(false, true); Me->OffHand->SetVisibility(false, true); }
 		if (MyHUD) MyHUD->bShowHUD = false;
 	}
 	FScreenshotRequest::RequestScreenshot(Tour.Folder / FString::Printf(TEXT("%02d_%s.png"), Tour.Shots++, *Name), false, false);
@@ -953,6 +1213,226 @@ void AVillageController::FeetTick(double Now)
 	if (Aside != 0.0 && Now - Since > 0.55) Aside = 0.0;
 	SetControlRotation(FMath::RInterpTo(GetControlRotation(), FRotator(-6.0, Ahead.Rotation().Yaw, 0.0), GetWorld()->GetDeltaSeconds(), 9.0f));
 	Me->AddMovementInput((Ahead * (Aside == 0.0 ? 1.0 : 0.25) + FVector(-Ahead.Y, Ahead.X, 0.0) * Aside).GetSafeNormal(), 1.0f);
+}
+
+// -VillageDeeds: trees, bushes, fences and floors are struck, the hands are used, and the person is put into walls and under what falls.
+void AVillageController::DeedsTick(double Now)
+{
+	using namespace village;
+	enum EDeed { Tree, Bush, Fence, GroundFloor, Fallen, Door, Pull, Push, Walls, Falling, End };
+	static const TCHAR* Names[] = { TEXT("tree"), TEXT("bush"), TEXT("fence"), TEXT("ground_floor"), TEXT("fallen"), TEXT("door"), TEXT("pull"), TEXT("push"), TEXT("walls"), TEXT("falling") };
+	static const int32 Rounds[] = { 3, 2, 2, 3, 6, 2, 3, 2, 12, 4 };
+	static int32 Deed = 0, Round = 0, Phase = 0, Was = 0, Bad = 0;
+	static FRotator Look;
+	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
+	UCharacterMovementComponent* Move = Me->GetCharacterMovement();
+	const FVector Eyes = Me->Eyes->GetComponentLocation(), Way = GetControlRotation().Vector();
+	const FString Name = Deed < End ? FString::Printf(TEXT("deed_%s_%d"), Names[Deed], Round) : FString();
+	const auto Next = [&] { Phase = 0; Tour.Next = Now + 0.4; if (Village->IsCarrying()) Village->LetGo(FVector::ZeroVector); if (++Round >= Rounds[Deed]) { Round = 0; ++Deed; } };
+	const auto Say = [&](const FString& Text) { UE_LOG(LogVillage, Log, TEXT("[Deeds] %s %d: %s"), Names[Deed], Round, *Text); };
+	const auto Stand = [&](FTransform At, bool bFly)
+	{
+		Move->StopMovementImmediately();
+		Move->SetMovementMode(bFly ? MOVE_Flying : MOVE_Walking);
+		At.AddToTranslation(FVector(0, 0, -Me->Eyes->GetRelativeLocation().Z));
+		Me->TeleportTo(At.GetLocation(), FRotator(0.0, At.Rotator().Yaw, 0.0), false, true);
+		SetControlRotation(At.Rotator());
+		Look = At.Rotator();
+	};
+	const auto Pieces = [&] { return FString::Printf(TEXT("%d pieces, %d of them moving"), Village->NumPieces(), Village->NumMoving()); };
+	if (SwingAt >= 0.0 && Now < SwingAt + SwingTook) return;
+	// -VillageDeed=tree+fence: only these.
+	static const FString Only = [] { FString S; FParse::Value(FCommandLine::Get(), TEXT("VillageDeed="), S); return S; }();
+	while (Deed < End && Only.Len() && !Only.Contains(Names[Deed])) { ++Deed; Round = Phase = 0; }
+	FTransform At;
+	switch (Deed)
+	{
+	case Tree:
+	case Bush:
+		if (Phase == 0)
+		{
+			if (!Village->FindPlant(Deed == Bush, Round * 7, Village->GetStart().GetLocation(), At)) { Say(TEXT("none found")); Next(); return; }
+			SetTool(EVillageTool::Axe);
+			Stand(At, true);
+			Was = Village->NumPieces();
+			Tour.Next = Now + 0.6;
+		}
+		else if (Phase <= 9 && Village->NumPieces() == Was)
+		{
+			if (Phase == 3) Shot(Name + TEXT("_notch"));
+			SetControlRotation(Look + FRotator(FMath::FRandRange(-1.0f, 1.0f), FMath::FRandRange(-1.0f, 1.0f), 0.0f));
+			Swing(true);
+			Tour.Next = Now + 1.25;
+		}
+		else if (Phase < 100)
+		{
+			Say(FString::Printf(TEXT("%s after %d blows; %s"), Village->NumPieces() > Was ? TEXT("cut") : TEXT("NOT cut"), Phase - 1, *Pieces()));
+			Bad += Village->NumPieces() == Was;
+			// A step back, to see it fall.
+			Stand(FTransform(Look + FRotator(9.0, 0.0, 0.0), Eyes - Look.Vector().GetSafeNormal2D() * (Deed == Tree ? 420.0 : 100.0) + FVector(0, 0, 40)), true);
+			Phase = 100;
+			Tour.Next = Now + 0.25;
+			return;
+		}
+		else if (Phase == 101) { Shot(Name + TEXT("_falls")); Tour.Next = Now + 1.1; }
+		else if (Phase == 102) { Shot(Name + TEXT("_falls_on")); Tour.Next = Now + 3.4; }
+		else if (Phase == 103) { Shot(Name + TEXT("_lies")); Say(Pieces()); Tour.Next = Now + 0.4; }
+		else if (Phase == 104 && Deed == Tree)                               // the trunk on the ground, cut again
+		{
+			Was = Village->NumPieces();
+			FHitResult Hit;
+			FCollisionQueryParams Q;
+			Q.AddIgnoredActor(Me);
+			for (int32 K = 0; K < 60; ++K)
+			{
+				const FRotator Try = Look + FRotator(-10.0 - 0.7 * K, 9.0 * FMath::Sin(1.7 * K), 0.0);
+				if (GetWorld()->LineTraceSingleByChannel(Hit, Eyes, Eyes + Try.Vector() * 1500.0, ECC_Visibility, Q) && Village->Describe(Hit.GetComponent()).Contains(TEXT("piece")))
+				{
+					Stand(FTransform(FRotator(-55.0, Try.Yaw, 0.0), Hit.ImpactPoint - FRotator(-55.0, Try.Yaw, 0.0).Vector() * 170.0), true);
+					break;
+				}
+			}
+			Tour.Next = Now + 0.5;
+		}
+		else if (Phase <= 109 && Deed == Tree) { Swing(true); Tour.Next = Now + 1.2; }
+		else { Shot(Name + TEXT("_cut_up")); Say(FString::Printf(TEXT("the log in %d more pieces; %s"), Village->NumPieces() - Was, *Pieces())); Next(); return; }
+		++Phase;
+		return;
+	case Fence:
+	case GroundFloor:
+		if (Phase == 0)
+		{
+			static const int32 Fronts[] = { Cobble, Ashlar, FloorPlanks };
+			const bool bFound = Deed == Fence ? Village->FindPart((int32)Kind::Fence, -1, Round ? 230.0 : 190.0, At) : Village->FindPart((int32)Kind::Floor, Fronts[Round], 165.0, At);
+			if (!bFound) { Say(TEXT("none found")); ++Bad; Next(); return; }
+			SetTool(Deed == Fence ? EVillageTool::Axe : EVillageTool::Pickaxe);
+			Stand(At, true);
+			Was = Village->NumPieces();
+			Tour.Next = Now + 0.6;
+		}
+		else if (Phase <= 8) { SetControlRotation(Look + FRotator(Deed == Fence ? -4.0 * (Phase % 5) : 0.0, 9.0 * (Phase % 3 - 1), 0.0)); Reach = 300.0; Swing(true); Tour.Next = Now + 1.2; }
+		else if (Phase == 9) { SetControlRotation(Look); Tour.Next = Now + 1.5; }
+		else { Shot(Name); Say(Pieces()); Bad += Village->NumPieces() <= Was; Next(); return; }
+		++Phase;
+		return;
+	case Door:
+	case Pull:
+		SetTool(EVillageTool::Hands);
+		Reach = 240.0;
+		if (Phase == 0)
+		{
+			if (!Village->FindGrip(Deed == Door ? EVillageGrip::Open : EVillageGrip::PullOut, Round * 2, At)) { Say(TEXT("none found")); Next(); return; }
+			Stand(At, true);
+			Tour.Next = Now + 1.0;
+		}
+		else if (Phase == 1) { Shot(Name + TEXT("_before")); Say(TEXT("the hint says: ") + Hint); Tour.Next = Now + 0.3; }
+		else if (Phase == 2) { Was = Village->NumPieces(); UseHands(Eyes, Way); Tour.Next = Now + 0.55; }
+		else if (Phase == 3) { Shot(Name + TEXT("_during")); Tour.Next = Now + 1.4; }
+		else if (Phase == 4)
+		{
+			Shot(Name + TEXT("_after"));
+			const bool bHeld = Village->IsCarrying();
+			Say(Deed == Door ? TEXT("the hint says: ") + Hint : bHeld ? FString::Printf(TEXT("holds %.1f kg"), Village->CarriedKg()) : FString(TEXT("holds NOTHING")));
+			Bad += Deed == Pull && !bHeld;
+			if (Deed == Door) UseHands(Eyes, Way); else PushOrThrow(Eyes, FRotator(12.0, Look.Yaw + 180.0, 0.0).Vector());
+			if (Deed == Pull) SetControlRotation(FRotator(-8.0, Look.Yaw + 180.0, 0.0));
+			Tour.Next = Now + 0.3;
+		}
+		else if (Phase == 5) { Shot(Name + TEXT("_last")); Tour.Next = Now + 1.4; }
+		else { Say(TEXT("in the end the hint says: ") + Hint); Next(); return; }
+		++Phase;
+		return;
+	case Fallen:                                                         // taken up: what fell before the player came, and what fell by itself since
+		SetTool(EVillageTool::Hands);
+		Reach = 240.0;
+		if (Phase == 0)
+		{
+			if (!Village->FindFallen(Round % 2 == 0, Round * 3, At)) { Say(TEXT("none found")); Bad += Round % 2 == 0; Next(); return; }
+			Stand(At, true);
+			Was = Village->NumRests();
+			Tour.Next = Now + 0.8;
+		}
+		else if (Phase == 1) { Say(TEXT("the hint says: ") + Hint); UseHands(Eyes, Way); Tour.Next = Now + 0.7; }
+		else if (Phase == 2)
+		{
+			SetControlRotation(FRotator(-8.0, Look.Yaw, 0.0));
+			Tour.Next = Now + 0.8;
+		}
+		else if (Phase == 3)
+		{
+			Shot(Name + TEXT("_held"));
+			Say(FString::Printf(TEXT("%s, %s; %d of %d old ones left"), Round % 2 ? TEXT("fell since") : TEXT("fell long ago"), Village->IsCarrying() ? *FString::Printf(TEXT("holds %.1f kg"), Village->CarriedKg()) : TEXT("holds NOTHING"), Village->NumRests(), Was));
+			Bad += !Village->IsCarrying();
+			PushOrThrow(Eyes, Way);
+			Tour.Next = Now + 0.8;
+		}
+		else { Next(); return; }
+		++Phase;
+		return;
+	case Push:
+		SetTool(EVillageTool::Hands);
+		if (Phase == 0) { if (!Village->FindGrip(EVillageGrip::Open, 5 + Round, At)) { Next(); return; } Stand(At, true); Tour.Next = Now + 0.8; }
+		else if (Phase == 1) { PushOrThrow(Eyes, Way); Tour.Next = Now + 0.2; }
+		else if (Phase == 2) { Shot(Name); Tour.Next = Now + 1.0; }
+		else { Shot(Name + TEXT("_after")); Next(); return; }
+		++Phase;
+		return;
+	case Walls:
+	{
+		float Radius, Half;
+		Me->GetCapsuleComponent()->GetScaledCapsuleSize(Radius, Half);
+		if (Phase == 0)
+		{
+			At = Village->GetViewOf(Round, Round % 4, Round % 3 * 9.0 - 9.0);
+			Was = TimesStuck;
+			Stand(At, false);
+			Tour.Next = Now + 1.6;
+			++Phase;
+			return;
+		}
+		FString What;
+		const bool bFree = Village->MakeRoom(Me->GetActorLocation(), Radius - 3.0f, Half - 3.0f, nullptr, &What);
+		Bad += !bFree;
+		Say(FString::Printf(TEXT("%s, noticed %d times, now %.0f cm away from where it was put"), bFree ? TEXT("free") : *(TEXT("STILL INSIDE ") + What), TimesStuck - Was, FVector::Dist2D(Me->GetActorLocation(), Village->GetViewOf(Round, Round % 4, Round % 3 * 9.0 - 9.0).GetLocation())));
+		Next();
+		return;
+	}
+	case Falling:
+		if (Phase == 0)
+		{
+			At = Village->GetStart();
+			At.AddToTranslation(FVector(0.0, 0.0, Me->Eyes->GetRelativeLocation().Z) + At.GetRotation().GetRightVector() * (130.0 * Round - 200.0));
+			Stand(At, false);
+			Was = TimesBumped;
+			Tour.Next = Now + 0.8;
+		}
+		else if (Phase == 1)
+		{
+			static const double Sides[] = { 16.0, 26.0, 44.0, 70.0 };
+			if (!Village->DropOn(Eyes + FVector(Round % 2 ? 9.0 : -7.0, 4.0, 260.0), Sides[Round])) { if (Tour.Blow++ < 40) return; Say(TEXT("nothing to drop")); Next(); return; }
+			Tour.Blow = 0;
+			Tour.Next = Now + 0.62;
+		}
+		else if (Phase == 2) { Shot(Name); Tour.Next = Now + 1.8; }
+		else
+		{
+			Say(FString::Printf(TEXT("felt %d times; %s"), TimesBumped - Was, *Pieces()));
+			Bad += TimesBumped == Was;
+			Next();
+			return;
+		}
+		++Phase;
+		return;
+	default:
+		UE_LOG(LogVillage, Log, TEXT("[Deeds] all done, %d of them badly."), Bad);
+		Deed = Bad = 0;
+		Reach = 240.0;
+		SetTool(EVillageTool::Hammer);
+		static const bool bOnly = FParse::Param(FCommandLine::Get(), TEXT("VillageOnlyDeeds"));
+		Tour.Step = bOnly ? 5 : 2;
+		Tour.Blow = 0;
+		Tour.Next = Now + 0.6;
+	}
 }
 
 void AVillageController::TourLoading()
@@ -1070,10 +1550,12 @@ void AVillageController::TourTick(float DeltaTime)
 			return;
 		}
 		static const bool bFeet = FParse::Param(FCommandLine::Get(), TEXT("VillageFeet")), bFaces = FParse::Param(FCommandLine::Get(), TEXT("VillageFaces"));
-		if (Now > Tour.Next) { Tour.Blow = 0; Shot(TEXT("start")); Tour.Step = bFeet ? 8 : bFaces ? 3 : 2; Tour.Next = Now + 0.6; }
+		static const bool bDeeds = FParse::Param(FCommandLine::Get(), TEXT("VillageDeeds"));
+		if (Now > Tour.Next) { Tour.Blow = 0; Shot(TEXT("start")); Tour.Step = bDeeds ? 9 : bFeet ? 8 : bFaces ? 3 : 2; Tour.Next = Now + 0.6; }
 		return;
 	}
 	if (Tour.Step == 8) { if (Now > Tour.Next) FeetTick(Now); return; }
+	if (Tour.Step == 9) { if (Now > Tour.Next) DeedsTick(Now); return; }
 	if (Tour.Step == 2)                                  // along the lane, turning the head
 	{
 		static const bool bLook = FParse::Param(FCommandLine::Get(), TEXT("VillageLook"));       // only the walk and the view from above
