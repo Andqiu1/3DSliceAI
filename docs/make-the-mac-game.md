@@ -37,6 +37,8 @@ pip install torch numpy pillow onnx
 python unreal/make_village_game.py
 ```
 
+The bank, the golems, building and the wrecking day (December 23) have only been compiled on Windows so far. The Mac's compiler is stricter, so the `build` or `package` step may stop at a line it does not accept: send us those lines, see the end of this page.
+
 Keep the Mac plugged in and awake. The first run takes long, because Unreal prepares every shader. We don't know how long on a Mac. Later runs only do what has changed.
 
 It works in `~/VillageBuild`, outside the repository, and goes through six steps:
@@ -46,7 +48,7 @@ It works in `~/VillageBuild`, outside the repository, and goes through six steps
 | `project` | makes a small Unreal project with the village's code in it | none |
 | `data` | writes the networks, the photographed stones and the hands | `networks.log`, `photos.log` |
 | `build` | compiles the code for the Unreal editor | `build.log` |
-| `setup` | makes the materials and the level, without a window, so nothing seems to happen for a while | `setup.log` |
+| `setup` | makes the materials and the level, without a window, so nothing seems to happen for a while | `setup.log`, `setup_golems.log` |
 | `package` | compiles the game and packs it | `package.log` |
 | `finish` | checks that everything is there and adds `How to play.txt` | none |
 
@@ -63,6 +65,11 @@ Open it and check these. Tell us which ones fail.
 - [ ] W A S D, Space and the mouse work, and the cursor never leaves the game while you click.
 - [ ] The hammer (1), pickaxe (2) and axe (3) break walls, and the axe fells a tree.
 - [ ] The hands (4) pick up a brick and throw it.
+- [ ] The game asks at the start which way to play, and the menu (E) can switch between the free village and a wrecking day.
+- [ ] Free village: F picks up broken pieces for the bank, B opens the bank, and 100 kg of one stuff make a golem that walks, follows you and has its paint and shining eyes.
+- [ ] Free village: Build (5) puts a part from the bank in place, and a tool breaks it again.
+- [ ] Wrecking day: the clock, the points and the job cards show, breaking raises the level, and from level 3 Q throws a powder crate that takes a wall down. The picture should stay fluid enough while the pieces fly; tell us if it stops for seconds.
+- [ ] After a wrecking day, the free village still has its bank and its golems.
 - [ ] E opens the menu, and Cmd+Q closes the game.
 
 For a demo on this Mac, open the villages you want to show once beforehand, so their textures are ready.
