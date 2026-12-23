@@ -15,7 +15,8 @@ def save(path, model, names, seed, extra_codes=None, encoder=None, lattice_param
     ck = {"cfg": model.cfg.to_dict(), "state": model.state_dict(), "names": list(names),
           "seed": seed, "extra_codes": {k: v.detach().cpu() for k, v in (extra_codes or {}).items()}}
     if lattice_params:
-        ck["lattice_params"] = {k: tuple(float(x) for x in v) for k, v in lattice_params.items()}
+        ck["lattice_params"] = {k: tuple(x if isinstance(x, str) else float(x) for x in v)      # a tiling ends in its map (text)
+                               for k, v in lattice_params.items()}
     if own_codes:
         ck["own_codes"] = {k: v.detach().cpu() for k, v in own_codes.items()}
     if flow_params:

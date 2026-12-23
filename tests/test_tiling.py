@@ -35,9 +35,10 @@ def test_hexagons_are_drawn_one_piece_per_repeat_with_one_value_each():
     assert abs(len(vals) - 300 * 300 / area) < 0.5 * 300 * 300 / area     # about one value per hexagon
 
 
+@pytest.mark.parametrize("make", [lambda: _hexagons(), lambda: T.pinwheel(51.25)], ids=["hexagons", "pinwheel"])
 @pytest.mark.parametrize("stride", [1, 2, 4])
-def test_tiling_window_is_the_crop_of_a_larger_window_at_far_offsets(stride):
-    p = _hexagons()
+def test_tiling_window_is_the_crop_of_a_larger_window_at_far_offsets(stride, make):
+    p = make()
     for o in (0, 10 ** 6 + 7, 2 ** 48 + 3, -2 ** 47 + 5):
         a = param_lattice_field(5, o, o + 2, 40, 40, p, stride=stride)
         b = param_lattice_field(5, o - 3, o - 1, 50, 50, p, stride=stride)
@@ -101,3 +102,29 @@ def test_noise_has_no_tiling():
         img = (img + np.roll(img, 1, 0) + np.roll(img, 1, 1)) / 3
     p, info = T.detect_tiling(img)
     assert p is None, info
+
+
+def test_pinwheel_is_a_big_square_four_rectangles_and_four_small_squares():
+    for mirror in (False, True):
+        _, _, ids, ou, ov, *_ = T.decode(T.pinwheel(50.0, mirror))
+        share = sorted(np.bincount(ids.ravel()) / ids.size)
+        assert len(share) == 9 and not ou.any() and not ov.any()
+        assert np.allclose(share, [1 / 16] * 4 + [2 / 16] * 4 + [4 / 16], atol=0.012)
+
+
+def test_pinwheel_is_drawn_the_same_at_far_offsets_and_by_separate_calls():
+    p = T.pinwheel(51.25)
+    a = param_lattice_field(9, 10 ** 6, -10 ** 6, 64, 64, p, stride=1)
+    assert torch.equal(a, param_lattice_field(9, 10 ** 6, -10 ** 6, 64, 64, p, stride=1))
+    f = param_lattice_field(9, 0, 0, 410, 410, p, stride=1)
+    assert len(torch.unique(f[0][f[4] > 0.5])) in range(30, 60)     # 9 pieces per 205 px repeat, about 4 repeats
+
+
+def test_a_model_with_a_tiling_saves_and_loads_its_params(tmp_path):
+    from texsynth import checkpoint
+    from texsynth.model import GenConfig, Generator
+    p = T.pinwheel(51.25)
+    checkpoint.save(tmp_path / "m.pt", Generator(GenConfig(n_textures=1, widths=(8, 8, 8))), ["t"], 1,
+                    lattice_params={"t": p, "g": (100.0, 50.0, 0.5, 0, 1.0, 1.0)})
+    q = checkpoint.load_lattice_params(tmp_path / "m.pt")
+    assert q["t"] == tuple(p) and q["g"] == (100.0, 50.0, 0.5, 0.0, 1.0, 1.0)

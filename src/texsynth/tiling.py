@@ -53,6 +53,32 @@ def encode(a, b, ids, off_u, off_v, dist, rel, sx=1.0):
             float(a[0]), float(a[1]), float(b[0]), float(b[1]), int(M), s)
 
 
+def from_rects(a, b, rects, M=M_DEFAULT):
+    """Params of a tiling drawn by hand: `rects` are the pieces of one repeat as (u0, u1, v0, v1), fractions of the
+    repeat along a and b, together covering it once."""
+    t = (np.arange(M) + 0.5) / M
+    ids = -np.ones((M, M), np.int64)
+    for i, (u0, u1, v0, v1) in enumerate(rects):
+        ids[np.ix_((t >= v0) & (t < v1), (t >= u0) & (t < u1))] = i
+    assert (ids >= 0).all(), "the rectangles must cover the repeat"
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    zero = np.zeros((M, M), np.int64)
+    return encode(a, b, ids, zero, zero, *_dist_rel(ids, zero, zero, a, b))
+
+
+# a big square with four rectangles turning around it and a small square between each two (patterned_brick_floor_03),
+# in quarters of the repeat: the big square is 2 x 2, the rectangles 2 x 1, the small squares 1 x 1
+PINWHEEL = [(1, 3, 1, 3), (2, 4, 0, 1), (3, 4, 2, 4), (0, 2, 3, 4), (0, 1, 0, 2),
+            (1, 2, 0, 1), (3, 4, 1, 2), (2, 3, 3, 4), (0, 1, 2, 3)]
+PINWHEEL = [tuple(c / 4 for c in r) for r in PINWHEEL]
+
+
+def pinwheel(unit, mirror=False):
+    """The pinwheel square tiling with small squares `unit` px wide (the repeat is 4 units)."""
+    rects = [(1 - u1, 1 - u0, v0, v1) for u0, u1, v0, v1 in PINWHEEL] if mirror else PINWHEEL
+    return from_rects((4 * unit, 0.0), (0.0, 4 * unit), rects)
+
+
 def decode(params):
     """(a, b in px, ids, off_u, off_v, dist, rel)."""
     ax, ay, bx, by, M, s = params[7:13]
@@ -155,6 +181,40 @@ def _torus_dist(P, src, a, b, shifts=None):
     return out.reshape(P.shape[:2])
 
 
+def _dist_rel(lab, offu, offv, a, b):
+    """(dist, rel) of a repeat's map: px to the nearest joint over sqrt|det(a, b)|, and that over the piece's largest."""
+    M = lab.shape[0]
+    P = _bin_xy(a, b, M)
+    shifts = [(i, j) for i in (-1, 0, 1) for j in (-1, 0, 1)]
+    # borders: bins with a 4-neighbour of another piece (or of the same piece from another home)
+    border = np.zeros((M, M), bool)
+    for du, dv in ((1, 0), (0, 1)):
+        nb_lab = np.roll(lab, (-dv, -du), (0, 1))
+        nb_u = np.roll(offu, (-dv, -du), (0, 1)) - (du == 1) * (np.arange(M)[None, :] == M - 1)
+        nb_v = np.roll(offv, (-dv, -du), (0, 1)) - (dv == 1) * (np.arange(M)[:, None] == M - 1)
+        diff = (nb_lab != lab) | (nb_u != offu) | (nb_v != offv)
+        border |= diff
+        border |= np.roll(diff, (dv, du), (0, 1))
+    # distance from every bin to the nearest border bin (3 x 3 repeats), px
+    bp = P[border]
+    bcand = np.concatenate([bp + i * np.asarray(a) + j * np.asarray(b) for i, j in shifts])
+    flat = P.reshape(-1, 2)
+    dist = np.empty(len(flat))
+    for s0 in range(0, len(flat), 512):
+        d2 = ((flat[s0:s0 + 512, None, :] - bcand[None]) ** 2).sum(-1)
+        dist[s0:s0 + 512] = np.sqrt(d2.min(1))
+    # the border bins' centres sit half a bin from the joint: take that off
+    step = 0.5 * min(np.hypot(*a), np.hypot(*b)) / M
+    dist = np.maximum(dist.reshape(M, M) - step, 0)
+    rel = np.zeros((M, M))
+    for i in range(lab.max() + 1):
+        m = lab == i
+        if m.any():
+            rel[m] = dist[m] / max(dist[m].max(), 1e-6)
+    cell = np.sqrt(abs(a[0] * b[1] - a[1] * b[0]))
+    return dist / cell, rel
+
+
 def pieces_from_joints(joint, a, b, min_bins=4, min_thick=3.0):
     """Split a repeat's map into pieces: (ids, off_u, off_v, dist, rel) from a boolean (M, M) joint mask.
 
@@ -239,35 +299,7 @@ def pieces_from_joints(joint, a, b, min_bins=4, min_thick=3.0):
     offv[zero] = 0
     if np.abs(offu).max() > N_OFF or np.abs(offv).max() > N_OFF:
         return None
-    # borders: bins with a 4-neighbour of another piece (or of the same piece from another home)
-    key = lab * 10000 + offu * 100 + offv
-    border = np.zeros((M, M), bool)
-    for du, dv in ((1, 0), (0, 1)):
-        nb_lab = np.roll(lab, (-dv, -du), (0, 1))
-        nb_u = np.roll(offu, (-dv, -du), (0, 1)) - (du == 1) * (np.arange(M)[None, :] == M - 1)
-        nb_v = np.roll(offv, (-dv, -du), (0, 1)) - (dv == 1) * (np.arange(M)[:, None] == M - 1)
-        diff = (nb_lab != lab) | (nb_u != offu) | (nb_v != offv)
-        border |= diff
-        border |= np.roll(diff, (dv, du), (0, 1))
-    del key
-    # distance from every bin to the nearest border bin (3 x 3 repeats), px
-    bp = P[border]
-    bcand = np.concatenate([bp + i * np.asarray(a) + j * np.asarray(b) for i, j in shifts])
-    flat = P.reshape(-1, 2)
-    dist = np.empty(len(flat))
-    for s0 in range(0, len(flat), 512):
-        d2 = ((flat[s0:s0 + 512, None, :] - bcand[None]) ** 2).sum(-1)
-        dist[s0:s0 + 512] = np.sqrt(d2.min(1))
-    # the border bins' centres sit half a bin from the joint: take that off
-    step = 0.5 * min(np.hypot(*a), np.hypot(*b)) / M
-    dist = np.maximum(dist.reshape(M, M) - step, 0)
-    rel = np.zeros((M, M))
-    for i in range(lab.max() + 1):
-        m = lab == i
-        if m.any():
-            rel[m] = dist[m] / max(dist[m].max(), 1e-6)
-    cell = np.sqrt(abs(a[0] * b[1] - a[1] * b[0]))
-    return lab, offu, offv, dist / cell, rel
+    return lab, offu, offv, *_dist_rel(lab, offu, offv, a, b)
 
 
 # ---- measuring a tiling from a photo ------------------------------------------------------------------------

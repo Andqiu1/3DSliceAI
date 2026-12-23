@@ -49,7 +49,11 @@ def _edges(rgb, n):
 def border_map(params, n, scale, raw=False):
     """Standardised map of the lattice's borders (n x n px), with the lattice's sizes divided by `scale`; with `raw`,
     the plain 0/1 map of border pixels as well."""
-    p = (params[0] / scale, params[1] / scale) + tuple(params[2:7]) + tuple(c / scale for c in params[7:])
+    from .tiling import is_tiling, transform
+    if is_tiling(params):
+        p = transform(params, scale=1.0 / scale)
+    else:
+        p = (params[0] / scale, params[1] / scale) + tuple(params[2:7]) + tuple(c / scale for c in params[7:])
     f = param_lattice_field(3, 0, 0, n, n, p, stride=1).numpy()
     kind = int(round(float(params[6]))) % 4 if len(params) > 6 else 0
     fx = f[4] / (1.41 if kind == 3 else 1.0) if (params[0] and params[4]) or kind else np.inf
