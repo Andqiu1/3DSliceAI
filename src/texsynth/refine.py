@@ -13,7 +13,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .patches import HEIGHT_BLEND, WARP, cell_size, flatten_height, joints_for, layout_for, patch_region, symmetries_for
+from .patches import (HEIGHT_BLEND, WARP, cell_size, flatten_height, joints_for, layout_for, patch_region,
+                      second_vector, symmetries_for)
 
 DILATIONS = (1, 1, 2, 4, 8, 16, 8, 4, 2, 1, 1)
 HALO = sum(DILATIONS)                    # 3 x 3 convolutions: each removes its dilation from every side
@@ -88,10 +89,13 @@ def prepare(rgb, height):
     flat = np.stack([flatten_height(rgb[..., c], size / 2) for c in range(3)], axis=2).clip(0.0, 1.0)
     joints = joints_for(rgb, lat, lines, target=size)
     laid = bool(lat or lines[0] or lines[1])
+    quilt = laid and joints is None
+    second = second_vector(rgb, lat[0]) if quilt and len(lat) == 1 else None
     return dict(ex=np.concatenate([flat, eh[..., None]], axis=2).astype(np.float32), lattice=lat, lines=lines,
                 size=size, margin=margin, turns=symmetries_for(rgb, eh, lat, lines),
                 warp=0.0 if laid else WARP * margin, joints=joints,
-                quilt=laid and joints is None)      # no joints to cut on: copies meet on min-cost seams
+                quilt=quilt,      # no joints to cut on: copies meet on min-cost seams
+                quilt_lattice=None if second is None else (tuple(lat[0]), second))
 
 
 def patch_input(prep, seed, x0, y0, w, h, parts=False):
@@ -102,7 +106,8 @@ def patch_input(prep, seed, x0, y0, w, h, parts=False):
     r = patch_region(prep["ex"], seed, x0, y0, w, h, lattice=lat, size=prep["size"], margin=prep["margin"],
                      preserve=0.0 if lat else 1.0, height_blend=0.0 if lat else HEIGHT_BLEND,
                      lines=prep["lines"], seam=True, parts=parts, turns=prep.get("turns", ((0, 0, 0),)),
-                     warp=prep.get("warp", 0.0), joints=prep.get("joints"), quilt=prep.get("quilt", False) and not parts)
+                     warp=prep.get("warp", 0.0), joints=prep.get("joints"), quilt=prep.get("quilt", False) and not parts,
+                     quilt_lattice=prep.get("quilt_lattice"))
     out = [r[0], (r[1] * (4.0 / 3.0))[..., None]]
     if parts:
         out += [r[2].transpose(1, 2, 0, 3).reshape(h, w, -1), r[3].transpose(1, 2, 0)]

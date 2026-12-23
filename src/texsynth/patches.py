@@ -799,7 +799,7 @@ def _shift_into(sx, sy, lattice, lo, hi_x, hi_y, lo_y=None):
 
 def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preserve=1.0, height_blend=0.0,
                  level=PATCH_LEVEL, lines=((), ()), seam=False, parts=False, turns=((0, 0, 0),), warp=0.0,
-                 joints=None, quilt=False):
+                 joints=None, quilt=False, quilt_lattice=None):
     """(h, w, C) float32: the region [x0, x0 + w) x [y0, y0 + h) of the texture made of exemplar patches.
 
     `ex` is the exemplar, (H, W, C) float (colour and height stacked). `lattice` comes from `find_lattice`.
@@ -829,13 +829,15 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     neighbouring copies meet on the grout (then `size` and `margin` come from it, and lines and warp are unused).
 
     `quilt` makes neighbouring copies of the plain layout (no `joints`, no warp, no height blend, no `parts`) meet
-    along the path where they differ least, not a straight cross-fade (`_quilt_region`)."""
+    along the path where they differ least, not a straight cross-fade (`_quilt_region`); `quilt_lattice` (from
+    `second_vector`) keeps the copies that are not chosen to match in step in both directions."""
     seam = seam or parts
     lines = (tuple(lines[0]), tuple(lines[1]))
     if lines[0] and not lines[1]:
         tr = tuple((v[1], v[0]) for v in lattice)
         out = patch_region(np.swapaxes(np.asarray(ex), 0, 1), seed, y0, x0, h, w, tr, size, margin, preserve,
-                           height_blend, level, lines=((), lines[0]), seam=seam, parts=parts, quilt=quilt)
+                           height_blend, level, lines=((), lines[0]), seam=seam, parts=parts, quilt=quilt,
+                           quilt_lattice=None if quilt_lattice is None else tuple((v[1], v[0]) for v in quilt_lattice))
         if parts:
             return (np.ascontiguousarray(np.swapaxes(out[0], 0, 1)), np.ascontiguousarray(out[1].T),
                     np.ascontiguousarray(np.swapaxes(out[2], 1, 2)), np.ascontiguousarray(np.swapaxes(out[3], 1, 2)))
@@ -874,7 +876,8 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
         wide = int(QUILT_BAND * min(sw, sh))
         if max(sw, sh) + 2 * (wide + pad) <= min(H, W) - 2:
             margin = my = max(margin, wide)
-        out, wq = _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0, w, h, (H, W), pad, C)
+        out, wq = _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0, w, h, (H, W), pad, C,
+                                quilt_lattice)
         return (out, (1.0 - wq).astype(np.float32)) if seam else out
     mean = ex.reshape(-1, C).mean(0)
     ys = np.int64(y0) + np.arange(h, dtype=np.int64)
@@ -989,7 +992,10 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
 
 
 QUILT_FEATHER = 2.0        # px either side of a min-cost seam over which the two copies cross-fade
-QUILT_TRIES = 8            # sources a quilted cell between fixed neighbours tries, keeping the one that meets them best
+QUILT_TOL = 0.1            # a quilted cell between fixed neighbours takes (by hash) one of the photo's positions whose
+                           # overlap with them is within this of the best match ...
+QUILT_STEP = 2.0           # px a matched copy may be out of step with a two-vector lattice
+QUILT_AWAY = 24            # ... at least this far (px) from just continuing one of them (that would repeat the photo)
 QUILT_BAND = 0.25          # quilted cells overlap by this fraction of their size either side (room to go round a stone)
 
 
@@ -997,6 +1003,39 @@ def _cost(a, b):
     """Where two copies differ, smoothed over 5 px so a seam does not slip through a gap in a stone."""
     e = ((a - b) ** 2).sum(-1)
     return _blur(e, 1.5) if min(e.shape) > 8 else e
+
+
+SECOND_REL = 0.75          # a second lattice vector for quilting: its correlation at least this fraction of the first's
+SECOND_MIN = 0.3           # ... and at least this
+
+
+def second_vector(rgb, v):
+    """A second lattice vector beside the one `find_lattice` found, by a laxer test (only for copies that meet on
+    min-cost seams, which choose them anyway): the strongest autocorrelation peak off the line of v, within a third
+    of the photo and off v's line by half its length, as strong as SECOND_REL of v's own. Herringbone's diagonal repeat fails find_lattice's stricter
+    tests; with it the copies stay in step in both directions. None if there is none."""
+    g = luminance(np.asarray(rgb, np.float32)).astype(np.float64)
+    e = _blur(g - _blur(g, 24.0), LATTICE_BLUR)
+    H, W = e.shape
+    ac = autocorr2d(e)
+    v = np.asarray(v, np.float64)
+    at = lambda d: ac[int(round(d[1])) + H - 1, int(round(d[0])) + W - 1]
+    ref = float(at(v))
+    dy, dx = np.mgrid[-(H - 1):H, -(W - 1):W]
+    n = np.array([-v[1], v[0]]) / np.hypot(*v)
+    perp = np.abs(dx * n[0] + dy * n[1])
+    lim = min(H, W) / 3.0
+    ok = (perp >= max(LATTICE_MIN_LEN, 0.5 * np.hypot(*v))) & (np.hypot(dx, dy) <= lim) \
+        & ((dy > 0) | ((dy == 0) & (dx > 0)))      # off v's line by half its length: not the grain along it
+    if not ok.any():
+        return None
+    k = np.argmax(np.where(ok, ac, -np.inf))
+    best = float(ac.flat[k])
+    if best < max(SECOND_MIN, SECOND_REL * ref):
+        return None
+    w = np.array([dx.flat[k], dy.flat[k]], np.float64)
+    m = np.round(w @ v / (v @ v))                          # the shortest such vector
+    return tuple(float(c) for c in (w - m * v))
 
 
 def _dp_path(E, start=None, end=None):
@@ -1022,15 +1061,17 @@ def _dp_path(E, start=None, end=None):
     return path
 
 
-def _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0, w, h, shape, pad, C):
+def _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0, w, h, shape, pad, C, anchor=None):
     """The plain layout of `patch_region` (rows of cells, shifted per row), but neighbouring copies meet along the
     path where they differ least (image quilting's minimum-error cut) instead of a straight cross-fade, so a seam
     runs along a joint or through grout rather than through a brick or a tile.
 
     Each seam is found over its whole length, which depends only on the two copies, never on the region asked
     for: a vertical seam over its row's height, a horizontal one in pieces `sw` long whose ends sit at the
-    cheapest point of the band there. So regions made apart still agree exactly."""
+    cheapest point of the band there. So regions made apart still agree exactly. `anchor` (two lattice vectors)
+    replaces `lattice` for the cells that keep their hashed source, so those stay in step in both directions."""
     H, W = shape
+    lattice = anchor if anchor is not None else lattice
     f = QUILT_FEATHER
     cf = int(np.ceil(f))
     one = lambda v: np.array([v], np.int64)
@@ -1051,36 +1092,79 @@ def _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0,
                               size_y=sh, margin_y=my + pad)
         return (exv, int(sx[0]), int(sy[0]), ox, oy)
 
-    def path_cost(E):
-        p = _dp_path(E)
-        return float(E[np.arange(len(p)), p].mean())
+    exs = views[0][0]
+    spec = {}
+
+    def spectra():              # the photo's channels and its sum of squares, in Fourier space (once)
+        if not spec:
+            e = exs.astype(np.float64)
+            spec["c"] = [np.fft.rfft2(e[..., c]) for c in range(C)]
+            spec["s2"] = np.fft.rfft2((e * e).sum(-1))
+        return spec
 
     def src(i, j):
-        """Cells of even rows and even columns keep their hashed source. The others, in a fixed order, try
-        QUILT_TRIES and keep the one whose seams with the neighbours already fixed cost least (odd columns: left
-        and right; odd rows: the rows above and below), so each choice depends on a bounded set of cells."""
-        if (i, j) not in cache:
-            if j % 2 == 0 and i % 2 == 0:
-                cache[(i, j)] = cand(i, j, 0)
-                return cache[(i, j)]
-            best = None
-            for k in range(QUILT_TRIES):
-                c = cand(i, j, k)
-                ox = c[3]
-                Y = np.arange(j * sh - my, (j + 1) * sh + my, dtype=np.int64)
-                cost = 0.0
-                if i % 2:
-                    for nb, x in ((i - 1, ox), (i + 1, ox + sw)):
-                        X = np.arange(x - margin + cf, x + margin - cf, dtype=np.int64)
-                        cost += path_cost(_cost(vals(nb, j, X, Y), sample(c, X, Y)))
-                if j % 2:
-                    X = np.arange(ox, ox + sw, dtype=np.int64)
-                    for nj, jb in ((j - 1, j), (j + 1, j + 1)):
-                        Yb = band(jb)
-                        cost += path_cost(_cost(row(nj, X, Yb)[0], sample(c, X, Yb)).T)
-                if best is None or cost < best[0]:
-                    best = (cost, c)
-            cache[(i, j)] = best[1]
+        """Cells of even rows and even columns keep their hashed source. The others, in a fixed order (odd columns
+        of even rows, then odd rows), search the photo for where their overlap with the neighbours already fixed
+        (left and right; for odd rows also the rows above and below) matches best, and take one of the near-best
+        positions by hash. Each choice depends on a bounded set of cells, so regions made apart agree."""
+        if (i, j) in cache:
+            return cache[(i, j)]
+        if j % 2 == 0 and i % 2 == 0:
+            cache[(i, j)] = cand(i, j, 0)
+            return cache[(i, j)]
+        ox, oy = i * sw + shift(j), j * sh
+        X = np.arange(ox - margin, ox + sw + margin, dtype=np.int64)
+        Y = np.arange(oy - my, oy + sh + my, dtype=np.int64)
+        th, tw = len(Y), len(X)
+        T = np.zeros((th, tw, C))
+        M = np.zeros((th, tw))
+        conts = []
+        if i % 2:
+            for nb, x in ((i - 1, ox), (i + 1, ox + sw)):
+                cx = slice(x - margin - X[0], x + margin - X[0])
+                T[:, cx] = vals(nb, j, X[cx], Y)
+                M[:, cx] = 1.0
+                c = src(nb, j)
+                conts.append((c[1] - c[3], c[2] - c[4]))
+        if j % 2:
+            for nj, y in ((j - 1, oy), (j + 1, oy + sh)):
+                cy = slice(y - my - Y[0], y + my - Y[0])
+                T[cy] = row(nj, X, Y[cy])[0]
+                M[cy] = 1.0
+                s_ = shift(nj)
+                for ii in range(int((X[0] - s_ - margin) // sw), int((X[-1] - s_ + margin) // sw) + 1):
+                    c = src(ii, nj)
+                    conts.append((c[1] - c[3], c[2] - c[4]))
+        sp = spectra()
+        Kp = np.zeros((H, W))
+        Kp[:th, :tw] = M
+        acc = sp["s2"] * np.conj(np.fft.rfft2(Kp))
+        for c in range(C):
+            Kp[:th, :tw] = M * T[..., c]
+            acc -= 2.0 * sp["c"][c] * np.conj(np.fft.rfft2(Kp))
+        ssd = np.fft.irfft2(acc, s=(H, W))[:H - th + 1, :W - tw + 1] + float((M[..., None] * T * T).sum())
+        # the squared difference at each top-left corner in the photo
+        ok = np.ones(ssd.shape, bool)
+        if len(lattice) == 2:   # in step with the lattice, as the cells that keep their hashed source are
+            (ax, ay), (bx, by) = [np.asarray(v, np.float64) for v in lattice]
+            det = ax * by - bx * ay
+            cy_, cx_ = np.mgrid[0:ssd.shape[0], 0:ssd.shape[1]]
+            dx_ = (cx_ + margin - ox).astype(np.float64)
+            dy_ = (cy_ + my - oy).astype(np.float64)
+            p_, q_ = (dx_ * by - dy_ * bx) / det, (dy_ * ax - dx_ * ay) / det
+            p_, q_ = p_ - np.round(p_), q_ - np.round(q_)
+            ok = np.hypot(p_ * ax + q_ * bx, p_ * ay + q_ * by) <= QUILT_STEP
+        for dx, dy in conts:    # the corner where this copy would just continue a neighbour's
+            px, py = dx + ox - margin, dy + oy - my
+            ok[max(0, py - QUILT_AWAY):max(0, py + QUILT_AWAY + 1), max(0, px - QUILT_AWAY):max(0, px + QUILT_AWAY + 1)] = False
+        if not ok.any():
+            ok[:] = True
+        lo = ssd[ok].min()
+        good = ok & (ssd <= lo + QUILT_TOL * max(lo, 0.0) + 1e-9)
+        flat = np.flatnonzero(good)
+        k = int(_hash_vals(base, 8, one(i), one(j))[0] % _U(len(flat)))
+        py, px = divmod(int(flat[k]), ssd.shape[1])
+        cache[(i, j)] = (exs, px + margin, py + my, ox, oy)
         return cache[(i, j)]
 
     def vals(i, j, X, Y):

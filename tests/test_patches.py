@@ -442,3 +442,28 @@ def test_quilted_seams_follow_the_copies():
                            quilt=True, seam=True)
     cols = [int(np.argmax(seam[r, 80:200])) for r in range(10, 90, 4)]   # the first vertical seam, row by row
     assert len(set(cols)) > 2
+
+
+@pytest.mark.parametrize("origin", [(3, 7), (2 ** 40 + 5, -(2 ** 40) + 9)])
+def test_quilted_copies_in_step_with_a_second_vector(origin):
+    """A second lattice vector (`second_vector`) keeps every quilted copy in step: overlapping regions still agree,
+    and the bond's vertical joints stay a brick apart."""
+    from texsynth.patches import second_vector
+    y, x = np.mgrid[0:400, 0:400]
+    ex = _courses(x + 7, y + 4).astype(np.float32)
+    v2 = second_vector(ex, (64.0, 0.0))
+    k = abs(v2[1]) / 26.6
+    assert v2 is not None and abs(k - round(k)) * 26.6 < 2 and round(k) >= 1     # a whole number of courses
+    kw = dict(lattice=((64.0, 0.0),), size=96, margin=16, preserve=0.0, quilt=True, quilt_lattice=((64.0, 0.0), v2))
+    x0, y0 = origin
+    a = patch_region(ex, 2, x0, y0, 230, 190, **kw)
+    b = patch_region(ex, 2, x0 + 61, y0 + 47, 230, 190, **kw)
+    assert np.array_equal(a[47:, 61:], b[:-47, :-61])
+    mortar = a[..., 0] > 0.9
+    gaps = []
+    for r in np.flatnonzero(mortar.mean(1) < 0.2)[::3]:
+        cols = np.flatnonzero(mortar[r])
+        starts = cols[np.r_[True, np.diff(cols) > 1]]
+        gaps += list(np.diff(starts[starts > 0]))
+    gaps = np.array(gaps)
+    assert len(gaps) > 20 and np.mean(np.abs(gaps - 64) <= 3) > 0.95

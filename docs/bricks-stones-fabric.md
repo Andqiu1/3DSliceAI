@@ -753,3 +753,13 @@ right; odd rows: the rows above and below). Each choice depends on a bounded set
 The cobbles then come out whole and in step. Cost: about 4x slower (some 2 s per 600 px region on the CPU).
 Sheet: runs/refine/seams.jpg (before | now at x = 10^6). Left: one cut tile in herringbone_concrete_tile_03, some
 rows of roof_09 out of step.
+
+Then, instead of 8 hashed tries, a cell between fixed neighbours searches the whole photo (an FFT of the masked
+squared difference of its overlap with them) and takes by hash one of the positions within 10% of the best, at least
+24 px from just continuing a neighbour (which would repeat the photo verbatim). With a two-vector lattice only
+positions in step with it (within 2 px) count. Where find_lattice gives one vector, `second_vector` looks for a
+second by a laxer test (the strongest autocorrelation off v's line by half its length, at least 0.75 of v's): it
+finds herringbone's (-0.6, 257), which find_lattice rejects, and keeps the copies that are not chosen in step. It
+is used only there. By eye: herringbone_concrete_tile_03 becomes an unbroken herringbone (before, close tiles merged
+where copies out of step met), the cobbles of stone_tiles_03 come out whole and in step, grey_roof_tiles and roof_09
+rows line up better. Grain photos (planks, fabric) get a grain-length second vector; harmless there.
