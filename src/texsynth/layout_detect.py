@@ -46,7 +46,7 @@ def _edges(rgb, n):
     return (e - e.mean()) / (e.std() + 1e-9), s / n
 
 
-def border_map(params, n, scale, raw=False):
+def border_map(params, n, scale, raw=False, seed=3):
     """Standardised map of the lattice's borders (n x n px), with the lattice's sizes divided by `scale`; with `raw`,
     the plain 0/1 map of border pixels as well."""
     from .tiling import is_tiling, transform
@@ -54,7 +54,7 @@ def border_map(params, n, scale, raw=False):
         p = transform(params, scale=1.0 / scale)
     else:
         p = (params[0] / scale, params[1] / scale) + tuple(params[2:7]) + tuple(c / scale for c in params[7:])
-    f = param_lattice_field(3, 0, 0, n, n, p, stride=1).numpy()
+    f = param_lattice_field(seed, 0, 0, n, n, p, stride=1).numpy()
     kind = int(round(float(params[6]))) % 4 if len(params) > 6 else 0
     fx = f[4] / (1.41 if kind == 3 else 1.0) if (params[0] and params[4]) or kind else np.inf
     fy = f[5] if (params[1] and params[5]) or kind else np.inf       # rows only: the missing axis has no joints
@@ -253,3 +253,41 @@ def detect(rgb, fits=None):
         return tuple(grid) + (8,), info
     info["reason"] = "grid"
     return tuple(grid), info
+
+
+def place_lattice(rgb, params, seed, n=768):
+    """The lattice `params` laid over the photo rgb (H, W, 3, values in [0, 1]) where its joints meet the photo's
+    edges best: (N_PL, H, W) channels of `param_lattice_field`, so each photo pixel gets the piece (and piece type)
+    the lattice puts there.  Photo px are taken as the params' px.  Fitted on the photo's 768 px crop at full size:
+    the lattice's hashed phase would not scale with a resized photo."""
+    H, W = rgb.shape[:2]
+    E, sc = _edges(rgb, min(n, H, W))
+    m = E.shape[0]
+    b, b0 = border_map(params, m, sc, raw=True, seed=seed)
+    c = np.fft.irfft2(np.fft.rfft2(b) * np.conj(np.fft.rfft2(E)), s=(m, m))
+    dy, dx = divmod(int(np.argmax(c)), m)            # the photo's x meets the lattice's x + s
+    dy, dx = int(round(dy * sc)), int(round(dx * sc))
+    # the edge peak can sit a few px off the joint's middle: nudge the lattice to where its pieces are most even
+    import torch
+    from .loss import piece_color_stats
+    k = min(512, H, W)
+    x = torch.from_numpy(np.ascontiguousarray(rgb[:k, :k].transpose(2, 0, 1))).float()
+
+    def spread(oy, ox):
+        return piece_color_stats(x, param_lattice_field(seed, dx + ox, dy + oy, k, k, params, stride=1), min_px=50)[1]
+    for axis in (0, 1, 0, 1):
+        best = min(range(-4, 5), key=lambda o: spread(o, 0) if axis == 0 else spread(0, o))
+        dy, dx = (dy + best, dx) if axis == 0 else (dy, dx + best)
+    return param_lattice_field(seed, dx, dy, W, H, params, stride=1)
+
+
+def piece_typed(params):
+    """Whether the lattice's channel 1 tells piece types apart (chequerboard, corner squares, a general tiling)
+    rather than giving each row its own value."""
+    from .tiling import is_tiling
+    if is_tiling(params):
+        return True
+    lay = int(round(float(params[6]))) if len(params) > 6 else 0
+    if lay % 4 == 0 and len(params) > 7 and float(params[7]) > 0:
+        return True
+    return lay % 4 == 0 and bool(lay & 8)

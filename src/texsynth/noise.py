@@ -475,6 +475,12 @@ def streak_field(seed, x0, y0, w, h, level=0):
     return torch.from_numpy(np.stack(out).astype(np.float32))
 
 
+def cells_gain(flow):
+    """Per-texture gain of the stone-cell channels: element 6 of the texture's flow params (train_universal.py
+    --cells-only gives 1 to the textures that get stone cells and 0 to the rest); 1 without it."""
+    return float(flow[6]) if flow is not None and len(flow) > 6 else 1.0
+
+
 def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None, plattice=None, cells=(), stride=4,
                 flow=None, flow_dir=False, flow_ch=False):
     """Generator input for the stage-0 lattice window [x0, x0+w) x [y0, y0+h): (in_ch, h, w).
@@ -522,7 +528,8 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
     if plattice is not None:
         parts.append(param_lattice_field(seed, x0, y0, w, h, plattice, stride=stride))
     if cells:
-        parts.append(cell_field(seed, x0, y0, w, h, cells, stride=stride, full=True))
+        cf = cell_field(seed, x0, y0, w, h, cells, stride=stride, full=True)
+        parts.append(cf * cells_gain(flow) if cells_gain(flow) != 1.0 else cf)
     if flow_ch:
         from .flow import flow_field
         parts.append(flow_field(seed, x0, y0, w, h, flow, step=stride))

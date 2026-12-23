@@ -4,7 +4,7 @@ import torch
 
 from .color import apply_transform
 from .flow import flow_field
-from .noise import build_input, cell_field, layout_noise, noise_field, param_lattice_field, streak_field
+from .noise import build_input, cell_field, cells_gain, layout_noise, noise_field, param_lattice_field, streak_field
 
 STAGE_NOISE_LEVEL = 600            # noise_field level of stage s's white noise is STAGE_NOISE_LEVEL + s
 
@@ -27,7 +27,8 @@ def stage_inputs(model, seed, ax0, ay0, ax1, ay1, params=None, device=None, flow
                 nf = nf * float(flow[5])          # per-texture gain of the fine noise (flow.py)
             parts.append(nf)
         if cfg.cells:
-            parts.append(cell_field(seed, x0, y0, x1 - x0, y1 - y0, cfg.cells, stride=model.stride >> s, full=False))
+            cf = cell_field(seed, x0, y0, x1 - x0, y1 - y0, cfg.cells, stride=model.stride >> s, full=False)
+            parts.append(cf * cells_gain(flow) if cells_gain(flow) != 1.0 else cf)
         if cfg.streaks:
             parts.append(streak_field(seed, x0, y0, x1 - x0, y1 - y0, level=s))
         if cfg.flow:

@@ -24,10 +24,10 @@ from texsynth import checkpoint
 from texsynth.data import map_path
 from texsynth.device import pick_device
 from texsynth.encoder import ExemplarEncoder
-from texsynth.loss import (VGGSlicedLoss, fit_whiteners, multiscale_swd, spectrum_loss, patchiness_loss, color_stats_loss, coarse_color_loss, autocorr_loss,
+from texsynth.loss import (piece_color_loss, piece_color_stats, line_loss, VGGSlicedLoss, fit_whiteners, multiscale_swd, spectrum_loss, patchiness_loss, color_stats_loss, coarse_color_loss, autocorr_loss,
                            color_height_loss, slope_loss)
 from texsynth.model import Generator, GenConfig
-from texsynth.noise import transform_params
+from texsynth.noise import param_lattice_field, transform_params
 from texsynth.pitch import lattice_params
 from texsynth.flow import measure_flow, transform_flow
 from texsynth.adversarial import MultiScaleDisc, d_loss, g_loss
@@ -124,6 +124,13 @@ def main():
     ap.add_argument("--coarse", default="4:8,16:8,64:8")
     ap.add_argument("--w-vgg", type=float, default=1.0)
     ap.add_argument("--w-color", type=float, default=1.0)
+    ap.add_argument("--w-piece-color", type=float, default=0.0, help="weight of the colour piece by piece "
+                    "(loss.piece_color_loss): colour spread inside a brick or tile, and the colours of whole pieces per "
+                    "piece type, against the photo's own pieces (the lattice laid over the photo, layout_detect.place_lattice)")
+    ap.add_argument("--w-line", type=float, default=0.0, help="weight of loss.line_loss: thin dark lines (cracks, "
+                    "joints) as thin and dark as the photo's, and no light lumps it lacks")
+    ap.add_argument("--cells-only", default="", help="with --cells: the textures that get the stone cells (the rest get "
+                    "them at zero, through element 6 of their flow params)")
     ap.add_argument("--w-coarse-color", type=float, default=0.0, help="weight of the colour spread at the size of a brick "
                     "(loss.coarse_color_loss: colours averaged over 8, 16 and 32 px), so bricks keep their different colours")
     ap.add_argument("--w-zoom", type=float, default=0.0,
@@ -269,14 +276,31 @@ def main():
               f"{sum(1 for p in tr if bool(p[4]) != bool(p[5]))} with one, {sum(1 for p in tr if not (p[4] or p[5]))} with none; "
               f"{sum(1 for p in tr if p[2] > 0)} with a bond", flush=True)
     flows = {}
-    if a.flow or a.flow_dir or a.no_fine:
+    if a.flow or a.flow_dir or a.no_fine or a.cells_only:
         lines, bands, nodir, nofine = (set(v for v in t.split(",") if v) for t in (a.flow_lines, a.flow_bands, a.no_dir, a.no_fine))
         for n, x in {**exemplars, **hold_ex}.items():
             th, r = (0.0, 1.0) if (n in nodir or not a.flow_dir) else measure_flow(x.permute(1, 2, 0).numpy().astype(np.float64) / 255.0)
             flows[n] = (th, r, int(a.flow and n in lines), int(a.flow and n in bands), 1.0) + ((0.0,) if n in nofine else ())
+            if a.cells_only:
+                cellset = set(v for v in a.cells_only.split(",") if v)
+                flows[n] = flows[n][:5] + ((0.0 if n in nofine else 1.0), (1.0 if n in cellset else 0.0))
         json.dump(flows, open(os.path.join(a.out, "flow_params.json"), "w"), indent=1)
-        print("flow params: " + ", ".join(f"{n} {np.degrees(f[0]):.0f}deg r{f[1]:.1f}" + (" lines" if f[2] else "") + (" bands" if f[3] else "") + (" no-fine" if len(f) > 5 else "")
-                                          for n, f in flows.items() if f[1] > 1 or f[2] or f[3] or len(f) > 5), flush=True)
+        print("flow params: " + ", ".join(f"{n} {np.degrees(f[0]):.0f}deg r{f[1]:.1f}" + (" lines" if f[2] else "") + (" bands" if f[3] else "") + (" no-fine" if len(f) > 5 and f[5] == 0 else "") + (" cells" if len(f) > 6 and f[6] else "")
+                                          for n, f in flows.items() if f[1] > 1 or f[2] or f[3] or (len(f) > 5 and f[5] == 0) or (len(f) > 6 and f[6])), flush=True)
+    pieces = {}                                # photo piece colours per lattice texture, for --w-piece-color
+    if a.w_piece_color and labels:
+        from texsynth.layout_detect import place_lattice, piece_typed
+        for n in names:
+            p = labels[n]
+            if not (p[0] or p[1]) or not (p[4] or p[5]):
+                continue
+            x = exemplars[n].float() / 255.0
+            f = place_lattice(x.permute(1, 2, 0).numpy().astype(np.float64), p, a.seed)
+            means, within, typed = piece_color_stats(x, f, typed=piece_typed(p))
+            if sum(v.shape[0] for v in means.values()) >= 4:
+                pieces[n] = (means, within, typed)
+        print(f"piece colours from the photo for {len(pieces)} textures: " + ", ".join(
+            f"{n} {sum(v.shape[0] for v in m.values())} pieces{' typed' if t else ''} within {w:.3f}" for n, (m, w, t) in sorted(pieces.items()))[:3000], flush=True)
     cfg = GenConfig(n_textures=1, out_ch=4 if a.height else 3, coarse=tuple(tuple(int(v) for v in c.split(":")) for c in a.coarse.split(",")),
                     widths=tuple(int(w) for w in a.widths.split(",")), lattice=a.lattice, plattice=a.plattice, plattice_stages=a.plattice_stages, noise_stages=a.noise_stages,
                     layout_ch=a.layout_ch, layout_width=a.layout_width,
@@ -378,13 +402,25 @@ def main():
             z, c, zl, lay = noise_batch_layout(model, a.seed, a.batch, a.patch, r, "cpu")
             stages = None
         else:
-            (z, c, stages), zl, lay = noise_batch(model, a.seed, a.batch, a.patch, r, "cpu", plattices=pls, with_stages=True, flows=fls), None, None
+            origins = []
+            (z, c, stages), zl, lay = noise_batch(model, a.seed, a.batch, a.patch, r, "cpu", plattices=pls, with_stages=True, flows=fls,
+                                                  origins=origins), None, None
         refs, encs = [], []
         for n, aug, s_ in zip(idx, augs, scales):
             ex = exemplars[n]
             refs.append(aug(crop_scaled(stacks[n] if a.height else ex, n_out, s_, r)))
             encs.append(aug(crop_scaled(ex, a.enc_crop, s_, r)))
-        return z, c, torch.stack(refs), torch.stack(encs), r, zl, lay, stages, idx
+        pcs = []                               # (sample, lattice over the output patch, photo pieces in the sample's colours)
+        if pieces and not cfg.layout_ch:
+            for k, (n, g) in enumerate(zip(idx, augs)):
+                if n in pieces:
+                    means, within, typed = pieces[n]
+                    if g.M is not None:
+                        means = {t: (m @ g.M.T * g.gain).clamp(0, 1) for t, m in means.items()}
+                        within = within * g.gain
+                    px, py = origins[k]
+                    pcs.append((k, param_lattice_field(a.seed, px, py, a.patch, a.patch, pls[k], stride=1), (means, within, typed)))
+        return z, c, torch.stack(refs), torch.stack(encs), r, zl, lay, stages, idx, pcs
 
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(max_workers=a.prefetch)
@@ -395,7 +431,7 @@ def main():
     pending = {b: pool.submit(make_batch, b) for b in range(first, min(first + a.prefetch, last + 1))}
     for b in range(first, last + 1):
         step, micro = (b - 1) // K + 1, (b - 1) % K
-        z, c, ref, xb, rng, zl, lay, stages, idx = pending.pop(b).result()
+        z, c, ref, xb, rng, zl, lay, stages, idx, pcs = pending.pop(b).result()
         if b + a.prefetch <= last:
             pending[b + a.prefetch] = pool.submit(make_batch, b + a.prefetch)
         z, ref, xb = z.to(a.device, non_blocking=True), ref.to(a.device), xb.to(a.device)
@@ -405,7 +441,8 @@ def main():
         if own is not None:
             code = code + own[torch.tensor([oi[n] for n in idx], device=a.device)]
         gen = model(z, code, zl=zl, lay=lay, stages=stages)[..., c:c + a.patch, c:c + a.patch]
-        gen = random_align(gen, rng)
+        oy, ox = rng.randrange(ALIGN), rng.randrange(ALIGN)        # as random_align, keeping the offset for the lattice
+        gen = gen[..., oy:oy + n_out, ox:ox + n_out]
         zero = torch.zeros((), device=a.device)
         gen_full, ref_full = gen, ref.float()
         if a.height:
@@ -427,6 +464,10 @@ def main():
             l_vgg = vgg(gen, ref); l_h = l_hac = l_hcor = l_hfine = zero
         l_col = color_stats_loss(gen, ref)
         l_ccol = coarse_color_loss(gen, ref) if a.w_coarse_color else zero
+        l_pc = (sum(piece_color_loss(gen[k], f[:, oy:oy + n_out, ox:ox + n_out].to(a.device), (
+                    {t: m.to(a.device) for t, m in tg[0].items()}, tg[1], tg[2])) for k, f, tg in pcs) / len(idx)
+                if a.w_piece_color and pcs else zero)
+        l_line = line_loss(gen, ref) if a.w_line else zero
         if a.w_zoom:                          # crops enlarged 2x: a 1-2 px crack becomes 2-4 px to VGG
             zf = a.zoom_factor
             hq, wq = gen.shape[-2] // zf, gen.shape[-1] // zf
@@ -445,7 +486,7 @@ def main():
             disc.requires_grad_(True)
         else:
             l_adv = zero
-        loss = (a.w_coarse_color * l_ccol + a.w_adv * l_adv + a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
+        loss = (a.w_piece_color * l_pc + a.w_line * l_line + a.w_coarse_color * l_ccol + a.w_adv * l_adv + a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
                 + a.w_height * l_h + a.w_ac * l_hac + a.w_hcorr * l_hcor + l_hfine)
         if micro == 0:
             opt.zero_grad(set_to_none=True)
@@ -465,7 +506,7 @@ def main():
             opt_d.zero_grad(set_to_none=True); l_d.backward(); opt_d.step()
         if step % 100 == 0 or step == 1:
             print(f"step {step:6d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} col {l_col.item():.4f} "
-                  f"patch {l_patch.item():.3f} zoom {l_zoom.item():.4f}" + (f" ccol {l_ccol.item():.4f}" if a.w_coarse_color else "") + f" spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
+                  f"patch {l_patch.item():.3f} zoom {l_zoom.item():.4f}" + (f" ccol {l_ccol.item():.4f}" if a.w_coarse_color else "") + (f" piece {float(l_pc):.4f}" if a.w_piece_color else "") + (f" line {l_line.item():.4f}" if a.w_line else "") + f" spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
                   + (f" height {l_h.item():.4f} hac {l_hac.item():.3f} hcorr {l_hcor.item():.3f} hfine {l_hfine.item():.3f}" if a.height else "")
                   + (f" adv {l_adv.item():.3f} dacc {'/'.join(f'{v:.2f}' for v in dacc)}" if disc is not None else "") + f")  {time.time()-t0:6.0f}s", flush=True)
         if step % 500 == 0 or step == a.steps:

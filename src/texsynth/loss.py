@@ -320,3 +320,110 @@ def slope_loss(gen_h, ref_h, scales=(1, 2, 4), floor=1e-4):
             out.append(g * s)
         return torch.stack(out, dim=1)
     return (torch.log(slopes(gen_h) + floor) - torch.log(slopes(ref_h.detach()) + floor)).abs().mean()
+
+
+def _quantiles(x, n):
+    """n evenly spaced quantiles of each row of x (D, P), by linear interpolation of the sorted values."""
+    s = x.sort(dim=1)[0]
+    P = s.shape[1]
+    t = torch.linspace(0, P - 1, n, device=x.device, dtype=x.dtype)
+    i0 = t.floor().long().clamp(max=P - 1)
+    i1 = (i0 + 1).clamp(max=P - 1)
+    w = t - i0.to(t.dtype)
+    return s[:, i0] * (1 - w) + s[:, i1] * w
+
+
+def line_features(x, sizes=(3, 7, 15)):
+    """(N, 2 * len(sizes), H, W): how much darker (thin dark lines: cracks, joints, grain) and how much lighter (lumps,
+    chips) each pixel is than the mean of the k x k px around it, for each k.  A crack is dark at k = 3 already; a
+    blob is dark only at the larger k."""
+    L = x[:, :3].mean(1, keepdim=True)
+    out = []
+    for k in sizes:
+        m = F.avg_pool2d(F.pad(L, (k // 2,) * 4, mode="reflect"), k, stride=1)
+        out += [F.relu(m - L), F.relu(L - m)]
+    return torch.cat(out, 1)
+
+
+def line_loss(gen, ref, n_proj=24, n_pix=8192):
+    """Sliced Wasserstein distance, sample by sample, between the `line_features` of `gen` and `ref` (N, 3+, H, W):
+    the photo's cracks and joints have to come out as thin and as dark as they are (not as blobs), and the generated
+    texture may not add light lumps the photo lacks."""
+    fg, fr = line_features(gen).flatten(2), line_features(ref.detach()).flatten(2)
+    N, D, P = fg.shape
+    if P > n_pix:
+        i = torch.randint(0, P, (n_pix,), device=gen.device)
+        fg, fr = fg[:, :, i], fr[:, :, i]
+    d = torch.randn(D, n_proj, device=gen.device, dtype=gen.dtype).abs()       # non-negative mixes of the responses
+    d = d / d.norm(dim=0, keepdim=True)
+    pg = torch.einsum("ndp,dk->nkp", fg, d).sort(dim=2)[0]
+    pr = torch.einsum("ndp,dk->nkp", fr, d).sort(dim=2)[0]
+    return (pg - pr).abs().mean() / (pr.abs().mean() + 1e-3)
+
+
+def piece_color_loss(gen, field, target, interior_px=3.0, min_px=40, n_q=16, n_proj=16):
+    """Colour piece by piece, for one generated sample: gen (3+, H, W), field (N_PL, H, W) its parametric lattice
+    (`noise.param_lattice_field`, stride 1, same window), target = (means {type: (m, 3)}, within) from the photo's own
+    pieces (`piece_color_stats`), in the colours the sample was trained against.  Two parts:
+    - colour spread inside a piece (mean over pieces of the RGB std, away from the joints) against the photo's:
+      mixed or smudged tiles have far more of it than the photo's;
+    - the colours of whole pieces, per piece type (light and dark tiles of a chequerboard, tiles and corner
+      squares): sliced Wasserstein distance between generated and photo piece means.
+    Returns a scalar (zero if the window holds too few whole pieces)."""
+    means_t, within_t, typed = target
+    rgb = gen[:3].flatten(1)
+    inner = (torch.minimum(field[4], field[5]) * 12 >= interior_px).flatten()
+    if inner.sum() < min_px:
+        return gen.new_zeros(())
+    val = field[0].flatten()[inner]
+    typ = field[1].flatten()[inner] if typed else torch.zeros_like(val)
+    key = torch.round(val * 1e4) * 7 + torch.round(typ * 1e3)
+    _, inv, cnt = torch.unique(key, return_inverse=True, return_counts=True)
+    n = cnt.shape[0]
+    c = rgb[:, inner]
+    s1 = torch.zeros(3, n, device=gen.device, dtype=gen.dtype).index_add_(1, inv, c)
+    s2 = torch.zeros(3, n, device=gen.device, dtype=gen.dtype).index_add_(1, inv, c * c)
+    k = cnt.to(gen.dtype)
+    mean = s1 / k
+    var = (s2 / k - mean ** 2).clamp(min=0)
+    ok = cnt >= min_px
+    if ok.sum() < 2:
+        return gen.new_zeros(())
+    within = (var[:, ok].sum(0) + 1e-6).sqrt().mean()
+    loss = (within - within_t).abs() / (within_t + 0.02)
+    ptype = torch.zeros(n, device=gen.device, dtype=gen.dtype).index_add_(0, inv, typ) / k
+    d = torch.randn(3, n_proj, device=gen.device, dtype=gen.dtype)
+    d = d / d.norm(dim=0, keepdim=True)
+    used, sw = 0, gen.new_zeros(())
+    for t, mt in means_t.items():
+        sel = ok & ((ptype - t).abs() < 0.05)
+        if sel.sum() < 2 or mt.shape[0] < 2:
+            continue
+        qg = _quantiles(d.T @ mean[:, sel], n_q)
+        qt = _quantiles(d.T @ mt.T.to(gen), n_q)
+        sw = sw + (qg - qt).abs().mean()
+        used += 1
+    return loss + (sw / used / (within_t + 0.02) if used else 0.0)
+
+
+def piece_color_stats(rgb, field, interior_px=3.0, min_px=200, typed=False):
+    """The photo's own pieces, for `piece_color_loss`: rgb (3, H, W) float in [0, 1], field (N_PL, H, W) its lattice
+    placed over it.  Returns ({type: (m, 3) piece means}, mean within-piece RGB std, typed)."""
+    inner = (torch.minimum(field[4], field[5]) * 12 >= interior_px).flatten()
+    val = field[0].flatten()[inner]
+    typ = field[1].flatten()[inner] if typed else torch.zeros_like(val)
+    key = torch.round(val * 1e4) * 7 + torch.round(typ * 1e3)
+    _, inv, cnt = torch.unique(key, return_inverse=True, return_counts=True)
+    n = cnt.shape[0]
+    c = rgb.flatten(1)[:, inner].double()
+    k = cnt.double()
+    mean = torch.zeros(3, n, dtype=torch.float64).index_add_(1, inv, c) / k
+    var = (torch.zeros(3, n, dtype=torch.float64).index_add_(1, inv, c * c) / k - mean ** 2).clamp(min=0)
+    ptype = torch.zeros(n, dtype=torch.float64).index_add_(0, inv, typ.double()) / k
+    ok = cnt >= min_px
+    within = float((var[:, ok].sum(0) + 1e-6).sqrt().mean()) if ok.any() else 0.0
+    means = {}
+    for t in torch.unique(torch.round(ptype[ok] * 1e3) / 1e3).tolist():
+        sel = ok & ((ptype - t).abs() < 0.05)
+        means[float(t)] = mean[:, sel].T.float()
+    return means, within, typed
