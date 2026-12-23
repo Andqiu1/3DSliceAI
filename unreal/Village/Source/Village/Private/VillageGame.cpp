@@ -1,4 +1,6 @@
 #include "VillageGame.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 #include "Camera/CameraActor.h"
 #include "ImageUtils.h"

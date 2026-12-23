@@ -4,6 +4,10 @@
 #include "VillageDraw.h"
 
 #include <cstring>
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <vector>
 
 namespace village
 {

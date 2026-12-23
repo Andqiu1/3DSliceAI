@@ -11,6 +11,7 @@
 #pragma once
 
 #include "VillageBreak.h"
+#include <vector>
 
 namespace village
 {

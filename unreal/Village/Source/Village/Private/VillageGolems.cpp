@@ -1,4 +1,6 @@
 #include "VillageGolems.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 #include "Camera/PlayerCameraManager.h"
 #include "Async/ParallelFor.h"

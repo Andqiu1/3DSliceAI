@@ -1,4 +1,6 @@
 #include "VillageActor.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 #include "Async/ParallelFor.h"
 #include "Components/CapsuleComponent.h"
@@ -26,6 +28,10 @@
 
 #include <algorithm>
 #include <map>
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <vector>
 
 using namespace village;
 

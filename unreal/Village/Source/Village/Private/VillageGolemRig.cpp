@@ -1,6 +1,7 @@
 #include "VillageGolemRig.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace village
 {

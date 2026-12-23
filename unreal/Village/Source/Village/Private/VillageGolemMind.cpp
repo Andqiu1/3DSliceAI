@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <array>
+#include <cmath>
+#include <vector>
 
 namespace village
 {
