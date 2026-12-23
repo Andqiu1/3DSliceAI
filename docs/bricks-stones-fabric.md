@@ -792,3 +792,10 @@ joint that turns across them (stone_tiles_03's cobbles come out cleaner). brick_
 pavers half light, half dark. Cost: some 3 to 6 s per 600 px region on the CPU.
 Then no line feature in two strips side by side (`_keep_lines(u_prev=...)`): the running track's lane lines came
 80 px apart where the photo has them 500 px apart.
+
+**Wider strips for photos laid out by long lines alone.** snow_04's tyre tracks are some 150 px wide, and a 192 px
+strip holds only 92 px clear of its fades, so every track was cut. Such photos now take the widest strip, up to 0.42
+of the photo (`LINES_SIZE`), that leaves a tenth of each axis free of lines (`LINES_FREE`; denim gets 304 px, the
+track 336, the others 416). A held feature now only has to fit inside its strip, not leave room on both sides in the
+photo, so asphalt_02's crack near the edge comes back whole. snow_04's tracks run long; wooden_barrel's hoops are
+still broken, and snow_05 and reed_roof_03 (no layout found, treated as irregular) are unchanged.

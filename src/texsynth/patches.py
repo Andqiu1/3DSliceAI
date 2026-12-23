@@ -694,8 +694,8 @@ def _line_hold(u_line, a, b, lines, size, margin):
         else:
             groups.append([l, l])
     inner = size - 2 * (margin + LINE_MERGE)            # where a feature lies clear of the cross-fades
-    groups = [q for q in groups if q[1] - q[0] < inner and q[0] - margin - LINE_MERGE - (inner - (q[1] - q[0])) <= b
-              and q[0] - margin - LINE_MERGE >= a]      # only features a strip can hold inside it
+    groups = [q for q in groups if q[1] - q[0] < inner and max(a, q[1] + margin + LINE_MERGE - size)
+              <= min(b, q[0] - margin - LINE_MERGE)]    # only features a strip can hold inside it
     if not groups:
         groups = [[-1e9, -1e9]]
     p_hold = float(np.clip(LINE_OFTEN * len(groups) * size / max(b - a + size, 1.0), 0.0, 0.6))  # about as often
@@ -704,8 +704,9 @@ def _line_hold(u_line, a, b, lines, size, margin):
     g = np.clip(np.floor(t).astype(np.int64), 0, len(groups) - 1)
     lo = np.array([q[0] for q in groups], np.float64)[g]
     hi = np.array([q[1] for q in groups], np.float64)[g]
-    slack = np.maximum(inner - (hi - lo), 0.0)
-    c_line = lo - margin - LINE_MERGE - (t - np.floor(t)) * slack     # the feature somewhere in the strip's inside
+    c_lo = np.maximum(a, hi + margin + LINE_MERGE - size)            # starts that hold the feature inside the strip,
+    c_hi = np.minimum(b, lo - margin - LINE_MERGE)                    # clear of its fades, within the photo
+    c_line = c_hi - (t - np.floor(t)) * np.maximum(c_hi - c_lo, 0.0)
     held = (u_line < p_hold) & (inner > hi - lo) & (c_line >= a) & (c_line <= b)
     for l in lines:         # ... and no other line in its fades
         span = (c_line - margin - LINE_MERGE <= l) & (l <= c_line + size + margin + LINE_MERGE)

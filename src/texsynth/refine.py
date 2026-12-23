@@ -13,7 +13,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .patches import (HEIGHT_BLEND, WARP, cell_size, flatten_height, joints_for, layout_for, patch_region,
+from .patches import (HEIGHT_BLEND, WARP, _line_free, cell_size, flatten_height, joints_for, layout_for, patch_region,
                       second_vector, symmetries_for)
 
 DILATIONS = (1, 1, 2, 4, 8, 16, 8, 4, 2, 1, 1)
@@ -79,6 +79,24 @@ class Selector(nn.Module):
         return (out, a) if with_select else out
 
 
+LINES_SIZE = 0.42      # strip width, as a share of the photo, when only long lines lay it out
+LINES_FREE = 0.1       # ... as long as this share of each axis is left free of lines
+
+
+def _lines_size(lines, shape, size, margin):
+    """The widest strip, up to LINES_SIZE of the photo, that still leaves LINES_FREE of each axis with lines free of
+    them (strips that hold no line start there, so no line is cut short)."""
+    for s_ in range(int(LINES_SIZE * min(shape)) // 16 * 16, size, -16):
+        ok = True
+        for ls, n in zip(lines, (shape[1], shape[0])):
+            if ls:
+                _, lens = _line_free(margin + 8, n - s_ - margin - 8, ls, s_, margin)
+                ok &= float(lens.sum()) >= LINES_FREE * n
+        if ok:
+            return s_
+    return size
+
+
 def prepare(rgb, height):
     """Everything the patch method needs for one photo, as `patches.extend` sets it up: rgb (H, W, 3) and height
     (H, W) float in [0, 1] -> dict with the flattened exemplar `ex` (H, W, 4) and the patch settings."""
@@ -92,6 +110,8 @@ def prepare(rgb, height):
     quilt = bool(lat) and joints is None        # long lines alone (a seam, a crack, a painted line: the special
     # photos) keep their cross-faded strips, which keep each line whole; seams would cut them
     second = second_vector(rgb, lat[0]) if quilt and len(lat) == 1 else None
+    if not lat and (lines[0] or lines[1]):      # wide strips: a long feature (a tyre track, a barrel's hoop) is whole
+        size = _lines_size(lines, rgb.shape[:2], size, margin)      # only inside one
     return dict(ex=np.concatenate([flat, eh[..., None]], axis=2).astype(np.float32), lattice=lat, lines=lines,
                 size=size, margin=margin, turns=symmetries_for(rgb, eh, lat, lines),
                 warp=0.0 if laid else WARP * margin, joints=joints,
