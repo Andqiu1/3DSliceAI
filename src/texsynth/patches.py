@@ -183,12 +183,32 @@ def lattice_for(rgb):
         return (vx, (bond * px, float(py))) if not vert else ((float(px), bond * py), vy)
     lat = find_lattice(rgb)
     if lat:
-        return lat
+        return _chequer(rgb, lat)
     # Without a measured stagger the pattern may still alternate from one cell to the next (a basketweave turns
     # every square): twice the pitches is a period either way, if it still repeats often enough.
     vx2 = (2 * vx[0], 0.0) if vx and W / (2 * vx[0]) >= FALLBACK_MIN_REPEATS else vx
     vy2 = (0.0, 2 * vy[1]) if vy and H / (2 * vy[1]) >= FALLBACK_MIN_REPEATS else vy
     return tuple(v for v in (vx2, vy2) if v)
+
+
+CHEQUER_NEG = -0.2       # colour autocorrelation at both lattice vectors at most this ...
+CHEQUER_POS = 0.3        # ... and at their sum at least this: light and dark tiles alternate
+
+
+def _chequer(rgb, lat):
+    """For a chequerboard the edges repeat every tile but the colours every two: a copy one tile away swaps light
+    and dark tiles. When the colour (luminance) autocorrelation is negative at both lattice vectors and positive at
+    their sum, copy along the diagonals (a + b, a - b) instead."""
+    if len(lat) != 2:
+        return lat
+    lum = luminance(np.asarray(rgb, np.float64))
+    H, W = lum.shape
+    ac = autocorr2d(lum)
+    at = lambda v: ac[int(round(v[1])) + H - 1, int(round(v[0])) + W - 1] if abs(v[0]) < W - 1 and abs(v[1]) < H - 1 else 0.0
+    a, b = np.asarray(lat[0], np.float64), np.asarray(lat[1], np.float64)
+    if max(at(a), at(b)) <= CHEQUER_NEG and min(at(a + b), at(a - b)) >= CHEQUER_POS:
+        return (tuple(a + b), tuple(a - b))
+    return lat
 
 
 def _robust_z(p):
@@ -365,7 +385,7 @@ def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ())):
 
 
 def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preserve=1.0, height_blend=0.0,
-                 level=PATCH_LEVEL, lines=((), ())):
+                 level=PATCH_LEVEL, lines=((), ()), seam=False, parts=False):
     """(h, w, C) float32: the region [x0, x0 + w) x [y0, y0 + h) of the texture made of exemplar patches.
 
     `ex` is the exemplar, (H, W, C) float (colour and height stacked). `lattice` comes from `find_lattice`.
@@ -379,12 +399,24 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     lines, a row whose shared source height holds a line copies from that height in every cell, so the line crosses
     the row without a break; other cells avoid the heights that hold one (`_keep_lines`). Vertical lines are the
     same, transposed: columns of cells, shifted up and down instead of rows shifted sideways. For both, the cells
-    form a plain grid."""
+    form a plain grid.
+
+    With `seam`, also returns (h, w) float32: 1 minus the largest cell weight at each pixel, 0 inside a cell and
+    up to 0.75 where four cells cross-fade (where the copies show through each other).  With `parts` (implies
+    `seam`), also the copies themselves: (4, h, w, C) float32, the values each of the (up to) four cells around a
+    pixel would give it, in a fixed order that depends only on the pixel's world position, and (4, h, w) float32
+    their weights in the blend (the height decides too, with `height_blend`), summing to one."""
+    seam = seam or parts
     lines = (tuple(lines[0]), tuple(lines[1]))
     if lines[0] and not lines[1]:
         tr = tuple((v[1], v[0]) for v in lattice)
         out = patch_region(np.swapaxes(np.asarray(ex), 0, 1), seed, y0, x0, h, w, tr, size, margin, preserve,
-                           height_blend, level, lines=((), lines[0]))
+                           height_blend, level, lines=((), lines[0]), parts=parts)
+        if parts:
+            return (np.ascontiguousarray(np.swapaxes(out[0], 0, 1)), np.ascontiguousarray(out[1].T),
+                    np.ascontiguousarray(np.swapaxes(out[2], 1, 2)), np.ascontiguousarray(np.swapaxes(out[3], 1, 2)))
+        if seam:
+            return np.ascontiguousarray(np.swapaxes(out[0], 0, 1)), np.ascontiguousarray(out[1].T)
         return np.ascontiguousarray(np.swapaxes(out, 0, 1))
     grid = bool(lines[0]) and bool(lines[1])
     ex = np.asarray(ex, np.float32)
@@ -397,7 +429,9 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     xs = np.int64(x0) + np.arange(w, dtype=np.int64)
     acc = np.zeros((h, w, C), np.float64)
     w2 = np.zeros((h, w), np.float64)
-    parts = []
+    wmax = np.zeros((h, w), np.float64)
+    want_parts, parts = parts, []
+    pv, pw = [], []
     j_lo = np.floor_divide(ys - margin, size)
     for dj in (0, 1):
         j = j_lo + dj                                          # (h,)
@@ -410,13 +444,19 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
             wx = _weights(xs[None, :] - ox, size, margin)
             wt = wy[:, None] * wx
             if not wt.any():
+                if want_parts:
+                    pv.append(np.zeros((h, w, C), np.float32)); pw.append(np.zeros((h, w), np.float64))
                 continue
+            np.maximum(wmax, wt, out=wmax)
             jj = np.broadcast_to(j[:, None], i.shape)
             oy = jj * size
             sx, sy = _sources(base, i, jj, ox, oy, (H, W), lattice, size, margin, lines)
             px = sx + (xs[None, :] - ox)
             py = sy + (ys[:, None] - oy)
             vals = ex[np.clip(py, 0, H - 1), np.clip(px, 0, W - 1)]
+            if want_parts:
+                pv.append(np.where(wt[..., None] > 0, vals, 0.0).astype(np.float32)); pw.append(wt)  # zero where unused:
+                # whether a cell is used anywhere in the region must not change a pixel
             if height_blend > 0:
                 parts.append((wt, vals))
                 continue
@@ -430,9 +470,16 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
             b = wt * np.exp(np.minimum(v[..., -1] - top, 0.0) / height_blend)
             num += b[..., None] * v
             den += b
-        return np.clip(num / np.maximum(den, 1e-30)[..., None], 0.0, 1.0).astype(np.float32)
-    out = mean + acc / np.power(np.maximum(w2, 1e-12), 0.5 * preserve)[..., None]
-    return np.clip(out, 0.0, 1.0).astype(np.float32)
+        out = np.clip(num / np.maximum(den, 1e-30)[..., None], 0.0, 1.0).astype(np.float32)
+        if want_parts:
+            pw = [np.where(wt > 0, wt * np.exp(np.minimum(v[..., -1] - top, 0.0) / height_blend), 0.0) / np.maximum(den, 1e-30)
+                  for wt, v in zip(pw, pv)]
+    else:
+        out = mean + acc / np.power(np.maximum(w2, 1e-12), 0.5 * preserve)[..., None]
+        out = np.clip(out, 0.0, 1.0).astype(np.float32)
+    if want_parts:
+        return out, (1.0 - wmax).astype(np.float32), np.stack(pv).astype(np.float32), np.stack(pw).astype(np.float32)
+    return (out, (1.0 - wmax).astype(np.float32)) if seam else out
 
 
 def cell_size(lattice, shape):

@@ -24,7 +24,7 @@ from texsynth import checkpoint
 from texsynth.data import map_path
 from texsynth.device import pick_device
 from texsynth.encoder import ExemplarEncoder
-from texsynth.loss import (piece_color_loss, piece_color_stats, piece_shape_loss, piece_shape_stats, line_loss, VGGSlicedLoss, fit_whiteners, multiscale_swd, spectrum_loss, patchiness_loss, color_stats_loss, coarse_color_loss, autocorr_loss,
+from texsynth.loss import (blotch_loss, piece_color_loss, piece_color_stats, piece_shape_loss, piece_shape_stats, line_loss, VGGSlicedLoss, fit_whiteners, multiscale_swd, spectrum_loss, patchiness_loss, color_stats_loss, coarse_color_loss, autocorr_loss,
                            color_height_loss, slope_loss)
 from texsynth.model import Generator, GenConfig, composite
 from texsynth.noise import joint_distance, param_lattice_field, transform_params
@@ -209,6 +209,8 @@ def main():
     ap.add_argument("--device", default="auto")
     ap.add_argument("--out", required=True)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--w-blotch", type=float, default=0.0, help="weight of loss.blotch_loss: windows of the colour far "
+                    "busier than the photo's busiest (dark marks, white flecks, smudges) cost, one-sided")
     ap.add_argument("--joint-mask", action="store_true", help="draw pieces and joints as two layers put together by the "
                     "lattice's joint distance (GenConfig.joint_mask); with --init-from a model without it, both layers start "
                     "as its output")
@@ -495,6 +497,7 @@ def main():
         l_ps = (sum(piece_shape_loss(gen[k], f[:, oy:oy + n_out, ox:ox + n_out].to(a.device), sh) for k, f, _, sh in pcs) / len(idx)
                 if a.w_piece_shape and pcs else zero)
         l_line = line_loss(gen, ref) if a.w_line else zero
+        l_blot = blotch_loss(gen, ref) if a.w_blotch else zero
         if a.w_zoom:                          # crops enlarged 2x: a 1-2 px crack becomes 2-4 px to VGG
             zf = a.zoom_factor
             hq, wq = gen.shape[-2] // zf, gen.shape[-1] // zf
@@ -513,7 +516,7 @@ def main():
             disc.requires_grad_(True)
         else:
             l_adv = zero
-        loss = (a.w_piece_shape * l_ps + a.w_piece_color * l_pc + a.w_line * l_line + a.w_coarse_color * l_ccol + a.w_adv * l_adv + a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
+        loss = (a.w_blotch * l_blot + a.w_piece_shape * l_ps + a.w_piece_color * l_pc + a.w_line * l_line + a.w_coarse_color * l_ccol + a.w_adv * l_adv + a.w_vgg * l_vgg + a.w_zoom * l_zoom + a.w_patch * l_patch + a.w_color * l_col + a.w_spec * l_spec + a.w_patchy * l_pat + a.w_ac * l_ac
                 + a.w_height * l_h + a.w_ac * l_hac + a.w_hcorr * l_hcor + l_hfine)
         if micro == 0:
             opt.zero_grad(set_to_none=True)
@@ -533,7 +536,7 @@ def main():
             opt_d.zero_grad(set_to_none=True); l_d.backward(); opt_d.step()
         if step % 100 == 0 or step == 1:
             print(f"step {step:6d}  loss {loss.item():.4f} (vgg {l_vgg.item():.4f} col {l_col.item():.4f} "
-                  f"patch {l_patch.item():.3f} zoom {l_zoom.item():.4f}" + (f" ccol {l_ccol.item():.4f}" if a.w_coarse_color else "") + (f" piece {float(l_pc):.4f}" if a.w_piece_color else "") + (f" pshape {float(l_ps):.4f}" if a.w_piece_shape else "") + (f" line {l_line.item():.4f}" if a.w_line else "") + f" spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
+                  f"patch {l_patch.item():.3f} zoom {l_zoom.item():.4f}" + (f" ccol {l_ccol.item():.4f}" if a.w_coarse_color else "") + (f" piece {float(l_pc):.4f}" if a.w_piece_color else "") + (f" pshape {float(l_ps):.4f}" if a.w_piece_shape else "") + (f" line {l_line.item():.4f}" if a.w_line else "") + (f" blotch {l_blot.item():.4f}" if a.w_blotch else "") + f" spec {l_spec.item():.3f} patchy {l_pat.item():.3f} ac {l_ac.item():.3f}"
                   + (f" height {l_h.item():.4f} hac {l_hac.item():.3f} hcorr {l_hcor.item():.3f} hfine {l_hfine.item():.3f}" if a.height else "")
                   + (f" adv {l_adv.item():.3f} dacc {'/'.join(f'{v:.2f}' for v in dacc)}" if disc is not None else "") + f")  {time.time()-t0:6.0f}s", flush=True)
         if step % 500 == 0 or step == a.steps:

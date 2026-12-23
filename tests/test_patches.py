@@ -240,3 +240,17 @@ def test_evenly_spaced_lines_become_a_lattice():
     assert lines[0] == () and lines[1]           # the lone horizontal line still gets strips
     lat, lines = layout_for(_lined(vx=(60, 200)))
     assert lat == () and lines[0]                # too few to repeat: kept whole, not a lattice
+
+
+def test_chequerboard_copies_along_diagonals():
+    """Light and dark tiles alternate: copies one tile apart would swap them, so the lattice is the diagonals."""
+    from texsynth.patches import _chequer
+    rng = np.random.default_rng(1)
+    y, x = np.mgrid[:512, :512]
+    tile = ((x // 64) + (y // 64)) % 2
+    rgb = (0.3 + 0.4 * tile[..., None] + 0.05 * rng.random((512, 512, 3))).astype(np.float32)
+    lat = _chequer(rgb, ((64.0, 0.0), (0.0, 64.0)))
+    assert sorted(lat) == sorted(((64.0, 64.0), (64.0, -64.0)))
+    plain = (0.5 + 0.05 * rng.random((512, 512, 3))).astype(np.float32)
+    plain[(x % 64 < 2) | (y % 64 < 2)] = 0.2                  # grout lines, all tiles alike
+    assert _chequer(plain, ((64.0, 0.0), (0.0, 64.0))) == ((64.0, 0.0), (0.0, 64.0))

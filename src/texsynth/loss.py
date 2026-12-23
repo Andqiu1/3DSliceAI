@@ -202,6 +202,43 @@ def patchiness_loss(gen, ref, floor=0.02):
     return (torch.log(pg + floor) - torch.log(pr + floor)).abs().mean()
 
 
+BLOTCH_BANDS = ((1.5, 3.0, 16), (3.0, 6.0, 24), (6.0, 12.0, 48))     # (sigma_small, sigma_large, window) px
+BLOTCH_Q = (0.9, 0.98)
+
+
+def blotch_energy(x, bands=BLOTCH_BANDS, qs=BLOTCH_Q):
+    """Upper quantiles of local band-pass energy, (N, bands * quantiles): for each band (difference of two Gaussian
+    blurs of the colour, periodic at the edge, energy summed over the channels and averaged over a window), the
+    0.9 and 0.98 quantiles over windows.  A blotch (a dark mark on rock, a white fleck on marble, a smudge on a
+    cobblestone) is a window far busier than the rest, so it raises the upper quantiles."""
+    h, w = x.shape[-2:]
+    fy = torch.fft.fftfreq(h, device=x.device)[:, None]
+    fx = torch.fft.rfftfreq(w, device=x.device)[None, :]
+    falloff = -2 * torch.pi ** 2 * (fx ** 2 + fy ** 2)
+    spec = torch.fft.rfft2(x[:, :3].float())
+    q = torch.tensor(qs, device=x.device)
+    out = []
+    for s0, s1, win in bands:
+        m = int(3 * s1)
+        if min(h, w) - 2 * m < 3 * win:
+            continue
+        band = torch.exp(s0 ** 2 * falloff) - torch.exp(s1 ** 2 * falloff)
+        e = (torch.fft.irfft2(spec * band, s=(h, w)) ** 2).sum(1, keepdim=True)[..., m:-m, m:-m]
+        loc = F.avg_pool2d(e, win, stride=win // 2).flatten(1)
+        out.append(torch.quantile(loc, q, dim=1).T)
+    return torch.cat(out, 1) if out else x.new_zeros((x.shape[0], 0))
+
+
+def blotch_loss(gen, ref, floor=1e-5):
+    """Penalize blotches: how far the upper quantiles of the generated crop's local band energy (`blotch_energy`)
+    rise above those of the photo crop it is paired with, as a log ratio, one-sided (fewer blotches than the photo
+    cost nothing; the other losses keep the texture from going flat)."""
+    eg, er = blotch_energy(gen), blotch_energy(ref.detach())
+    if eg.shape[1] == 0:
+        return gen.new_zeros(())
+    return F.relu(torch.log(eg + floor) - torch.log(er + floor)).mean()
+
+
 def coarse_color_loss(gen, ref, scales=(8, 16, 32), n_proj=32):
     """Sliced Wasserstein distance between the colours of `gen` and `ref` (N,3+,H,W) averaged over k x k px, for each
     k in `scales`, sample by sample.  `color_stats_loss` matches only a crop's mean and covariance, which bricks of

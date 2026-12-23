@@ -625,3 +625,56 @@ By eye (`runs/originals/V_final.jpg`, `runs/originals/W_test.jpg`):
   texture even against V2x, and its 384 and 512 px stages), the conditioning (a learned embedding per texture against
   the exemplar encoder's code), and the height output. The specialized script's own run cut to 3,000 steps (Fref) had
   the same dents, which points at the training.
+
+## Overnight and 2026-12-23: chips, the joint mask, and two extenders chosen by a detector
+
+### What did not remove the chips and lumps (judged by eye, sheets in `runs/overnight/`)
+
+| run | from | change | result |
+| --- | --- | --- | --- |
+| P2 | D3, P1 | piece shape loss, stone cells at full size, 6,000 steps | no visible change from 1,000 to 6,000 steps |
+| P2adv | P2 | critic 0.03 | the same as P2 |
+| NC1 | P2 5000 | colour-height coupling off (`--w-hcorr 0 --w-hjoint 0`), 1,500 steps | the same as P2 |
+| JM1 | P2 6000 | joint mask (`--joint-mask`: pieces and joints as two layers put together by the lattice's joint distance), 2,500 steps | layers stay identical (0.002 apart, joint half-width about 1.3 px): the old single layer already paints the mortar, and the chips sit inside the bricks, beyond the mask |
+| I1 | P2 6000 | irregular textures only, blotch penalty (`--w-blotch 2`) | the same as P2: the chips are on every texture |
+
+The piece losses were zero on about half the logged steps: brick and tile photos are rare in a batch of 4 drawn from
+180 textures, with 30 % of it going to the seven originals. The chips come with run D's settings (`--height-scale real`,
+`--no-fine`, layout inputs): run U (zoom loss, stretched height) and `models/universal_height` have none.
+
+### Regular and semi-regular textures: the patches and a clean-up network (`texsynth.refine`, `scripts/train_refine.py`)
+
+The patch method copies real pieces of the photo along its lattice; what gives it away is its cross-fades (two bricks
+showing through each other, soft bands between cells). A network on top, made of unpadded convolutions with no
+stride or normalization, keeps the guarantees: a region is the patch method over the region plus a 48 px halo, then
+the network (`tests/test_refine.py`: seams, determinism and far offsets).
+
+| run | what the network sees and does | result |
+| --- | --- | --- |
+| R1, R2 | the blend; residual correction, critic on whole crops | changes the output by under 0.4 %: the critic cannot find the seams |
+| R3, R4 | the blend and the seam map; critic only at the seams, layout hold released there | the same |
+| S1 | the four overlapping copies and their weights (`patch_region(parts=True)`); chooses between them, entropy penalty | no more ghosting (crisp bricks), but some cuts run through a piece |
+| S2, S3 | S1 plus a cut cost (image quilting's rule: a cut costs what the copies differ along it) | thin streaks of another copy |
+| S1b, S4 | S1 continued with a stronger critic (2), then 384 px crops and batch 16 (`models/refine`) | cuts follow the edges of bricks and stones more often, pieces stay whole; a few slivers on floor_tiles_06 |
+
+On irregular textures the patch method alone already looks the most like the photo (rock_wall_14, rocky_trail,
+bark); the selector only adds square cuts there.
+
+### Irregular textures: the universal generator trained on them alone
+
+I2 and I3 start from `models/universal_height` (no chips) with run U's settings and the blotch penalty, on the 90
+irregular textures and the seven originals (I2 batch 8 x 2, I3 batch 16; I4 is I3 without the blotch penalty). At
+1,000 steps neither differs visibly from `universal_height`: no chips, but marble's white clumps and rock_wall_14's
+smeared stones stay. `models/shared_7tex` remains the closest network on marble and dark_rock.
+
+Also fixed in the patch method itself: a chequerboard (floor_tiles_06) repeats its colours every two tiles, not one,
+so copies one tile apart swapped light and dark tiles; `patches._chequer` copies along the diagonals instead.
+
+### Which extender: `texsynth.texture_kind`, `scripts/fit_texture_kind.py`, `scripts/extend_auto.py`
+
+A logistic regression on pooled VGG features and the patch method's layout finder, fitted on `assets/texture_kind.json`
+(92 regular or semi-regular, 90 irregular): 80 % cross-validated, the same as the layout finder alone. About half of
+its errors are labels that are themselves wrong (castle_brick_broken_06, cobblestone_floor_001, marble_mosaic_tiles,
+mixed_stone_tiles and diagonal_parquet labelled irregular; snow_04, lacquered_cherry_wood and blue_plaster_wall labelled
+regular). `scripts/extend_auto.py` runs it and sends a photo to the patches with `models/refine` or to the universal
+generator.
