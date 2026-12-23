@@ -1,0 +1,138 @@
+#include "SliceKitLibrary.h"
+
+#include "Async/Async.h"
+#include "Engine/Engine.h"
+#include "Engine/OverlapResult.h"
+#include "Engine/Texture2D.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Pawn.h"
+#include "SliceBlockActor.h"
+#include "UObject/Package.h"
+#include "VillageTextures.h"
+
+bool USliceKitLibrary::StrikeAlong(const UObject* Context, FVector Origin, FVector Direction, AActor*& What, EVillageTool Tool, float Power, float Reach)
+{
+	What = nullptr;
+	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(Context, EGetWorldErrorMode::LogAndReturnNull) : nullptr;
+	const FVector Way = Direction.GetSafeNormal();
+	if (!World || Way.IsZero()) return false;
+	FHitResult Hit;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(SliceKitStrike), false, Cast<AActor>(Context));
+	const bool bHit = World->LineTraceSingleByChannel(Hit, Origin, Origin + Way * Reach, ECC_Visibility, Q);
+	// Blocks know best where they are met: their pieces collide as simpler shapes than one sees.
+	double Near = bHit && !Cast<ASliceBlockActor>(Hit.GetActor()) ? Hit.Distance : Reach;
+	ASliceBlockActor* Block = nullptr;
+	for (TActorIterator<ASliceBlockActor> It(World); It; ++It)
+	{
+		FVector At;
+		double Far = 0.0;
+		int32 Piece = INDEX_NONE;
+		if (It->HitAt(Origin, Way, At, Far, Piece) && Far < Near) { Near = Far; Block = *It; }
+	}
+	if (Block)
+	{
+		What = Block;
+		return Block->UseTool(Tool == EVillageTool::Pickaxe ? ESliceDemoTool::Chisel : Tool == EVillageTool::Axe ? ESliceDemoTool::Saw : ESliceDemoTool::Hammer, Origin, Way);
+	}
+	AVillageActor* Built = bHit ? Cast<AVillageActor>(Hit.GetActor()) : nullptr;
+	if (!Built) return bHit;
+	What = Built;
+	FVector Side, Up;
+	Way.FindBestAxisVectors(Side, Up);
+	if (FMath::Abs(Way.Z) < 0.99) Up = (Way ^ FVector::UpVector).GetSafeNormal() ^ Way;
+	return Built->Strike(Origin, Way, Up, Tool, Power, Reach);
+}
+
+int32 USliceKitLibrary::BreakAround(const UObject* Context, FVector Center, float Radius, float Power, int32 Blows)
+{
+	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(Context, EGetWorldErrorMode::LogAndReturnNull) : nullptr;
+	if (!World) return 0;
+	// Evenly in all directions; of those that meet something, the nearest go first.
+	struct FMeet { FVector Way; double Far; };
+	TArray<FMeet> Meets;
+	constexpr int32 Rays = 96;
+	for (int32 K = 0; K < Rays; ++K)
+	{
+		const double Z = 1.0 - 2.0 * (K + 0.5) / Rays, R = FMath::Sqrt(1.0 - Z * Z), A = K * 2.399963;
+		const FVector Way(R * FMath::Cos(A), R * FMath::Sin(A), Z);
+		FHitResult Hit;
+		if (World->LineTraceSingleByChannel(Hit, Center, Center + Way * Radius, ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(SliceKitBurst), false)) && (Cast<AVillageActor>(Hit.GetActor()) || Cast<ASliceBlockActor>(Hit.GetActor())))
+			Meets.Add({ Way, Hit.Distance });
+	}
+	Meets.Sort([](const FMeet& A, const FMeet& B) { return A.Far < B.Far; });
+	TArray<FVector> Struck;
+	for (const FMeet& M : Meets)
+	{
+		if (Struck.Num() >= Blows) break;
+		const FVector At = Center + M.Way * M.Far;
+		if (Struck.ContainsByPredicate([&](const FVector& S) { return FVector::Dist(S, At) < 30.0; })) continue;
+		AActor* What = nullptr;
+		if (StrikeAlong(Context, Center, M.Way, What, EVillageTool::Hammer, Power * (float)(1.0 - 0.7 * M.Far / Radius), Radius)) Struck.Add(At);
+	}
+	return Struck.Num();
+}
+
+FBreakablePart USliceKitLibrary::MakeWallPart(FVector From, FVector To, float Height, float Thickness, EBreakMaterial Material)
+{
+	FBreakablePart P;
+	P.Corner = From;
+	P.Turn = FRotator(0.0, (To - From).Rotation().Yaw, 0.0);
+	P.Size = FVector2D(FVector::Dist2D(From, To), Height);
+	P.Thickness = Thickness;
+	P.Front = P.Back = P.Inside = Material;
+	P.bGrainAlongWidth = false;
+	return P;
+}
+
+FBreakablePart USliceKitLibrary::MakeFloorPart(FVector Corner, FVector2D Size, float Thickness, EBreakMaterial Material, bool bOnGround)
+{
+	FBreakablePart P;
+	P.Shape = EBreakableShape::Floor;
+	P.Corner = Corner;
+	P.Size = Size;
+	P.Thickness = Thickness;
+	P.Front = P.Back = P.Inside = Material;
+	P.bOnGround = bOnGround;
+	return P;
+}
+
+UMakeMaterialTextures* UMakeMaterialTextures::MakeMaterialTextures(UObject* Context, EBreakMaterial Material, int64 Seed)
+{
+	UMakeMaterialTextures* A = NewObject<UMakeMaterialTextures>();
+	A->Of = Material;
+	A->From = Seed;
+	A->RegisterWithGameInstance(Context);
+	return A;
+}
+
+void UMakeMaterialTextures::Activate()
+{
+	// Read once for all of these that run at the same time.
+	static TWeakPtr<FVillageTextures, ESPMode::ThreadSafe> Known;
+	TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> Maker = Known.Pin();
+	FString Error;
+	if (!Maker.IsValid()) Known = Maker = FVillageTextures::Load(Error);
+	if (!Maker.IsValid())
+	{
+		UE_LOG(LogVillage, Error, TEXT("Make Material Textures: %s"), *Error);
+		OnFailed.Broadcast(nullptr, nullptr);
+		SetReadyToDestroy();
+		return;
+	}
+	Async(EAsyncExecution::ThreadPool, [Maker, Material = (int32)Of, Seed = (uint64)From, Me = TWeakObjectPtr<UMakeMaterialTextures>(this)]
+	{
+		TSharedPtr<FVillageSlice, ESPMode::ThreadSafe> S = MakeShared<FVillageSlice, ESPMode::ThreadSafe>();
+		TArray<FVillageSlice> All;
+		if (Maker->ReadKept(Seed, All) && All.IsValidIndex(Material)) *S = MoveTemp(All[Material]);
+		else if (!Maker->Make(Material, Seed, *S)) *S = FVillageSlice();
+		AsyncTask(ENamedThreads::GameThread, [S, Me, Maker]
+		{
+			UMakeMaterialTextures* A = Me.Get();
+			if (!A) return;
+			if (S->IsValid()) A->OnMade.Broadcast(FVillageTextures::MakeSingle(GetTransientPackage(), *S, false), FVillageTextures::MakeSingle(GetTransientPackage(), *S, true));
+			else A->OnFailed.Broadcast(nullptr, nullptr);
+			A->SetReadyToDestroy();
+		});
+	});
+}

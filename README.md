@@ -177,6 +177,10 @@ The exponent says how fast the bumps shrink with their size, and ours is inside 
 
 `unreal/Village` is a small Unreal 5.9 game: an abandoned village to walk through and break with a hammer, a pickaxe or an axe. One seed decides the land, the lanes, the houses, their furniture and every texture. Brick, plaster, roof tiles, sound wood and rotten wood each break in their own way, with a network that learned from a simulation where a blow makes cracks. Plaster, roof tiles, wood, cobbles and the ground come from the generator above, computed on the processor while the game runs. Walls of brick and stone are laid from CC0 photographs, stone by stone. It runs on a laptop without a graphics card; `python unreal/make_village_game.py` makes the game on Windows or on a Mac. [Its README](unreal/Village/README.md) says what that needs, how the game works and how fast it is.
 
+## Use it in your own game
+
+`python unreal/make_sdk.py` packs the breaking and the textures into one Unreal 5.9 plugin, SliceKit. It adds walls, whole houses and blocks of stone that can be put into any level and broken there, a component that lets a character strike and carry things, and functions that make textures while a game runs. All of it can be used from Blueprints. [Its guide](unreal/SliceKit/README.md) shows how.
+
 ## Layout
 
 - `src/texsynth/` — the Python package

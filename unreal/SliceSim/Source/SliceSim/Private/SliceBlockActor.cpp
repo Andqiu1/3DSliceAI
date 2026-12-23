@@ -17,6 +17,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
 #include "HAL/PlatformTime.h"
+#include "Interfaces/IPluginManager.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PhysicsEngine/AggregateGeom.h"
@@ -116,9 +117,20 @@ bool ASliceBlockActor::LoadBlock(const FString& Dir, FString& OutError)
 	return true;
 }
 
+FString ASliceBlockActor::DataFolder() const
+{
+	if (!DataDirectory.IsEmpty()) return DataDirectory;
+	// In the project, or in the plugin that brought this code along (SliceKit).
+	const FString Own = FPaths::ProjectDir() / TEXT("SliceData");
+	if (FPaths::FileExists(Own / TEXT("cut/index.json"))) return Own;
+	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("SliceKit"));
+	const FString Brought = Plugin.IsValid() ? Plugin->GetBaseDir() / TEXT("Data/SliceData") : Own;
+	return FPaths::FileExists(Brought / TEXT("cut/index.json")) ? Brought : Own;
+}
+
 bool ASliceBlockActor::LoadAll(FString& OutError)
 {
-	const FString Dir = DataDirectory.IsEmpty() ? FPaths::ProjectDir() / TEXT("SliceData") : DataDirectory;
+	const FString Dir = DataFolder();
 	if (!LoadBlock(Dir / TEXT("cut"), OutError)) return false;
 	if (!Cracks.Load(Dir / TEXT("cracks"), OutError)) { OutError = TEXT("crack network: ") + OutError; return false; }
 	Fracture.Reset();
@@ -1197,7 +1209,7 @@ void ASliceBlockActor::DropPiece(int32 Id)
 
 FString ASliceBlockActor::StatuePath() const
 {
-	return (DataDirectory.IsEmpty() ? FPaths::ProjectDir() / TEXT("SliceData") : DataDirectory) / TEXT("statue") / TEXT("statue.shape");
+	return DataFolder() / TEXT("statue") / TEXT("statue.shape");
 }
 
 bool ASliceBlockActor::SetStatue(bool bOn)
