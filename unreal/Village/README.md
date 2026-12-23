@@ -169,6 +169,10 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public break_test.cpp ..\Source\Vill
 cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public tree_test.cpp  ..\Source\Village\Private\VillagePlan.cpp ..\Source\Village\Private\VillageBreak.cpp ..\Source\Village\Private\VillageTree.cpp ..\Source\Village\Private\VillageScenery.cpp
 ```
 
+`material_test.cpp`, compiled the same way, takes every material as the walls, roofs and floors it is used for and strikes them with every tool: does it stand, does it break along its joints or its grain, does the right tool do the most, does a break show the right inside. `python -m pytest tests/test_materials.py` compiles it, lets the trained network work out the blows and tests the textures too, with one line for every material (`-k FieldStone` for one).
+
+`structure_test.cpp`, compiled like `break_test.cpp`, checks what the SDK builds with this code: single walls, houses on their own and things put together from parts.
+
 `plan_test 100 201` tests villages 201 to 300, and `break_test seed 3` and `tree_test seed 3` test village 3, so several can run side by side. `break_test` also takes the posts of every fence away and strikes every ground floor; `tree_test` fells every tree.
 
 With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` opens the menu while the first village loads, then asks for another village after 8 seconds, while the first one's textures are still being made. The loading screen is saved as `loading.png`. `-VillageRounds=5` tours five villages in a row and logs the memory in use. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.

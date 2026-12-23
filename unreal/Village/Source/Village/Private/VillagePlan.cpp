@@ -140,8 +140,52 @@ namespace village
 		z += shape.bowl * smoothstep(9000, 26000, r) * (0.8 + 0.6 * noise(seed + 14, p.x / 9000, p.y / 9000));
 		return z;
 	}
+	void Plan::makeOf(uint64_t s, const std::vector<Panel>& parts, bool indoors, double ground)
+	{
+		*this = Plan();
+		seed = s;
+		V3 low{ 1e18, 1e18, 1e18 }, high{ -1e18, -1e18, -1e18 };
+		for (const Panel& p : parts)
+			for (int k = 0; k < 8; ++k)
+			{
+				const V3 c = p.at(k & 1 ? p.width : 0, k & 2 ? p.height : 0, k & 4 ? p.thick : 0);
+				low = { std::min(low.x, c.x), std::min(low.y, c.y), std::min(low.z, c.z) };
+				high = { std::max(high.x, c.x), std::max(high.y, c.y), std::max(high.z, c.z) };
+			}
+		if (parts.empty()) low = high = V3{ 0, 0, 0 };
+		Building b;
+		b.middle = { 0.5 * (low.x + high.x), 0.5 * (low.y + high.y) };
+		b.right = { 1, 0 };
+		b.width = high.x - low.x; b.depth = high.y - low.y;
+		b.floor = b.base = low.z;
+		level = ground;
+		buildings.push_back(b);
+		for (Panel p : parts) { p.building = 0; add(std::move(p)); }
+		if (!indoors)
+			for (Panel& p : panels) p.building = -1;           // they still count as one building's when it is asked what touches what
+		findContacts();
+	}
+	std::vector<Panel> Plan::partsOf(int index) const
+	{
+		std::vector<Panel> out;
+		if (index < 0 || index >= (int)buildings.size()) return out;
+		const Building& b = buildings[index];
+		const V2 along = b.right, in = b.right.side(), front = b.middle - in * (0.5 * b.depth);
+		const V3 zero{ front.x, front.y, groundAt(b.door) };
+		const auto turn = [&](V3 d) { return V3{ d.x * along.x + d.y * along.y, d.x * in.x + d.y * in.y, d.z }; };
+		for (int k = 0; k < b.numPanels; ++k)
+		{
+			Panel p = panels[b.firstPanel + k];
+			p.origin = turn(p.origin - zero);
+			p.U = turn(p.U); p.V = turn(p.V); p.N = turn(p.N); p.shut = turn(p.shut); p.swing = turn(p.swing);
+			p.building = 0;
+			out.push_back(std::move(p));
+		}
+		return out;
+	}
 	double Plan::groundAt(V2 p) const
 	{
+		if (height.empty()) return level;
 		const double gx = (p.x + Half) / Spacing, gy = (p.y + Half) / Spacing;
 		if (gx < 0 || gy < 0 || gx >= Nodes - 1 || gy >= Nodes - 1) return rawHeight(p);
 		const int i = (int)gx, j = (int)gy;
@@ -462,16 +506,13 @@ namespace village
 				if (distanceToBox(box, l.points[i].p) < l.points[i].half + 55) return false;
 		return true;
 	}
-	bool Plan::placeBuilding(BuildingType type, int index)
+	void Plan::sizeOf(Building& b, Random& r)
 	{
-		Random r(hashOf(seed, 40, (uint64_t)index));
-		Building b;
-		b.type = type;
 		const auto size = [&](double a0, double a1, double d0, double d1, int storeys)
 		{
 			b.width = std::round(r.range(a0, a1) / 20) * 20; b.depth = std::round(r.range(d0, d1) / 20) * 20; b.storeys = storeys;
 		};
-		switch (type)
+		switch (b.type)
 		{
 		case BuildingType::Cottage: size(560, 780, 460, 560, 1); break;
 		case BuildingType::House: size(660, 880, 520, 640, 2); break;
@@ -480,6 +521,28 @@ namespace village
 		case BuildingType::Hall: size(1280, 1580, 760, 900, 2); break;
 		case BuildingType::Shed: size(320, 440, 280, 340, 1); break;
 		}
+	}
+	void Plan::makeHouse(uint64_t s, BuildingType type, double decay)
+	{
+		*this = Plan();
+		seed = s;
+		Random r(hashOf(seed, 40, 0));
+		Building b;
+		b.type = type;
+		sizeOf(b, r);
+		b.right = { 1, 0 };
+		b.floor = 22;
+		b.decay = clamp(decay, 0, 1);
+		b.door = b.middle - b.right.side() * (b.depth / 2 + 130);
+		buildings.push_back(b);
+		raise(0);
+	}
+	bool Plan::placeBuilding(BuildingType type, int index)
+	{
+		Random r(hashOf(seed, 40, (uint64_t)index));
+		Building b;
+		b.type = type;
+		sizeOf(b, r);
 		const bool big = type == BuildingType::Hall;
 		const double reach = big ? squareRadius + 1500 : 2800 + 5400 * std::sqrt(clamp(index / 26.0, 0, 1));
 		Building best;

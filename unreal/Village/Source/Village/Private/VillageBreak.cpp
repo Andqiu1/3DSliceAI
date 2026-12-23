@@ -827,7 +827,7 @@ namespace village
 		// sandstone, 31 baked clay full of grit, 32 the grey stone of the oldest walls.
 		const auto shown = [&](Material m, uint8_t broken)
 		{
-			if (m == Rock) return (uint8_t)(P.front == Ashlar ? 30 : m);
+			if (m == Rock) return (uint8_t)(P.front == Ashlar || P.front == MossyAshlar ? 30 : m);
 			if (broken <= 200) return (uint8_t)m;                                // the next leaf of the wall is laid like the first one
 			return (uint8_t)(m == RedBrick || m == WhiteBrick || m == MossyBrick ? 31 : m == OldBrick || m == MossyStone || m == GreyStone || m == FieldStone ? 32 : m);
 		};

@@ -17,6 +17,10 @@
 #include <string>
 #include <vector>
 
+#ifndef VILLAGE_API
+#define VILLAGE_API                                // Unreal's build sets it, for what other modules may call
+#endif
+
 namespace village
 {
 	struct V2
@@ -44,7 +48,7 @@ namespace village
 
 	/** Numbers from a hash, so that a thing's numbers depend only on its name and the seed, not on what came before. */
 	uint64_t mix(uint64_t z);
-	uint64_t hashOf(uint64_t seed, uint64_t a, uint64_t b = 0, uint64_t c = 0);
+	VILLAGE_API uint64_t hashOf(uint64_t seed, uint64_t a, uint64_t b = 0, uint64_t c = 0);
 	class Random
 	{
 	public:
@@ -96,7 +100,7 @@ namespace village
 		double open = 0;                       // how far it stands open, in radians
 
 		V3 at(double u, double v, double w = 0) const { return origin + U * u + V * v - N * w; }
-		double topAt(double u) const;
+		VILLAGE_API double topAt(double u) const;
 	};
 
 	/** Panel `held` rests on panel `by` at a place given in both panels' (u, v). */
@@ -135,10 +139,18 @@ namespace village
 		static constexpr double Half = 0.5 * (Nodes - 1) * Spacing;
 
 		void make(uint64_t seed, const Settings& settings = Settings());
+		/** No village, only these parts, which hold each other up where they touch: one building without any land.  `indoors`: their backs
+		 *  look into a room, where it is darker and dry. */
+		VILLAGE_API void makeOf(uint64_t seed, const std::vector<Panel>& parts, bool indoors, double level);
+		/** One house on level ground at height 0, for partsOf(0). */
+		VILLAGE_API void makeHouse(uint64_t seed, BuildingType type, double decay);
+		/** The parts of one of the houses, moved so that the ground at the middle of its front lies at zero and the front looks along -Y. */
+		VILLAGE_API std::vector<Panel> partsOf(int building) const;
 
 		uint64_t seed = 0;
 		std::string name;                              // a made-up name for the place
-		std::vector<float> height;                     // Nodes x Nodes, row by row along Y
+		std::vector<float> height;                     // Nodes x Nodes, row by row along Y; empty without land
+		double level = 0;                              // how high the ground is where there is no land
 		std::vector<std::array<uint8_t, 4>> cover;     // per node: how much cobble, trail, grass and bare rock (0..255)
 		std::vector<Building> buildings;
 		std::vector<Panel> panels;
@@ -175,6 +187,7 @@ namespace village
 		void layLane(const std::vector<V2>& path, bool mainLane, double half);
 		void addShortcuts();
 		bool placeBuilding(BuildingType type, int index);
+		static void sizeOf(Building& b, class Random& r);
 		bool fits(const Building& b, double margin) const;
 		bool bars(V2 a, V2 b) const;
 		void seat(Building& b);
