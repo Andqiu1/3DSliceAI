@@ -128,6 +128,7 @@ if WHAT == "example":
     every_material()
 else:
     run("setup_village.py", "Village")
+    run("setup_golems.py", "Village")
     run("setup_slice_sim.py", "SliceSim", "material")
     run("setup_infinite_texture.py", "InfiniteTexture", "trail", until='LEVEL = f"{FOLDER}/L_InfiniteTextureDemo"')
 unreal.log("[SliceKit] finished " + WHAT)

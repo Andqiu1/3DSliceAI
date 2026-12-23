@@ -52,6 +52,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> PlantMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> ToolMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UStaticMesh> CrumbMesh;
+	/** What the golems are painted with, and their eyes.  Without them, the ones in Game/Village are taken. */
+	UPROPERTY() TObjectPtr<UMaterialInterface> GolemMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInterface> GolemEyeMaterial;
 	/** How many broken pieces may lie about; beyond it the oldest small ones go. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village", meta = (ClampMin = "10")) int32 MaxPieces = 140;
 	/** Threads that make a new seed's textures, at most: never more than the processor has cores or the memory room for. */

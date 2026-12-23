@@ -11,6 +11,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
+#include "InfiniteTextureGround.h"
 #include "InfiniteTextureLibrary.h"
 #include "MaterialDomain.h"
 #include "MaterialShared.h"
@@ -257,6 +258,8 @@ void ASliceKitCheck::Tick(float DeltaTime)
 	const double Now = FPlatformTime::Seconds() - Began;
 	if (Things.IsValidIndex(Turn)) Things[Turn].Longest = FMath::Max(Things[Turn].Longest, 1000.0 * FApp::GetDeltaTime());
 	if (Now < 3.0 || Now < Next) return;
+	static const bool bOnlyClose = FParse::Param(FCommandLine::Get(), TEXT("SliceKitOnlyClose"));
+	if (bOnlyClose && Turn != Things.Num() + 3) { CloseBusy(Now); return; }
 	if (Turn < 0)
 	{
 		if (!FindThings()) return;
@@ -320,6 +323,12 @@ void ASliceKitCheck::Tick(float DeltaTime)
 		Next = Now + 0.5;
 		return;
 	}
+	if (Turn == Things.Num() + 3)
+	{
+		SetActorTickEnabled(false);
+		GetWorld()->GetFirstPlayerController()->ConsoleCommand(TEXT("quit"));
+		return;
+	}
 	if (!bLooked && Looks.IsValid() && Looks.IsReady())
 	{
 		bLooked = true;
@@ -330,6 +339,15 @@ void ASliceKitCheck::Tick(float DeltaTime)
 	if ((TexturesIn < 2 || !bLooked) && Now < 300.0) return;
 	if (TexturesIn < 2 || !bLooked) Say(false, TEXT("some textures did not come"));
 	UE_LOG(LogSliceKit, Display, TEXT("Check: finished after %.0f s, %d problems"), Now, Failures);
-	SetActorTickEnabled(false);
-	GetWorld()->GetFirstPlayerController()->ConsoleCommand(TEXT("quit"));
+	CloseBusy(Now);
+}
+
+void ASliceKitCheck::CloseBusy(double Now)
+{
+	// A game may be closed while textures are being made, and must not crash then: so this one is.
+	for (TActorIterator<AInfiniteTextureGround> It(GetWorld()); It; ++It) It->SetTexture(It->Texture == TEXT("marble") ? TEXT("pine") : TEXT("marble"));
+	UMakeMaterialTextures::MakeMaterialTextures(this, EBreakMaterial::Cobble, 78)->Activate();
+	UInfiniteTextureGenerateAsync::GenerateTexturesAsync(TEXT("trail"), 0, 0, 256, 256, FString())->Activate();
+	Turn = Things.Num() + 3;
+	Next = Now + 0.6;
 }

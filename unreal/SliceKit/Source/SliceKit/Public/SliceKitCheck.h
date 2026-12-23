@@ -10,7 +10,8 @@ class UTexture2D;
 
 /** Strikes everything that can be broken in the level, one after the other, looks over the textures of every material, writes what it
  *  found into the log ("Check: good" or "Check: BAD") and quits.  The example's game mode makes one when the game was started with
- *  -SliceKitCheck; with -SliceKitPictures it also takes a picture of everything it struck. */
+ *  -SliceKitCheck; with -SliceKitPictures it also takes a picture of everything it struck.  It quits in the midst of making textures, to see that the game
+ *  ends well then too; with -SliceKitOnlyClose it does nothing else. */
 UCLASS(NotPlaceable)
 class SLICEKIT_API ASliceKitCheck : public AActor
 {
@@ -34,6 +35,7 @@ private:
 	void Picture(const FString& Name) const;
 	void LookFrom(const FVector& Eyes, const FVector& At) const;
 	bool FindThings();
+	void CloseBusy(double Now);
 	UFUNCTION() void TexturesMade(UTexture2D* BaseColor, UTexture2D* Normal);
 	UFUNCTION() void TexturesFailed(UTexture2D* BaseColor, UTexture2D* Normal);
 };

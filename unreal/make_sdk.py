@@ -104,8 +104,13 @@ def editor(a, project, script, what, makes):
 def setup(a):
     project, script = a.host / f"{NAME}.uproject", REPO / "unreal/setup_sdk.py"
     if not a.example_only:
+        for folder in ("Village", "SliceSim", "InfiniteTexture"):       # the plugin's classes hold on to materials that are there already, and the editor dies of changing those
+            shutil.rmtree(a.plugin / "Content" / folder, ignore_errors=True)
         editor(a, project, script, "materials", a.plugin / "Content/InfiniteTexture/M_InfiniteTextureTile.uasset")
-    editor(a, project, script, "example", a.plugin / "Content/Example/SliceKitExample.umap")
+        if not all((a.plugin / f"Content/Village/{n}.uasset").exists() for n in ("M_GolemPaint", "M_GolemEyes")):
+            failed("the editor ended without an error, but it did not make the materials of the golems.", a.work / "setup_materials.log")
+    shutil.rmtree(a.plugin / "Content/Example", ignore_errors=True)            # Unreal makes no level where there is one
+    editor(a, project, script, "example", a.plugin / "Content/Example/EveryMaterial.umap")
     # The first set of textures goes along, so that nobody has to wait for it.
     ready = a.host / "Saved/Village/textures_1.bin"
     if not ready.exists():

@@ -33,6 +33,12 @@ public:
 	static FBreakablePart MakeFloorPart(FVector Corner, FVector2D Size, float Thickness = 12.0f, EBreakMaterial Material = EBreakMaterial::FloorPlanks, bool bOnGround = false);
 };
 
+namespace SliceKit
+{
+	/** The game closes: waits until no thread makes textures any more.  The module calls it. */
+	SLICEKIT_API void FinishTextures();
+}
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FMaterialTexturesMade, UTexture2D*, BaseColor, UTexture2D*, Normal);
 
 /** The textures of one building material as ordinary textures that repeat without a seam, for your own meshes. */
