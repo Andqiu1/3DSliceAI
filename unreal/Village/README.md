@@ -24,6 +24,8 @@ The first run takes long, since Unreal prepares every shader. Later ones only do
 
 The game goes to somebody else as the whole folder, zipped. A Mac that did not make the game refuses to open it at first, since it is not signed by a developer Apple knows. Try to open it once, then allow it under System Settings > Privacy & Security > Open Anyway.
 
+[docs/make-the-mac-game.md](../../docs/make-the-mac-game.md) goes through all of this step by step for the Mac.
+
 On the Mac both networks run on the processor, because Unreal's way to run them on the graphics card (DirectML) exists on Windows only.
 
 **State on 2026-12-22:** on Windows the steps `project`, `data` and `build` have been run from an empty folder, and `setup`, `package` and `finish` have not yet been run by this script. On a Mac nobody has run any of it. The settings for the Mac come from Unreal's documentation and source, so expect to have to fix something the first time.

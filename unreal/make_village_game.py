@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -163,12 +164,34 @@ def stop(message):
     sys.exit("\nStopped: " + message)
 
 
-def run(command, log=None, **more):
-    """Runs a program and shows what it says; stops everything if it fails."""
+def failed(why, log):
+    """Stops, with the lines of the log that look like errors, and says which file to send to whoever helps."""
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
+    bad = [line.strip()[:300] for line in lines if re.search(r"\berror\b|Traceback|BUILD FAILED", line, re.I) and not re.search(r"\b0 error", line)]
+    for line in list(dict.fromkeys(bad))[:12] or [line[:300] for line in lines[-12:]]:
+        print("    " + line)
+    stop(f"{why}\nThe whole log is {log}")
+
+
+def run(command, log, quiet=False, **more):
+    """Runs a program, shows what it says and keeps it in a log; stops everything if it fails.  A quiet one writes its log itself."""
     print("  " + " ".join(f'"{c}"' if " " in str(c) else str(c) for c in command), flush=True)
-    code = subprocess.run([str(c) for c in command], **more).returncode
+    log.parent.mkdir(parents=True, exist_ok=True)
+    if quiet:
+        code = subprocess.run([str(c) for c in command], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **more).returncode
+    else:
+        # Straight into the file, and shown from there: Unreal leaves helpers running that would keep a pipe open for ever.
+        with open(log, "wb") as kept, open(log, encoding="utf-8", errors="replace") as shown:
+            p = subprocess.Popen([str(c) for c in command], stdout=kept, stderr=subprocess.STDOUT, **more)
+            while True:
+                ended = p.poll() is not None
+                print(shown.read(), end="", flush=True)
+                if ended:
+                    break
+                time.sleep(0.3)
+        code = p.returncode
     if code:
-        stop(f"the program above ended with code {code}." + (f"  Its log is {log}." if log else "  Its last lines say why."))
+        failed(f"the program above ended with code {code}.", log)
 
 
 def find_engine(given):
@@ -222,25 +245,27 @@ def project(a):
 
 def data(a):
     out = a.project / "VillageData"
-    env = dict(os.environ, PYTHONPATH=str(REPO / "src"))
-    run([sys.executable, REPO / "scripts/export_unreal_village.py", "--textures", REPO / "models/village/textures.pt", "--panel", REPO / "models/village/panel.pt", "--out", out], cwd=REPO, env=env)
-    run([sys.executable, REPO / "scripts/export_village_photos.py", "--out", out], cwd=REPO, env=env)
+    env = dict(os.environ, PYTHONPATH=str(REPO / "src"), PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+    run([sys.executable, REPO / "scripts/export_unreal_village.py", "--textures", REPO / "models/village/textures.pt", "--panel", REPO / "models/village/panel.pt", "--out", out], a.work / "networks.log", cwd=REPO, env=env)
+    run([sys.executable, REPO / "scripts/export_village_photos.py", "--out", out], a.work / "photos.log", cwd=REPO, env=env)
 
 
 def build(a):
     script = a.engine / "Engine/Build/BatchFiles" / ("Mac/Build.sh" if MAC else "Build.bat")
-    run([script, NAME + "Editor", SYSTEM, "Development", f"-Project={a.uproject}", "-WaitMutex"])
+    log = a.work / "build.log"
+    run([script, NAME + "Editor", SYSTEM, "Development", f"-Project={a.uproject}", "-WaitMutex"], log)
+    if not (a.project / "Binaries" / SYSTEM / "UnrealEditor.modules").exists():     # Unreal's script for the Mac hides some failures
+        failed("the compiler ended without an error, but it did not make the village's code.", log)
 
 
 def setup(a):
     editor = a.engine / "Engine/Binaries" / SYSTEM / ("UnrealEditor-Cmd" if MAC else "UnrealEditor-Cmd.exe")
     log = a.work / "setup.log"
     began = time.time()
-    run([editor, a.uproject, "-run=pythonscript", f"-script={(REPO / 'unreal/setup_village.py').as_posix()}", "-unattended", "-nosplash", "-AllowCommandletRendering", f"-abslog={log}"],
-        log=log, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run([editor, a.uproject, "-run=pythonscript", f"-script={(REPO / 'unreal/setup_village.py').as_posix()}", "-unattended", "-nosplash", "-AllowCommandletRendering", f"-abslog={log}"], log, quiet=True)
     level = a.project / "Content/Village/VillageMap.umap"
     if not level.exists() or level.stat().st_mtime < began - 2:
-        stop(f"the editor ended without an error, but it did not make the level.  Its log is {log}.")
+        failed("the editor ended without an error, but it did not make the level.", log)
 
 
 def package(a):
@@ -250,13 +275,13 @@ def package(a):
     staged = a.project / "Saved/StagedBuilds"
     if staged.exists():
         shutil.rmtree(staged)
-    began = time.time()
+    began, log = time.time(), a.work / "package.log"
     script = a.engine / "Engine/Build/BatchFiles" / ("RunUAT.sh" if MAC else "RunUAT.bat")
     run([script, "BuildCookRun", f"-project={a.uproject}", f"-target={NAME}", "-noP4", f"-platform={SYSTEM}", "-clientconfig=Development", "-build", "-cook", "-iterativecooking", "-map=/Game/Village/VillageMap",
-         "-stage", "-pak", "-archive", f"-archivedirectory={a.game.parent}", "-nocompileeditor", "-skipbuildeditor", "-nodebuginfo", "-utf8output", "-unattended"])
+         "-stage", "-pak", "-archive", f"-archivedirectory={a.game.parent}", "-nocompileeditor", "-skipbuildeditor", "-nodebuginfo", "-utf8output", "-unattended"], log)
     paks = [p for p in a.game.rglob("*.pak") if p.stat().st_mtime > began - 2]
     if not paks:
-        stop(f"the packager ended without an error, but there is no new game in {a.game}.")
+        failed(f"the packager ended without an error, but there is no new game in {a.game}.", log)
 
 
 def finish(a):
@@ -283,6 +308,7 @@ def finish(a):
 def main():
     if platform.system() not in ("Windows", "Darwin"):
         stop("this makes the game for Windows or the Mac, on that system.")
+    sys.stdout.reconfigure(errors="replace")   # a terminal that lacks a letter is no reason to stop
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("steps", nargs="*", metavar="step", help="only these steps: " + ", ".join(STEPS))
     ap.add_argument("--engine", default="", help=f"the folder of Unreal {VERSION}, where it is not found by itself")
