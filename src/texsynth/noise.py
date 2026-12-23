@@ -481,6 +481,53 @@ def cells_gain(flow):
     return float(flow[6]) if flow is not None and len(flow) > 6 else 1.0
 
 
+JOINT_CAP = 12.0                                    # px: joint_distance saturates here, as the px border channels do
+
+
+def _joint_params(params):
+    """The lattice params with every axis that has a lattice at full strength (scale 1): same geometry, unscaled
+    border distances.  None if there is no lattice."""
+    if params is None or len(params) < 6 or not (float(params[4]) > 0 or float(params[5]) > 0):
+        return None
+    p = list(params)
+    p[4] = 1.0 if float(p[4]) > 0 else 0.0
+    p[5] = 1.0 if float(p[5]) > 0 else 0.0
+    return tuple(p)
+
+
+_JOINT_AXES = {}
+
+
+def _joint_axes(seed, p):
+    """Which of the two px border channels (4, 5) the lattice `p` draws: decided on a fixed window, so it depends
+    on the params alone and every region agrees."""
+    key = (int(seed), p)
+    if key not in _JOINT_AXES:
+        f = np.asarray(param_lattice_field(seed, 0, 0, 128, 128, p, stride=1))
+        _JOINT_AXES[key] = (bool(f[4].max() > 0), bool(f[5].max() > 0))
+    return _JOINT_AXES[key]
+
+
+def joint_distance(seed, x0, y0, w, h, params):
+    """Distance in px from each pixel of [x0, x0+w) x [y0, y0+h) to the nearest joint of the parametric lattice
+    (the borders between its pieces), capped at JOINT_CAP: float32 (h, w).  JOINT_CAP everywhere for a texture
+    without a lattice.  Each axis counts at full strength, weak axes (scale under 1) included.  A function of the
+    absolute pixel position and the params only (int64 arithmetic in `param_lattice_field`), so regions made
+    independently agree exactly at any distance.  Used by the generator's joint mask (`GenConfig.joint_mask`)."""
+    d = np.full((h, w), JOINT_CAP, np.float32)
+    p = _joint_params(params)
+    if p is None:
+        return d
+    ax = _joint_axes(seed, p)
+    if not any(ax):
+        return d
+    f = np.asarray(param_lattice_field(seed, x0, y0, w, h, p, stride=1))
+    for c, on in zip((4, 5), ax):
+        if on:
+            d = np.minimum(d, f[c] * np.float32(JOINT_CAP))
+    return d
+
+
 def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None, plattice=None, cells=(), stride=4,
                 flow=None, flow_dir=False, flow_ch=False):
     """Generator input for the stage-0 lattice window [x0, x0+w) x [y0, y0+h): (in_ch, h, w).

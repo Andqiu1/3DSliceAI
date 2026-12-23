@@ -26,8 +26,8 @@ from texsynth.device import pick_device
 from texsynth.encoder import ExemplarEncoder
 from texsynth.loss import (piece_color_loss, piece_color_stats, piece_shape_loss, piece_shape_stats, line_loss, VGGSlicedLoss, fit_whiteners, multiscale_swd, spectrum_loss, patchiness_loss, color_stats_loss, coarse_color_loss, autocorr_loss,
                            color_height_loss, slope_loss)
-from texsynth.model import Generator, GenConfig
-from texsynth.noise import param_lattice_field, transform_params
+from texsynth.model import Generator, GenConfig, composite
+from texsynth.noise import joint_distance, param_lattice_field, transform_params
 from texsynth.pitch import lattice_params
 from texsynth.flow import measure_flow, transform_flow
 from texsynth.adversarial import MultiScaleDisc, d_loss, g_loss
@@ -209,6 +209,9 @@ def main():
     ap.add_argument("--device", default="auto")
     ap.add_argument("--out", required=True)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--joint-mask", action="store_true", help="draw pieces and joints as two layers put together by the "
+                    "lattice's joint distance (GenConfig.joint_mask); with --init-from a model without it, both layers start "
+                    "as its output")
     ap.add_argument("--cells", default="", help="stone-cell sizes in px, e.g. 16,32,64,128 (texsynth.noise.cell_field)")
     ap.add_argument("--streaks", action="store_true", help="streak channels at the later stages (noise.streak_field)")
     ap.add_argument("--init-from", default="", help="start from this model.pt (generator and encoder); new input "
@@ -308,7 +311,8 @@ def main():
                     widths=tuple(int(w) for w in a.widths.split(",")), lattice=a.lattice, plattice=a.plattice, plattice_stages=a.plattice_stages, noise_stages=a.noise_stages,
                     layout_ch=a.layout_ch, layout_width=a.layout_width,
                     cells=tuple(int(v) for v in a.cells.split(",")) if a.cells else (), streaks=a.streaks,
-                    flow=a.flow, flow_dir=a.flow_dir)
+                    flow=a.flow, flow_dir=a.flow_dir, joint_mask=a.joint_mask)
+    assert not a.joint_mask or (a.plattice and not a.layout_ch), "--joint-mask needs --plattice and no layout network"
     torch.manual_seed(0); rng = random.Random(0)
     model = Generator(cfg).to(a.device)
     vgg = VGGSlicedLoss().to(a.device)
@@ -316,6 +320,13 @@ def main():
     assert not a.enc_ac or a.enc_crop >= 2 * a.enc_ac + 2, "--enc-crop must be at least 2 * --enc-ac + 2"
     if a.init_from and not (a.resume and os.path.exists(os.path.join(a.out, "state.pt"))):
         ck0 = torch.load(a.init_from, map_location="cpu")
+        if a.joint_mask and ck0["state"]["out.weight"].shape[0] == cfg.out_ch:
+            # both layers start as the old output and the joint half-width at 2 px, so the model computes exactly
+            # what the old one did until training pulls the layers apart
+            w0, b0 = ck0["state"]["out.weight"], ck0["state"]["out.bias"]
+            ck0["state"]["out.weight"] = torch.cat([w0, w0, torch.zeros_like(w0[:1])], 0)
+            ck0["state"]["out.bias"] = torch.cat([b0, b0, torch.full_like(b0[:1], float(np.log(3 / 4)))], 0)
+            print("joint mask: pieces and joints layers both start as the old output", flush=True)
         grown = checkpoint.expand_state(ck0["state"], model, new_scale=a.init_new_scale)
         enc.load_state_dict(ck0["encoder"]["state"])
         model.to(a.device); enc.to(a.device)
@@ -427,6 +438,10 @@ def main():
                         shape = ((pt * g.gain, gpt * g.gain) if pt is not None else (None, None), qt * g.gain) if scales[k] == 1.0 else None
                     px, py = origins[k]
                     pcs.append((k, param_lattice_field(a.seed, px, py, a.patch, a.patch, pls[k], stride=1), (means, within, typed), shape))
+        if cfg.joint_mask:
+            jd = torch.from_numpy(np.stack([joint_distance(a.seed, px, py, a.patch, a.patch, pls[k])
+                                            for k, (px, py) in enumerate(origins)]))[:, None]
+            pcs = (pcs, jd)
         return z, c, torch.stack(refs), torch.stack(encs), r, zl, lay, stages, idx, pcs
 
     from concurrent.futures import ThreadPoolExecutor
@@ -447,7 +462,10 @@ def main():
         code = enc(xb)
         if own is not None:
             code = code + own[torch.tensor([oi[n] for n in idx], device=a.device)]
-        gen = model(z, code, zl=zl, lay=lay, stages=stages)[..., c:c + a.patch, c:c + a.patch]
+        gen = model(z, code, zl=zl, lay=lay, stages=stages, layers=cfg.joint_mask)[..., c:c + a.patch, c:c + a.patch]
+        if cfg.joint_mask:
+            pcs, jd = pcs
+            gen = composite(gen, jd.to(a.device, non_blocking=True), cfg.out_ch)
         oy, ox = rng.randrange(ALIGN), rng.randrange(ALIGN)        # as random_align, keeping the offset for the lattice
         gen = gen[..., oy:oy + n_out, ox:ox + n_out]
         zero = torch.zeros((), device=a.device)

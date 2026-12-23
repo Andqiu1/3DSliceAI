@@ -4,7 +4,8 @@ import torch
 
 from .color import apply_transform
 from .flow import flow_field
-from .noise import build_input, cell_field, cells_gain, layout_noise, noise_field, param_lattice_field, streak_field
+from .model import composite
+from .noise import build_input, cell_field, cells_gain, joint_distance, layout_noise, noise_field, param_lattice_field, streak_field
 
 STAGE_NOISE_LEVEL = 600            # noise_field level of stage s's white noise is STAGE_NOISE_LEVEL + s
 
@@ -69,11 +70,16 @@ def generate_region_float(model, seed, x0, y0, w, h, device="cpu", code=None, la
         extra = dict(zl=layout_noise(seed, lx0, ly0, lx1 - lx0, ly1 - ly0, cfg.layout_noise)[None].to(device), lay=(sx, sy))
     if model.inject:
         extra["stages"] = [p[None].to(device) for p in stage_inputs(model, seed, ax0, ay0, ax1, ay1, lattice_params, flow=flow_params)]
+    if cfg.joint_mask:
+        extra["layers"] = True
     out = model(z[None], None if code is None else code.to(device).reshape(1, -1), **extra)[0]
     ox0, ox1 = model.out_range(ax0, ax1)
     oy0, oy1 = model.out_range(ay0, ay1)
     assert ox0 <= x0 and x0 + w <= ox1 and oy0 <= y0 and y0 + h <= oy1
     out = out[:, y0 - oy0:y0 - oy0 + h, x0 - ox0:x0 - ox0 + w]
+    if cfg.joint_mask:
+        dist = torch.from_numpy(joint_distance(seed, x0, y0, w, h, lattice_params)).to(out)
+        out = composite(out[None], dist[None, None], cfg.out_ch)[0]
     if color is not None:
         out = torch.cat([apply_transform(out[:3], *color), out[3:]], dim=0)
     return out.cpu()
