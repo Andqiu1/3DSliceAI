@@ -212,13 +212,16 @@ def symmetries_for(rgb, height, lattice, lines=((), ())):
 JOINT_TOL = 5.0            # px: lines this close to the lattice's spacing (folded) are one set of joints
 JOINT_MARGIN = 6           # px: cells that meet on joints cross-fade over this either side of the joint
 JOINT_INT = 0.12           # the lattice vectors are whole numbers of joints to within this
+JOINT_STRETCH = 24         # px
 JOINT_RUN = 0.75           # a joint stands out from the tile beside it along this share of its length (not a running
                            # bond's, whose joints line up only every other course)
 
 
-def _joint_run(h, js, period):
+def _joint_run(h, js, period, lines=False):
     """Share of its length along which each joint column of `h` (luminance, (rows, cols)) changes more sharply
-    across than the tile a quarter of the spacing beside it; the mean over joints."""
+    across than the tile a quarter of the spacing beside it; the mean over joints. With `lines`, a joint may instead
+    be a grout line lighter (darker) than the tile on both sides over most stretches of its length (rough bricks,
+    whose texture is as sharp as their joints; used for courses, whose joints are long)."""
     cols = h.shape[1]
     off = max(4, int(period / 4))
     gx = np.abs(np.diff(h, axis=1))                     # change across the joint direction
@@ -228,7 +231,12 @@ def _joint_run(h, js, period):
             continue
         at = gx[:, x - 3:x + 3].max(1)                  # a grout line or an edge between tiles, within 3 px
         beside = np.maximum(gx[:, x - off - 3:x - off + 3].max(1), gx[:, x + off - 3:x + off + 3].max(1))
-        out.append(np.mean(at > beside))
+        sharp = np.mean(at > beside)
+        # or a grout line lighter (darker) than the tile on both sides, over stretches of JOINT_STRETCH px
+        d = h[:, x - 1:x + 2].mean(1) - 0.5 * (h[:, x - off] + h[:, x + off])
+        k = len(d) // JOINT_STRETCH
+        d = d[:k * JOINT_STRETCH].reshape(k, JOINT_STRETCH).mean(1)
+        out.append(max(sharp, float(np.mean(np.sign(d) == np.sign(d.mean())))) if lines else sharp)
     return float(np.mean(out)) if out else 0.0
 
 
@@ -263,16 +271,20 @@ def joints_for(rgb, lattice, lines=((), ()), target=256):
     found = find_lines(rgb)
     fine = _blur(np.asarray(rgb, np.float64).mean(-1), 1.0)
     axes = []
-    for k, name, n in ((0, "vertical", W), (1, "horizontal", H)):
+    for k, name, n in ((1, "horizontal", H), (0, "vertical", W)):
         comps = [abs(c[k]) for c in combos if abs(c[k]) > 16]
         if not comps:
             return None
         period = min(comps)
         js = _joint_axis(found[name], period, n)
-        if js is None or _joint_run(fine if k == 0 else fine.T, js, period) < JOINT_RUN:
+        if js is None or _joint_run(fine if k == 0 else fine.T, js, period, lines=k == 1) < JOINT_RUN:
+            js = None
+        if js is None and k == 1:
             return None
         axes.append((period, js))
-    (tx, xs), (ty, ys) = axes
+    (ty, ys), (tx, xs) = axes
+    if xs is None:
+        return _rows_for(vecs, ty, ys, H, target)
     lam = []
     for v in vecs:
         u = np.array([v[0] / tx, v[1] / ty])
@@ -282,11 +294,51 @@ def joints_for(rgb, lattice, lines=((), ()), target=256):
     if lam[0][0] * lam[1][1] - lam[1][0] * lam[0][1] == 0:
         return None
     kx, ky = max(1, int(round(target / tx))), max(1, int(round(target / ty)))
-    j = dict(xs=tuple(xs), ys=tuple(ys), kx=kx, ky=ky, w=int(round(kx * tx)), h=int(round(ky * ty)), lam=tuple(lam),
-             margin=JOINT_MARGIN)
+    j = dict(mode="grid", xs=tuple(xs), ys=tuple(ys), kx=kx, ky=ky, w=int(round(kx * tx)), h=int(round(ky * ty)),
+             lam=tuple(lam), margin=JOINT_MARGIN)
     if _joint_starts(j, W, H) is None:
         return None
     return j
+
+
+def _rows_for(vecs, ty, ys, H, target):
+    """Courses (bricks, slates, planks laid in rows): the horizontal joints run unbroken but the vertical ones do
+    not line up. Cell rows then meet on the courses' joints: a copy starts on a joint of the photo, and across it is
+    put in step with the bond (each course shifted by `stagger` against the one above, along the repeat `length`).
+    The cells keep their usual width and wide cross-fade across."""
+    flat = [v for v in vecs + [vecs[0] + vecs[1], vecs[0] - vecs[1]] if abs(v[1]) < 1.0 and abs(v[0]) > 8]
+    step = [v for v in vecs + [vecs[0] + vecs[1], vecs[0] - vecs[1]] if abs(abs(v[1]) - ty) < 1.0]
+    if not flat or not step:
+        return None
+    length = min(abs(v[0]) for v in flat)
+    v = min(step, key=lambda v: abs(v[0]))
+    stagger = float(np.sign(v[1]) * v[0])
+    ky = max(1, int(round(target / ty)))
+    h = int(round(ky * ty))
+    m = JOINT_MARGIN
+    vs = [k for k, y in enumerate(ys) if y - m >= 0 and y + h + m <= H - 1]
+    if not vs:
+        return None
+    return dict(mode="rows", ys=tuple(int(y) for y in ys), starts=tuple(vs), ky=ky, h=h, stagger=stagger,
+                length=float(length), margin=m)
+
+
+def _course_sources(base, i, j, ox, joints, W, sw, margin):
+    """Sources for cells of course rows: a start on a course joint v of the photo (by the cell's hash), and across
+    the position that keeps the bond in step: sx = ox + stagger * (v - j * ky), modulo the bond's length, chosen
+    evenly within the photo. The world's large coordinates cancel between neighbouring cells."""
+    unit = lambda hv: (hv >> _U(11)).astype(np.float64) / float(1 << 53)
+    hs = _hash_vals(base, 1, i, j)
+    starts = np.asarray(joints["starts"], np.int64)
+    v = starts[(_hash_vals(hs, 4) % _U(len(starts))).astype(np.int64)]
+    sy = np.asarray(joints["ys"], np.int64)[v]
+    L, st = joints["length"], joints["stagger"]
+    lo, hi = margin, W - sw - margin
+    base_x = ox.astype(np.float64) + st * (v.astype(np.float64) - j.astype(np.float64) * joints["ky"])
+    c = lo + unit(hs) * max(hi - lo, 0)
+    sx = base_x + np.round((c - base_x) / L) * L
+    sx = np.where(sx < lo, sx + L, np.where(sx > hi, sx - L, sx))
+    return np.clip(np.round(sx), lo, hi).astype(np.int64), sy
 
 
 def _joint_starts(j, W, H):
@@ -557,14 +609,17 @@ def _weights(t, size, margin):
     return _ramp((t + margin) / (2.0 * margin)) * _ramp((size + margin - t) / (2.0 * margin))
 
 
-def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ()), offset=(0, 0)):
+def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ()), offset=(0, 0), size_y=None,
+             margin_y=None):
     """Source origins (sx, sy) in the exemplar for cells (i, j) whose world origins are (ox, oy) (int64 arrays).
     `lines` are the exemplar's long lines (x of vertical ones, y of horizontal ones) to keep whole: columns i (rows j)
     share their source x (y) where it holds one (`_keep_lines`). With a two-vector lattice and no lines, a copy may
     start anywhere in the exemplar that keeps the lattice in step, `offset` being where the exemplar's lattice
     lies (`symmetries_for`)."""
     H, W = shape
-    lo, hi_x, hi_y = margin, W - size - margin, H - size - margin
+    size_y = size if size_y is None else size_y
+    margin_y = margin if margin_y is None else margin_y
+    lo, ly, hi_x, hi_y = margin, margin_y, W - size - margin, H - size_y - margin_y
     vecs = [np.asarray(v, np.float64) for v in lattice]
     if len(vecs) == 2:
         slack = 0.5 * (np.abs(vecs[0]) + np.abs(vecs[1])) + 1.0
@@ -572,16 +627,16 @@ def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ()), o
         slack = 0.5 * np.abs(vecs[0]) + 1.0
     else:
         slack = np.zeros(2)
-    if hi_x - lo - 2 * slack[0] < 1 or hi_y - lo - 2 * slack[1] < 1:
+    if hi_x - lo - 2 * slack[0] < 1 or hi_y - ly - 2 * slack[1] < 1:
         vecs, slack = [], np.zeros(2)          # the exemplar is too small to keep the lattice
     unit = lambda hv: (hv >> _U(11)).astype(np.float64) / float(1 << 53)
     hs = _hash_vals(base, 1, i, j)
     ux, uy = unit(hs), unit(_hash_vals(hs, 2))
-    if len(lattice) == 2 and not (lines[0] or lines[1]) and hi_x > lo and hi_y > lo:
+    if len(lattice) == 2 and not (lines[0] or lines[1]) and hi_x > lo and hi_y > ly:
         (ax, ay), (bx, by) = [np.asarray(v, np.float64) for v in lattice]
         det = ax * by - bx * ay
         dx = lo + ux * (hi_x - lo) - ox.astype(np.float64) - offset[0]
-        dy = lo + uy * (hi_y - lo) - oy.astype(np.float64) - offset[1]
+        dy = ly + uy * (hi_y - ly) - oy.astype(np.float64) - offset[1]
         p0 = np.floor((dx * by - dy * bx) / det)
         q0 = np.floor((dy * ax - dx * ay) / det)
         cands, ok = [], []
@@ -590,7 +645,7 @@ def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ()), o
                 p_, q_ = p0 + dp, q0 + dq
                 sx = np.round(ox.astype(np.float64) + offset[0] + p_ * ax + q_ * bx)
                 sy = np.round(oy.astype(np.float64) + offset[1] + p_ * ay + q_ * by)
-                cands.append((sx, sy)); ok.append((sx >= lo) & (sx <= hi_x) & (sy >= lo) & (sy <= hi_y))
+                cands.append((sx, sy)); ok.append((sx >= lo) & (sx <= hi_x) & (sy >= ly) & (sy <= hi_y))
         ok = np.stack(ok)
         count = ok.sum(0)                      # pick one of the copies that fit, evenly (each cell on its own)
         k = (_hash_vals(hs, 3) % np.maximum(count, 1).astype(_U)).astype(np.int64)
@@ -600,9 +655,9 @@ def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ()), o
     else:
         full = None
     ax, bx = lo + slack[0], hi_x - slack[0]
-    ay, by = lo + slack[1], hi_y - slack[1]
+    ay, by = ly + slack[1], hi_y - slack[1]
     cx = _keep_lines(unit(_hash_vals(base, 3, i)), ux, ax, bx, lines[0], size, margin) if lines[0] else ax + ux * (bx - ax)
-    cy = _keep_lines(unit(_hash_vals(base, 4, j)), uy, ay, by, lines[1], size, margin) if lines[1] else ay + uy * (by - ay)
+    cy = _keep_lines(unit(_hash_vals(base, 4, j)), uy, ay, by, lines[1], size_y, margin_y) if lines[1] else ay + uy * (by - ay)
     dx, dy = cx - ox.astype(np.float64) - offset[0], cy - oy.astype(np.float64) - offset[1]
     if len(vecs) == 2:
         (ax, ay), (bx, by) = vecs                          # d = p * v1 + q * v2, solved by hand (2 x 2)
@@ -615,14 +670,15 @@ def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ()), o
         k = (dx * v[0] + dy * v[1]) / (v @ v)
         dx, dy = dx - (k - np.round(k)) * v[0], dy - (k - np.round(k)) * v[1]
     sx = np.clip(np.round(ox.astype(np.float64) + offset[0] + dx), lo, hi_x).astype(np.int64)
-    sy = np.clip(np.round(oy.astype(np.float64) + offset[1] + dy), lo, hi_y).astype(np.int64)
+    sy = np.clip(np.round(oy.astype(np.float64) + offset[1] + dy), ly, hi_y).astype(np.int64)
     if full is not None:
         sx, sy = np.where(full[2], full[0], sx), np.where(full[2], full[1], sy)
     return sx, sy
 
 
-def _shift_into(sx, sy, lattice, lo, hi_x, hi_y):
-    """Sources moved by the fewest lattice steps that bring them into [lo, hi_x] x [lo, hi_y] (clipped if none)."""
+def _shift_into(sx, sy, lattice, lo, hi_x, hi_y, lo_y=None):
+    """Sources moved by the fewest lattice steps that bring them into [lo, hi_x] x [lo_y, hi_y] (clipped if none)."""
+    lo_y = lo if lo_y is None else lo_y
     vecs = [np.asarray(v, np.float64) for v in lattice]
     steps = sorted(((m, n) for m in range(-4, 5) for n in range(-4, 5)), key=lambda t: (abs(t[0]) + abs(t[1]), t))
     ox, oy = sx.astype(np.float64), sy.astype(np.float64)
@@ -630,10 +686,10 @@ def _shift_into(sx, sy, lattice, lo, hi_x, hi_y):
     for m, n in steps:
         cx = np.round(ox + m * vecs[0][0] + n * vecs[1][0])
         cy = np.round(oy + m * vecs[0][1] + n * vecs[1][1])
-        ok = np.isnan(rx) & (cx >= lo) & (cx <= hi_x) & (cy >= lo) & (cy <= hi_y)
+        ok = np.isnan(rx) & (cx >= lo) & (cx <= hi_x) & (cy >= lo_y) & (cy <= hi_y)
         rx[ok], ry[ok] = cx[ok], cy[ok]
     rx = np.where(np.isnan(rx), np.clip(ox, lo, hi_x), rx)
-    ry = np.where(np.isnan(ry), np.clip(oy, lo, hi_y), ry)
+    ry = np.where(np.isnan(ry), np.clip(oy, lo_y, hi_y), ry)
     return rx.astype(np.int64), ry.astype(np.int64)
 
 
@@ -683,11 +739,19 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     ex = np.asarray(ex, np.float32)
     H, W, C = ex.shape
     sw = sh = size
-    if joints is not None:
-        sw, sh, margin, grid, warp, size = joints["w"], joints["h"], joints["margin"], True, 0.0, min(joints["w"], joints["h"])
-    if 2 * margin > min(sw, sh) or max(sw, sh) + 2 * margin > min(H, W):
-        raise ValueError("patch size and margin do not fit the exemplar")
+    rows = joints is not None and joints.get("mode") == "rows"
     turns = tuple(turns) or ((0, 0, 0),)
+    gy = 0
+    if rows:                    # cell rows on the courses' joints, narrow cross-fades there; across as usual
+        sh, warp = joints["h"], 0.0
+        turns = tuple(t for t in turns if t[0] == 0 or (t[0] == 4 and abs(t[2]) <= 3))  # left-right mirrors keep
+        # the courses (when they line up with the photo's own)
+    elif joints is not None:
+        sw, sh, margin, grid, warp, size = joints["w"], joints["h"], joints["margin"], True, 0.0, min(joints["w"], joints["h"])
+        joints = joints if joints.get("mode", "grid") == "grid" else None
+    my = joints["margin"] if rows else margin
+    if 2 * margin > sw or 2 * my > sh or sw + 2 * margin > W or sh + 2 * my > H:
+        raise ValueError("patch size and margin do not fit the exemplar")
     if lines[0] or lines[1]:
         turns, warp = ((0, 0, 0),), 0.0
     pad = int(np.ceil(warp))
@@ -709,10 +773,10 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
         j_lo = np.floor((yw - margin) / sh).astype(np.int64)
     else:
         xw, yw = xs[None, :], ys[:, None]
-        j_lo = np.floor_divide(yw - margin, sh)
+        j_lo = np.floor_divide(yw - gy - my, sh)
     for dj in (0, 1):
         j = j_lo + dj                                          # (h, 1), or (h, w) with warp
-        wy = _weights(yw - j * sh, sh, margin)
+        wy = _weights(yw - gy - j * sh, sh, my)
         shift = np.zeros_like(j) if grid else (_hash_vals(base, 0, j) % _U(sw)).astype(np.int64)
         i_lo = np.floor((xw - shift - margin) / sw).astype(np.int64) if warp > 0 else \
             np.floor_divide(xw - shift - margin, sw)          # (h, w)
@@ -727,13 +791,16 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
                 continue
             np.maximum(wmax, wt, out=wmax)
             jj = np.broadcast_to(j, i.shape)
-            oy = jj * sh
+            oy = jj * sh + gy
             pick = (_hash_vals(base, 5, i, jj) % _U(len(views))).astype(np.int64) if len(views) > 1 else None
             vals = np.empty((h, w, C), np.float32)
-            if joints is not None:
+            if rows:
+                sx0, sy0 = _course_sources(base, i, jj, ox, joints, W, sw, margin)
+            elif joints is not None:
                 sx0, sy0 = _joint_sources(base, i, jj, joints, (H, W))
             else:
-                sx0, sy0 = _sources(base, i, jj, ox, oy, (H, W), lattice, size, margin + pad, lines)
+                sx0, sy0 = _sources(base, i, jj, ox, oy, (H, W), lattice, sw, margin + pad, lines, size_y=sh,
+                                    margin_y=my + pad)
             for n, (exv, off) in enumerate(views):
                 m = None if pick is None else pick == n
                 if m is not None and not m.any():
@@ -741,11 +808,18 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
                 Hv, Wv = exv.shape[:2]
                 if n == 0:
                     sx, sy = sx0, sy0
+                elif rows:              # mirrored left to right: same courses, the bond put in step by `off`
+                    L, lo, hi = joints["length"], margin, Wv - sw - margin
+                    sx = (sx0 + off[0]).astype(np.float64)
+                    sx = np.where(sx < lo, sx + np.ceil((lo - sx) / L) * L, sx)
+                    sx = np.where(sx > hi, sx - np.ceil((sx - hi) / L) * L, sx)
+                    sx, sy = np.clip(np.round(sx), lo, hi).astype(np.int64), sy0
                 elif joints is not None:
                     sx, sy = _shift_into(sx0 + off[0], sy0 + off[1], lattice, margin, Wv - sw - margin, Hv - sh - margin)
                 else:   # the turned photo is the photo shifted by `off` (on the same lattice): stay in step with the
                     # unturned copy's source by a few lattice steps, so a lattice measured a little off cannot drift
-                    sx, sy = _sources(base, i, jj, sx0, sy0, (Hv, Wv), lattice, size, margin + pad, lines, off)
+                    sx, sy = _sources(base, i, jj, sx0, sy0, (Hv, Wv), lattice, sw, margin + pad, lines, off,
+                                      size_y=sh, margin_y=my + pad)
                 px = np.clip(sx + (xs[None, :] - ox), 0, Wv - 1)
                 py = np.clip(sy + (ys[:, None] - oy), 0, Hv - 1)
                 if m is None:

@@ -709,3 +709,15 @@ patterned_concrete_pavers_03 among the 92 regular photos; running bonds, the oct
 bricks keep the wide cross-fades. Sheet: `runs/refine/joints.jpg` (this morning against now, full-size crops):
 no more cuts inside tiles.
 
+**Courses** (brick walls, slates, roofs). A brick wall's horizontal mortar runs unbroken but its vertical joints
+stagger, so whole-tile cells cannot apply. When only the horizontal joints pass (with a second test for rough
+bricks: the mortar is lighter or darker than the brick on both sides over most 24 px stretches), cell rows meet on
+the courses: each copy starts on a course joint of the photo, and across it is put in step with the bond (each course
+shifted by the lattice's stagger, modulo the bond's length; the world's large coordinates cancel between
+neighbouring cells). Across, the cells keep their width and wide cross-fade, where the clean-up network chooses the
+cut. Rounding the course height to whole px instead (first try) put courses up to 14 px out of step on
+brick_wall_11 (21.3 px courses, 48 in the photo). Applies to brick_wall_04, brick_wall_006, brick_wall_11,
+brick_wall_12, factory_brick, whitewashed_brick, double_brick_floor, the linoleum, roofs and slates, pavement_06 and
+patterned_paving. Sheet: `runs/refine/courses.jpg`. No more horizontal cuts through bricks; some vertical cuts
+between two bricks of a course remain.
+

@@ -350,3 +350,34 @@ def test_cells_meet_on_the_joints_of_a_tile_grid(origin):
     assert len(full) >= 280 // 64 and np.all(np.diff(full)[np.diff(full) > 3] >= 64 - 2 * 6 - 2)
     tile = big[..., 0][~g]
     assert ((tile > 0.5).mean() > 0.3) and ((tile < 0.5).mean() > 0.3)
+
+
+def _courses(x, y, bw=64, bh=26.6, joint=3):
+    """A running bond whose courses are not a whole number of px tall (as in photos)."""
+    row = np.floor(y / bh)
+    xs = x + (row % 2) * (bw // 2)
+    img = 0.35 + 0.25 * np.sin(xs * 0.37 + row * 1.7) ** 2
+    img = np.where((y - row * bh < joint) | (xs % bw < joint), 0.92, img)
+    return np.repeat(img[..., None], 3, axis=2).astype(np.float32)
+
+
+@pytest.mark.parametrize("origin", [(5, 9), (1_000_003, 77), (2**40 + 3, -(2**39) + 11)])
+def test_cell_rows_meet_on_the_courses(origin):
+    """joints_for sees a running bond as courses (the vertical joints do not line up): cell rows then start on the
+    photo's course joints, so the mortar between courses runs unbroken across the cells at any distance."""
+    from texsynth.patches import joints_for
+    y, x = np.mgrid[0:512, 0:512]
+    ex = _courses(x + 7, y + 4)
+    lat = ((64.0, 0.0), (32.0, 26.6))
+    j = joints_for(ex, lat, target=96)
+    assert j is not None and j["mode"] == "rows"
+    x0, y0 = origin
+    kw = dict(lattice=lat, size=96, margin=16, preserve=0.0, joints=j)
+    big = patch_region(ex, 5, x0, y0, 300, 280, **kw)
+    part = patch_region(ex, 5, x0 + 37, y0 + 51, 190, 177, **kw)
+    assert np.array_equal(big[51:51 + 177, 37:37 + 190], part)
+    assert np.array_equal(big, patch_region(ex, 5, x0, y0, 300, 280, **kw))
+    rows = np.flatnonzero((big[..., 0] > 0.9).mean(1) > 0.95)          # mortar all the way across
+    starts = rows[np.r_[True, np.diff(rows) > 1]]
+    assert len(starts) >= 280 // 27 - 1
+    assert np.all(np.abs(np.diff(starts) - 26.6) <= 2.5)
