@@ -1748,7 +1748,7 @@ void AVillageController::DeedsTick(double Now)
 			Was = Village->NumPieces();
 			Tour.Next = Now + 0.6;
 		}
-		else if (Phase <= 8) { SetControlRotation(Look + FRotator(Deed == Fence ? -4.0 * (Phase % 5) : 0.0, 9.0 * (Phase % 3 - 1), 0.0)); Reach = 300.0; Swing(true); Tour.Next = Now + 1.2; }
+		else if (Phase <= 8) { SetControlRotation(Phase <= 2 ? Look : Look + FRotator(Deed == Fence ? -4.0 * (Phase % 5) : 0.0, 9.0 * (Phase % 3 - 1), 0.0)); Reach = 300.0; Swing(true); Tour.Next = Now + 1.2; }
 		else if (Phase == 9) { SetControlRotation(Look); Tour.Next = Now + 1.5; }
 		else { Shot(Name); Say(Pieces()); Bad += Village->NumPieces() <= Was; Next(); return; }
 		++Phase;
@@ -2134,7 +2134,7 @@ void AVillageController::DeedsTick(double Now)
 				const auto Mean = [&](int32 I) { return Costs[I] / FMath::Max(1.0, Costs[I].W); };
 				const FVector4 A = Mean(0), L = Mean(1), J = Mean(2), Q = Mean(3), C = Mean(4);
 				Say(FString::Printf(TEXT("a frame takes the game %.1f ms with them, %.1f without what they think and do, %.1f with stiff joints too, %.1f with them asleep, %.1f without them; its drawing %.1f, %.1f, %.1f; the graphics card %.1f, %.1f, %.1f"), A.X, L.X, J.X, Q.X, C.X, A.Y, Q.Y, C.Y, A.Z, Q.Z, C.Z));
-				Costs[2].W = 0.0;
+				Costs[4].W = 0.0;                                            // said once
 			}
 			return;
 		}

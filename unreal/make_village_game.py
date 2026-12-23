@@ -155,6 +155,10 @@ W A S D walk, mouse look, Space jump, Shift run, Ctrl or C crouch
 Left click strikes, right click strikes hard
 With the hands: left click picks a piece up or puts it down, opens and shuts doors, and pulls loose bricks out of a wall;
 right click pushes, or throws what you hold
+F salvages the loose piece you look at or carry: four fifths of its weight go into your bank (hold F to take one after another)
+B opens the bank: 100 kg of one stuff make a golem of it, 500 kg a worker, which fetches more of its own stuff
+Golems follow you; G tells them to stay, and again to come.  With empty hands, left click picks one up, right click throws or
+pushes it, and F while you hold one turns it back into all that it cost.  At most 20 golems, 5 of them workers
 E opens the menu: another village by number or at random, mouse speed, graphics
 {leave} closes the game
 
