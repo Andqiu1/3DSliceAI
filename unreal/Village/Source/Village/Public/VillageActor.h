@@ -189,9 +189,8 @@ protected:
 
 private:
 	friend class AVillageGolemKeeper;             // it takes loose pieces up and raises dust
-	struct FWayCell { double Until = -1.0; float Z = 0.0f; bool bFree = false; };
-	mutable TMap<FIntPoint, FWayCell> WayCells;        // where something small can walk, as far as anyone has looked
-	mutable int32 WayLooks = 0;
+	mutable TMap<FIntPoint, double> WayShut;           // where nothing small can walk although the plan has nothing there, and until when that is believed
+	mutable TMap<const village::Slab*, TPair<int32, uint8>> SlabStuff;      // what each part is mostly made of, and how many cells it had then
 	bool bLand = true;                         // a village; not a structure of somebody's own
 	TWeakObjectPtr<AVillageActor> Lender;      // another structure, whose textures these are, while it still makes them
 	AVillageActor* FindLender(bool bSameSeed) const;

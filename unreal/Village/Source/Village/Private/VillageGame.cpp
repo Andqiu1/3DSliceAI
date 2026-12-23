@@ -1061,9 +1061,9 @@ TSharedRef<SWidget> AVillageController::MakeBank()
 	const FLinearColor Ink(0.92f, 0.90f, 0.86f), Faint(0.62f, 0.60f, 0.56f);
 	const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
 	TWeakObjectPtr<AVillageController> Me(this);
-	const auto Text = [&](TFunction<FString(AVillageGolemKeeper&)> Say, const FSlateFontInfo& F, const FLinearColor& Color)
+	const auto Text = [&](TFunction<FString(AVillageGolemKeeper&)> Say, const FSlateFontInfo& F, const FLinearColor& Color, bool bWrap = true)
 	{
-		return SNew(STextBlock).Font(F).ColorAndOpacity(Color).AutoWrapText(true).Text_Lambda([Me, Say] { return FText::FromString(Me.IsValid() && Me->Keeper ? Say(*Me->Keeper) : FString()); });
+		return SNew(STextBlock).Font(F).ColorAndOpacity(Color).AutoWrapText(bWrap).Text_Lambda([Me, Say] { return FText::FromString(Me.IsValid() && Me->Keeper ? Say(*Me->Keeper) : FString()); });
 	};
 	const TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
 	for (int32 I = 0; I < village::NumStocks; ++I)
@@ -1105,21 +1105,21 @@ TSharedRef<SWidget> AVillageController::MakeBank()
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 				[
-					SNew(SBox).WidthOverride(172)
+					SNew(SBox).WidthOverride(168)
 					[
 						SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(8, 6)).IsEnabled_Lambda(Can)
 							.OnClicked_Lambda([Me, S] { if (Me.IsValid() && Me->MakeGolem(S, false)) Me->SetBankOpen(false); return FReply::Handled(); })
-							[Text([S](AVillageGolemKeeper& K) { FString Why; return K.CanMake(S, false, &Why) ? FString(TEXT("Golem: 100 kg")) : Why; }, Font, Ink)]
+							[Text([S](AVillageGolemKeeper& K) { FString Why; return K.CanMake(S, false, &Why) ? FString(TEXT("Golem: 100 kg")) : Why; }, Font, Ink, false)]
 					]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8, 0, 0, 0))
 				[
-					SNew(SBox).WidthOverride(196)
+					SNew(SBox).WidthOverride(246)
 					[
 						SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(8, 6)).IsEnabled_Lambda(CanWork)
 							.ToolTipText(FText::FromString(FString::Printf(TEXT("Looks for %s by itself, breaks it with its %s and brings it into the bank"), *FString(village::nameOf(S)).ToLower(), *ToolName)))
 							.OnClicked_Lambda([Me, S] { if (Me.IsValid() && Me->MakeGolem(S, true)) Me->SetBankOpen(false); return FReply::Handled(); })
-							[Text([S, ToolName](AVillageGolemKeeper& K) { FString Why; return K.CanMake(S, true, &Why) ? FString::Printf(TEXT("Worker, %s: 500 kg"), *ToolName) : Why; }, Font, Ink)]
+							[Text([S, ToolName](AVillageGolemKeeper& K) { FString Why; return K.CanMake(S, true, &Why) ? FString::Printf(TEXT("Worker with %s: 500 kg"), *ToolName) : Why; }, Font, Ink, false)]
 					]
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(12, 0, 0, 0))
@@ -2037,7 +2037,7 @@ void AVillageController::DeedsTick(double Now)
 			if (Keeper->NumGolems() != AVillageGolemKeeper::Most || Keeper->CanMake(Stock::RedBrick, false)) { ++Bad; Say(FString::Printf(TEXT("BAD: %d golems"), Keeper->NumGolems())); }
 			Tour.Next = Now + 2.6; ++Phase; return;
 		}
-		if (Phase == NumStocks + 4) { Shot(TEXT("deed_golems_workers")); ++Phase; Began = Now; Frames.Reset(); Keeper->Spent = AVillageGolem::Spent = 0.0; return; }
+		if (Phase == NumStocks + 4) { Shot(TEXT("deed_golems_workers")); ++Phase; Began = Now; Frames.Reset(); Keeper->Spent = AVillageGolem::Spent = AVillageGolem::SpentJoints = 0.0; return; }
 		const double T = Now - Began;
 		Frames.Add(GetWorld()->GetDeltaSeconds() * 1000.0f);
 		// The eyes go round them, now here, now there.
@@ -2053,10 +2053,28 @@ void AVillageController::DeedsTick(double Now)
 		if (T > 3.6 + 5.0 * Shots && Phase == NumStocks + 5) { Shot(FString::Printf(TEXT("deed_golems_life_%d"), Shots)); ++Shots; }
 		static const double Lasts = [] { double L = 75.0; FParse::Value(FCommandLine::Get(), TEXT("VillageGolemsFor="), L); return L; }();
 		if (T < Lasts) return;
+		// What they cost: the same picture with them, with them standing still, and without them.
+		if (Phase == NumStocks + 5 && T < Lasts + 9.0)
+		{
+			static FVector4 Costs[3];
+			static int32 Was9 = -1;
+			const int32 Part = FMath::Min(2, (int32)((T - Lasts) / 3.0));
+			if (Part != Was9) { Was9 = Part; Costs[Part] = FVector4(0, 0, 0, 0); Keeper->Rouse(Part == 0, Part < 2); }
+			if (T - Lasts - 3.0 * Part > 1.0) Costs[Part] += FVector4(FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), 1.0);
+			if (Part == 2 && T + 2.0 * GetWorld()->GetDeltaSeconds() > Lasts + 9.0 && Costs[2].W > 5.0)
+			{
+				const auto Mean = [&](int32 I) { return Costs[I] / FMath::Max(1.0, Costs[I].W); };
+				const FVector4 A = Mean(0), Q = Mean(1), C = Mean(2);
+				Say(FString::Printf(TEXT("a frame takes the game %.1f ms with them, %.1f with them asleep, %.1f without them; its drawing %.1f, %.1f, %.1f; the graphics card %.1f, %.1f, %.1f"), A.X, Q.X, C.X, A.Y, Q.Y, C.Y, A.Z, Q.Z, C.Z));
+				Costs[2].W = 0.0;
+			}
+			return;
+		}
+		if (Phase == NumStocks + 5) Keeper->Rouse(true, true);
 		static const TCHAR* Things[] = { TEXT("greeted"), TEXT("told"), TEXT("clapped"), TEXT("hugged"), TEXT("hit"), TEXT("rude"), TEXT("parried"), TEXT("ducked"), TEXT("lifted"), TEXT("heaped"), TEXT("dropped"), TEXT("gave"), TEXT("blows"), TEXT("hurt"), TEXT("hailed"), TEXT("smacked") };
 		FString All;
 		for (int32 K = 0; K < GolemEvent::Count; ++K) All += FString::Printf(TEXT(" %s %d,"), Things[K], Keeper->Did[K]);
-		Say(FString::Printf(TEXT("%d golems for %.0f s:%s %.1f kg brought in; they think %.2f ms, at most %.2f; a frame costs %.2f ms for their lives and %.2f for their bodies"), Keeper->NumGolems(), T, *All, Keeper->Mined, Keeper->ThoughtSum / FMath::Max(1, Keeper->Thoughts), Keeper->ThoughtMost, Keeper->Spent / FMath::Max(1, Frames.Num()), AVillageGolem::Spent / FMath::Max(1, Frames.Num())));
+		Say(FString::Printf(TEXT("%d golems for %.0f s:%s %.1f kg brought in; they think %.2f ms, at most %.2f; a frame costs %.2f ms for their lives and %.2f for their bodies, %.2f of it their joints"), Keeper->NumGolems(), T, *All, Keeper->Mined, Keeper->ThoughtSum / FMath::Max(1, Keeper->Thoughts), Keeper->ThoughtMost, Keeper->Spent / FMath::Max(1, Frames.Num()), AVillageGolem::Spent / FMath::Max(1, Frames.Num()), AVillageGolem::SpentJoints / FMath::Max(1, Frames.Num())));
 		if (!Keeper->HasMinds() || Keeper->Did[GolemEvent::Greeted] + Keeper->Did[GolemEvent::Told] + Keeper->Did[GolemEvent::Hit] == 0) { ++Bad; Say(TEXT("BAD: they do not live together")); }
 		if (Phase == NumStocks + 5)
 		{
@@ -2070,6 +2088,7 @@ void AVillageController::DeedsTick(double Now)
 		{
 			const Stock Of = Keeper->Golem(0)->Stock;
 			const int32 Had = Keeper->NumGolems();
+			Before0 = Keeper->Kg(Of);                                   // a worker may have brought some in meanwhile
 			if (!Salvage() || Keeper->NumGolems() != Had - 1 || FMath::Abs(Keeper->Kg(Of) - Before0 - GolemKg) > 0.01) { ++Bad; Say(TEXT("BAD: a golem did not give back 100 kg")); }
 			for (int32 I = 0; I < Keeper->NumGolems(); ++I) if (Keeper->Golem(I)->bWorker) { const Stock Q = Keeper->Golem(I)->Stock; const double Kg = Keeper->Kg(Q); if (Keeper->Reclaim(I) != WorkerKg || FMath::Abs(Keeper->Kg(Q) - Kg - WorkerKg) > 0.01) { ++Bad; Say(TEXT("BAD: a worker did not give back 500 kg")); } break; }
 		}

@@ -33,6 +33,22 @@ namespace
 		TEXT("Nib"), TEXT("Ochre"), TEXT("Pug"), TEXT("Ridge"), TEXT("Scree"), TEXT("Tor"), TEXT("Umber"), TEXT("Wedge") };
 }
 
+/** What each part of their lives takes, for -VillageGolemLog. */
+struct FGolemTimes
+{
+	enum EPart { Light, Hunts, Feels, Minds, Yard, Tells, Places, Parts };
+	double Sum[Parts] = {}, Most[Parts] = {};
+	int32 Frames = 0;
+};
+static FGolemTimes Times;
+struct FGolemTimer
+{
+	FGolemTimes::EPart Part;
+	double Since = FPlatformTime::Seconds();
+	FGolemTimer(FGolemTimes::EPart P) : Part(P) {}
+	~FGolemTimer() { const double Ms = 1000.0 * (FPlatformTime::Seconds() - Since); Times.Sum[Part] += Ms; Times.Most[Part] = FMath::Max(Times.Most[Part], Ms); }
+};
+
 // ---- One golem -------------------------------------------------------------------------------------------------------------
 
 AVillageGolem::AVillageGolem()
@@ -49,7 +65,9 @@ AVillageGolem::AVillageGolem()
 	C->CanCharacterStepUpOn = ECB_No;
 	Ground = CreateDefaultSubobject<USceneComponent>(TEXT("Ground"));
 	Ground->SetupAttachment(C);
-	Ground->SetRelativeLocation(FVector(0.0, 0.0, -0.5 * Tall));
+	Ground->SetUsingAbsoluteLocation(true);                         // moved once a frame, with all that hangs on it, and not with every step of the capsule
+	Ground->SetUsingAbsoluteRotation(true);
+	Ground->SetUsingAbsoluteScale(true);
 	bUseControllerRotationYaw = false;
 	AutoPossessAI = EAutoPossessAI::Disabled;
 	UCharacterMovementComponent* Move = GetCharacterMovement();
@@ -62,6 +80,7 @@ AVillageGolem::AVillageGolem()
 	Move->BrakingDecelerationWalking = 700.0f;
 	Move->JumpZVelocity = 230.0f;
 	Move->bIgnoreBaseRotation = true;
+	Move->bAlwaysCheckFloor = false;                               // whoever stands looks at the floor a few times a second
 	Move->bImpartBaseVelocityX = Move->bImpartBaseVelocityY = Move->bImpartBaseVelocityZ = Move->bImpartBaseAngularVelocity = false;
 	Move->SetMovementMode(MOVE_Walking);
 }
@@ -133,11 +152,14 @@ void AVillageGolem::Assemble(const FMade& M)
 	Eyes = Part(Parts[(int32)Limb::Head], EyeSkin, M.Eyes, false);
 	if (M.Tool.IsValid()) ToolPart = Part(Ground, Painted, M.Tool, true);
 	Rig.set(M.Body, Stock, Salt);
+	Follow();
 	Random R(hashOf(Salt, 5150));                                   // what sets it apart from others of its kind
 	for (double& X : Wants.self) X = R.range(-1, 1);
 	Rig.stand(Senses(), [this](const V3& N, double& Z, V3& Up) { return GroundAt(N, Z, Up); });
 	if (bAppears) Rig.born();
 }
+
+void AVillageGolem::Follow() { Ground->SetWorldLocationAndRotation(GetActorLocation() - FVector(0, 0, 0.5 * Tall), FRotator(0.0, GetActorRotation().Yaw, 0.0)); }
 
 FTransform AVillageGolem::Hands() const { return FTransform(At(Rig.pose().loadTurn), At(Rig.pose().load)) * Ground->GetComponentTransform(); }
 
@@ -171,11 +193,22 @@ bool AVillageGolem::GroundAt(const V3& Near, double& Z, V3& Normal) const
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(GolemFoot), false);
 	Q.AddIgnoredActor(this);
 	if (const APlayerController* PC = GetWorld()->GetFirstPlayerController()) if (PC->GetPawn()) Q.AddIgnoredActor(PC->GetPawn());
+	// A foot that stands asks for the same place again and again.
+	for (const FStep& S : Known) if (Clock < S.Until && FMath::Square(S.At.x - Near.x) + FMath::Square(S.At.y - Near.y) < 2.0 * 2.0 && FMath::Abs(S.Feet - (GetActorLocation().Z - 0.5 * Tall)) < 6.0)
+	{
+		if (!S.bAny) return false;
+		Z = S.Z - (S.Normal.z > 0.2 ? (S.Normal.x * (Near.x - S.At.x) + S.Normal.y * (Near.y - S.At.y)) / S.Normal.z : 0.0);
+		Normal = S.Normal;
+		return true;
+	}
 	const double Feet = GetActorLocation().Z - 0.5 * Tall;
+	FStep& New = Known[NextKnown = (NextKnown + 1) % UE_ARRAY_COUNT(Known)];
+	New.At = Near; New.Feet = Feet; New.Until = Clock + 0.3; New.bAny = false;
 	FHitResult Hit;
 	if (!GetWorld()->LineTraceSingleByChannel(Hit, FVector(Near.x, Near.y, Feet + 24.0), FVector(Near.x, Near.y, Feet - 22.0), ECC_Pawn, Q) || Hit.bStartPenetrating) return false;
 	Z = Hit.ImpactPoint.Z;
 	Normal = To(Hit.ImpactNormal);
+	New.Z = Z; New.Normal = Normal; New.bAny = true;
 	return true;
 }
 
@@ -200,7 +233,7 @@ RigInput AVillageGolem::Senses() const
 	return In;
 }
 
-double AVillageGolem::Spent = 0.0;
+double AVillageGolem::Spent = 0.0, AVillageGolem::SpentJoints = 0.0;
 
 void AVillageGolem::Tick(float DeltaTime)
 {
@@ -213,6 +246,10 @@ void AVillageGolem::Tick(float DeltaTime)
 	if (WantTurn != 0.0) AddActorWorldRotation(FRotator(0.0, FMath::RadiansToDegrees(WantTurn) * DeltaTime, 0.0));
 	Move->MaxWalkSpeed = (float)FMath::Max(1.0, 100.0 * WantSpeed);
 	if (WantSpeed > 0.01) AddMovementInput(GetActorForwardVector(), 1.0f);
+	// Whoever stands still is moved by nothing; it looks a few times a second whether its floor is still there.
+	const bool bStands = WantSpeed <= 0.01 && !bCarried && Move->IsMovingOnGround() && Move->Velocity.SizeSquared() < 1.0 && Move->PendingLaunchVelocity.IsZero();
+	if ((Floored += DeltaTime) > 0.2) { Floored = 0.0; Move->bForceNextFloorCheck = true; }
+	Move->SetComponentTickEnabled(!bStands || Floored == 0.0);
 
 	if (!Parts.Num())
 	{
@@ -230,12 +267,14 @@ void AVillageGolem::Tick(float DeltaTime)
 		for (int32 K = 0; K < NumLimbs; ++K) Parts[K]->SetMesh(Looks->Skin[bPlain][K]);
 		for (int32 K = 0; K < Paints.Num(); ++K) if (Looks->Paint[bPlain][PaintOf[K]].IsValid()) Paints[K]->SetMesh(Looks->Paint[bPlain][PaintOf[K]]);
 	}
-	// Far away its joints are seen to less often, and not at all where nobody sees them.
+	// Far away, and where it is not drawn, its joints are seen to less often, and not at all where nobody can make them out.
+	const bool bSeldom = !bCarried && (Far > 1600.0 || (Clock > 1.0 && !Parts[0]->WasRecentlyRendered(0.4f)));
 	Behind += DeltaTime;
-	if (Rig.whole() && (Far > 7000.0 || (Far > 2500.0 && Behind < 0.045))) { if (Far > 7000.0) Behind = 0.0; return; }
+	if (Rig.whole() && (Far > 7000.0 || (bSeldom && Behind < 0.045))) { if (Far > 7000.0) { Behind = 0.0; Follow(); } return; }
 	const RigInput In = Senses();
 	static const GolemMotion Still;
 	const auto Floor = [this](const V3& N, double& Z, V3& Up) { return GroundAt(N, Z, Up); };
+	const double Joints = FPlatformTime::Seconds();
 	// In steps short enough for the springs, also when the game is slow.
 	const int32 Steps = FMath::Clamp(FMath::CeilToInt32(Behind / 0.0222), 1, 5);
 	for (int32 K = 1; K <= Steps; ++K)
@@ -246,16 +285,21 @@ void AVillageGolem::Tick(float DeltaTime)
 		Rig.step(FMath::Min(Behind, 0.111) / Steps, I, Motion ? *Motion : Still, Floor);
 	}
 	Behind = 0.0;
+	SpentJoints += 1000.0 * (FPlatformTime::Seconds() - Joints);
 	const GolemPose& P = Rig.pose();
-	Ground->SetWorldLocationAndRotation(At(In.p), FRotator(0.0, FMath::RadiansToDegrees(In.yaw), 0.0));
-	for (int32 K = 0; K < NumLimbs; ++K) Parts[K]->SetRelativeLocationAndRotation(At(P.at[K]), At(P.turn[K]));
+	// All of its parts are told where they go, and then moved in one pass.
+	const auto Put = [](USceneComponent* C, const V3& Where, const Basis& Turn) { C->SetRelativeLocation_Direct(At(Where)); C->SetRelativeRotation_Direct(At(Turn).Rotator()); };
+	for (int32 K = 0; K < NumLimbs; ++K) Put(Parts[K], P.at[K], P.turn[K]);
 	if (ToolPart)
 	{
-		ToolPart->SetRelativeLocationAndRotation(At(P.tool), At(P.toolTurn));
+		Put(ToolPart, P.tool, P.toolTurn);
 		if (ToolPart->IsVisible() != Rig.whole()) ToolPart->SetVisibility(Rig.whole());
 	}
-	Eyes->SetRelativeScale3D(FVector(1.0, 1.0, P.lids));
-	Eyes->SetRelativeLocation(FVector(0.15, P.gaze.x, P.gaze.y + EyeHigh * (1.0 - P.lids)));
+	Eyes->SetRelativeScale3D_Direct(FVector(1.0, 1.0, P.lids));
+	Eyes->SetRelativeLocation_Direct(FVector(0.15, P.gaze.x, P.gaze.y + EyeHigh * (1.0 - P.lids)));
+	Ground->SetRelativeLocation_Direct(At(In.p));
+	Ground->SetRelativeRotation_Direct(FRotator(0.0, FMath::RadiansToDegrees(In.yaw), 0.0));
+	Ground->UpdateComponentToWorld();
 	for (int32 I = 0; I < 2; ++I)
 	{
 		if (P.footDown[I] && bWasDown[I]) { Slid += (P.sole[I] - WasSole[I]).length(); ++Stood; }
@@ -452,6 +496,7 @@ void AVillageGolemKeeper::Carry(const FVector& Eyes, const FVector& To, double Y
 	if (GetWorld()->GetFirstPlayerController() && GetWorld()->GetFirstPlayerController()->GetPawn()) Q.AddIgnoredActor(GetWorld()->GetFirstPlayerController()->GetPawn());
 	if (GetWorld()->SweepSingleByChannel(Hit, Eyes, To, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeSphere(AVillageGolem::Wide), Q)) P = Hit.Location;
 	G->SetActorLocationAndRotation(P, FRotator(0.0, Yaw, 0.0), false, nullptr, ETeleportType::TeleportPhysics);
+	G->Follow();
 }
 
 void AVillageGolemKeeper::PutDown(const FVector& Push)
@@ -631,22 +676,43 @@ void AVillageGolemKeeper::Call(const FVector& To)
 /** How near things in its way are: what stands about, and the edge of the ground they keep to. */
 void AVillageGolemKeeper::Feel(int32 I)
 {
-	const AVillageGolem* G = Golems[I];
-	Soul& S = Yard.souls[I];
+	AVillageGolem* G = Golems[I];
+	const Soul& S = Yard.souls[I];
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(GolemFeel), false);
 	Q.AddIgnoredActor(G);
 	if (S.hasRock && Works[I].Q.Piece != INDEX_NONE && Village->Pieces.IsValidIndex(Works[I].Q.Piece)) Q.AddIgnoredComponent(Village->Pieces[Works[I].Q.Piece].Part.Get());      // what it goes to is not in its way
 	const FVector From = G->GetActorLocation() - FVector(0, 0, 4.0);                 // above what it can step over
-	const V2 Off = S.p - Flat(Middle);
+	// Other threads look, and what they have seen is there in the next frame.
 	for (int32 K = 0; K < GolemFeelers; ++K)
 	{
-		const double A = S.h + FeelerAngles[K], Cx = FMath::Cos(A), Cy = FMath::Sin(A);
-		double Far = GolemFeels;
-		FHitResult Hit;
-		if (GetWorld()->LineTraceSingleByChannel(Hit, From, From + FVector(Cx, Cy, 0.0) * 100.0 * GolemFeels, ECC_Pawn, Q) && Hit.ImpactNormal.Z < 0.6) Far = Hit.Distance / 100.0;
-		const double Round = S.worker ? WorkRoom + 3.0 : Room, B = Off.x * Cx + Off.y * Cy, D = B * B - (Off.x * Off.x + Off.y * Off.y - Round * Round);
-		if (D > 0.0) Far = FMath::Min(Far, FMath::Max(0.0, FMath::Sqrt(D) - B));
-		S.feel[K] = 1.0 - FMath::Clamp(Far, 0.0, GolemFeels) / GolemFeels;
+		const double A = S.h + FeelerAngles[K];
+		G->Feelers[K] = GetWorld()->AsyncLineTraceByChannel(EAsyncTraceType::Single, From, From + FVector(FMath::Cos(A), FMath::Sin(A), 0.0) * 100.0 * GolemFeels, ECC_Pawn, Q);
+	}
+	G->bFeels = true;
+	G->FeltAt = S.p; G->FeltWay = S.h;
+}
+
+/** What the feelers of the last frame have met. */
+void AVillageGolemKeeper::Felt()
+{
+	for (int32 I = 0; I < Golems.Num(); ++I)
+	{
+		AVillageGolem* G = Golems[I];
+		if (!G->bFeels) continue;
+		G->bFeels = false;
+		Soul& S = Yard.souls[I];
+		const V2 Off = G->FeltAt - Flat(Middle);
+		for (int32 K = 0; K < GolemFeelers; ++K)
+		{
+			FTraceDatum Seen;
+			if (!GetWorld()->QueryTraceData(G->Feelers[K], Seen)) continue;             // too long ago: what it felt before still counts
+			const double A = G->FeltWay + FeelerAngles[K], Cx = FMath::Cos(A), Cy = FMath::Sin(A);
+			double Far = GolemFeels;
+			if (Seen.OutHits.Num() && Seen.OutHits[0].bBlockingHit && Seen.OutHits[0].ImpactNormal.Z < 0.6) Far = Seen.OutHits[0].Distance / 100.0;
+			const double Round = S.worker ? WorkRoom + 3.0 : Room, B = Off.x * Cx + Off.y * Cy, D = B * B - (Off.x * Off.x + Off.y * Off.y - Round * Round);
+			if (D > 0.0) Far = FMath::Min(Far, FMath::Max(0.0, FMath::Sqrt(D) - B));
+			S.feel[K] = 1.0 - FMath::Clamp(Far, 0.0, GolemFeels) / GolemFeels;
+		}
 	}
 }
 
@@ -774,6 +840,7 @@ void AVillageGolemKeeper::Think()
 	bool Sought[NumStocks] = {}, bWorks = false;
 	for (const AVillageGolem* G : Golems) if (G->bWorker) Sought[(int32)G->Stock] = bWorks = true;
 	TArray<AVillageActor::FLight> Light;
+	TOptional<FGolemTimer> Timer(InPlace, FGolemTimes::Light);
 	Village->FindLight(Middle, 100.0 * (bWorks ? WorkRoom : Room), 0.4, 14.0, Light, Sought[(int32)Stock::Timber]);
 	Yard.stones.clear();
 	for (const AVillageActor::FLight& L : Light)
@@ -792,9 +859,10 @@ void AVillageGolemKeeper::Think()
 	Yard.dangers.clear();
 	for (const FVector& F : Falls) if (Yard.dangers.size() < 24 && FVector::DistSquared2D(F, Middle) < FMath::Square(1500.0)) Yard.dangers.push_back({ Flat(F), 1.0 });
 
+	Timer.Emplace(FGolemTimes::Hunts);
 	bHunted = false;
 	for (int32 K = 0; K < N; ++K) { const int32 I = (K + Beats / 5) % N; if (Golems[I]->bWorker) Hunt(I); }
-	for (int32 I = 0; I < N; ++I) Feel(I);
+	Timer.Emplace(FGolemTimes::Minds);
 	const double Began = FPlatformTime::Seconds();
 	if (Minds.valid()) Yard.decide(Minds, Dice, 0.5);
 	const double Took = 1000.0 * (FPlatformTime::Seconds() - Began);
@@ -834,6 +902,11 @@ void AVillageGolemKeeper::Beat()
 	const int32 N = Golems.Num();
 	Settle();
 	Yard.stir(GolemBeat);
+	{
+		// Each feels about once in five beats, not all of them at the same time; those who go nowhere more seldom.
+		FGolemTimer Timer(FGolemTimes::Feels);
+		for (int32 I = Beats % 5; I < N; I += 5) if (Yard.souls[I].v > 0.05 || FMath::Abs(Yard.souls[I].turn) > 0.05 || (Beats / 5 + I / 5) % 3 == 0) Feel(I);
+	}
 	for (int32 I = 0; I < N; ++I)
 	{
 		AVillageGolem* G = Golems[I];
@@ -876,12 +949,14 @@ void AVillageGolemKeeper::Beat()
 		// Whoever speaks is heard.
 		if (S.loud > 0.2 && S.word(village::Move::Talk) + S.word(village::Move::Point) > 0.35 && Time > Speaks[I]) { Speaks[I] = Time + FMath::FRandRange(0.55, 1.1); OnSound.Broadcast(G->Face(), G->Stock, ESound::Murmur, S.play > 0.4 ? 0.35 : -0.35); }
 	}
+	TOptional<FGolemTimer> Timer(InPlace, FGolemTimes::Yard);
 	const size_t Had = Events.size();
 	TArray<V2, TInlineAllocator<24>> Was;
 	for (const Soul& S : Yard.souls) Was.Add(S.p);
 	Yard.touch(Motion, GolemBeat, Events);
 	for (int32 I = 0; I < N; ++I)
 		if (const V2 D = Yard.souls[I].p - Was[I]; D.length() > 1e-6 && !Golems[I]->bCarried) Golems[I]->AddActorWorldOffset(FVector(100.0 * D.x, 100.0 * D.y, 0.0), true);
+	Timer.Emplace(FGolemTimes::Tells);
 	for (size_t K = Had; K < Events.size(); ++K) Tell(Events[K]);
 	if (++Beats % 5 == 0)
 	{
@@ -966,6 +1041,17 @@ void AVillageGolemKeeper::Tell(const GolemEvent& E)
 	}
 }
 
+void AVillageGolemKeeper::Rouse(bool bAwake, bool bSeen)
+{
+	SetActorTickEnabled(bAwake);
+	for (AVillageGolem* G : Golems)
+	{
+		G->SetActorTickEnabled(bAwake);
+		G->GetCharacterMovement()->SetComponentTickEnabled(bAwake);
+		G->SetActorHiddenInGame(!bSeen);
+	}
+}
+
 void AVillageGolemKeeper::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
@@ -974,6 +1060,7 @@ void AVillageGolemKeeper::Tick(float DeltaTime)
 	if (!Village.IsValid() || !Village->IsReady()) return;
 	for (int32 I = Golems.Num() - 1; I >= 0; --I) if (!IsValid(Golems[I])) Forget(I);
 	const double Time = GetWorld()->GetTimeSeconds();
+	{ FGolemTimer Timer(FGolemTimes::Feels); Felt(); }
 	Clock = FMath::Min(Clock + DeltaTime, 3.0 * GolemBeat);
 	while (Clock >= GolemBeat)
 	{
@@ -983,6 +1070,16 @@ void AVillageGolemKeeper::Tick(float DeltaTime)
 		Beat();
 	}
 	const APawn* Person = GetWorld()->GetFirstPlayerController() ? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr;
+	FGolemTimer Timer(FGolemTimes::Places);
+	static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog"));
+	if (bLog && ++Times.Frames == 300)
+	{
+		static const TCHAR* Names9[] = { TEXT("loose things"), TEXT("hunts"), TEXT("feelers"), TEXT("minds"), TEXT("yard"), TEXT("events"), TEXT("places") };
+		FString All;
+		for (int32 K = 0; K < FGolemTimes::Parts; ++K) All += FString::Printf(TEXT(" %s %.2f (at most %.2f),"), Names9[K], Times.Sum[K] / Times.Frames, Times.Most[K]);
+		UE_LOG(LogVillage, Log, TEXT("[Golems] ms a frame, %d of them:%s"), Golems.Num(), *All);
+		Times = FGolemTimes();
+	}
 	const auto Aside = [&](AVillageGolem* G, FVector Way, double Wide, double Far)
 	{
 		if (G->bCarried) return;

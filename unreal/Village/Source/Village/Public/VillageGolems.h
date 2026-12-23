@@ -58,13 +58,21 @@ public:
 	/** A push in cm/s at a height: its springs feel it, and if `bOff` it is thrown off its feet too. */
 	void Knock(const FVector& Push, double High, bool bOff);
 	double Time() const { return Clock; }
+	/** Its parts go to where it is at once, without waiting for its joints. */
+	void Follow();
 	/** Falls to pieces and puts itself together again elsewhere. */
 	void Reform(const FVector& Feet);
+	/** Its feelers, while other threads look. */
+	FTraceHandle Feelers[village::GolemFeelers];
+	village::V2 FeltAt;
+	double FeltWay = 0.0;
+	bool bFeels = false;
 	/** For tests: how far the feet that stand have slid, in cm, and in how many frames one stood. */
 	double Slid = 0.0;
 	int32 Stood = 0;
 	/** For tests: ms that all of them have taken together. */
 	static double Spent;
+	static double SpentJoints;
 
 private:
 	UPROPERTY(Transient) TObjectPtr<USceneComponent> Ground;
@@ -76,7 +84,7 @@ private:
 	bool bPlain = false;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> EyeSkin;
 	village::GolemRig Rig;                      // its joints and how they move
-	double EyeHigh = 0.0, Clock = 0.0, Behind = 0.0;
+	double EyeHigh = 0.0, Clock = 0.0, Behind = 0.0, Floored = 0.0;
 	village::V3 WasSole[2];
 	bool bWasDown[2] = {};
 	village::RigInput Senses() const;
@@ -88,6 +96,10 @@ private:
 	bool bAppears = false;
 	void Assemble(const FMade& M);
 	bool GroundAt(const village::V3& Near, double& Z, village::V3& Normal) const;
+	/** The ground that its feet have asked for lately. */
+	struct FStep { village::V3 At, Normal; double Z = 0.0, Feet = 0.0, Until = -1.0; bool bAny = false; };
+	mutable FStep Known[4];
+	mutable int32 NextKnown = 0;
 };
 
 UCLASS()
@@ -151,6 +163,8 @@ public:
 	double ThoughtMost = 0.0, ThoughtSum = 0.0;
 	int32 Thoughts = 0;
 	double Spent = 0.0;
+	/** For tests: asleep, they and all that moves them stand still. */
+	void Rouse(bool bAwake, bool bSeen);
 	const village::GolemYard& GetYard() const { return Yard; }
 	bool HasMinds() const { return Minds.valid(); }
 
@@ -208,6 +222,7 @@ private:
 	void Blow(int32 I);
 	void Tell(const village::GolemEvent& E);
 	void Feel(int32 I);
+	void Felt();
 	void Drop(int32 I);
 	bool IsLoad(int32 I) const;
 	void Forget(int32 I);

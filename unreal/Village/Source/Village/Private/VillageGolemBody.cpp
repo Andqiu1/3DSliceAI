@@ -1035,7 +1035,7 @@ namespace village
 			{
 				const auto board = [&](V3 at, V3 half, int grain, Turn t = Turn(), Material m = Pine, double fresh = 0, double bow = 0) { Lump b; b.m = m; b.at = at; b.half = half; b.grain = grain; b.turn = t; b.square = 11; b.rough = 0.02; b.broken = fresh; b.shade = r.range(0.9, 1); b.bow = bow; if (bow) b.fine = 2; lump(b); };
 				const Color iron{ 0.055, 0.05, 0.046, Made::Iron }, green{ 0.16, 0.30, 0.055, Made::Leaf };
-				const auto nail = [&](V3 at, double size = 0.75) { Lump b; b.at = at; b.half = { size, size, size }; b.square = 2.2; b.rough = 0; lump(b, &iron); };
+				const auto nail = [&](V3 at, double size = 0.75) { Lump b; b.at = at; b.half = { size, size, size }; b.square = 2.2; b.rough = 0; if (coarse) b.fine = 0; lump(b, &iron); };
 				for (const double s : { -1.0, 1.0 })
 				{
 					on(Limb::FootL, s); board({ 1.8, s * 6.8, 2.1 }, { 7.8, 5.0, 2.1 }, 0, turned(s * 0.03));
@@ -1178,6 +1178,52 @@ namespace village
 				eyes(11.9, 6.2, 59.2, 1.9, 2.0, { 0.78, 1.0, 0.24 }, 0.25, true);
 			}
 
+			/** A cloth rolled round the neck, with a corner that hangs down before the chest in folds, and a knot behind. */
+			void neckerchief(double front, const Color& cloth)
+			{
+				const auto unit01 = [](double x) { return std::min(1.0, std::max(0.0, x)); };
+				std::vector<V3> at; std::vector<double> wide;
+				const int n = coarse ? 10 : 22;
+				for (int k = 0; k <= n; ++k) { const double a = 2 * Pi * k / n; at.push_back({ 9.7 * std::cos(a), 11.5 * std::sin(a), 46.0 + 0.5 * std::cos(a) + 0.2 * std::sin(7 * a) }); wide.push_back(1.45 + 0.16 * std::sin(5 * a)); }
+				stem(at, wide, Pine, &cloth);
+				const int across = coarse ? 6 : 16, down = coarse ? 4 : 11;
+				const auto place = [&](double u, double t)
+				{
+					const double w = 9.4 * (1 - t) + 0.5, hang = unit01(t / 0.22), a = 0.78 * u;
+					const double fold = 0.55 * std::sin(Pi * unit01(1.6 * t)) * std::cos(2.5 * Pi * u + 0.6) + 0.5 * t * (1 - u * u);
+					const V3 top{ 10.4 * std::cos(a), 12.2 * std::sin(a), 46.2 };
+					const V3 low{ front + 0.7 + fold, w * u + 0.5 * t * t, 46.2 - 12.4 * t - 0.6 * (1 - std::fabs(u)) * std::sin(Pi * t) };
+					const double q = hang * hang * (3 - 2 * hang);
+					return V3{ top.x + (low.x - top.x) * q, top.y + (low.y - top.y) * hang, low.z };
+				};
+				Mesh& m = paint();
+				const V3 joint = body.joint[(int)limb];
+				for (const double e : { 1.0, -1.0 })
+				{
+					const uint32_t first = (uint32_t)m.vertices.size();
+					for (int i = 0; i <= down; ++i)
+						for (int k = 0; k <= across; ++k)
+						{
+							const double t = i / (double)down, u = 2.0 * k / across - 1, h = 0.02;
+							const V3 side = (place(u + h, t) - place(u - h, t)).unit(), along = (place(u, t + h) - place(u, t - h)).unit(), n1 = side.cross(along * -1.0).unit() * e;
+							const V3 q = place(u, t) + n1 * (e > 0 ? 0.0 : 0.35) - joint;
+							const double hem = std::fabs(u) > 0.86 || i == down ? 1.45 : 1.0, crease = 0.80 + 0.20 * std::cos(2.5 * Pi * u + 0.6), c = hem * crease * (e > 0 ? 1.0 : 0.6);
+							put(m, q, n1, side, along, q.y / PaintTile, q.z / PaintTile, byteOf(std::min(1.0, cloth.r * c)), byteOf(cloth.g * c), byteOf(cloth.b * c), squareOf(cloth));
+						}
+					for (int i = 0; i < down; ++i)
+						for (int k = 0; k < across; ++k)
+						{
+							const uint32_t a = first + (uint32_t)(i * (across + 1) + k), b = a + 1, c = a + (uint32_t)across + 1, d = c + 1;
+							const Vertex& v = m.vertices[a], & w = m.vertices[d];
+							const V3 way{ (double)v.nx + w.nx, (double)v.ny + w.ny, (double)v.nz + w.nz };
+							face(m, a, b, d, way); face(m, a, d, c, way);
+						}
+				}
+				// The knot, and the two ends of it.
+				const auto bit = [&](V3 where, V3 half, double square, Turn t, double taper) { Lump b; b.at = where; b.half = half; b.square = square; b.turn = t; b.rough = 0.02; b.fine = coarse ? 0 : 1; b.taper = taper; lump(b, &cloth); };
+				bit({ -11.4, 0, 45.6 }, { 1.3, 1.7, 1.5 }, 2.8, Turn(), 0);
+				for (const double e : { -1.0, 1.0 }) bit({ -12.0, 2.0 * e, 42.6 }, { 0.4, 1.3, 2.9 }, 4, turned(0, 0.10, -0.42 * e), -0.35);
+			}
 			/** What a worker wears and carries: a belt with a pouch, a red cloth round its neck, and its tool. */
 			void workerThings(GolemTool tool)
 			{
@@ -1200,10 +1246,8 @@ namespace village
 				part({ x + 0.7, 0, 26.2 }, { 0.6, 2.3, 2.1 }, brass, 8); part({ x + 1.1, 0, 26.2 }, { 0.5, 1.3, 1.1 }, leather, 8);
 				part({ 3.0, -(y + 1.2), 23.6 }, { 3.2, 1.8, 3.2 }, leather, 5, Turn(), 1); part({ 3.0, -(y + 2.2), 25.2 }, { 3.4, 1.2, 1.7 }, wrap, 6); part({ 3.0, -(y + 3.4), 24.2 }, { 0.6, 0.4, 0.6 }, brass, 3);
 				limb = Limb::Chest;
-				double front = 0; for (const Vertex& v : skin().vertices) if (const double z = v.z + body.joint[(int)limb].z; z > 36 && z < 45 && std::fabs(v.y) < 5) front = std::max(front, (double)v.x);
-				ring(9.6, 11.4, 46.0, 1.5, 1.1, cloth, 16);
-				for (int k = 0; k < 4; ++k) part({ front + 0.5 - 0.25 * k * 0, 0.3 * k, 44.6 - 2.1 * k }, { 0.55, 4.8 - 1.25 * k, 1.35 }, cloth, 7, turned(0, 0, 0.03 * k));
-				part({ front + 1.2, 0, 45.6 }, { 1.1, 1.5, 1.3 }, cloth, 3);
+				double front = 0; for (const Mesh* on : { &skin(), &paint() }) for (const Vertex& v : on->vertices) if (const double z = v.z + body.joint[(int)limb].z; z > 34 && z < 45 && std::fabs(v.y) < 8 * (z - 32) / 13) front = std::max(front, (double)v.x);
+				neckerchief(front, cloth);
 				// The tool, in its right hand.
 				limb = Limb::HandR;
 				Mesh kept; std::swap(kept, paint());

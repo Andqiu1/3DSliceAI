@@ -34,6 +34,20 @@ namespace village
 			float out; std::memcpy(&out, &bits, 4);
 			return out;
 		}
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma float_control(precise, off, push)           // or else it does these sums one at a time
+#endif
+		/** tanh, by a fraction that is off by a ten-thousandth at most, and without a branch, so that many go at once. */
+		void bend(float* __restrict b, int m)
+		{
+			for (int j = 0; j < m; ++j)
+			{
+				float x = b[j];
+				x = x < -4.97f ? -4.97f : x; x = x > 4.97f ? 4.97f : x;
+				const float q = x * x;
+				b[j] = x * (135135.0f + q * (17325.0f + q * (378.0f + q))) / (135135.0f + q * (62370.0f + q * (3150.0f + 28.0f * q)));
+			}
+		}
 		/** One layer: numbers for every input's row, then what is added.  Four rows at a time, which compilers turn into wide sums. */
 		const float* layer(const float* w, const float* a, int n, float* b0, int m, bool bends)
 		{
@@ -60,9 +74,12 @@ namespace village
 			};
 			for (int i = 0; i < n; ++i) if (a[i] != 0.0f) { rows[many++] = i; if (many == 4) add(); }
 			if (many) add();
-			if (bends) for (int j = 0; j < m; ++j) b[j] = std::tanh(b[j]);
+			if (bends) bend(b, m);
 			return w + (size_t)(n + 1) * m;
 		}
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma float_control(pop)
+#endif
 	}
 
 	GolemTool toolOf(Stock s)

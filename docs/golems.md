@@ -21,7 +21,7 @@ At most 20 golems live at once, and at most 5 of them are workers. The bank and 
 | pickaxe | sandstone, field stone, grey stone, slate |
 | axe | timber, rotten wood |
 
-They find their way round walls and fences. Slates and tiles are up on the roofs, so their workers strike the wall below an eave until some come down. A worker whose stuff is nowhere near says so when you look at it.
+They find their way round walls and fences: `AVillageActor::FindWay` reads off the plan what stands in the way, and tries only the way it has found against the real things. Slates and tiles are up on the roofs, so their workers strike the wall below an eave until some come down. A worker whose stuff is nowhere near says so when you look at it.
 
 They wear a red neckerchief and a belt with a pouch. Breaking is worked out for one blow at a time, and yours come first; the blows in between only raise dust.
 
@@ -60,7 +60,7 @@ There is no list of states. Nothing in the game says "these two are sparring".
 | | Golems | Workers |
 |---|---|---|
 | Networks | 88, eight for each stuff | 44, four for each stuff |
-| Each | 225 numbers in, 128 and 96 in the middle, 45 out | the same |
+| Each | 225 numbers in, 192 and 128 in the middle, 45 out | the same |
 
 A new golem gets a network that no other golem has while there are any left. It is told what it feels (strength, company, play, a change of place, fear, joy, boredom), what its three nearest do and where their hands are, how much it likes each, where you are, the nearest loose stone, the heap, what it knows, and for a worker where its stuff is.
 
@@ -81,6 +81,17 @@ A blow at one that was not ready for it hurts, and is remembered. What is told i
 They are trained in small yards with one another (`src/texsynth/golems.py`). First each copies a guide (`src/texsynth/golem_guide.py`) in the temperament of its stuff, more and more on what follows from its own decisions; then it is on its own, and is paid only for what its kind enjoys (`TRAITS`). The game does not have the guide.
 
 Two things are not left to the networks: a golem more than 8 m from the others (a worker: 29 m), or one you have just called, walks back by a simple rule; and if it gets stuck on the way, or is left far behind, it falls to pieces and puts itself together near you.
+
+## What they cost
+
+Golems are made on another thread. Twenty of them, the most there can be, are the worst case, so a few things are done seldom or elsewhere:
+
+- They decide five times a second and move their bodies' words 25 times a second. All decisions of a round together are one small sum.
+- Their feelers are traced by other threads, a fifth of the golems at a time.
+- A golem that stands still does not run its movement, and a foot that stands does not look for the ground again.
+- Further than 16 m away, or out of sight, joints move about 20 times a second; from about 5 m on a plainer model is drawn.
+
+`-VillageTour -VillageDeeds -VillageOnlyDeeds -VillageDeed=golems` says what a frame takes with them, with them asleep and without them. With `-VillageGolemLog` the log also says what each part of it takes, and what every worker is after.
 
 ## Train them again
 

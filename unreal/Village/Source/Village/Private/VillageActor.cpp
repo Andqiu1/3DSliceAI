@@ -633,6 +633,8 @@ void AVillageActor::Build(int64 NewSeed)
 {
 	Seed = NewSeed;
 	bReady = false;
+	WayShut.Reset();
+	SlabStuff.Reset();
 	if (Running.IsValid()) Running.Wait();
 	Running = {};
 	Clear();
@@ -1901,99 +1903,166 @@ int32 AVillageActor::FindWay(const FVector& From, const TArray<TPair<FVector, do
 {
 	Out.Reset();
 	bMore = false;
-	// It spreads out from where it is, over a grid that lies fixed in the world, until nothing further off could be better.  What it has seen
-	// is kept for a while, for the next search and for everyone; and only so much is looked at in one frame: whoever asks again gets further.
+	if (!World3.IsValid()) return INDEX_NONE;
+	// It spreads out from where it is, over a grid that lies fixed in the world, until nothing further off could be better.  What stands in
+	// the way is read off the plan, which costs next to nothing; only the way that comes out of it is tried against the real things, and
+	// where one is shut after all, that place is remembered and another way is looked for.
 	constexpr double Side = 40.0;
 	constexpr int32 Half = 80, Wide = 2 * Half + 1;
-	struct FCell { float Cost = 1.0e9f; int32 By = INDEX_NONE; bool bDone = false; };
+	struct FCell { float Cost = 1.0e9f, Z = 0.0f; int32 By = INDEX_NONE; bool bShut = false, bLevel = false; };
 	TArray<FCell> Cells;
 	Cells.SetNum(Wide * Wide);
-	const FCollisionQueryParams Not = NoOneInTheWay(GetWorld());
 	const int32 X0 = FMath::FloorToInt32(From.X / Side) - Half, Y0 = FMath::FloorToInt32(From.Y / Side) - Half;
-	const double Now = GetWorld()->GetTimeSeconds();
-	if (WayCells.Num() > 30000) WayCells.Reset();
-	const auto Look = [&](int32 I) -> const FWayCell&
+	const auto Flat = [&](int32 I) { return FVector2D((X0 + I % Wide + 0.5) * Side, (Y0 + I / Wide + 0.5) * Side); };
+	const auto Around = [&](const FVector2D& P, double R, TFunctionRef<void(int32)> Do)
 	{
-		FWayCell& C = WayCells.FindOrAdd(FIntPoint(X0 + I % Wide, Y0 + I / Wide));
-		if (C.Until < Now && WayLooks > 0)
-		{
-			--WayLooks;
-			FVector P((X0 + I % Wide + 0.5) * Side, (Y0 + I / Wide + 0.5) * Side, 0.0);
-			P.Z = GroundAt(P);
-			C.Z = (float)P.Z;
-			C.bFree = !GetWorld()->OverlapBlockingTestByChannel(P + FVector(0, 0, 48), FQuat::Identity, ECC_Pawn, FCollisionShape::MakeBox(FVector(0.5 * Side, 0.5 * Side, 18.0)), Not);
-			C.Until = Now + 20.0 + 0.01 * (I % 700);               // not all of them old at once
-		}
-		return C;
+		const int32 U0 = FMath::Max(0, FMath::FloorToInt32((P.X - R) / Side) - X0), U1 = FMath::Min(Wide - 1, FMath::FloorToInt32((P.X + R) / Side) - X0);
+		const int32 V0 = FMath::Max(0, FMath::FloorToInt32((P.Y - R) / Side) - Y0), V1 = FMath::Min(Wide - 1, FMath::FloorToInt32((P.Y + R) / Side) - Y0);
+		for (int32 V = V0; V <= V1; ++V) for (int32 U = U0; U <= U1; ++U) if (const int32 I = V * Wide + U; FVector2D::DistSquared(Flat(I), P) < R * R) Do(I);
 	};
-	const auto Place = [&](int32 I) { return FVector((X0 + I % Wide + 0.5) * Side, (Y0 + I / Wide + 0.5) * Side, Look(I).Z); };
-	const auto IsFree = [&](int32 I) { return Look(I).bFree || FVector::DistSquared2D(Place(I), From) < FMath::Square(45.0); };
-	WayLooks = 500;
-	TMultiMap<int32, int32> Ends;
-	for (int32 K = 0; K < To.Num(); ++K)
+	const auto Shut = [&](int32 I) { Cells[I].bShut = true; };
+	const double Reach = Half * Side;
+	const FVector2D Here(From);
+	const Plan& P = World3->ThePlan;
+	for (size_t K = 0; K < P.panels.size(); ++K)
 	{
-		const int32 X = FMath::FloorToInt32(To[K].Key.X / Side) - X0, Y = FMath::FloorToInt32(To[K].Key.Y / Side) - Y0;
-		for (int32 V = Y - 1; V <= Y + 1; ++V) for (int32 U = X - 1; U <= X + 1; ++U)
-			if (U >= 0 && V >= 0 && U < Wide && V < Wide && FVector2D((X0 + U + 0.5) * Side - To[K].Key.X, (Y0 + V + 0.5) * Side - To[K].Key.Y).SizeSquared() < FMath::Square(52.0)) Ends.Add(V * Wide + U, K);
+		const Panel& Q = P.panels[K];
+		if (FMath::Abs(Q.N.z) > 0.3 || FVector2D::DistSquared(FVector2D(Q.origin.x, Q.origin.y), Here) > FMath::Square(Reach + Q.width)) continue;
+		const Slab& S = World3->Parts.slabs[K];
+		if (!S.solids) continue;
+		if (Q.V.z < 0.3)
+		{
+			if (FMath::Abs(Q.U.z) > 0.7) { const V3 M = Q.at(0.5 * Q.width, 0.5 * Q.height, 0.5 * Q.thick); Around(FVector2D(M.x, M.y), 20.0 + 0.5 * Q.height, Shut); }       // a post
+			continue;
+		}
+		for (double U = 6.0; U < Q.width; U += 15.0)
+		{
+			const V3 Foot = Q.at(U, 0.0, 0.5 * Q.thick);
+			const double Ground = GroundAt(Vec(Foot));
+			bool bAny = false;
+			for (const double High : { 40.0, 52.0, 66.0 }) bAny |= S.solid((int32)(U / Cell), FMath::FloorToInt32((Ground + High - Q.origin.z) / Q.V.z / Cell));
+			if (bAny) Around(FVector2D(Foot.x, Foot.y), 19.0 + 0.5 * Q.thick, Shut);
+		}
 	}
+	for (const Plant& T : P.plants) if (T.type != PlantType::Bush) Around(FVector2D(T.at.x, T.at.y), 30.0, Shut);
+	const auto Lies = [&](const UPrimitiveComponent* C)
+	{
+		const FBoxSphereBounds& B = C->Bounds;
+		if (B.SphereRadius > 130.0 || FVector2D::DistSquared(FVector2D(B.Origin), Here) > Reach * Reach) return;
+		if (const double G = GroundAt(B.Origin); B.Origin.Z + B.BoxExtent.Z < G + 36.0 || B.Origin.Z - B.BoxExtent.Z > G + 75.0) return;          // it steps over it, or goes under it
+		Around(FVector2D(B.Origin), 15.0 + FMath::Min(B.BoxExtent.X, B.BoxExtent.Y), Shut);
+	};
+	for (const FPiece& Q : Pieces) if (Q.Part.IsValid() && Q.bFrozen && !Q.bTaken) Lies(Q.Part.Get());
+	for (int32 I = 0; I < RestBodies.Num(); ++I) if (RestBodies[I] && !World3->Rests[I].bGone) Lies(RestBodies[I]);
+	const double Now = GetWorld()->GetTimeSeconds();
+	for (auto It = WayShut.CreateIterator(); It; ++It)
+	{
+		const int32 U = It->Key.X - X0, V = It->Key.Y - Y0;
+		if (It->Value < Now) It.RemoveCurrent();
+		else if (U >= 0 && V >= 0 && U < Wide && V < Wide) Cells[V * Wide + U].bShut = true;
+	}
+	// Where it is itself it can go from.
+	Around(Here, 45.0, [&](int32 I) { Cells[I].bShut = false; });
+
+	TMultiMap<int32, int32> Ends;
+	for (int32 K = 0; K < To.Num(); ++K) Around(FVector2D(To[K].Key), 52.0, [&](int32 I) { Ends.Add(I, K); });
 	if (!Ends.Num()) return INDEX_NONE;
+	const auto High = [&](int32 I) { FCell& C = Cells[I]; if (!C.bLevel) { C.bLevel = true; const FVector2D F = Flat(I); C.Z = (float)GroundAt(FVector(F.X, F.Y, 0.0)); } return C.Z; };
+	const auto Place = [&](int32 I) { const FVector2D F = Flat(I); return FVector(F.X, F.Y, High(I)); };
+	const FCollisionQueryParams Not = NoOneInTheWay(GetWorld());
+	const auto IsFree = [&](const FVector& A, const FVector& B)
+	{
+		return !GetWorld()->SweepTestByChannel(FVector(A.X, A.Y, GroundAt(A) + 48.0), FVector(B.X, B.Y, GroundAt(B) + 48.0), FQuat::Identity, ECC_Pawn, FCollisionShape::MakeSphere(17.0), Not);
+	};
 	struct FNext { float Rank; int32 Cell; bool operator<(const FNext& O) const { return Rank < O.Rank; } };
 	TArray<FNext> Open;
 	const int32 Start = Half * Wide + Half;
-	Cells[Start].Cost = 0.0f;
-	Open.HeapPush({ 0.0f, Start });
-	int32 End = INDEX_NONE, Which = INDEX_NONE;
-	double Best = 1.0e9;
-	while (Open.Num() && WayLooks > 0)
+	int32 Sweeps = 0;
+	for (int32 Round = 0; Round < 12; ++Round)
 	{
-		FNext N;
-		Open.HeapPop(N, EAllowShrinking::No);
-		FCell& C = Cells[N.Cell];
-		if (C.bDone) continue;
-		C.bDone = true;
-		if (N.Rank >= Best) break;
-		const FVector At = Place(N.Cell);
-		for (auto E = Ends.CreateConstKeyIterator(N.Cell); E; ++E)
-			if (const double All = N.Rank + FVector::Dist2D(At, To[E.Value()].Key) + To[E.Value()].Value; All < Best) { Best = All; End = N.Cell; Which = E.Value(); }
-		const int32 X = N.Cell % Wide, Y = N.Cell / Wide;
-		for (int32 K = 0; K < 8; ++K)
+		for (FCell& C : Cells) { C.Cost = 1.0e9f; C.By = INDEX_NONE; }
+		Open.Reset();
+		Cells[Start].Cost = 0.0f;
+		Open.HeapPush({ 0.0f, Start });
+		int32 End = INDEX_NONE, Which = INDEX_NONE;
+		double Best = 1.0e9;
+		while (Open.Num())
 		{
-			static const int32 Dx[] = { 1, -1, 0, 0, 1, 1, -1, -1 }, Dy[] = { 0, 0, 1, -1, 1, -1, 1, -1 };
-			const int32 U = X + Dx[K], V = Y + Dy[K], I = V * Wide + U;
-			if (U < 0 || V < 0 || U >= Wide || V >= Wide || Cells[I].bDone || !IsFree(I)) continue;
-			if (K > 3 && (!IsFree(Y * Wide + U) || !IsFree(V * Wide + X))) continue;          // not across a corner
-			const FVector Q = Place(I);
-			if (FMath::Abs(Q.Z - At.Z) > 0.9 * Side) continue;
-			const float Cost = Cells[N.Cell].Cost + (K > 3 ? 1.414f : 1.0f) * Side;
-			if (Cost >= Cells[I].Cost) continue;
-			Cells[I].Cost = Cost;
-			Cells[I].By = N.Cell;
-			Open.HeapPush({ Cost, I });
+			FNext N;
+			Open.HeapPop(N, EAllowShrinking::No);
+			if (N.Rank > Cells[N.Cell].Cost) continue;
+			if (N.Rank >= Best) break;
+			for (auto E = Ends.CreateConstKeyIterator(N.Cell); E; ++E)
+				if (const double All = N.Rank + FVector2D::Distance(Flat(N.Cell), FVector2D(To[E.Value()].Key)) + To[E.Value()].Value; All < Best) { Best = All; End = N.Cell; Which = E.Value(); }
+			const int32 X = N.Cell % Wide, Y = N.Cell / Wide;
+			for (int32 K = 0; K < 8; ++K)
+			{
+				static const int32 Dx[] = { 1, -1, 0, 0, 1, 1, -1, -1 }, Dy[] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+				const int32 U = X + Dx[K], V = Y + Dy[K], I = V * Wide + U;
+				if (U < 0 || V < 0 || U >= Wide || V >= Wide || Cells[I].bShut) continue;
+				const float Cost = N.Rank + (K > 3 ? 1.414f : 1.0f) * (float)Side;
+				if (Cost >= Cells[I].Cost) continue;
+				if (K > 3 && (Cells[Y * Wide + U].bShut || Cells[V * Wide + X].bShut)) continue;          // not across a corner
+				if (FMath::Abs(High(I) - High(N.Cell)) > 0.9 * Side) continue;
+				Cells[I].Cost = Cost;
+				Cells[I].By = N.Cell;
+				Open.HeapPush({ Cost, I });
+			}
 		}
+		if (End == INDEX_NONE) return INDEX_NONE;
+		TArray<int32> Steps;
+		for (int32 I = End; I != Start && I != INDEX_NONE; I = Cells[I].By) Steps.Add(I);
+		Algo::Reverse(Steps);
+		// Of its cells only the corners matter; every stretch between two of them is tried.
+		Out.Reset();
+		FVector At = From;
+		bool bShut = false;
+		const auto Step = [&](int32 I) { return I < Steps.Num() ? Place(Steps[I]) : To[Which].Key; };
+		for (int32 I = 0; I <= Steps.Num() && !bShut;)
+		{
+			int32 J = INDEX_NONE;
+			for (int32 Skip = FMath::Min(Steps.Num() - I, 32); J == INDEX_NONE; Skip /= 2)
+			{
+				++Sweeps;
+				if (IsFree(At, Step(I + Skip))) J = I + Skip;
+				else if (!Skip) break;
+			}
+			if (J == INDEX_NONE)
+			{
+				// Close to where it stands, and to where it strikes, there is always something.
+				if (I == Steps.Num() || FVector::DistSquared2D(Step(I), From) < FMath::Square(60.0) || FVector::DistSquared2D(Step(I), To[Which].Key) < FMath::Square(45.0)) J = I;
+				else
+				{
+					Cells[Steps[I]].bShut = bShut = true;
+					WayShut.Add(FIntPoint(X0 + Steps[I] % Wide, Y0 + Steps[I] / Wide), Now + 25.0);
+					break;
+				}
+			}
+			Out.Add(Step(J));
+			At = Step(J);
+			I = J + 1;
+		}
+		if (!bShut) return Which;
+		if (Sweeps > 90) break;                                         // enough for one frame; what it has learnt is kept
 	}
-	if (End == INDEX_NONE) { bMore = WayLooks <= 0; return INDEX_NONE; }
-	TArray<FVector> All;
-	All.Add(To[Which].Key);
-	for (int32 I = End; I != Start && I != INDEX_NONE; I = Cells[I].By) All.Add(Place(I));
-	Algo::Reverse(All);
-	// Of its cells only the corners matter.
-	FVector At = From;
-	for (int32 I = 0; I < All.Num();)
-	{
-		int32 J = I;
-		for (int32 Step = FMath::Min(All.Num() - 1 - I, 24); Step > 0; Step /= 2) if (IsWayFree(At, All[I + Step])) { J = I + Step; break; }
-		Out.Add(All[J]);
-		At = All[J];
-		I = J + 1;
-	}
-	return Which;
+	Out.Reset();
+	bMore = true;
+	return INDEX_NONE;
 }
 
 bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Near, double Far, const TArray<FVector>& Not, FQuarry& Out, bool& bMore) const
 {
 	bMore = false;
+	const double Began = FPlatformTime::Seconds();
 	if (!bReady || !World3.IsValid()) return false;
-	const auto IsOf = [&](const std::shared_ptr<Slab>& S, bool bTree) { return (uint8)(bTree ? Stock::Timber : S ? stockOf(mainStuff(*S)) : Stock::Count) == Of; };
+	if (SlabStuff.Num() > 6000) SlabStuff.Reset();
+	const auto IsOf = [&](const std::shared_ptr<Slab>& S, bool bTree)
+	{
+		if (bTree || !S) return bTree && Of == (uint8)Stock::Timber;
+		TPair<int32, uint8>& Was = SlabStuff.FindOrAdd(S.get(), TPair<int32, uint8>(-1, 0));       // it takes a look at every cell of it: once is enough
+		if (Was.Key != S->solids) Was = TPair<int32, uint8>(S->solids, (uint8)stockOf(mainStuff(*S)));
+		return Was.Value == Of;
+	};
 	TArray<TPair<double, FQuarry>> All;
 	const auto Add = [&](FQuarry Q, double More)
 	{
@@ -2096,6 +2165,7 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 				Add(Q, 500.0);
 			}
 	All.Sort([](const TPair<double, FQuarry>& A, const TPair<double, FQuarry>& B) { return A.Key < B.Key; });
+	const double Listed = FPlatformTime::Seconds();
 	// The nearest that one can stand before, on the land and not in a room, and rather one with a free way to it.
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(GolemQuarry), false);
 	if (const APlayerController* C = GetWorld()->GetFirstPlayerController()) if (C->GetPawn()) Q.AddIgnoredActor(C->GetPawn());
@@ -2104,7 +2174,7 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 	int32 Looked = 0;
 	for (const TPair<double, FQuarry>& A : All)
 	{
-		if (++Looked > 40 || Good.Num() >= 24) break;
+		if (++Looked > 40 || Good.Num() >= 14) break;
 		FQuarry W = A.Value;
 		FHitResult Hit;
 		if (W.bEave)
@@ -2128,8 +2198,9 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 		Ends.Emplace(W.Stand, FMath::Max(0.0, A.Key - FVector::Dist2D(W.At, From)));
 	}
 	TArray<FVector> Way;
+	const double Seen = FPlatformTime::Seconds();
 	const int32 I = FindWay(From, Ends, Way, bMore);
-	if (static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog")); bLog && !bMore) UE_LOG(LogVillage, Log, TEXT("[Golems] %s: %d places, %d of them to stand before, %s; %d looks left"), *FString(nameOf((Stock)Of)), All.Num(), Good.Num(), I == INDEX_NONE ? TEXT("no way") : TEXT("a way"), WayLooks);
+	if (static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog")); bLog && !bMore) UE_LOG(LogVillage, Log, TEXT("[Golems] %s: %d places, %d of them to stand before, %s; %.1f ms to list them, %.1f to look at them, %.1f for the way"), *FString(nameOf((Stock)Of)), All.Num(), Good.Num(), I == INDEX_NONE ? TEXT("no way") : TEXT("a way"), 1000.0 * (Listed - Began), 1000.0 * (Seen - Listed), 1000.0 * (FPlatformTime::Seconds() - Seen));
 	if (I == INDEX_NONE) return false;
 	Out = Good[I];
 	Out.Way = MoveTemp(Way);
