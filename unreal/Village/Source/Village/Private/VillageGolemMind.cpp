@@ -189,7 +189,8 @@ namespace village
 		for (int k = 0; k < (int)stones.size(); ++k)
 		{
 			const Stone& s = stones[k];
-			if (souls[i].worker ? s.code != souls[i].seeks : s.code >= 100) continue;
+			if (souls[i].worker ? s.code != souls[i].seeks || souls[i].digs : s.code >= 100) continue;
+			if (std::find(souls[i].shuns.begin(), souls[i].shuns.end(), s.id) != souls[i].shuns.end()) continue;
 			if (const double d = (s.p - souls[i].p).length(); d < far) { far = d; best = k; }
 		}
 		return best;

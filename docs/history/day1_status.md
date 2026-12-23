@@ -1,6 +1,6 @@
 # Day 1 status (foundation)
 
-Roadmap: [../roadmap.md](../roadmap.md). Code is in `src/texsynth/`:
+Roadmap: [../roadmap.md](../../roadmap.md). Code is in `src/texsynth/`:
 
 | Module | Role |
 | --- | --- |

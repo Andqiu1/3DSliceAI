@@ -549,6 +549,7 @@ void AVillageGolemKeeper::Arrive(const FVector& Where)
 	Home = FVector(Where.X, Where.Y, 0.0);
 	Middle = Where;
 	Yard.hasHeap = false;
+	ReadBuilt();
 	const TArray<FKept> Come = MoveTemp(Waiting);
 	Waiting.Reset();
 	TArray<float> Fond = MoveTemp(KeptFond);
@@ -566,6 +567,7 @@ void AVillageGolemKeeper::Arrive(const FVector& Where)
 
 void AVillageGolemKeeper::Leave()
 {
+	WriteBuilt();
 	Keep(Waiting, KeptFond);
 	for (AVillageGolem* G : Golems) if (G) G->Destroy();
 	Golems.Reset(); Loads.Reset(); LoadParts.Reset(); LoadFrom.Reset(); LoadAt.Reset(); Lost.Reset(); Stones.Reset(); Works.Reset(); Speaks.Reset(); Guided.Reset(); Events.clear(); Carried.Reset();
@@ -604,6 +606,7 @@ void AVillageGolemKeeper::Stow(int32 I)
 	if (Kg > 0.0 && Of != village::Stock::Count) { Credit(Of, Kg * Salvaged); Earned[(int32)Of] += Kg * Salvaged; Mined += Kg * Salvaged; }
 	OnSound.Broadcast(G->GetActorLocation(), G->Stock, ESound::Stone, 0.4);
 	Loads[I] = INDEX_NONE; Works[I].Bags = -1.0; G->bHolds = false;
+	--Works[I].Takes; Works[I].Tried.Reset();
 }
 
 int32 AVillageGolemKeeper::MindsOf(bool bWorker) const { return Minds.valid() ? Minds.perKind(bWorker) : bWorker ? 4 : 8; }
@@ -681,6 +684,125 @@ void AVillageGolemKeeper::Push(int32 I, const FVector& Way)
 	OnSound.Broadcast(Golems[I]->Face(), Golems[I]->Stock, ESound::Voice, -1.0);
 }
 
+bool AVillageGolemKeeper::Smash(int32 I, const FVector& Way, EVillageTool Tool, double Power)
+{
+	AVillageGolem* G = Golem(I);
+	if (!G || !G->IsBorn() || G->bCarried || !Village.IsValid()) return false;
+	const village::Stock Of = G->Stock;
+	const double Bites = Power * FMath::Clamp(village::Structure::grip((village::Tool)Tool, village::stuffOf(skinOf(Of)).family), 0.6, 1.3), Holds = G->bWorker ? 4.0 : 2.3;
+	const FVector P = G->GetActorLocation(), Aside = Way.GetSafeNormal2D();
+	G->Cracked += Bites;
+	OnSound.Broadcast(P, Of, ESound::Stone, 1.0);
+	if (G->Cracked < Holds)
+	{
+		Village->AddDust(P + FVector(0, 0, 8), -Way, (int32)skinOf(Of), 0.8);
+		Push(I, Way);
+		return false;
+	}
+	// The others see it, and tell of it: that a place is dangerous is something they know.
+	const V2 Place = Flat(P);
+	for (int32 J = 0; J < Golems.Num(); ++J)
+	{
+		Soul& S = Yard.souls[J];
+		const double Far = (S.p - Place).length();
+		if (J == I || Far > 8.0) continue;
+		S.fear = FMath::Min(1.0, S.fear + 1.0 - 0.09 * Far);
+		S.fondYou = FMath::Max(0.0, S.fondYou - 0.15 - 0.35 * Yard.bond(J, I).fond);
+		S.know[1] = Place; S.known[1] = 1.0;
+	}
+	const double Much = Price(G->bWorker);
+	const bool bLight = village::stuffOf(skinOf(Of)).density < 1.0;
+	Drop(I);
+	G->Destroy();
+	Forget(I);
+	Village->Scatter(P, (uint8)Of, Much, (bLight ? 14 : 9) + (Much > 200.0 ? 7 : 0), Aside * (90.0 + 80.0 * Power));
+	bDirty = true;
+	Write(false);
+	return true;
+}
+
+bool AVillageGolemKeeper::Spend(village::Stock S, double Kg)
+{
+	if (S >= village::Stock::Count || Kg < 0.0 || Bank[(int32)S] < Kg - 0.001) return false;
+	Bank[(int32)S] = FMath::Max(0.0, Bank[(int32)S] - Kg);
+	bDirty = true;
+	Write(false);
+	return true;
+}
+
+FString AVillageGolemKeeper::BuiltFile() const { return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / FString::Printf(TEXT("Village/built_%lld%s.json"), Village->Seed, bTryBuilt ? TEXT("_test") : TEXT(""))); }
+
+void AVillageGolemKeeper::WriteBuilt()
+{
+	if (!Village.IsValid() || !Village->IsReady() || BuiltSeen == Village->BuiltChanges) return;
+	BuiltSeen = Village->BuiltChanges;
+	if (!bKeeps) return;
+	TArray<AVillageActor::FBuilt> All;
+	Village->GetBuilt(All);
+	TArray<TSharedPtr<FJsonValue>> List;
+	for (const AVillageActor::FBuilt& B : All)
+	{
+		const TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("stuff"), FString(nameOf((village::Stock)B.Stock)));
+		O->SetStringField(TEXT("shape"), AVillageActor::BuildName(B.Shape));
+		const FVector P = B.At.GetLocation();
+		O->SetNumberField(TEXT("x"), P.X); O->SetNumberField(TEXT("y"), P.Y); O->SetNumberField(TEXT("z"), P.Z);
+		O->SetNumberField(TEXT("turn"), B.At.Rotator().Yaw);
+		if (B.Cells.Num()) { FString S; S.Reserve(B.Cells.Num()); for (const uint8 C : B.Cells) S.AppendChar(C ? TEXT('#') : TEXT('.')); O->SetStringField(TEXT("left"), S); }
+		List.Add(MakeShared<FJsonValueObject>(O));
+	}
+	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+	Root->SetArrayField(TEXT("built"), List);
+	FString Text;
+	FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Text));
+	const FString Name = BuiltFile(), Beside = Name + TEXT(".new");
+	if (!FFileHelper::SaveStringToFile(Text, *Beside, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) || !IFileManager::Get().Move(*Name, *Beside, true))
+	{
+		BuiltSeen = Village->BuiltChanges - 1;                          // tried again before long
+		UE_LOG(LogVillage, Warning, TEXT("Could not keep what is built in %s."), *Name);
+	}
+}
+
+void AVillageGolemKeeper::ReadBuilt()
+{
+	if (!bKeeps || !Village.IsValid()) return;
+	FString Text;
+	TSharedPtr<FJsonObject> Root;
+	const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
+	if (FFileHelper::LoadFileToString(Text, *BuiltFile(), FFileHelper::EHashOptions::None, FILEREAD_Silent) && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) && Root.IsValid() && Root->TryGetArrayField(TEXT("built"), List))
+		for (const TSharedPtr<FJsonValue>& V : *List)
+		{
+			const TSharedPtr<FJsonObject>* O = nullptr;
+			FString Of, Shape, Cells;
+			double X = 0.0, Y = 0.0, Z = 0.0, Turn = 0.0;
+			if (Village->NumBuilt() >= AVillageActor::MostBuilt || !V->TryGetObject(O) || !(*O)->TryGetStringField(TEXT("stuff"), Of) || !(*O)->TryGetStringField(TEXT("shape"), Shape)) continue;
+			if (!(*O)->TryGetNumberField(TEXT("x"), X) || !(*O)->TryGetNumberField(TEXT("y"), Y) || !(*O)->TryGetNumberField(TEXT("z"), Z) || !(*O)->TryGetNumberField(TEXT("turn"), Turn)) continue;
+			int32 S = 0, K = 0;
+			while (S < NumStocks && Of != nameOf((village::Stock)S)) ++S;
+			while (K < AVillageActor::NumBuilds && Shape != AVillageActor::BuildName(K)) ++K;
+			if (S == NumStocks || K == AVillageActor::NumBuilds || FMath::Abs(X) > 1.0e6 || FMath::Abs(Y) > 1.0e6 || FMath::Abs(Z) > 1.0e6) continue;
+			TArray<uint8> Left;
+			if ((*O)->TryGetStringField(TEXT("left"), Cells)) for (const TCHAR C : Cells) Left.Add(C == TEXT('#'));
+			Village->Build((uint8)S, K, FTransform(FRotator(0.0, Turn, 0.0), FVector(X, Y, Z)), Left.Num() ? &Left : nullptr);
+		}
+	BuiltSeen = Village->BuiltChanges;
+}
+
+void AVillageGolemKeeper::TryBuilt(double& Before, double& After)
+{
+	Before = After = 0.0;
+	const bool bWas = bKeeps;
+	bKeeps = bTryBuilt = true;
+	BuiltSeen = Village->BuiltChanges - 1;
+	WriteBuilt();
+	uint8 Of;
+	for (int32 I = 0; I < Village->Pieces.Num(); ++I) if (Village->Pieces[I].Part.IsValid() && Village->Pieces[I].Built != INDEX_NONE) Before += Village->TakeDown(I, Of);
+	ReadBuilt();
+	for (const AVillageActor::FPiece& Q : Village->Pieces) if (Q.Part.IsValid() && Q.Built != INDEX_NONE) After += Q.Kg;
+	IFileManager::Get().Delete(*BuiltFile());
+	bKeeps = bWas; bTryBuilt = false;
+}
+
 void AVillageGolemKeeper::Call(const FVector& To)
 {
 	bFollow = !bFollow;
@@ -748,6 +870,72 @@ void AVillageGolemKeeper::Settle()
 	}
 }
 
+/** Which loose stones one has eyes for.  A worker strikes first, and then picks up some of what lies there; and nobody stands for ever about a stone that it cannot get. */
+void AVillageGolemKeeper::Heed(int32 I)
+{
+	FWork& W = Works[I];
+	Soul& S = Yard.souls[I];
+	const double Time = GetWorld()->GetTimeSeconds();
+	S.digs = S.worker && W.bHas && !(Time < W.Gathers && W.Takes > 0);
+	for (auto It = W.Shuns.CreateIterator(); It; ++It) if (It->Value < Time) It.RemoveCurrent();
+	S.shuns.clear();
+	for (const TPair<int32, double>& Q : W.Shuns) S.shuns.push_back(Q.Key);
+	double Far;
+	int K = Yard.lies(I, Far);
+	if (S.worker && W.bHas && !S.digs && Far > 1.8) { W.Gathers = -1.0; S.digs = true; K = -1; }       // nothing left near by: back to its rock
+	if (K < 0 || S.hold || S.eye != 4) return;
+	const int32 Id = Yard.stones[K].id;
+	if (Far < 0.9 || W.Blocked > 0.6)
+		if (double& T = W.Tried.FindOrAdd(Id); (T += GolemStep) > (S.worker ? 3.0 : 6.0)) { W.Tried.Remove(Id); W.Shuns.Add(Id, Time + 40.0); S.shuns.push_back(Id); }
+	if (W.Tried.Num() > 40) W.Tried.Reset();
+}
+
+/** One that walks and gets nowhere: a worker takes to what is in its way, if that is its stuff, or goes another way; and at last it gets out as they do when they are lost. */
+void AVillageGolemKeeper::Unblock(int32 I)
+{
+	FWork& W = Works[I];
+	Soul& S = Yard.souls[I];
+	AVillageGolem* G = Golems[I];
+	const double Time = GetWorld()->GetTimeSeconds(), Was = W.Blocked;
+	const bool bPushes = G->IsBorn() && !G->bCarried && S.stun <= 0.0 && G->WantSpeed > 0.2 && G->GetVelocity().Size2D() < 9.0;
+	W.Blocked = bPushes ? W.Blocked + GolemStep : FMath::Max(0.0, W.Blocked - 0.5 * GolemStep);
+	const auto Passes = [&](double At) { return Was < At && W.Blocked >= At; };
+	static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog"));
+	if (W.bHas && !Village->AreWallsBusy() && (Passes(1.0) || Passes(2.4)))
+	{
+		FHitResult Hit;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(GolemBlocked), false);
+		for (const AVillageGolem* O : Golems) Q.AddIgnoredActor(O);
+		if (const APlayerController* PC = GetWorld()->GetFirstPlayerController()) Q.AddIgnoredActor(PC->GetPawn());
+		const FVector From = G->GetActorLocation(), Way = G->GetActorForwardVector();
+		const bool bMet = GetWorld()->SweepSingleByChannel(Hit, From - Way * 12.0, From + Way * 45.0, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(14.0f, 28.0f), Q);
+		AVillageActor::FQuarry New;
+		if (bMet && Passes(1.0) && Village->QuarryOf(Hit.GetComponent(), (uint8)G->Stock, New))
+		{
+			New.At = Hit.bStartPenetrating ? From + Way * 35.0 : FVector(Hit.ImpactPoint);
+			New.Stand = From;
+			New.Way = { New.At };
+			W.Q = New; W.Tries = W.Idle = 0.0; W.Blows = 0; W.Least = 1.0e9; W.Checks = Time + 0.5;
+			S.digs = true; W.Gathers = -1.0;
+		}
+		else { Village->ShutWay(From + Way * 40.0); W.bHas = false; W.Next = Time; W.Vain = 0; }
+		if (bLog) UE_LOG(LogVillage, Log, TEXT("[Golems] %s is blocked by %s: %s"), *G->Called, *Village->Describe(Hit.GetComponent()), W.bHas ? TEXT("strikes that") : TEXT("goes another way"));
+	}
+	FVector Feet;
+	if (W.Blocked > 5.0 && Time > NextSpot)
+	{
+		NextSpot = Time + 0.15;
+		if (!FreeSpot(G->GetActorLocation(), 260.0, Feet)) { NextSpot = Time + 1.5; return; }
+		if (bLog) UE_LOG(LogVillage, Log, TEXT("[Golems] %s is stuck fast and gets out"), *G->Called);
+		Drop(I);
+		G->Reform(Feet);
+		S.p = Flat(Feet);
+		W.bHas = false; W.Next = Time; W.Blocked = 0.0;
+		Village->AddDust(Feet + FVector(0, 0, 12), FVector::UpVector, (int32)skinOf(G->Stock), 1.0);
+		OnSound.Broadcast(Feet, G->Stock, ESound::Born, 1.0);
+	}
+}
+
 /** A worker looks for its own stuff. */
 void AVillageGolemKeeper::Hunt(int32 I)
 {
@@ -762,7 +950,8 @@ void AVillageGolemKeeper::Hunt(int32 I)
 		W.Checks = Time + 0.5;
 		const double Far = FVector::Dist2D(W.Q.At, G->GetActorLocation());
 		const double Left = W.Q.Way.Num() > 1 ? FVector::Dist2D(W.Q.Way[0], G->GetActorLocation()) : Far;
-		if (Left < W.Least - 12.0) { W.Least = Left; W.Idle = 0.0; W.Tries = FMath::Max(0.0, W.Tries - 1.5); }
+		if (!S.digs) W.Idle = 0.0;                                      // it picks up what lies there, which is work too
+		else if (Left < W.Least - 12.0) { W.Least = Left; W.Idle = 0.0; W.Tries = FMath::Max(0.0, W.Tries - 1.5); }
 		else if (Far > 95.0) W.Tries += 0.5;
 		else W.Tries = FMath::Max(0.0, W.Tries - 1.5);
 		if (!Village->IsQuarryThere(W.Q)) { W.bHas = false; W.Next = Time + 0.3; }
@@ -806,7 +995,13 @@ void AVillageGolemKeeper::Hunt(int32 I)
 		S.rock = S.p + To * (FMath::Max(1.1, To.length()) / FMath::Max(0.05, To.length()));
 		S.rockHigh = 30.0;
 	}
-	else if (W.bHas) { S.rock = Flat(W.Q.At); S.rockHigh = FMath::Clamp(W.Q.At.Z - (G->GetActorLocation().Z - 0.5 * AVillageGolem::Tall), 5.0, 60.0); }
+	else if (W.bHas)
+	{
+		S.rock = Flat(W.Q.At);
+		// Right before its feet it could not strike it: then it strikes a little further in.
+		if (const V2 To = S.rock - S.p; To.length() < 0.36) S.rock = S.p + (To.length() > 0.06 ? To * (0.36 / To.length()) : V2(0.36 * FMath::Cos(S.h), 0.36 * FMath::Sin(S.h)));
+		S.rockHigh = FMath::Clamp(W.Q.At.Z - (G->GetActorLocation().Z - 0.5 * AVillageGolem::Tall), 5.0, 60.0);
+	}
 }
 
 /** A worker's tool comes down on what it is after. */
@@ -829,15 +1024,17 @@ void AVillageGolemKeeper::Blow(int32 I)
 	const int32 Skin = (int32)skinOf(G->Stock);
 	static const EVillageTool Tools[] = { EVillageTool::Hammer, EVillageTool::Pickaxe, EVillageTool::Axe };
 	// To work out a break takes a while, and the person's blows come first: one at a time, and not while something else is under way.
+	const auto Broke = [&] { if (++W.Struck >= 2) { W.Struck = 0; W.Takes = 4; W.Gathers = Time + 10.0; } };       // two blows, and then it sees to what has come down
 	const bool bReal = Time > StruckAt + 0.55 && Time > SwungAt + 1.2 && !Village->IsBusy();
 	static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog"));
 	if (bLog) UE_LOG(LogVillage, Log, TEXT("[Golems] %s (%s) blow %d%s on wall %d, plant %d, piece %d, rest %d, %.0f cm off, %.0f high; busy %d"), *G->Called, *FString(nameOf(G->Stock)), W.Blows, bReal ? TEXT(" (real)") : TEXT(""), W.Q.Panel, W.Q.Plant, W.Q.Piece, W.Q.Rest, FVector::Dist2D(G->GetActorLocation(), W.Q.At), W.Q.At.Z - G->GetActorLocation().Z + 40.0, Village->IsBusy());
 	if (bReal && W.Q.bEave && Village->Strike(W.Q.Eave - W.Q.Down * 40.0, W.Q.Down, FVector::ForwardVector, Tools[(int32)toolOf(G->Stock)], 0.75, 70.0))
 	{
 		StruckAt = Time; W.Checks = Time + 1.1;
+		Broke();
 		Village->AddDust(W.Q.At, -Way, Skin, 0.35);
 	}
-	else if (bReal && !W.Q.bEave && Village->Strike(Eyes, Way, FVector::UpVector, Tools[(int32)toolOf(G->Stock)], 0.75, FVector::Dist(Eyes, At) + 45.0)) { StruckAt = Time; W.Checks = Time + 1.1; ++W.Blows; }
+	else if (bReal && !W.Q.bEave && Village->Strike(Eyes, Way, FVector::UpVector, Tools[(int32)toolOf(G->Stock)], 0.75, FVector::Dist(Eyes, At) + 45.0)) { StruckAt = Time; W.Checks = Time + 1.1; ++W.Blows; Broke(); }
 	else { if (bReal) W.Blows += 5; Village->OnBlow.Broadcast(At, Skin, 0.3); Village->AddDust(At, -Way, Skin, 0.35); }       // nothing there: before long it looks elsewhere
 }
 
@@ -910,7 +1107,7 @@ void AVillageGolemKeeper::Think()
 
 	Timer.Emplace(FGolemTimes::Hunts);
 	bHunted = false;
-	for (int32 K = 0; K < N; ++K) { const int32 I = (K + Beats / 5) % N; if (Golems[I]->bWorker) Hunt(I); }
+	for (int32 K = 0; K < N; ++K) { const int32 I = (K + Beats / 5) % N; if (Golems[I]->bWorker) Hunt(I); Heed(I); Unblock(I); }
 	Timer.Emplace(FGolemTimes::Minds);
 	const double Began = FPlatformTime::Seconds();
 	if (Minds.valid()) Yard.decide(Minds, Dice, 0.3);
@@ -1131,6 +1328,8 @@ void AVillageGolemKeeper::Tick(float DeltaTime)
 	if (!Village.IsValid() || !Village->IsReady() || bNoLives) return;
 	for (int32 I = Golems.Num() - 1; I >= 0; --I) if (!IsValid(Golems[I])) Forget(I);
 	const double Time = GetWorld()->GetTimeSeconds();
+	for (AVillageGolem* G : Golems) G->Cracked = FMath::Max(0.0, G->Cracked - 0.02 * DeltaTime);
+	if ((BuiltClock += DeltaTime) > 2.0) { BuiltClock = 0.0; WriteBuilt(); }
 	{ FGolemTimer Timer(FGolemTimes::Feels); Felt(); }
 	Clock = FMath::Min(Clock + DeltaTime, 3.0 * GolemBeat);
 	while (Clock >= GolemBeat)

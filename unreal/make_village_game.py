@@ -151,14 +151,18 @@ Start: {start}
 {again}
 
 W A S D walk, mouse look, Space jump, Shift run, Ctrl or C crouch
-1 hammer, 2 pickaxe, 3 axe, 4 hands (or the mouse wheel)
+1 hammer, 2 pickaxe, 3 axe, 4 hands (or the mouse wheel), 5 build
 Left click strikes, right click strikes hard
 With the hands: left click picks a piece up or puts it down, opens and shuts doors, and pulls loose bricks out of a wall;
 right click pushes, or throws what you hold
 F salvages the loose piece you look at or carry: four fifths of its weight go into your bank (hold F to take one after another)
 B opens the bank: 100 kg of one stuff make a golem of it, 500 kg a worker, which fetches more of its own stuff
 Golems follow you; G tells them to stay, and again to come.  With empty hands, left click picks one up, right click throws or
-pushes it, and F while you hold one turns it back into all that it cost.  At most 20 golems, 5 of them workers
+pushes it, and F while you hold one turns it back into all that it cost.  At most 20 golems, 5 of them workers.
+A golem that is struck with a tool cracks, and after about three blows it falls to pieces, which can be salvaged like any others
+5 builds with what is in the bank.  A preview shows where the part would stand, green where it can.  Left click builds it, right
+click takes one back at its full weight, the wheel turns it, R changes the part (block, walls, door, window, pillar, floor,
+steps) and T the stuff.  What you build stays in its village, and breaks like everything else
 E opens the menu: another village by number or at random, mouse speed, graphics
 {leave} closes the game
 

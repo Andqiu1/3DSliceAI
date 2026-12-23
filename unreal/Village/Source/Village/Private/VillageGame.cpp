@@ -326,6 +326,7 @@ void AVillageController::LookBy(double Right, double Up)
 
 void AVillageController::SetTool(EVillageTool New)
 {
+	SetBuilding(false);
 	if (New == Tool) return;
 	if (Village.IsValid()) Village->LetGo(FVector::ZeroVector);
 	if (Keeper) Keeper->PutDown(FVector::ZeroVector);
@@ -333,6 +334,90 @@ void AVillageController::SetTool(EVillageTool New)
 	if (Village.IsValid()) Village->DropAim();
 	SwingAt = -1.0;
 	bLanded = true;
+}
+
+void AVillageController::SetBuilding(bool bOn)
+{
+	if (bOn == bBuilding) return;
+	if (bOn)
+	{
+		SetTool(EVillageTool::Hands);
+		if (Village.IsValid()) Village->LetGo(FVector::ZeroVector);
+		if (Keeper) Keeper->PutDown(FVector::ZeroVector);
+		if (Keeper && Keeper->Kg((village::Stock)BuildStock) <= 0.0) NextStock(1);
+	}
+	bBuilding = bOn;
+	bBuildFits = false;
+	BuildTurn = 0;
+	GripClock = BuildClock = 0.0;
+	if (!bOn && Village.IsValid()) Village->HideGhost();
+}
+
+/** The next stuff of which there is any. */
+void AVillageController::NextStock(int32 Step)
+{
+	for (int32 K = 0; Keeper && K < village::NumStocks; ++K)
+	{
+		BuildStock = (BuildStock + Step + village::NumStocks) % village::NumStocks;
+		if (Keeper->Kg((village::Stock)BuildStock) > 0.0) return;
+	}
+}
+
+bool AVillageController::GetBuildBox(FTransform& At, FVector& Size, bool& bFits) const
+{
+	if (!bBuilding || !Village.IsValid() || BuildAt.GetLocation().IsZero()) return false;
+	At = BuildAt; Size = AVillageActor::BuildSize(BuildShape); bFits = bBuildFits;
+	return true;
+}
+
+void AVillageController::TickBuild(const FVector& Eyes, const FVector& Way)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now < BuildClock) return;
+	BuildClock = Now + 0.03;
+	BuildWhy.Reset();
+	FTransform At;
+	bBuildFits = Village->PlaceBuild(BuildShape, Eyes, Way, BuildTurn, At, BuildWhy);
+	BuildAt = At;
+	const village::Stock Of = (village::Stock)BuildStock;
+	const double Kg = Village->BuildKg((uint8)BuildStock, BuildShape), Has = Keeper ? Keeper->Kg(Of) : 0.0;
+	if (Has < Kg) { bBuildFits = false; BuildWhy = TEXT("not enough in the bank"); }
+	if (At.GetLocation().IsZero()) Village->HideGhost(); else Village->ShowGhost((uint8)BuildStock, BuildShape, At);
+	Hint = FString::Printf(TEXT("%s of %s: %.0f of %.0f kg%s%s     left click: build     right click: take back     wheel: turn     R: other part     T: other stuff"),
+		*FString(AVillageActor::BuildName(BuildShape)).Replace(TEXT("low"), TEXT("Low")), *FString(village::nameOf(Of)).ToLower(), Kg, Has, BuildWhy.IsEmpty() ? TEXT("") : TEXT("     "), *BuildWhy);
+	Hint[0] = FChar::ToUpper(Hint[0]);
+	bCanGrip = bBuildFits;
+}
+
+bool AVillageController::PutUp()
+{
+	const village::Stock Of = (village::Stock)BuildStock;
+	if (!Keeper || !Village.IsValid() || !bBuildFits) { if (!BuildWhy.IsEmpty()) Note(BuildWhy, FLinearColor(1.0f, 0.75f, 0.55f)); return false; }
+	const double Kg = Village->BuildKg((uint8)BuildStock, BuildShape);
+	if (Keeper->Kg(Of) < Kg || Village->Build((uint8)BuildStock, BuildShape, BuildAt) == INDEX_NONE) return false;
+	Keeper->Spend(Of, Kg);
+	Keeper->WriteBuilt();
+	PushedAt = BankedAt = GetWorld()->GetTimeSeconds();
+	BuildClock = 0.0;
+	bBuildFits = false;
+	Note(FString::Printf(TEXT("-%.0f kg %s"), Kg, *FString(village::nameOf(Of)).ToLower()), FLinearColor(1.0f, 0.88f, 0.55f));
+	Village->AddDust(BuildAt.GetLocation(), FVector::UpVector, (int32)village::skinOf(Of), 0.5);
+	SoundOfBlow(BuildAt.GetLocation(), (int32)village::skinOf(Of), 0.7);
+	return true;
+}
+
+bool AVillageController::TakeBack(const FVector& Eyes, const FVector& Way)
+{
+	const int32 I = Village->BuiltAhead(Eyes, Way, 420.0);
+	uint8 Of = 0;
+	const double Kg = I != INDEX_NONE && Keeper ? Village->TakeDown(I, Of) : 0.0;
+	if (Kg <= 0.0) return false;
+	Keeper->Credit((village::Stock)Of, Kg);
+	Keeper->WriteBuilt();
+	TookAt = BankedAt = GetWorld()->GetTimeSeconds();
+	BuildClock = 0.0;
+	Note(FString::Printf(TEXT("+%.0f kg %s"), Kg, *FString(village::nameOf((village::Stock)Of)).ToLower()), FLinearColor(0.80f, 0.95f, 0.66f));
+	return true;
 }
 
 bool AVillageController::Swing(bool bInHeavy)
@@ -502,9 +587,19 @@ void AVillageController::PlayerTick(float DeltaTime)
 		Walk(DeltaTime);
 		static const FKey Numbers[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
 		for (int32 I = 0; I < 4; ++I) if (WasInputKeyJustPressed(Numbers[I])) SetTool((EVillageTool)I);
+		if (WasInputKeyJustPressed(EKeys::Five)) SetBuilding(!bBuilding);
 		const int32 Wheel = (WasInputKeyJustPressed(EKeys::MouseScrollDown) ? 1 : 0) - (WasInputKeyJustPressed(EKeys::MouseScrollUp) ? 1 : 0);
-		if (Wheel) SetTool((EVillageTool)(((int32)Tool + Wheel + 4) % 4));
-		if (Tool == EVillageTool::Hands)
+		if (bBuilding)
+		{
+			const FVector Eyes = Me->Eyes->GetComponentLocation(), Way = GetControlRotation().Vector();
+			if (Wheel) { BuildTurn = (BuildTurn + Wheel + 24) % 24; BuildClock = 0.0; }
+			if (WasInputKeyJustPressed(EKeys::R)) { BuildShape = (BuildShape + (IsInputKeyDown(EKeys::LeftShift) ? AVillageActor::NumBuilds - 1 : 1)) % AVillageActor::NumBuilds; BuildClock = 0.0; }
+			if (WasInputKeyJustPressed(EKeys::T)) { NextStock(IsInputKeyDown(EKeys::LeftShift) ? -1 : 1); BuildClock = 0.0; }
+			if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) PutUp();
+			else if (WasInputKeyJustPressed(EKeys::RightMouseButton)) TakeBack(Eyes, Way);
+		}
+		else if (Wheel) SetTool((EVillageTool)(((int32)Tool + Wheel + 4) % 4));
+		if (Tool == EVillageTool::Hands && !bBuilding)
 		{
 			const FVector Eyes = Me->Eyes->GetComponentLocation(), Way = GetControlRotation().Vector();
 			if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) UseHands(Eyes, Way);
@@ -539,7 +634,8 @@ void AVillageController::PlayerTick(float DeltaTime)
 		EarnedNext = GetWorld()->GetTimeSeconds() + 6.0;
 		if (Keeper->TakeEarned(In)) for (const TPair<village::Stock, double>& E : In) Note(FString::Printf(TEXT("Workers: +%.1f kg %s"), E.Value, *FString(village::nameOf(E.Key)).ToLower()), FLinearColor(0.80f, 0.95f, 0.66f));
 	}
-	FeelAhead(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector());
+	if (bBuilding) TickBuild(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector());
+	else FeelAhead(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector());
 	HoldTool(DeltaTime);
 	HoldHands(DeltaTime);
 }
@@ -584,15 +680,18 @@ void AVillageController::FeelAhead(const FVector& Eyes, const FVector& Way)
 	if (const int32 I = Village->IsCarrying() ? INDEX_NONE : GolemAhead(Eyes, Way); I != INDEX_NONE)
 	{
 		Hint = Keeper->Describe(I);
+		if (Keeper->Golem(I)->Cracked > 0.3) Hint += TEXT("     cracked");
 		if (Tool == EVillageTool::Hands) Hint += TEXT("     left click: pick up     right click: push");
 		bCanGrip = Tool == EVillageTool::Hands;
 		return;
 	}
+	const int32 Built = Village->IsCarrying() ? INDEX_NONE : Village->BuiltAhead(Eyes, Way, Reach);
 	if (Tool != EVillageTool::Hands)
 	{
 		Hint.Reset();
 		bCanGrip = false;
 		if (SwingAt >= 0.0 && Now < SwingAt + SwingTook) return;
+		if (Built != INDEX_NONE) { Hint = FString::Printf(TEXT("F: take it back into the bank (%.0f kg)"), Village->Weight(Built)); return; }
 		const FVillageGrip Loose = Village->Feel(Eyes, Way, Reach);
 		if (Loose.What == EVillageGrip::PickUp) Hint = FString::Printf(TEXT("F: into the bank (%.1f kg)"), Loose.Kg * village::Salvaged);
 		else if (Loose.What == EVillageGrip::TooHeavy && (Loose.Piece != INDEX_NONE || Loose.Rest != INDEX_NONE)) Hint = FString::Printf(TEXT("%.0f kg: too heavy for the bank, break it smaller"), Loose.Kg);
@@ -604,6 +703,7 @@ void AVillageController::FeelAhead(const FVector& Eyes, const FVector& Way)
 		bCanGrip = true;
 		return;
 	}
+	if (Built != INDEX_NONE) { Hint = FString::Printf(TEXT("F: take it back into the bank (%.0f kg)"), Village->Weight(Built)); bCanGrip = false; return; }
 	const FVillageGrip G = Village->Feel(Eyes, Way, Reach);
 	bCanGrip = G.What != EVillageGrip::Nothing && G.What != EVillageGrip::TooHeavy;
 	switch (G.What)
@@ -796,7 +896,12 @@ void AVillageController::HoldTool(float DeltaTime)
 		bLanded = true;
 		const FRotationMatrix View(GetControlRotation());
 		bStriking = true;
-		if (const int32 I = GolemAhead(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector()); I != INDEX_NONE) Keeper->Push(I, GetControlRotation().Vector());        // it ducks the blow
+		if (const int32 I = GolemAhead(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector()); I != INDEX_NONE)
+		{
+			const AVillageGolem* G = Keeper->Golem(I);
+			const FString Called = G->Called, Stuff = FString(village::nameOf(G->Stock)).ToLower();
+			if (Keeper->Smash(I, GetControlRotation().Vector(), Tool, Power)) Note(FString::Printf(TEXT("%s is in pieces: F takes the %s back, less a fifth"), *Called, *Stuff), FLinearColor(1.0f, 0.75f, 0.55f));
+		}
 		else Village->Strike(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector(), View.GetUnitAxis(EAxis::Z), Tool, Power, Reach);
 		bStriking = false;
 	}
@@ -1026,6 +1131,8 @@ bool AVillageController::Salvage()
 	FVillageGrip G;
 	if (!Village->IsCarrying())
 	{
+		// What was built comes back whole.  Not while F is held, or a house would be gone in a moment.
+		if (const FVector Eyes = Me->Eyes->GetComponentLocation(), Way = GetControlRotation().Vector(); Village->BuiltAhead(Eyes, Way, Reach) != INDEX_NONE) return (Tour.bOn || WasInputKeyJustPressed(EKeys::F)) && TakeBack(Eyes, Way);
 		G = Village->Feel(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector(), Reach);
 		if (G.What != EVillageGrip::PickUp)
 		{
@@ -1397,7 +1504,7 @@ TSharedRef<SWidget> AVillageController::MakeLoading()
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line(State, Font, Ink)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 26, 0, 7))[Line([](const AVillageActor&) { return FString(TEXT("The stones, bricks and boards of a new seed are made here, on this computer. They are kept, so the same seed opens at once next time.")); }, Font, Faint)]
-			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line([](const AVillageActor&) { return FString(TEXT("W A S D walk, Space jumps, left click strikes, right click strikes hard, 1 to 4 change tools, F salvages, B is the bank. E opens the menu, also from here.")); }, Font, Faint)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line([](const AVillageActor&) { return FString(TEXT("W A S D walk, Space jumps, left click strikes, right click strikes hard, 1 to 4 change tools, 5 builds, F salvages, B is the bank. E opens the menu, also from here.")); }, Font, Faint)]
 		]
 	];
 }
@@ -1467,6 +1574,16 @@ void AVillageHUD::DrawHUD()
 	};
 	Star(C->GetHeadGlint(), 78.0f, FLinearColor(1.0f, 0.97f, 0.90f));
 	Star(C->GetBlowGlint(), 100.0f, FLinearColor(1.0f, 0.90f, 0.70f));
+	// The edges of what would be built.
+	FTransform BoxAt;
+	FVector BoxSize;
+	if (bool bFits = false; C->GetBuildBox(BoxAt, BoxSize, bFits))
+	{
+		const FLinearColor Edge = bFits ? FLinearColor(0.45f, 1.0f, 0.45f, 0.9f) : FLinearColor(1.0f, 0.35f, 0.25f, 0.9f);
+		FVector P[8];
+		for (int32 K = 0; K < 8; ++K) P[K] = Project(BoxAt.TransformPosition(FVector((K & 1 ? 0.5 : -0.5) * BoxSize.X, (K & 2 ? 0.5 : -0.5) * BoxSize.Y, K & 4 ? BoxSize.Z : 0.0)));
+		for (int32 K = 0; K < 8; ++K) for (const int32 Bit : { 1, 2, 4 }) if (!(K & Bit) && P[K].Z > 0.0 && P[K | Bit].Z > 0.0) DrawLine(P[K].X, P[K].Y, P[K | Bit].X, P[K | Bit].Y, Edge, FMath::Max(1.5f, 2.5f * S));
+	}
 	const float Cx = 0.5f * W, Cy = 0.5f * H, L = 9.0f * S, T = FMath::Max(1.0f, 2.0f * S);
 	const FLinearColor Cross(1, 1, 1, 0.8f), Dark(0, 0, 0, 0.35f);
 	DrawRect(Dark, Cx - L - 1, Cy - 0.5f * T - 1, 2 * L + 2, T + 2);
@@ -1480,11 +1597,11 @@ void AVillageHUD::DrawHUD()
 		DrawRect(FLinearColor(0.03f, 0.03f, 0.03f, 0.5f), Cx - 0.5f * Tw - 9.0f * S, Cy + 30.0f * S, Tw + 18.0f * S, Th + 8.0f * S);
 		Middle(C->GetHint(), Cy + 34.0f * S, 1.3f * S, Ink, Font);
 	}
-	static const TCHAR* Names[] = { TEXT("Hammer"), TEXT("Pickaxe"), TEXT("Axe"), TEXT("Hands") };
-	const float Bw = 128.0f * S, Bh = 44.0f * S, Gap = 6.0f * S, X0 = 0.5f * (W - 4 * Bw - 3 * Gap), Y0 = H - Bh - 22.0f * S;
-	for (int32 I = 0; I < 4; ++I)
+	static const TCHAR* Names[] = { TEXT("Hammer"), TEXT("Pickaxe"), TEXT("Axe"), TEXT("Hands"), TEXT("Build") };
+	const float Bw = 128.0f * S, Bh = 44.0f * S, Gap = 6.0f * S, X0 = 0.5f * (W - 5 * Bw - 4 * Gap), Y0 = H - Bh - 22.0f * S;
+	for (int32 I = 0; I < 5; ++I)
 	{
-		const bool bOn = (int32)C->GetTool() == I;
+		const bool bOn = C->IsBuilding() ? I == 4 : (int32)C->GetTool() == I;
 		const float X = X0 + I * (Bw + Gap);
 		DrawRect(bOn ? FLinearColor(0.80f, 0.74f, 0.60f, 0.92f) : FLinearColor(0.03f, 0.03f, 0.03f, 0.55f), X, Y0, Bw, Bh);
 		float Tw = 0.0f, Th = 0.0f;
@@ -1523,7 +1640,7 @@ void AVillageHUD::DrawHUD()
 	// The keys, until one has had time to read them.
 	if (Here < 14.0)
 	{
-		const FString Keys = TEXT("W A S D walk     Space jump     Left click strike     Right click strike hard     1 to 4 or wheel: tools     F salvage     B bank     E menu");
+		const FString Keys = TEXT("W A S D walk     Space jump     Left click strike     Right click strike hard     1 to 4 or wheel: tools     5 build     F salvage     B bank     E menu");
 		const float A = (float)FMath::Clamp(0.5 * (14.0 - Here), 0.0, 1.0);
 		float Tw = 0.0f, Th = 0.0f;
 		GetTextSize(Keys, Tw, Th, Font, 1.3f * S);
@@ -1659,9 +1776,9 @@ void AVillageController::FeetTick(double Now)
 void AVillageController::DeedsTick(double Now)
 {
 	using namespace village;
-	enum EDeed { Tree, Bush, Fence, GroundFloor, Fallen, Door, Pull, Push, Walls, Falling, Clip, Footing, Rubble, Shutter, Bank, Golems, Film, End };
-	static const TCHAR* Names[] = { TEXT("tree"), TEXT("bush"), TEXT("fence"), TEXT("ground_floor"), TEXT("fallen"), TEXT("door"), TEXT("pull"), TEXT("push"), TEXT("walls"), TEXT("falling"), TEXT("clip"), TEXT("footing"), TEXT("rubble"), TEXT("shutter"), TEXT("bank"), TEXT("golems"), TEXT("film") };
-	static const int32 Rounds[] = { 3, 2, 2, 3, 6, 2, 3, 2, 12, 4, 5, 4, 6, 6, 1, 1, 3 };
+	enum EDeed { Tree, Bush, Fence, GroundFloor, Fallen, Door, Pull, Push, Walls, Falling, Clip, Footing, Rubble, Shutter, Bank, Golems, Work, Smash, Raise, Film, End };
+	static const TCHAR* Names[] = { TEXT("tree"), TEXT("bush"), TEXT("fence"), TEXT("ground_floor"), TEXT("fallen"), TEXT("door"), TEXT("pull"), TEXT("push"), TEXT("walls"), TEXT("falling"), TEXT("clip"), TEXT("footing"), TEXT("rubble"), TEXT("shutter"), TEXT("bank"), TEXT("golems"), TEXT("work"), TEXT("smash"), TEXT("raise"), TEXT("film") };
+	static const int32 Rounds[] = { 3, 2, 2, 3, 6, 2, 3, 2, 12, 4, 5, 4, 6, 6, 1, 1, 3, 1, 1, 3 };
 	static int32 Deed = 0, Round = 0, Phase = 0, Was = 0, Bad = 0;
 	static FRotator Look;
 	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
@@ -2168,6 +2285,216 @@ void AVillageController::DeedsTick(double Now)
 		}
 		while (Keeper->NumGolems()) Keeper->Reclaim(0);
 		Next();
+		return;
+	}
+	case Work:                                                           // a hole is knocked into a wall, and a worker of its stuff is bought before the rubble
+	{
+		static const int32 Fronts[] = { WhiteBrick, RedBrick, FieldStone, OldBrick, GreyStone, Ashlar, MossyBrick, MossyStone };
+		static int32 Kind0 = 0, Blows0 = 0, Stuck = 0, Longest = 0, Now0 = 0;
+		static double Began = 0.0, Mined0 = 0.0, BlowAt = 0.0, Sampled = 0.0;
+		static TArray<FVector> Trail0;
+		if (Phase == 0)
+		{
+			if (Round == 0) Kind0 = 0;
+			while (Kind0 < (int32)UE_ARRAY_COUNT(Fronts) && !Village->FindPart((int32)Kind::Wall, Fronts[Kind0], 170.0, At)) ++Kind0;
+			if (Kind0 >= (int32)UE_ARRAY_COUNT(Fronts)) { Say(TEXT("no more kinds of wall here")); Next(); return; }
+			while (Keeper->NumGolems()) Keeper->Reclaim(0);
+			SetTool(EVillageTool::Hammer);
+			Stand(At, true);
+			Tour.Next = Now + 0.6;
+		}
+		else if (Phase <= 10) { SetControlRotation(Look + FRotator(-26.0 + 11.0 * (Phase % 4), 11.0 * (Phase % 3 - 1), 0.0)); Swing(true); Tour.Next = Now + 1.2; }
+		else if (Phase == 11) { Stand(FTransform(Look + FRotator(-18.0, 0.0, 0.0), Eyes - Look.Vector().GetSafeNormal2D() * 170.0), true); Tour.Next = Now + 2.5; }
+		else if (Phase == 12)
+		{
+			const Stock Of = stockOf((Material)Fronts[Kind0]);
+			const FVector Before = Eyes + Look.Vector().GetSafeNormal2D() * 200.0;
+			Keeper->Credit(Of, WorkerKg);
+			if (!Keeper->Buy(Of, true, FVector(Before.X, Before.Y, Village->GroundAt(Before)), Look.Yaw)) { ++Bad; Say(TEXT("BAD: no worker")); ++Kind0; Next(); return; }
+			Began = BlowAt = Sampled = Now; Blows0 = Now0 = Keeper->Did[GolemEvent::Blow]; Mined0 = Keeper->Mined; Stuck = Longest = 0; Trail0.Reset();
+		}
+		else
+		{
+			// Stuck: for eight seconds it has neither struck nor come away from where it was.
+			static const double Lasts = [] { double L = 45.0; FParse::Value(FCommandLine::Get(), TEXT("VillageWorkFor="), L); return L; }();
+			const AVillageGolem* G = Keeper->Golem(0);
+			if (!G) { ++Bad; Say(TEXT("BAD: the worker is gone")); ++Kind0; Next(); return; }
+			SetControlRotation((G->GetActorLocation() - Eyes).Rotation());
+			if (Now < Sampled + 1.0) return;
+			Sampled = Now;
+			Trail0.Add(G->GetActorLocation());
+			if (Keeper->Did[GolemEvent::Blow] != Now0) { Now0 = Keeper->Did[GolemEvent::Blow]; BlowAt = Now; }
+			Longest = FMath::Max(Longest, (int32)(Now - BlowAt));
+			if (Now - BlowAt > 8.0 && Trail0.Num() > 8 && FVector::Dist2D(Trail0.Last(), Trail0[Trail0.Num() - 9]) < 60.0) ++Stuck;
+			if (Trail0.Num() == 12 || Trail0.Num() == 30) Shot(FString::Printf(TEXT("%s_%d"), *Name, Trail0.Num()));
+			if (Now - Began < Lasts) return;
+			const int32 Blows = Now0 - Blows0;
+			const bool bWell = Blows >= (int32)(Lasts / 15.0) && Stuck <= (int32)(Lasts / 9.0);
+			Bad += !bWell;
+			Say(FString::Printf(TEXT("%s%s worker: %d blows in %.0f s, the longest pause %d s, stuck for %d s, %.1f kg brought in"), bWell ? TEXT("") : TEXT("BAD: "), *FString(nameOf(G->Stock)), Blows, Now - Began, Longest, Stuck, Keeper->Mined - Mined0));
+			while (Keeper->NumGolems()) Keeper->Reclaim(0);
+			++Kind0; Next();
+			return;
+		}
+		++Phase;
+		return;
+	}
+	case Smash:                                                          // golems of a few kinds are smashed: what falls out of them weighs what they cost
+	{
+		static const Stock Kinds[] = { Stock::RedBrick, Stock::Timber, Stock::FieldStone, Stock::Slate, Stock::RottenWood };
+		static int32 Kind0 = 0, Blows = 0;
+		const FTransform S0 = Village->GetStart();
+		const auto Around = [&](double& Kg) { Kg = Village->LooseKg(); return Village->NumPieces(); };
+		static double Before = 0.0;
+		if (Phase == 0) { Kind0 = 0; while (Keeper->NumGolems()) Keeper->Reclaim(0); SetTool(EVillageTool::Hammer); Stand(Eyed(S0), false); Tour.Next = Now + 0.6; Phase = 1; return; }
+		if (Phase == 1)
+		{
+			if (Kind0 > (int32)UE_ARRAY_COUNT(Kinds)) { Next(); return; }
+			const bool bWork = Kind0 == (int32)UE_ARRAY_COUNT(Kinds);
+			const Stock Of = bWork ? Stock::OldBrick : Kinds[Kind0];
+			Around(Before);
+			Keeper->Credit(Of, WorkerKg);
+			if (!Keeper->Buy(Of, bWork, Me->GetActorLocation() + Look.Vector().GetSafeNormal2D() * 130.0 - FVector(0, 0, 90), Look.Yaw + 180.0)) { ++Bad; Say(TEXT("BAD: no golem")); Next(); return; }
+			Blows = 0; Phase = 2; Tour.Next = Now + 1.5;
+			return;
+		}
+		if (Phase == 2)
+		{
+			const AVillageGolem* G = Keeper->Golem(0);
+			if (!G)
+			{
+				if (Kind0 == 0) Shot(TEXT("deed_smash_falls"));
+				Phase = 3; Tour.Next = Now + 3.5;
+				return;
+			}
+			// It is held at arm's length, or it would have run away by now.
+			const FVector To = G->GetActorLocation() - Eyes;
+			if (To.Size() > Reach - 20.0) { Me->TeleportTo(G->GetActorLocation() - To.GetSafeNormal2D() * 130.0 + FVector(0, 0, 55), Me->GetActorRotation(), false, true); Tour.Next = Now + 0.1; return; }
+			SetControlRotation(To.Rotation());
+			if (Blows == 1 && Kind0 == 0) Shot(TEXT("deed_smash_cracked"));
+			if (Swing(false)) ++Blows;
+			if (Blows > 14) { ++Bad; Say(TEXT("BAD: it does not break")); Next(); return; }
+			Tour.Next = Now + 0.2;
+			return;
+		}
+		double Kg = 0.0;
+		const int32 N = Around(Kg);
+		const double Cost = Kind0 == (int32)UE_ARRAY_COUNT(Kinds) ? WorkerKg : GolemKg;
+		const bool bWell = FMath::Abs(Kg - Before - Cost) < 0.12 * Cost;       // a corner may break off in the fall and turn to dust
+		Bad += !bWell;
+		Say(FString::Printf(TEXT("%s%d: smashed after %d swings, %.1f kg of its %.0f lie there, %d loose pieces about"), bWell ? TEXT("") : TEXT("BAD: "), Kind0, Blows, Kg - Before, Cost, N));
+		if (Kind0 < 2) Shot(FString::Printf(TEXT("deed_smash_lies_%d"), Kind0));
+		++Kind0; Phase = 1; Tour.Next = Now + 0.4;
+		return;
+	}
+	case Raise:                                                          // a small house is built, looked at, broken into, and taken down
+	{
+		static double Paid = 0.0, Weight = 0.0;
+		static int32 Pillar0 = INDEX_NONE, Before = 0;
+		static FTransform Site;
+		const FTransform S0 = Village->GetStart();
+		const FVector Ahead = S0.GetRotation().GetForwardVector();
+		const auto Put = [&](Stock Of, int32 Shape, const FVector& At0, double Turn)
+		{
+			const FTransform T(FRotator(0.0, Site.Rotator().Yaw + Turn, 0.0), Site.TransformPosition(At0));
+			const double Kg = Village->BuildKg((uint8)Of, Shape);
+			Keeper->Credit(Of, Kg);
+			const int32 I = Village->Build((uint8)Of, Shape, T);
+			if (I == INDEX_NONE || !Keeper->Spend(Of, Kg)) { ++Bad; Say(FString::Printf(TEXT("BAD: no %s"), AVillageActor::BuildName(Shape))); }
+			else { Paid += Kg; Weight += Village->Weight(I); }
+			return I;
+		};
+		if (Phase == 0)
+		{
+			while (Keeper->NumGolems()) Keeper->Reclaim(0);
+			Paid = Weight = 0.0;
+			const FVector P = S0.GetLocation() + Ahead * 480.0;
+			double Most = -1.0e9;
+			for (int32 K = 0; K < 9; ++K) Most = FMath::Max(Most, Village->GroundAt(P + FVector((K % 3 - 1) * 130.0, (K / 3 - 1) * 130.0, 0.0)));
+			Site = FTransform(FRotator(0.0, Ahead.Rotation().Yaw - 90.0, 0.0), FVector(P.X, P.Y, Most - 8.0));
+			// Walls about a floor of 2.4 by 2.4 m, of one stuff each side, with a floor of boards for a roof.
+			Put(Stock::RedBrick, AVillageActor::Doorway, FVector(-60, -126, 0), 0.0); Put(Stock::RedBrick, AVillageActor::Window, FVector(60, -126, 0), 0.0);
+			Put(Stock::FieldStone, AVillageActor::Wall, FVector(-60, 126, 0), 0.0); Put(Stock::FieldStone, AVillageActor::Wall, FVector(60, 126, 0), 0.0);
+			Put(Stock::Timber, AVillageActor::Wall, FVector(-126, -60, 0), 90.0); Put(Stock::Timber, AVillageActor::Window, FVector(-126, 60, 0), 90.0);
+			Put(Stock::Sandstone, AVillageActor::Wall, FVector(126, -60, 0), 90.0); Put(Stock::Plaster, AVillageActor::Wall, FVector(126, 60, 0), 90.0);
+			for (const double X : { -66.0, 54.0 }) for (const double Y : { -66.0, 54.0 }) Put(X < 0 ? Stock::Timber : Stock::Slate, AVillageActor::Floor, FVector(X, Y, 240), 0.0);
+			Put(Stock::GreyStone, AVillageActor::Steps, FVector(-60, -230, 0), 90.0); Put(Stock::ClayTile, AVillageActor::LowWall, FVector(230, -126, 0), 0.0);
+			Pillar0 = Put(Stock::OldBrick, AVillageActor::Pillar, FVector(230, 0, 0), 0.0); Put(Stock::WhiteBrick, AVillageActor::Block, FVector(230, -126, 60), 0.0);
+			if (FMath::Abs(Paid - Weight) > 0.01 * Paid) { ++Bad; Say(FString::Printf(TEXT("BAD: %.1f kg paid for %.1f"), Paid, Weight)); }
+			SetTool(EVillageTool::Hammer);
+			Stand(FTransform(FRotator(-6.0, Ahead.Rotation().Yaw, 0.0), Site.TransformPosition(FVector(40, -560, 190))), true);
+			Before = Village->NumBuilt();
+			Tour.Next = Now + 1.2;
+		}
+		else if (Phase == 1) { Shot(TEXT("deed_raise_house")); Stand(FTransform(FRotator(-28.0, Ahead.Rotation().Yaw + 35.0, 0.0), Site.TransformPosition(FVector(330, -420, 420))), true); Tour.Next = Now + 0.5; }
+		else if (Phase == 2) { Shot(TEXT("deed_raise_above")); Tour.Next = Now + 6.0; }
+		else if (Phase == 3)
+		{
+			// Nothing falls by itself.
+			if (Village->NumBuilt() != Before || Village->NumMoving()) { ++Bad; Say(FString::Printf(TEXT("BAD: %d of %d still stand, %d move"), Village->NumBuilt(), Before, Village->NumMoving())); }
+			// The way a person builds: looked at, placed, paid for, taken back.
+			Stand(FTransform(FRotator(-30.0, Ahead.Rotation().Yaw + 180.0, 0.0), Site.TransformPosition(FVector(0, -330, 165))), true);
+			Keeper->Credit(Stock::RedBrick, 5000.0);
+			SetBuilding(true); BuildStock = (int32)Stock::RedBrick; BuildShape = AVillageActor::Wall;
+			Tour.Next = Now + 0.4;
+		}
+		else if (Phase == 4)
+		{
+			Shot(TEXT("deed_raise_ghost"));
+			const double Had = Keeper->TotalKg();
+			const int32 N = Village->NumBuilt();
+			const bool bPut = PutUp();
+			const double Cost = Had - Keeper->TotalKg();
+			if (!bPut || Village->NumBuilt() != N + 1 || FMath::Abs(Cost - Village->BuildKg((uint8)Stock::RedBrick, AVillageActor::Wall)) > 0.01) { ++Bad; Say(TEXT("BAD: it cannot be built by hand: ") + BuildWhy); }
+			Tour.Next = Now + 0.5;
+			Paid = Had;
+		}
+		else if (Phase == 5)
+		{
+			// The next one goes beside it, edge to edge.
+			SetControlRotation(GetControlRotation() + FRotator(4.0, 24.0, 0.0));
+			Tour.Next = Now + 0.3;
+		}
+		else if (Phase == 6)
+		{
+			Shot(TEXT("deed_raise_beside"));
+			Say(FString::Printf(TEXT("beside it: %s"), bBuildFits ? TEXT("fits") : *BuildWhy));
+			SetControlRotation(GetControlRotation() - FRotator(4.0, 24.0, 0.0));
+			if (!TakeBack(Eyes, Look.Vector()) || FMath::Abs(Keeper->TotalKg() - Paid) > 0.01) { ++Bad; Say(TEXT("BAD: it does not come back whole")); }
+			SetTool(EVillageTool::Hammer);
+			Was = Village->NumPieces(); Before = Village->NumBuilt();
+			Stand(FTransform(FRotator(0.0, Ahead.Rotation().Yaw, 0.0), Site.TransformPosition(FVector(60, -300, 60))), true);
+			Tour.Next = Now + 0.6;
+		}
+		else if (Phase == 7) { Swing(false); Tour.Next = Now + 1.4; }        // under the window: a hole, and the wall stays
+		else if (Phase == 8)
+		{
+			Shot(TEXT("deed_raise_hole"));
+			if (Village->NumPieces() <= Was || Village->NumBuilt() != Before) { ++Bad; Say(FString::Printf(TEXT("BAD: a blow made %d pieces, %d of %d stand"), Village->NumPieces() - Was, Village->NumBuilt(), Before)); }
+			else Say(FString::Printf(TEXT("a blow knocked %d pieces out, and the wall stands"), Village->NumPieces() - Was));
+			Tour.Next = Now + 0.4;
+		}
+		else if (Phase == 9)
+		{
+			Stand(FTransform(FRotator(-10.0, Ahead.Rotation().Yaw, 0.0), Site.TransformPosition(FVector(230, -130, 90))), true);
+			Tour.Next = Now + 0.5; Tour.Blow = 0;
+		}
+		else if (Phase < 15) { Swing(true); Tour.Next = Now + 1.5; }          // the pillar comes down
+		else if (Phase == 15)
+		{
+			Shot(TEXT("deed_raise_pillar"));
+			if (Village->NumBuilt() >= Before) { ++Bad; Say(TEXT("BAD: the pillar still stands")); }
+			Say(FString::Printf(TEXT("%d of %d stand after five hard blows on the pillar"), Village->NumBuilt(), Before));
+			double Kg0 = 0.0, Kg1 = 0.0;
+			Before = Village->NumBuilt();
+			Keeper->TryBuilt(Kg0, Kg1);
+			const bool bSame = Kg0 > 1000.0 && FMath::Abs(Kg0 - Kg1) < 0.01 * Kg0 && Village->NumBuilt() == Before;
+			Bad += !bSame;
+			Say(FString::Printf(TEXT("%skept and read back: %.0f kg, then %.0f"), bSame ? TEXT("") : TEXT("BAD: "), Kg0, Kg1));
+			Tour.Next = Now + 0.4;
+		}
+		else { Next(); return; }
+		++Phase;
 		return;
 	}
 	case Film:                                                           // only if asked for: every kind near by, workers at work, and company; -VillageFilm keeps every other frame

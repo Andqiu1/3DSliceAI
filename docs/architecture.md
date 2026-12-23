@@ -1,0 +1,192 @@
+# Architecture
+
+How the parts of this project fit together, which rules keep it correct, and where to look when you want to change something. The spec is [roadmap.md](../roadmap.md); the results of each part are in the documents that [docs/README.md](README.md) lists.
+
+## The whole in one picture
+
+```mermaid
+flowchart LR
+  A[assets/<br>photos, simulated breaks, scans] --> S[scripts/train_*]
+  P[src/texsynth/<br>textures, solids, breaking, golems] --> S
+  S --> M[models/<br>trained networks]
+  M --> W[scripts/export_*]
+  W --> G[pages/<br>demos in the browser]
+  W --> U[unreal/<br>plugins and games]
+  P --> G
+  P --> U
+```
+
+Everything starts in Python: networks are defined in `src/texsynth`, trained by `scripts/train_*.py`, and kept in `models/`. The web page and the Unreal plugins do not run Python. They have their own copies of the code around the networks (in JavaScript and C++), and get the networks through `scripts/export_*.py`. Those copies have to agree with the Python; [the table below](#code-that-exists-twice) says what checks that.
+
+## One idea in three places
+
+**Random access.** Any part of a result can be made by itself, at any time, and it fits its neighbours. That works because nothing is stored: a number (the seed) and a position are hashed into random values, and what is made there depends only on the values near that position.
+
+| Where | The number | What comes from it |
+|---|---|---|
+| Endless textures | world seed + pixel position | colour, height, normals of any region |
+| Objects that are cut | object seed + list of cuts | every piece and every face, computed again on demand |
+| The village | village seed | land, lanes, houses, furniture, plants, every texture |
+
+## The Python package
+
+### Textures
+
+`noise.py` hashes 64-bit positions → `model.py` (`Generator`, only convolutions without padding) → `region.py` (`generate_region`: noise for the region and a margin as wide as the network can see, run, crop) → `maps.py` and `normals.py` (normals are always computed from the height, never learned).
+
+`encoder.py` turns a photo into the code that tells the generator which texture to make; `fit.py` improves that code. `pitch.py` measures courses of bricks and the like, so that the hashed lattice has the same spacing. `patches.py` is another way, without a network: it copies pieces of the photo.
+
+Rules that must hold (tests: `test_seam`, `test_noise`, `test_maps`):
+- An output pixel depends only on noise within a fixed distance. So no normalization, no attention, no global pooling.
+- Positions are 64-bit integers until they are hashed.
+- Region origins lie on multiples of the network's stride.
+
+### Solids and breaking
+
+`solid.py` is the same generator in 3D, so a cut can show what is inside. `objects.py` keeps an object as a **record**: seed, size and the list of its cuts. Pieces and faces follow from the record.
+
+A blow on a block of stone uses two networks: `cracks.py` says where cracks run (it learned from the simulation in `blow.py`), and `fracnet.py` gives the shape of each broken face (it learned from the solver in `fracture.py`, with input from `toughness.py`).
+
+A blow on something thin, a wall, a roof or a floor, uses a third: `panelnet.py`, which learned from the simulation in `panel.py`. It works on a grid of small cells and says between which of them it breaks.
+
+### The village and its golems
+
+`tile.py` makes repeating tiles for the village's surfaces. `golem_body.py` is the network that turns what a golem wants into a posture. `golems.py` is the yard in which their minds were trained, 132 small networks at once, and `golem_guide.py` the lessons they begin with. See [golems.md](golems.md).
+
+## Models
+
+| File | Trained by | Used by |
+|---|---|---|
+| `models/universal_height` | `train_universal.py` | page, Unreal ground, teacher of the village's textures |
+| `models/shared_7tex` | `train.py` | page, block demo |
+| `models/fracture_net` | `train_fracture.py` | block demos (page and Unreal) |
+| `models/crack_net` | `train_cracks.py` | block demos |
+| `models/village/textures.pt` | `train_village.py` | village, SDK, "Real or game?" page |
+| `models/village/panel.pt` | `train_panel.py` | village, SDK |
+| `models/village/golembody.bin`, then `golems.bin` | `train_golem_body.py`, then `train_golems.py` | village |
+
+What a training run writes goes to `runs/`, which is not tracked. A model that is used is copied to `models/`.
+
+## The web pages
+
+`pages/` is plain HTML, CSS and JavaScript without a build step, published by GitHub Pages from `main`. `assets/universal.js` runs the generator in WebGL, `assets/cut.js` is the block that breaks (with `cracks.js` and `fracture.js`), and `assets/real-worker.js` runs the village's textures for "Real or game?". `pages/assets/cut`, `cracks` and `fracture` are also what the Unreal block demo reads, so they are not only for the page.
+
+## Unreal
+
+Four plugins for Unreal 5.9:
+
+| Plugin | What it is |
+|---|---|
+| `SliceSim` | a block of stone or a statue that is cut and broken |
+| `InfiniteTexture` | a ground whose texture is made around the camera |
+| `Village` | the village game |
+| `SliceKit` | the SDK: `make_sdk.py` joins the code of the other three with a small module of its own into one plugin |
+
+`ABreakableStructure` of the SDK is an `AVillageActor` with another plan. Code that both use must therefore not assume a village; `AVillageActor::bLand` tells. Unreal is stricter for a plugin than for a game: each file has to include every header it uses.
+
+### The village in layers
+
+```mermaid
+flowchart TB
+  subgraph Engine["With Unreal"]
+    Game["VillageGame<br>keys, hands, screen, menus, tests"]
+    Keeper["VillageGolems<br>bank, golems in the world, saving"]
+    Actor["VillageActor<br>the village, loose pieces, built parts, jobs"]
+    Tex["VillageTextures<br>networks, texture making"]
+    Mesh["VillageMesh<br>drawing and collision"]
+  end
+  subgraph Plain["Plain C++, tested without Unreal"]
+    Plan["VillagePlan<br>seed to panels"]
+    Break["VillageBreak<br>cells, cracks, what falls"]
+    Tree["VillageTree, VillageScenery<br>plants, land, tools"]
+    Golem["VillageGolemBody, Mind, Rig<br>shape, networks, limbs"]
+  end
+  Game --> Keeper --> Actor
+  Game --> Actor
+  Actor --> Tex & Mesh
+  Actor --> Plan & Break & Tree
+  Keeper --> Golem
+```
+
+**The plan.** `Plan::make(seed)` lists everything that stands as a flat `Panel`: a wall, a roof, a floor, a door, a fence. The order of random draws decides the village, so one draw more or less changes every village after it.
+
+**The cells.** `Structure` lays a grid of 4 cm cells over every panel (`Slab`). A cell is there or gone. Breaking, meshes, collision and weight all come from the cells.
+
+**The jobs.** All of that is worked out on another thread, one job at a time, because only one may change the village. The game thread gives a job (`Begin`) and takes the result (`Apply`).
+
+### What happens at the start
+
+1. `AVillageActor::BeginPlay` loads the networks; `Build` starts a job.
+2. The job makes the plan, the cells, lets fall what does not stand, lays the rubble, and makes the meshes and the land.
+3. The game thread makes components of the result; other threads make the textures, or read the ones kept from last time.
+4. When both are there, the loading screen goes, and the player and the golems arrive.
+
+### What happens in one blow
+
+1. A click starts the swing. While the tool is on its way, the blow is **already worked out** on a copy of the wall (`Aim`).
+2. The job asks the network where the wall breaks (`Structure::strike`), takes out what has come loose, and makes the meshes of the wall and of the pieces.
+3. The tool lands: if the result fits where the player looks now, it is shown in the same frame. If not, a new job starts.
+4. Pieces fly off as bodies of Unreal's physics. A piece that has come to rest is frozen until something near it changes. At most 140 lie about; then the oldest small ones go.
+5. A moment later another job finds what nothing holds up any more (`Structure::settle`), until nothing falls.
+
+Loose pieces break further with `Structure::split`. Parts that the player built stand by themselves and use `Structure::chip`: a hole, and the rest stands as long as it has a foot.
+
+### The golems
+
+Five times a second each golem perceives (others, the player, stones, how it feels), and its network answers: where to go, where to look, what to do with its hands. Another network turns that into a posture, and `GolemRig` puts the feet on the ground. **There are no scripted states.** The game decides only what a golem *perceives* and what follows in the world: if a worker should do something else, change what it sees, or train it.
+
+Workers get their target from `AVillageActor::FindQuarry` and the way there from `FindWay`. They strike with the same `Strike` as the player.
+
+### What is saved
+
+| File in `Saved/Village` | What |
+|---|---|
+| `golems.json` | the bank and the golems; they come along into every village |
+| `built_<seed>.json` | what the player built in that village |
+| `textures_*.bin` | textures of villages that were visited |
+
+Broken walls are not saved: a village is whole again at the next visit.
+
+## Code that exists twice
+
+Change both sides together.
+
+| Python or first | Copy | Checked by |
+|---|---|---|
+| `golems.py`, `golem_body.py` | `VillageGolemMind.cpp` | `tests/test_golems.py` |
+| `tile.py` | `VillageTextures.cpp` | console command `Village.SelfTest` |
+| units in `tile.py` and `export_village_photos.py` | `stuffOf` in `VillagePlan.cpp` | `tests/test_materials.py` |
+| `noise.py`, `region.py`, `maps.py` | `InfiniteTexture` plugin | console command `InfiniteTexture.SelfTest` |
+| `cracks.py` | `pages/assets/cracks.js` | `tests/test_cracks.py` (needs Node) |
+| `cracks.py`, `fracnet.py`, `toughness.py` | `SliceSim` plugin | no automatic check |
+| `toughness.py`, `fracnet.py` | `pages/assets/fracture.js` | no automatic check |
+| `noise.py` | `pages/assets/universal.js` | no automatic check |
+| `jointShift` in `VillageBreak.h` | the shader in `setup_village.py` | no automatic check |
+
+## Tests
+
+| What | How |
+|---|---|
+| Python, and the village's C++ through it | `python -m pytest` |
+| The village's plain C++ on many seeds | `unreal/Village/Tests`, see [its README](../unreal/Village/README.md#tests) |
+| The game itself | `AbandonedVillage.exe -VillageTour -VillageDeeds` plays through a list of deeds, says `BAD` for what is wrong, and saves pictures; `-VillageOnlyDeeds -VillageDeed=raise` plays one |
+
+There is no automatic run on GitHub: run them before pushing.
+
+## Making things
+
+| To make | Run |
+|---|---|
+| The village game | `python unreal/make_village_game.py` |
+| The SDK plugin | `python unreal/make_sdk.py` |
+| The data of a web demo | `scripts/export_web.py`, `export_block.py`, `export_cracks_web.py`, `export_fracture_web.py` |
+
+## Where to change what
+
+| I want to... | Look in |
+|---|---|
+| add a material to the village | `VillagePlan` (`stuffOf`), `tile.py` (`UNITS`), then `tests/test_materials.py` |
+| change how something breaks | `VillageBreak.cpp`, and `panel.py` + `train_panel.py` if the network should learn it |
+| add a key or something on the screen | `VillageGame.cpp` (`PlayerTick`, `DrawHUD`) |
+| add a part one can build | the table `Shapes` in `VillageActor.cpp` |
+| change what golems do | what they perceive (`VillageGolems.cpp`), or their lessons and rewards (`golem_guide.py`, `golems.py`) and train |
