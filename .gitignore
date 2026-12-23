@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# What training and rendering write. Trained models that are used live in models/ and are tracked.
+/runs/
+/outputs/
+/checkpoints/
+
+# Compiled tests of the village
+unreal/Village/Tests/*.exe
+unreal/Village/Tests/*.obj
+unreal/Village/Tests/*.o
+
+# Local settings, keys, system files
+.claude/
+.vscode/
+.idea/
+*_key
+*_key.pub
+.DS_Store

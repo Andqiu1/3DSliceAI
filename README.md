@@ -12,6 +12,8 @@ Python 3.10 or newer with PyTorch:
 pip install torch numpy pillow pytest
 ```
 
+Training with the VGG loss also needs `torchvision`, and exporting networks to Unreal needs `onnx`.
+
 ## Run the tests
 
 ```
@@ -183,7 +185,15 @@ The exponent says how fast the bumps shrink with their size, and ours is inside 
 
 ## Layout
 
-- `src/texsynth/` — the Python package
-- `tests/` — pytest suite
-- `assets/` — exemplar textures, `<material>_<kind>.png` with `kind` one of `diff` (color), `disp` (height), `nor` (normal)
-- `reports/`, `research_notes/` — a findings-only survey of prior work on the spec's topics, and a reading report on natural fracture surfaces
+[docs/architecture.md](docs/architecture.md) says how the parts fit together, and [docs/README.md](docs/README.md) lists every document.
+
+- `src/texsynth/`: the Python package
+- `scripts/`: training, rendering, measuring and exporting, [listed by purpose](scripts/README.md)
+- `tests/`: the pytest suite
+- `assets/`: exemplar textures, `<material>_<kind>.png` with `kind` one of `diff` (color), `disp` (height), `nor` (normal), and the simulated breaks, photographs and scans that other parts use
+- `models/`: the trained networks that the pages, the games and the tests load. Commands above that name `runs/...` need a model you trained yourself.
+- `pages/`: the project page with its demos
+- `unreal/`: the Unreal 5.9 plugins, and the scripts that make the village game and the SDK
+- `docs/`: documents
+- `reports/`, `research_notes/`: a findings-only survey of prior work on the spec's topics, and a reading report on natural fracture surfaces
+- `roadmap.md`: the spec

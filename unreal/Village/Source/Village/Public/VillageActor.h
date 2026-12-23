@@ -110,6 +110,35 @@ public:
 	struct FQuarry { int32 Panel = INDEX_NONE, Piece = INDEX_NONE, Rest = INDEX_NONE, Plant = INDEX_NONE; FVector At = FVector::ZeroVector, Stand = FVector::ZeroVector, Eave = FVector::ZeroVector, Down = FVector::ZeroVector; bool bEave = false; TArray<FVector> Way; };     // a roof is out of reach: its worker strikes the wall below, and the eave above comes loose
 	bool FindQuarry(uint8 Stock, const FVector& From, const FVector& Near, double Far, const TArray<FVector>& Not, FQuarry& Out, bool& bMore) const;       // bMore: it has not looked everywhere yet; ask again
 	bool IsQuarryThere(const FQuarry& Q) const;
+	/** What this is to a worker of that stuff, if it can break it; and a place that nobody small gets through for a while. */
+	bool QuarryOf(const UPrimitiveComponent* C, uint8 Of, FQuarry& Out) const;
+	void ShutWay(const FVector& At) const;
+
+	// Building: walls, floors and such of one stuff, set up by the person.  Each stands as one thing, breaks where it is struck, and falls
+	// when nothing carries it.
+	enum EBuild : int32 { Block, LowWall, Wall, Doorway, Window, Pillar, Floor, Steps, NumBuilds };
+	static const TCHAR* BuildName(int32 Shape);
+	static FVector BuildSize(int32 Shape);                             // along it, through it, and up
+	/** What it weighs, which is what it costs. */
+	double BuildKg(uint8 Stock, int32 Shape) const;
+	/** Where it would stand if one built where one looks, a quarter or part of a turn round, next to what is built there already.  False, and why, if it cannot. */
+	bool PlaceBuild(int32 Shape, const FVector& Eyes, const FVector& Way, int32 Turn, FTransform& Out, FString& Why) const;
+	int32 Build(uint8 Stock, int32 Shape, const FTransform& At, const TArray<uint8>* Cells = nullptr);
+	/** The built thing looked at, or none; and taking it down.  Its whole weight comes back. */
+	int32 BuiltAhead(const FVector& Eyes, const FVector& Way, double Reach) const;
+	double TakeDown(int32 Piece, uint8& Stock);
+	void ShowGhost(uint8 Stock, int32 Shape, const FTransform& At);
+	void HideGhost();
+	struct FBuilt { uint8 Stock = 0; int32 Shape = 0; FTransform At; TArray<uint8> Cells; };       // cells: only if something of it is gone
+	void GetBuilt(TArray<FBuilt>& Out) const;
+	int32 NumBuilt() const;
+	double Weight(int32 Piece) const { return Pieces.IsValidIndex(Piece) ? Pieces[Piece].Kg : 0.0; }
+	uint32 BuiltChanges = 0;
+	static constexpr int32 MostBuilt = 200;
+	void AddDust(const FVector& At, const FVector& Out, int32 Of, double Much);
+	double LooseKg() const;                                           // what all the loose pieces weigh, without what is built
+	/** So many kilograms of a stuff fall in pieces from here: a golem that was smashed. */
+	void Scatter(const FVector& At, uint8 Stock, double Kg, int32 Parts, const FVector& Push);
 	/** A way for something small over the land, round walls and fences, to whichever of these places costs least (its way and its own number, in cm): which one,
 	 *  and the corners it goes by, the last of them where it ends.  INDEX_NONE if there is none, or a very long one. */
 	int32 FindWay(const FVector& From, const TArray<TPair<FVector, double>>& To, TArray<FVector>& Out, bool& bMore) const;
@@ -216,6 +245,9 @@ private:
 		bool bFrozen = false, bThrough = false;
 		bool bUnderfoot = false;                   // the person stands on it, or did until a moment ago: their shell does not push it
 		bool bTaken = false;                       // a golem carries it
+		int32 Built = INDEX_NONE;                  // the person set it up: which shape,
+		uint8 Stock = 0;                           // of what,
+		FTransform BuiltAt;                        // and where.  Once it has fallen it is a piece like any other.
 		double Kg = 0.0;                           // what it weighs.  The physics give the smallest chips more, so that they fall well.
 		bool bPassing = false;                     // the person may pass through it until they are clear of it
 	};
@@ -237,6 +269,7 @@ private:
 		int32 Panel = INDEX_NONE, Piece = INDEX_NONE;       // a blow on a wall, on a loose piece, or neither: see what falls
 		double U = 0.0, V = 0.0, Angle = 0.0, Power = 1.0, At = 0.0;
 		bool bBack = false, bAhead = false;                 // bAhead: worked out before the blow lands
+		bool bBuilt = false;                                // the piece was built by the person and stands
 		village::Tool Tool = village::Tool::Hammer;
 		FVector Way = FVector::ForwardVector, Hit = FVector::ZeroVector;
 		std::vector<int> Touched;
@@ -352,9 +385,11 @@ private:
 	bool PushApart(int32 I);
 	void WakeOn(const FBox& Was);                 // what lay on something that has gone or changed moves again
 	void TickCrumbs(float DeltaTime);
-	void AddDust(const FVector& At, const FVector& Out, int32 Of, double Much);
 	void TickDust(float DeltaTime);
 	void TickKnocks(double Now);                 // what lands is heard, and raises dust
 	UVillageMeshComponent* NewPart(UMaterialInterface* With);
+	std::shared_ptr<village::Slab> SlabFor(uint8 Stock, int32 Shape);
+	TWeakObjectPtr<UVillageMeshComponent> Ghost;
+	int32 GhostOf = INDEX_NONE;
 	bool Trace(const FVector& Eyes, const FVector& Way, double Reach, FHitResult& Hit) const;
 };

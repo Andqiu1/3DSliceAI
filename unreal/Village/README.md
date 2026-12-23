@@ -52,12 +52,17 @@ Build the project, open it, run `unreal/setup_village.py` with File > Execute Py
 | Right button | a heavy blow; with the hands: push, or throw what you hold |
 | F | takes a loose piece, looked at or carried, into the bank, for four fifths of its weight; held: one after another |
 | B | the bank: 100 kg of one stuff make a golem, 500 kg a worker that brings in more by itself |
+| 5 | build: left button builds, right button takes back, the wheel turns, R changes the part, T the stuff (with Shift the other way) |
 | G | the golems come along, or stay where you stand |
 | E, Esc or Tab | menu: another seed, mouse speed, graphics, what the networks run on |
 
 ## The bank and the golems
 
-What is broken can be salvaged for four fifths of its weight, and 100 kg of one stuff make a golem of it, about 0.8 m tall. For 500 kg it is a worker with a hammer, a pickaxe or an axe, which looks for more of its stuff. There can be 20 golems, 5 of them workers. Each has a small network of its own that moves its body; that they talk, spar, dance or embrace comes from that and is nowhere written down. They can be picked up with the hands, and F turns one back into all that it cost. [docs/golems.md](../../docs/golems.md) says how it plays, how it is made and how to train it.
+What is broken can be salvaged for four fifths of its weight, and 100 kg of one stuff make a golem of it, about 0.8 m tall. For 500 kg it is a worker with a hammer, a pickaxe or an axe, which looks for more of its stuff. There can be 20 golems, 5 of them workers. Each has a small network of its own that moves its body; that they talk, spar, dance or embrace comes from that and is nowhere written down. They can be picked up with the hands, and F turns one back into all that it cost. A tool cracks a golem; after about three blows, more for a worker, it falls to pieces that weigh what it cost, and the others who saw it are afraid. [docs/golems.md](../../docs/golems.md) says how it plays, how it is made and how to train it.
+
+## Building
+
+With 5 the bank becomes walls, doorways, windows, pillars, floors, steps and blocks of any stuff in it, at their real weight. A part stands where something carries it and nothing is in its way, and lines up with what is built beside it. It is made of the same cells as the village (`AVillageActor::Build`), so a blow knocks a hole in it, and what loses its foot falls (`Structure::chip`). A part that was taken back in time gives its whole weight; what was broken off is salvaged like all rubble. Up to 200 parts are kept for each village in `Saved/Village/built_<seed>.json`, with the holes in them.
 
 ## How a village comes about
 
@@ -181,6 +186,8 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public tree_test.cpp  ..\Source\Vill
 `material_test.cpp`, compiled the same way, takes every material as the walls, roofs and floors it is used for and strikes them with every tool: does it stand, does it break along its joints or its grain, does the right tool do the most, does a break show the right inside. `python -m pytest tests/test_materials.py` compiles it, lets the trained network work out the blows and tests the textures too, with one line for every material (`-k FieldStone` for one).
 
 `structure_test.cpp`, compiled like `break_test.cpp`, checks what the SDK builds with this code: single walls, houses on their own and things put together from parts.
+
+`built_test.cpp`, compiled like `break_test.cpp`, strikes built parts of every stuff until nothing stands: nothing may be lost, and what still stands must have a foot.
 
 `golem_test.cpp` checks the golems' bodies, and compares their rules with those they were trained by; `python -m pytest tests/test_golems.py` compiles and runs it. `golem_view.cpp` draws every kind into a picture without Unreal.
 

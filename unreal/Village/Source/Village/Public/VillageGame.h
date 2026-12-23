@@ -104,6 +104,10 @@ public:
 	const FGlint& GetBlowGlint() const { return BlowGlint; }
 	/** What the hands can do with the thing in the middle of the screen, in words; empty with a tool in hand. */
 	const FString& GetHint() const { return Hint; }
+	/** Slot 5: the hands build.  The place of what would be built is drawn with its edges, green where it can stand. */
+	UFUNCTION(BlueprintCallable, Category = "Village") void SetBuilding(bool bOn);
+	UFUNCTION(BlueprintPure, Category = "Village") bool IsBuilding() const { return bBuilding; }
+	bool GetBuildBox(FTransform& At, FVector& Size, bool& bFits) const;
 	double SinceArrival() const { return ArrivedAt > 0.0 ? FPlatformTime::Seconds() - ArrivedAt : 0.0; }
 	void KeepSettings() const;
 
@@ -124,6 +128,16 @@ private:
 	void Note(const FString& Text, const FLinearColor& Color);
 	void TellGolems();
 	bool MakeGolem(village::Stock Of, bool bWorker);
+	// Building, with bare hands: what, of which stuff, how far turned, and where it would stand now.
+	int32 BuildShape = 2, BuildStock = 0, BuildTurn = 0;
+	bool bBuilding = false, bBuildFits = false;
+	FTransform BuildAt;
+	FString BuildWhy;
+	double BuildClock = 0.0;
+	void TickBuild(const FVector& Eyes, const FVector& Way);
+	void NextStock(int32 Step);
+	bool PutUp();
+	bool TakeBack(const FVector& Eyes, const FVector& Way);
 	int32 GolemAhead(const FVector& Eyes, const FVector& Way) const;
 	TSharedRef<SWidget> MakeBank();
 	void OnGolem(const FVector& At, village::Stock Of, AVillageGolemKeeper::ESound What, double Mood);

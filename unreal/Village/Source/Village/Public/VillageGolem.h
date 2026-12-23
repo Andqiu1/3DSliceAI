@@ -135,6 +135,8 @@ namespace village
 		double fondYou = 0.5, metYou = 0;
 		double feel[GolemFeelers] = {};               // from the game: 1 touching, 0 nothing near
 		int seeks = -1;                               // workers take only stones of this code
+		bool digs = false;                            // from the game: it is at its rock now, and has no eyes for loose stones
+		std::vector<int> shuns;                       // from the game: stones that it could not get hold of
 		bool hasRock = false; V2 rock; double rockHigh = 20;  // what a worker is after
 		bool lands = false;                           // its tool has just come down
 		double word(Move m) const { return words[(int)m]; }
@@ -153,6 +155,7 @@ namespace village
 	public:
 		std::vector<Soul> souls;
 		struct Stone { V2 p; double high = 5; int code = -1, id = -1; };
+		int lies(int i, double& far) const;           // the nearest stone it could take
 		std::vector<Stone> stones;                    // loose ones they could take; codes from 100 are for one worker alone
 		V2 heap; bool hasHeap = false;                // where they carry them
 		struct Person { V2 p; double look = 0, v = 0, swing = 0; bool here = false; } you;
@@ -183,7 +186,6 @@ namespace village
 		static void hang(Soul& s);
 	private:
 		std::vector<Bond> bonds;
-		int lies(int i, double& far) const;           // the nearest stone it could take
 		bool lacks(int i, int j, int f) const;        // i knows something that j does not
 	};
 }

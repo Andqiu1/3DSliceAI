@@ -49,6 +49,7 @@ public:
 	FVector LookAt = FVector::ZeroVector;
 	bool bLooks = false;
 	/** Half as wide as this is the stone it carries. */
+	double Cracked = 0.0;                       // how much it has been struck; it mends by and by
 	double LoadWide = 6.0;
 	/** The person holds it up. */
 	bool bCarried = false;
@@ -167,6 +168,14 @@ public:
 	FOnSound OnSound;
 	/** For tests: how often each thing has happened (GolemEvent::Kind), and the longest and the mean time a thought took, in ms. */
 	int32 Did[village::GolemEvent::Count] = {};
+	/** A blow with a tool: it cracks, and after two or three it falls to pieces, which lie there and weigh what it cost.  True if it did. */
+	bool Smash(int32 I, const FVector& Way, EVillageTool Tool, double Power);
+	/** What the person has built in this village is kept in a file of its own. */
+	void WriteBuilt();
+	/** For a test: all that is built is written to a file beside the real one, taken down, and read back.  What it weighed before and after. */
+	void TryBuilt(double& Before, double& After);
+	/** Pays for something, if there is enough. */
+	bool Spend(village::Stock S, double Kg);
 	double Mined = 0.0;
 	double ThoughtMost = 0.0, ThoughtSum = 0.0;
 	int32 Thoughts = 0;
@@ -202,6 +211,9 @@ private:
 		bool bHas = false;
 		TArray<FVector> Not;                    // places it could not get to
 		double Next = 0.0, Tries = 0.0, Checks = 0.0, Bags = -1.0, Least = 1.0e9, Idle = 0.0;     // when it looks again; how long it has come no nearer; when to see whether something is left; when what it holds goes into the bank
+		TMap<int32, double> Tried, Shuns;       // how long it has been about a stone; until when it leaves one alone that it could not get
+		double Gathers = -1.0, Blocked = 0.0;   // until when it picks up what its blows brought down; for how long it has walked and come nowhere
+		int32 Struck = 0, Takes = 0;            // blows since it last picked anything up; how many pieces it will still take
 		int32 Blows = 0, Vain = 0, Looks = 0;              // blows that it has struck there; how often it has looked for nothing
 	};
 	TArray<FWork> Works;
@@ -230,6 +242,13 @@ private:
 	void Beat();
 	void Settle();
 	void Hunt(int32 I);
+	uint32 BuiltSeen = 0;
+	double BuiltClock = 0.0;
+	bool bTryBuilt = false;
+	FString BuiltFile() const;
+	void ReadBuilt();
+	void Heed(int32 I);
+	void Unblock(int32 I);
 	void Blow(int32 I);
 	void Tell(const village::GolemEvent& E);
 	void Feel(int32 I);

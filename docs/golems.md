@@ -11,6 +11,8 @@ What you break in the village can be picked up, banked by weight, and turned int
 5. Golems come along with you. **G** tells them to stay about where you stand, and G again to come along.
 6. With empty hands (**4**), a left click picks a golem up and puts it down again, and a right click throws it, or pushes one that stands. **F** while you hold one turns it back into **all** that it cost, 100 or 500 kg.
 
+7. A tool **cracks** a golem. After about three light blows, or five for a worker, it falls to pieces of its own stuff that weigh what it cost; salvaged, they give four fifths of it. Left alone, it mends within two minutes. Golems nearby are frightened and like you less, most of all those who were fond of it.
+
 At most 20 golems live at once, and at most 5 of them are workers. The bank and the golems are kept in `Saved/Village/golems.json` and come along into every village. If another program holds that file when the game starts, nothing is written over it, and the game says so.
 
 **Workers** look for their own stuff within about 26 m of the others, walls and loose pieces alike, strike it and bring what comes off into the bank, for four fifths of its weight as with you. Their tool goes by the stuff:

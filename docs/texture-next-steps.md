@@ -111,7 +111,7 @@ The spec asks for one table against a tiled photo, with the same measurements fo
   the 548 MB VGG-19 weights. Either skip that test when it is missing (`pytest.importorskip("torchvision")`) or add
   `torchvision` to the dependencies in `CLAUDE.md` and the README. Install the CPU build that matches the installed
   `torch`, for example `torchvision==0.28.0+cpu` for `torch` 2.13.
-- **`.gitignore`:** still missing (`docs/next-steps.md` section 9). `runs/`, `outputs/`, `__pycache__/` and `.claude/`
+- **`.gitignore`:** done. `runs/`, `outputs/`, `__pycache__/` and `.claude/`
   show up as untracked on every machine.
 
 ## Not now

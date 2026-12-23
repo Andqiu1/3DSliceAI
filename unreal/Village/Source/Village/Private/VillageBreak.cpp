@@ -1828,6 +1828,79 @@ namespace village
 		for (Piece& p : out.pieces) p.panel = -1;
 	}
 
+	void Structure::chip(const Slab& piece, double u, double v, Tool tool, double power, uint64_t salt, Outcome& out, bool& stands)
+	{
+		stands = false;
+		const Panel& p = *piece.panel;
+		const Family fam = stuffOf(bulkOf(p)).family;
+		const double force = power * grip(tool, fam);
+		Random r(hashOf(salt, 15));
+		const V3 spot = p.at(u, v, p.thick / 2);
+		for (int k = 0; k < 6; ++k) out.crumbs.push_back({ spot, V3{ r.range(-140, 140), r.range(-140, 140), r.range(60, 260) }, (float)r.range(0.6, 2.2), (uint8_t)p.core });
+		if (force < 0.45 || piece.solids < 8) return;
+		// What is struck: a rough round, further along the rows than across them.
+		const int size = piece.w * piece.h;
+		const double wide = 13 + 13 * std::min(force, 2.5);
+		std::vector<int> label(size, -1);
+		const auto at = [&](int c) { return V2{ (c % piece.w + piece.oi + 0.5) * Cell, (c / piece.w + piece.oj + 0.5) * Cell }; };
+		int struck = 0;
+		for (int c = 0; c < size; ++c)
+			if (piece.cell[c] & Slab::Solid)
+			{
+				const V2 q = at(c);
+				if (std::hypot((q.x - u) / 1.25, q.y - v) < wide * r.range(0.82, 1.12)) { label[c] = 0; ++struck; }
+			}
+		if (!struck) return;
+		// What is left hangs together in some parts; one of them may stand.
+		std::vector<int> part(size, -1), many;
+		std::vector<uint8_t> foot;
+		for (int c = 0; c < size; ++c)
+		{
+			if (part[c] >= 0 || label[c] >= 0 || !(piece.cell[c] & Slab::Solid)) continue;
+			std::vector<int> open{ c };
+			part[c] = (int)many.size(); many.push_back(0); foot.push_back(0);
+			while (!open.empty())
+			{
+				const int a = open.back(); open.pop_back();
+				++many[part[a]];
+				const int i = a % piece.w, j = a / piece.w;
+				if (j + piece.oj == 0) foot[part[a]] = 1;
+				for (int k = 0; k < 4; ++k)
+				{
+					const int x = i + (k == 0) - (k == 1), y = j + (k == 2) - (k == 3), b = y * piece.w + x;
+					if (x < 0 || y < 0 || x >= piece.w || y >= piece.h || part[b] >= 0 || label[b] >= 0 || !(piece.cell[b] & Slab::Solid)) continue;
+					part[b] = part[c]; open.push_back(b);
+				}
+			}
+		}
+		int stays = -1;
+		for (int k = 0; k < (int)many.size(); ++k) if ((p.kind != Kind::Wall || foot[k]) && (stays < 0 || many[k] > many[stays])) stays = k;
+		if (stays >= 0)
+		{
+			// Its middle has to be over its foot, and enough of it there.
+			double sum = 0, low = 1e9, high = -1e9; int feet = 0;
+			for (int c = 0; c < size; ++c) if (part[c] == stays) { const double x = at(c).x; sum += x; if (c / piece.w + piece.oj == 0) { low = std::min(low, x); high = std::max(high, x); ++feet; } }
+			const double middle = sum / many[stays];
+			if (many[stays] < 0.12 * p.width * p.height / (Cell * Cell) || (p.kind == Kind::Wall && (feet < 3 || middle < low - 4 || middle > high + 4))) stays = -1;
+		}
+		if (stays < 0) { Slab all = piece; const size_t crumbs = out.crumbs.size(); split(all, u, v, tool, std::max(power, 0.6), salt, out); if (out.crumbs.size() > crumbs + 8) out.crumbs.resize(crumbs + 8); return; }
+		piece.partition(label, struck > 30 ? 2 + (int)std::min(force, 2.0) : 1 + (struck > 10), r);
+		int count = 0;
+		for (const int l : label) count = std::max(count, l + 1);
+		for (int k = 0; k < (int)many.size(); ++k) if (k != stays) { for (int c = 0; c < size; ++c) if (part[c] == k) label[c] = count; ++count; }
+		Structure one;
+		one.slabs.push_back(piece);
+		one.take(0, label, count, std::vector<double>(count, 40 + 60 * force), out, fam == Family::Rotten, r);
+		out.changed.clear();
+		for (Piece& q : out.pieces) q.panel = -1;
+		Piece rest;
+		rest.slab = std::make_shared<Slab>(one.slabs[0]);
+		rest.slab->touched = true;
+		rest.middle = rest.slab->middle();
+		out.pieces.push_back(std::move(rest));
+		stands = true;
+	}
+
 	std::vector<int> Structure::neighbours(const std::vector<int>& panels) const
 	{
 		std::vector<int> all;
