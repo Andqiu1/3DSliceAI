@@ -746,7 +746,7 @@ void AVillageGolemKeeper::Hunt(int32 I)
 		else if (Far > 95.0) W.Tries += 0.5;
 		else W.Tries = FMath::Max(0.0, W.Tries - 1.5);
 		if (!Village->IsQuarryThere(W.Q)) { W.bHas = false; W.Next = Time + 0.3; }
-		else if (W.Tries > 9.0 || (W.Idle += 0.5) > 12.0 || W.Blows > 40 || FVector::Dist2D(W.Q.At, Middle) > 100.0 * (WorkRoom + 4.0)) { if (W.Not.Num() > 12) W.Not.RemoveAt(0); W.Not.Add(W.Q.At); W.bHas = false; }
+		else if (W.Tries > 9.0 || (W.Idle += 0.5) > 12.0 || W.Blows > 24 || FVector::Dist2D(W.Q.At, Middle) > 100.0 * (WorkRoom + 4.0)) { if (W.Not.Num() > 12) W.Not.RemoveAt(0); W.Not.Add(W.Q.At); W.bHas = false; }
 	}
 	if (!W.bHas && Time > W.Next && !bHunted)
 	{
@@ -763,6 +763,14 @@ void AVillageGolemKeeper::Hunt(int32 I)
 		W.Vain = W.bHas ? 0 : W.Vain + 1;
 		W.Next += FMath::Min(2.0 * W.Vain, 8.0);
 		if (static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog")); bLog) UE_LOG(LogVillage, Log, TEXT("[Golems] %s (%s) %s: wall %d, plant %d, piece %d, rest %d, %.1f m off"), *G->Called, *FString(nameOf(G->Stock)), W.bHas ? TEXT("goes for") : TEXT("finds nothing"), W.Q.Panel, W.Q.Plant, W.Q.Piece, W.Q.Rest, 0.01 * FVector::Dist2D(G->GetActorLocation(), W.Q.At));
+	}
+	if (static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog")); bLog && Beats % 75 == 0)
+	{
+		int32 Most1 = 0;
+		for (int32 K = 1; K < NumMoves; ++K) if (S.words[K] > S.words[Most1]) Most1 = K;
+		UE_LOG(LogVillage, Log, TEXT("[Golems] %s at %.1f %.1f: energy %.2f company %.2f play %.2f fear %.2f; goes %.2f m/s (is at %.2f), turns %.1f, mostly move %d (%.2f), looks at %d; %s, corner %d of its way %.1f m off, %.0f degrees; feels %.1f %.1f %.1f; guided %d, tries %.1f idle %.1f"),
+			*G->Called, S.p.x, S.p.y, S.energy, S.company, S.play, S.fear, S.go, S.v, S.turn, Most1, S.words[Most1], S.eye, W.bHas ? TEXT("has a goal") : TEXT("has none"), W.Q.Way.Num(), (S.rock - S.p).length(),
+			FMath::RadiansToDegrees(FMath::FindDeltaAngleRadians(S.h, FMath::Atan2(S.rock.y - S.p.y, S.rock.x - S.p.x))), S.feel[0], S.feel[GolemFeelers / 2], S.feel[GolemFeelers - 1], (int32)Guided[I], W.Tries, W.Idle);
 	}
 	S.hasRock = W.bHas;
 	// Round a corner it goes for the corner first: for its network that is where its rock lies.
@@ -788,7 +796,14 @@ void AVillageGolemKeeper::Blow(int32 I)
 	if (!W.bHas) return;
 	AVillageGolem* G = Golems[I];
 	const double Time = GetWorld()->GetTimeSeconds();
-	const FVector Eyes(G->GetActorLocation().X, G->GetActorLocation().Y, W.Q.At.Z + 6.0), Way = (W.Q.At - Eyes).GetSafeNormal();
+	const double Feet = G->GetActorLocation().Z - 0.5 * AVillageGolem::Tall;
+	FVector Eyes(G->GetActorLocation().X, G->GetActorLocation().Y, W.Q.At.Z + 6.0), At = W.Q.At;
+	if (W.Q.Piece != INDEX_NONE || W.Q.Rest != INDEX_NONE)
+	{
+		Eyes.Z = Feet + 44.0;                                           // down at what lies there, from where its tool comes
+		if (!Village->AimAt(W.Q, Eyes, 125.0, At)) W.Blows += 3;        // in vain: before long it looks for something else
+	}
+	const FVector Way = (At - Eyes).GetSafeNormal();
 	++W.Blows;
 	W.Idle = 0.0;
 	const int32 Skin = (int32)skinOf(G->Stock);
@@ -802,8 +817,8 @@ void AVillageGolemKeeper::Blow(int32 I)
 		StruckAt = Time; W.Checks = Time + 1.1;
 		Village->AddDust(W.Q.At, -Way, Skin, 0.35);
 	}
-	else if (bReal && !W.Q.bEave && Village->Strike(Eyes, Way, FVector::UpVector, Tools[(int32)toolOf(G->Stock)], 0.75, FVector::Dist(Eyes, W.Q.At) + 45.0)) { StruckAt = Time; W.Checks = Time + 1.1; }
-	else { Village->OnBlow.Broadcast(W.Q.At, Skin, 0.3); Village->AddDust(W.Q.At, -Way, Skin, 0.35); }
+	else if (bReal && !W.Q.bEave && Village->Strike(Eyes, Way, FVector::UpVector, Tools[(int32)toolOf(G->Stock)], 0.75, FVector::Dist(Eyes, At) + 45.0)) { StruckAt = Time; W.Checks = Time + 1.1; ++W.Blows; }
+	else { Village->OnBlow.Broadcast(At, Skin, 0.3); Village->AddDust(At, -Way, Skin, 0.35); }
 }
 
 /** Five times a second: what they see, and what their networks answer. */
@@ -1156,7 +1171,7 @@ void AVillageGolemKeeper::Read()
 			if (S == NumStocks) continue;
 			K.Stock = (village::Stock)S;
 			const auto Get = [&](const TCHAR* Name, double Else) { double Y = Else; (*O)->TryGetNumberField(FString(Name), Y); return FMath::Clamp(Y, 0.0, 1.0); };
-			(*O)->TryGetStringField(TEXT("name"), K.Called);
+			(*O)->TryGetStringField(TEXT("name"), K.Called); K.Called.LeftInline(24);
 			K.Salt = (*O)->TryGetNumberField(FString(TEXT("salt")), X) ? (uint64)FMath::Clamp(X, 0.0, 9.0e15) : 1;
 			(*O)->TryGetBoolField(TEXT("worker"), K.bWorker);
 			if (K.bWorker && ++Hired > MostWorkers) continue;

@@ -78,7 +78,7 @@ What comes of the answers is worked out from bodies alone (`GolemYard::touch` an
 
 A blow at one that was not ready for it hurts, and is remembered. What is told is real: where a stone lies, where it was fun, where it was dangerous.
 
-They are trained in small yards with one another (`src/texsynth/golems.py`). First each copies a guide (`src/texsynth/golem_guide.py`) in the temperament of its stuff, more and more on what follows from its own decisions; then it is on its own, and is paid only for what its kind enjoys (`TRAITS`). The game does not have the guide.
+They are trained in small yards with one another (`src/texsynth/golems.py`). First each copies a guide (`src/texsynth/golem_guide.py`) in the temperament of its stuff, more and more on what follows from its own decisions; then it is on its own, and is paid only for what its kind enjoys (`TRAITS`). Every fifth begins tired out and lonely: in the village they live on and on, and one that never learnt to sit down when its strength is gone would stand about for good. The game does not have the guide.
 
 Two things are not left to the networks: a golem more than 8 m from the others (a worker: 29 m), or one you have just called, walks back by a simple rule; and if it gets stuck on the way, or is left far behind, it falls to pieces and puts itself together near you.
 

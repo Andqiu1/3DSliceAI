@@ -1873,6 +1873,24 @@ void AVillageActor::FindLight(const FVector& Near, double Far, double LeastKg, d
 	}
 }
 
+bool AVillageActor::AimAt(const FQuarry& Q, const FVector& Eyes, double Reach, FVector& At) const
+{
+	const UPrimitiveComponent* C = nullptr;
+	if (Pieces.IsValidIndex(Q.Piece)) C = Pieces[Q.Piece].Part.Get();
+	else if (RestBodies.IsValidIndex(Q.Rest)) C = RestBodies[Q.Rest].Get();
+	if (!C) return false;
+	// The box round it is wider than it is: a place is good if the way there meets it first.
+	const FVector Middle = C->Bounds.Origin, Wide = C->Bounds.BoxExtent;
+	TArray<FVector, TInlineAllocator<12>> Try = { Q.At, C->Bounds.GetBox().GetClosestPointTo(Eyes), Middle };
+	for (const double Z : { 0.4, -0.3 }) for (const FVector2D& E : { FVector2D(0.55, 0), FVector2D(-0.55, 0), FVector2D(0, 0.55), FVector2D(0, -0.55) }) Try.Add(Middle + FVector(E.X * Wide.X, E.Y * Wide.Y, Z * Wide.Z));
+	for (const FVector& P : Try)
+	{
+		FHitResult Hit;
+		if (FVector::DistSquared(Eyes, P) < FMath::Square(Reach) && Trace(Eyes, (P - Eyes).GetSafeNormal(), Reach, Hit) && Hit.GetComponent() == C) { At = Hit.ImpactPoint; return true; }
+	}
+	return false;
+}
+
 bool AVillageActor::IsQuarryThere(const FQuarry& Q) const
 {
 	if (!World3.IsValid()) return false;

@@ -33,6 +33,7 @@ ap.add_argument("--chunks", type=int, default=5)
 ap.add_argument("--lr", type=float, default=6e-4)
 ap.add_argument("--spread", type=float, default=0.2, help="how much they try out when the lessons are over")
 ap.add_argument("--teach", type=float, default=12, help="minutes of lessons")
+ap.add_argument("--lead", type=float, default=1.0, help="share of them that the guide moves at first; 0 to go on from --init")
 ap.add_argument("--teach-steps", type=int, default=240, help="steps of learning after every round of lessons, on")
 ap.add_argument("--keep", type=int, default=8, help="so many rounds")
 ap.add_argument("--anchor", type=float, default=0.15, help="how much the lessons still count when they are over; it fades")
@@ -87,14 +88,14 @@ while True:
     share = (time.time() - began) / 60 / a.minutes
     if share >= 1 or (a.profile and it >= a.profile):
         break
-    if it % 20 == 0:
+    if it % 40 == 0:
         who, seats = deal()                    # they meet others than before
         yard.reset(torch.ones(W, dtype=torch.bool, device=dev))
     t0 = time.time()
     keep, lessons = {k: [] for k in "xalvrd"}, []
     minutes = (time.time() - began) / 60
     teach = minutes < a.teach
-    leads = max(0.0, 1 - 1.6 * minutes / a.teach) if teach else 0.0          # how many of them the guide moves
+    leads = a.lead * max(0.0, 1 - 1.6 * minutes / a.teach) if teach else 0.0          # how many of them the guide moves
     follows = torch.rand(P, a.batch, 1, device=dev) < leads
     free = max(0.0, (minutes - a.teach) / max(1e-6, a.minutes - a.teach))
     anchor = 1.0 if teach else a.anchor * max(0.0, 1 - 2 * free) + a.anchor_end

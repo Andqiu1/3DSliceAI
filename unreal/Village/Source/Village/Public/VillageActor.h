@@ -111,6 +111,8 @@ public:
 	 *  and the corners it goes by, the last of them where it ends.  INDEX_NONE if there is none, or a very long one. */
 	int32 FindWay(const FVector& From, const TArray<TPair<FVector, double>>& To, TArray<FVector>& Out, bool& bMore) const;
 	bool IsWayFree(const FVector& From, const FVector& To) const;
+	/** Where a blow from here meets a loose thing that is somebody's quarry; false if there is no such place within reach. */
+	bool AimAt(const FQuarry& Q, const FVector& Eyes, double Reach, FVector& At) const;
 	/** Takes away a piece that a golem carries.  What it weighed, and what it was of. */
 	double RemoveTaken(int32 Piece, uint8& Of);
 	bool TakeUp(int32 Piece);

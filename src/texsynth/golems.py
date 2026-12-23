@@ -136,7 +136,7 @@ class Yard:
         self.post, self.wide = z(posts, 2), z(posts)
         self.you, self.look, self.goal, self.pause, self.swing, self.your_v = z(2), z(), z(2), z(), z(), z()
         self.bad, self.bad_left = z(2), z()
-        self.music, self.age = z(), z()
+        self.music, self.age, self.life = z(), z(), z() + 120
         self.me = torch.eye(N, dtype=torch.bool, device=device)[None]
         self.reset(torch.ones(worlds, dtype=torch.bool, device=device))
 
@@ -156,6 +156,9 @@ class Yard:
         self.eye[w], self.fact[w], self.hold[w] = 0, 0, -1
         self.beat[w], self.tempo[w], self.music[w] = r(N) * 2 * math.pi, 1.0, r() * 4 * math.pi
         self.need[w] = r(N, 5) * torch.tensor([1.0, 1.0, 1.0, 1.0, 0.0], device=dev)
+        # In the village a golem lives on and on.  Some begin as one is that has not rested for long, for whoever never gets there does not learn the way out.
+        spent = r(N, 1) < 0.2
+        self.need[w] = torch.where(spent, r(N, 5) * torch.tensor([0.1, 0.2, 0.2, 1.0, 0.0], device=dev) + torch.tensor([0.0, 0.8, 0.8, 0.0, 0.0], device=dev), self.need[w])
         self.bored[w] = r(N)
         self.fond[w], self.fond_you[w] = r(N, N), r(N)
         self.mean[w] = self.p[w]
@@ -168,7 +171,7 @@ class Yard:
         self.post[w], self.wide[w] = self.spot(n, self.M), torch.where(r(self.M) < 0.6, 0.15 + 0.75 * r(self.M), torch.full((n, self.M), -9.0, device=dev))
         self.you[w], self.goal[w], self.look[w] = self.spot(n), self.spot(n), r() * 6.28
         self.pause[w], self.swing[w], self.bad_left[w] = 0, 0, 0
-        self.age[w] = r() * 30
+        self.age[w], self.life[w] = 0, 60 + 360 * r()
 
     @staticmethod
     def world(p, h, palm):
@@ -542,8 +545,8 @@ class Yard:
         hit, parry, duck, rude = E["hit"], E["parry"], E["duck"], E["rude"]
         thrown = (hit + parry + duck)
         r += T["play"] * fun * (1.3 * hit.sum(-1) + 0.35 * parry.sum(-1) + 0.15 * duck.sum(-1))
-        r += T["play"] * fun * (1.5 * parry.sum(1) + 2.2 * duck.sum(1)) - 0.25 * hit.sum(1)
-        r += STEP * T["play"] * fun * 1.1 * spar.any(-1).float()
+        r += T["play"] * fun * (2.2 * parry.sum(1) + 4.0 * duck.sum(1)) - 0.25 * hit.sum(1)
+        r += STEP * T["play"] * fun * 2.0 * spar.any(-1).float()
         play = (play - 0.05 * (thrown.sum(-1) + thrown.sum(1)) - STEP * 0.03 * spar.any(-1).float()).clamp(min=0)
         self.bout = (self.bout + 0.12 * (thrown + thrown.transpose(1, 2))).clamp(max=1) * (1 - STEP / 25)
         r += rude.sum(-1) * (3.0 * (T["mischief"] - 0.55) * fun) - rude.sum(1) * 1.2
@@ -571,7 +574,7 @@ class Yard:
         # ---- An embrace, for a friend, after a fight, or for one who is afraid.
         hug = E["hug"]
         scared = self.need[..., 4]
-        r += 4.0 * T["company"] * (hug * (like - 0.35) * (0.3 + soc[..., None] + 2.0 * self.bout + 1.5 * scared[:, None])).sum(-1)
+        r += 7.0 * T["company"] * (hug * (like - 0.35) * (0.3 + soc[..., None] + 2.0 * self.bout + 1.5 * scared[:, None])).sum(-1)
         r += 1.5 * T["company"] * (hug * (like.transpose(1, 2) - 0.75)).sum(1) * (0.4 + soc)
         r += STEP * 1.2 * T["company"] * ((w[..., HUG] > 0.4)[:, :, None] & both & (d < 0.6) & (self.held < 0.7)).any(-1).float() * (0.2 + soc)
         soc = (soc - 0.25 * hug.amax(-1) - 0.25 * hug.amax(1)).clamp(min=0)
@@ -678,7 +681,7 @@ class Yard:
 
         hard = dance + w[..., STRIKE] + 0.6 * w[..., SWING] + 0.5 * w[..., CHEER]
         e = (e - STEP * (0.004 + 0.014 * self.v + 0.018 * hard) + STEP * 0.12 * sitting).clamp(0, 1)
-        r -= STEP * 0.25 * (e < 0.1).float()
+        r -= STEP * 0.7 * (e < 0.1).float() * (1 - sitting.float())
         soc = (soc + STEP * 0.022).clamp(max=1)
         play = (play + STEP * 0.022).clamp(max=1)
         r -= STEP * (0.05 * T["company"] * soc + 0.05 * T["play"] * play)
@@ -715,7 +718,7 @@ class Yard:
         some = self.p[torch.arange(W, device=dev), torch.randint(self.N, (W,), device=dev)] + 0.6 * torch.randn(W, 2, device=dev)
         self.bad = torch.where(falls[:, None], some, self.bad)
         self.age += STEP
-        self.reset(self.age > 120)
+        self.reset(self.age > self.life)
 
 
 class Minds(torch.nn.Module):

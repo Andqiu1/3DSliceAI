@@ -1114,7 +1114,7 @@ TSharedRef<SWidget> AVillageController::MakeBank()
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8, 0, 0, 0))
 				[
-					SNew(SBox).WidthOverride(246)
+					SNew(SBox).WidthOverride(272)
 					[
 						SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(8, 6)).IsEnabled_Lambda(CanWork)
 							.ToolTipText(FText::FromString(FString::Printf(TEXT("Looks for %s by itself, breaks it with its %s and brings it into the bank"), *FString(village::nameOf(S)).ToLower(), *ToolName)))
@@ -1124,7 +1124,7 @@ TSharedRef<SWidget> AVillageController::MakeBank()
 				]
 				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(12, 0, 0, 0))
 				[
-					SNew(SBox).WidthOverride(120)
+					SNew(SBox).WidthOverride(112)
 					[
 						Text([S](AVillageGolemKeeper& K)
 						{

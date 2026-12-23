@@ -73,7 +73,7 @@ def lesson(y, traits):
     # Bored: it ponders.
     option(0.05 + 0.75 * y.bored + 0.45 * (w[..., M.PONDER] > 0.4) * (y.bored > 0.08), y.p, 0.0, 0.0, M.PONDER, tone=(0, side, torch.where(y.bored > 0.45, 0.7 * I, -0.8 * I), 0), rate=1.1)
     # Tired: it sits, best beside another.
-    option(T["rest"] * (1 - e) * 1.25 + (w[..., M.SIT] > 0.4) * (e < 0.93) * 0.7, y.p, 0.0, 0.0, M.SIT, tone=(torch.where(e > 0.6, 0.7 * I, -0.5 * I), side, 0, torch.where(soc > 0.5, -0.6 * I, 0.7 * I)))
+    option(T["rest"] * (1 - e) * 1.25 + 1.2 * (e < 0.12) + (w[..., M.SIT] > 0.4) * (e < 0.93) * 0.7, y.p, 0.0, 0.0, M.SIT, tone=(torch.where(e > 0.6, 0.7 * I, -0.5 * I), side, 0, torch.where(soc > 0.5, -0.6 * I, 0.7 * I)))
     # Dancing, sooner where others dance.
     dances = ((ow[..., M.STEP_] + ow[..., M.WHIRL] > 0.45) & (d < 3.2)).any(-1)
     mine = (w[..., M.STEP_] + w[..., M.WHIRL]) > 0.4
