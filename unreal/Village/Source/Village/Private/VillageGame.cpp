@@ -1059,7 +1059,11 @@ bool AVillageController::MakeGolem(village::Stock Of, bool bWorker)
 	if (!Me || !Keeper) return false;
 	const FVector Ahead = FRotator(0.0, GetControlRotation().Yaw, 0.0).Vector();
 	const FVector Feet = Me->GetActorLocation() - FVector(0, 0, Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-	AVillageGolem* G = Keeper->Buy(Of, bWorker, Feet + Ahead * 190.0, GetControlRotation().Yaw + 180.0);
+	// In front of the person, but on this side of a wall.
+	double Far = 190.0;
+	FHitResult Wall;
+	if (GetWorld()->LineTraceSingleByChannel(Wall, Me->GetActorLocation(), Me->GetActorLocation() + Ahead * (Far + 40.0), ECC_Pawn, FCollisionQueryParams(SCENE_QUERY_STAT(GolemBefore), false, Me))) Far = FMath::Clamp(Wall.Distance - 40.0, 0.0, Far);
+	AVillageGolem* G = Keeper->Buy(Of, bWorker, Feet + Ahead * Far, GetControlRotation().Yaw + 180.0);
 	if (!G) G = Keeper->Buy(Of, bWorker, Feet, GetControlRotation().Yaw + 180.0);
 	if (!G) { Note(TEXT("There is no room for a golem here"), FLinearColor(1.0f, 0.75f, 0.55f)); return false; }
 	BankedAt = GetWorld()->GetTimeSeconds();
@@ -2080,7 +2084,7 @@ void AVillageController::DeedsTick(double Now)
 			const Stock Of = (Stock)(Phase - 1);
 			Keeper->Credit(Of, GolemKg);
 			const double Bought = FPlatformTime::Seconds();
-			if (!Keeper->Buy(Of, false, Feet + Ahead * (Phase % 2 ? 265.0 : 330.0) + Side * (Phase - 6) * 42.0, S0.Rotator().Yaw + 180.0)) { ++Bad; Say(FString::Printf(TEXT("BAD: no golem of %s"), *FString(nameOf(Of)))); }
+			if (!Keeper->Buy(Of, false, Feet + Ahead * (Phase % 2 ? 265.0 : 330.0) + Side * (Phase - 6) * 42.0, S0.Rotator().Yaw + 180.0) && !Keeper->Buy(Of, false, Feet, S0.Rotator().Yaw + 180.0)) { ++Bad; Say(FString::Printf(TEXT("BAD: no golem of %s"), *FString(nameOf(Of)))); }
 			else Say(FString::Printf(TEXT("%s made in %.1f ms"), *FString(nameOf(Of)), 1000.0 * (FPlatformTime::Seconds() - Bought)));
 			++Phase; Frames.Reset(); Shots = 0; Mid = Feet + Ahead * 300.0;
 			if (Phase == NumStocks + 1) Tour.Next = Now + 0.4;
