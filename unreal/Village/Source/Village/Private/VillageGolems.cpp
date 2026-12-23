@@ -815,7 +815,7 @@ void AVillageGolemKeeper::Blow(int32 I)
 	if (W.Q.Piece != INDEX_NONE || W.Q.Rest != INDEX_NONE)
 	{
 		Eyes.Z = Feet + 44.0;                                           // down at what lies there, from where its tool comes
-		if (!Village->AimAt(W.Q, Eyes, 125.0, At)) W.Blows += 3;        // in vain: before long it looks for something else
+		if (!Village->AimAt(W.Q, Eyes, 125.0, At)) W.Blows += 7;        // in vain: before long it looks for something else
 	}
 	const FVector Way = (At - Eyes).GetSafeNormal();
 	++W.Blows;
@@ -832,7 +832,7 @@ void AVillageGolemKeeper::Blow(int32 I)
 		Village->AddDust(W.Q.At, -Way, Skin, 0.35);
 	}
 	else if (bReal && !W.Q.bEave && Village->Strike(Eyes, Way, FVector::UpVector, Tools[(int32)toolOf(G->Stock)], 0.75, FVector::Dist(Eyes, At) + 45.0)) { StruckAt = Time; W.Checks = Time + 1.1; ++W.Blows; }
-	else { Village->OnBlow.Broadcast(At, Skin, 0.3); Village->AddDust(At, -Way, Skin, 0.35); }
+	else { if (bReal) W.Blows += 5; Village->OnBlow.Broadcast(At, Skin, 0.3); Village->AddDust(At, -Way, Skin, 0.35); }       // nothing there: before long it looks elsewhere
 }
 
 /** Five times a second: what they see, and what their networks answer. */

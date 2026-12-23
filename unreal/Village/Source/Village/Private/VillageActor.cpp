@@ -1891,11 +1891,25 @@ bool AVillageActor::AimAt(const FQuarry& Q, const FVector& Eyes, double Reach, F
 	return false;
 }
 
+/** Whether a wall that is worth a blow for its plaster still has some there. */
+static bool HasCoat(const Panel& P, const Slab& S, double U, double V, bool bBack)
+{
+	if (stuffOf(mainStuff(P)).family != Family::Plaster || !S.layered(bBack)) return true;
+	const int32 X = (int32)(U / Cell), Y = (int32)(V / Cell);
+	return S.solid(X, Y) && S.level(S.cell[(size_t)Y * S.w + X], bBack) == 0;
+}
+
 bool AVillageActor::IsQuarryThere(const FQuarry& Q) const
 {
 	if (!World3.IsValid()) return false;
 	if (Q.Piece != INDEX_NONE) return Pieces.IsValidIndex(Q.Piece) && Pieces[Q.Piece].Part.IsValid() && !Pieces[Q.Piece].bTaken && Q.Piece != Held && FVector::DistSquared(Pieces[Q.Piece].Part->Bounds.GetBox().GetClosestPointTo(Q.At), Q.At) < FMath::Square(25.0);
 	if (Q.Rest != INDEX_NONE) return Q.Rest < (int32)World3->Rests.size() && !World3->Rests[Q.Rest].bGone;
+	if (Q.Panel != INDEX_NONE && !Q.bEave)
+	{
+		const Panel& P = World3->ThePlan.panels[Q.Panel];
+		const V3 In = Plain(Q.At) - P.origin;
+		if (!HasCoat(P, World3->Parts.slabs[Q.Panel], In.dot(P.U), In.dot(P.V), (Q.At - Q.Stand).Dot(Vec(P.N)) > 0.0)) return false;
+	}
 	// Of a wall or a tree there has to be something where it strikes.
 	FHitResult Hit;
 	const FVector Eyes(Q.Stand.X, Q.Stand.Y, Q.At.Z);
@@ -2131,13 +2145,13 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 		if (FVector::DistSquared2D(Vec(Q.at(0.5 * Q.width, 0.0)), Near) > FMath::Square(Far + 0.5 * Q.width)) continue;
 		const Slab& S = World3->Parts.slabs[K];
 		const V3 Along = Plain(From) - Q.origin;
-		for (const double F : { FMath::Clamp(Along.dot(Q.U) / Q.width, 0.06, 0.94), 0.25, 0.75 })
+		for (const double F : { FMath::Clamp(Along.dot(Q.U) / Q.width, 0.06, 0.94), 0.25, 0.75, 0.5, 0.1, 0.9 })
 			for (const double Side : { 1.0, -1.0 })
 			{
 				const double U = F * Q.width;
 				const FVector Foot = Vec(Q.at(U, 0.0, Side > 0.0 ? 0.0 : Q.thick)), Stand = Foot + Vec(Q.N) * (Side * 47.0);
 				const double V = Q.V.z > 0.3 ? (GroundAt(Stand) + 38.0 - Q.origin.z) / Q.V.z : 0.5 * Q.height;
-				if (V < 4.0 || V > Q.height - 4.0 || !S.solid((int32)(U / Cell), (int32)(V / Cell))) continue;
+				if (V < 4.0 || V > Q.height - 4.0 || !S.solid((int32)(U / Cell), (int32)(V / Cell)) || !HasCoat(Q, S, U, V, Side < 0.0)) continue;
 				FQuarry W; W.Panel = (int32)K;
 				W.At = Vec(Q.at(U, V, Side > 0.0 ? 0.0 : Q.thick));
 				if (W.At.Z - GroundAt(Stand) > 90.0) continue;

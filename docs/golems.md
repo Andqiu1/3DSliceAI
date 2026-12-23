@@ -69,7 +69,7 @@ What comes of the answers is worked out from bodies alone (`GolemYard::touch` an
 | It happens | when |
 |---|---|
 | a greeting | both raise a hand to each other within a while |
-| news is told | one speaks and the other is turned to it and listens; if both speak, nobody hears a word |
+| news is told | one speaks and the other is turned to it and listens; if both speak, nobody hears a word. News is what the other does not know yet: a stone, a danger, a worker's find, or some small sight of the village |
 | a blow, a parry, a dodge | a fast hand reaches the other's body, or a hand held before it, or passes over one that ducks |
 | hands are clapped | open palms meet half way |
 | an embrace | two slow hands lie on the other's back |
