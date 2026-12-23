@@ -2123,6 +2123,7 @@ void AVillageController::DeedsTick(double Now)
 		};
 		if (Phase == 0)
 		{
+			if (int32 First = 0; Round == 0 && FParse::Value(FCommandLine::Get(), TEXT("VillageFilmFrom="), First)) Round = FMath::Clamp(First, 0, 2);      // 1: the workers, 2: the company
 			while (Keeper->NumGolems()) Keeper->Reclaim(0);
 			Stand(FTransform(S0.GetRotation(), S0.GetLocation() - Ahead * 60.0 + Side * 60.0), false);
 			++Phase; Shots = 0; Star = -1; Began = Now; Cut = -9.0;
@@ -2144,7 +2145,20 @@ void AVillageController::DeedsTick(double Now)
 		if (Round == 1)                                                    // workers, each followed for a while
 		{
 			static const double Each = [] { double L = 24.0; FParse::Value(FCommandLine::Get(), TEXT("VillageWorkFor="), L); return L; }();
-			static const Stock Kinds[] = { Stock::Timber, Stock::FieldStone, Stock::RedBrick, Stock::ClayTile, Stock::OldBrick };
+			// Those that find something of theirs here.
+			static TArray<Stock> Kinds;
+			if (Star < 0)
+			{
+				Kinds.Reset();
+				const Stock All[] = { Stock::ClayTile, Stock::Slate, Stock::Timber, Stock::FieldStone, Stock::RedBrick, Stock::Plaster, Stock::GreyStone, Stock::OldBrick, Stock::Sandstone, Stock::WhiteBrick, Stock::RottenWood };
+				for (int32 Pass = 0; Pass < 2; ++Pass) for (const Stock S : All)
+				{
+					AVillageActor::FQuarry Q;
+					bool bMore = true, bHas = Pass > 0;
+					for (int32 Try = 0; Try < 60 && bMore && !bHas; ++Try) bHas = Village->FindQuarry((uint8)S, Mid, Mid, 2600.0, {}, Q, bMore);
+					if (bHas && Kinds.Num() < 5) Kinds.AddUnique(S);
+				}
+			}
 			const int32 I = (int32)(T / Each);
 			if (Star < 0) for (int32 K = 0; K < 5; ++K) { Keeper->Credit(Kinds[K], WorkerKg); Keeper->Buy(Kinds[K], true, Mid + Side * (K - 2) * 60.0, S0.Rotator().Yaw + 180.0); }
 			if (I >= 5 || !Keeper->Golem(I)) { Say(FString::Printf(TEXT("%d blows, %.1f kg brought in"), Keeper->Did[GolemEvent::Blow], Keeper->Mined)); Next(); return; }

@@ -40,7 +40,7 @@ FACTS = 3                                      # what it can know and tell: wher
 ACTION = 2 + NW + 4 + 1 + 6 + 7 + 1 + FACTS + 1
 SELF, OTHER, PLAYER = 2 + 5 + 2 + 1 + NW + 4 + 1 + 6 + 2 + 1, 6 + 2 + NW + 6 + 9, 8
 INPUTS = SELF + NEAR * OTHER + PLAYER + 4 + 3 + 5 + 3 + len(FEELERS) + 3 + 4 * FACTS + 7
-HIDDEN = (128, 96)
+HIDDEN = (192, 128)
 
 TRAIT_NAMES = ["company", "play", "work", "rest", "mischief", "wander", "people", "fear"]
 TRAITS = {

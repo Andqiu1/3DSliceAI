@@ -176,10 +176,15 @@ private:
 		AVillageActor::FQuarry Q;
 		bool bHas = false;
 		TArray<FVector> Not;                    // places it could not get to
-		double Next = 0.0, Tries = 0.0, Checks = 0.0, Bags = -1.0, Least = 1.0e9;     // when it looks again; how long it has come no nearer; when to see whether something is left; when what it holds goes into the bank
-		int32 Blows = 0;
+		double Next = 0.0, Tries = 0.0, Checks = 0.0, Bags = -1.0, Least = 1.0e9, Idle = 0.0;     // when it looks again; how long it has come no nearer; when to see whether something is left; when what it holds goes into the bank
+		int32 Blows = 0, Vain = 0, Looks = 0;              // blows that it has struck there; how often it has looked for nothing
 	};
 	TArray<FWork> Works;
+	bool bHunted = false;
+	double NextSpot = 0.0;
+	void Stow(int32 I);
+	int32 MindsOf(bool bWorker) const;
+	int32 FirstMind(village::Stock S, bool bWorker) const;
 	TArray<double> Speaks;                      // when each may be heard again
 	TArray<uint8> Guided;
 	TWeakObjectPtr<AVillageGolem> Carried;

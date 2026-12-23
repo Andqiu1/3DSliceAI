@@ -6,7 +6,7 @@ What you break in the village can be picked up, banked by weight, and turned int
 
 1. Break something. Look at a loose piece and press **F** (or hold F to take one after another). It works with any tool in hand, and with a piece you are carrying.
 2. The piece goes into the bank for four fifths of its weight: a stone of 50 kg gives 40 kg. A piece above 120 kg has to be broken smaller first. Earth is worth nothing.
-3. The bank keeps eleven accounts, one for each stuff: old, red and white brick, sandstone, field stone, grey stone, slate, clay tile, plaster, timber and rotten wood. **B** opens it.
+3. The bank keeps eleven accounts, one for each stuff: old, red and white brick, sandstone, field stone, grey stone, slate, clay tile, plaster, timber and rotten wood. A piece counts as plaster if most of what one sees of it is still plastered, and otherwise as what is under it. **B** opens it.
 4. **100 kg** of one stuff make a golem of it, **500 kg** a worker. Its parts lie on the ground for a moment and then put themselves together.
 5. Golems come along with you. **G** tells them to stay about where you stand, and G again to come along.
 6. With empty hands (**4**), a left click picks a golem up and puts it down again, and a right click throws it, or pushes one that stands. **F** while you hold one turns it back into **all** that it cost, 100 or 500 kg.
@@ -21,11 +21,13 @@ At most 20 golems live at once, and at most 5 of them are workers. The bank and 
 | pickaxe | sandstone, field stone, grey stone, slate |
 | axe | timber, rotten wood |
 
+They find their way round walls and fences. Slates and tiles are up on the roofs, so their workers strike the wall below an eave until some come down. A worker whose stuff is nowhere near says so when you look at it.
+
 They wear a red neckerchief and a belt with a pouch. Breaking is worked out for one blow at a time, and yours come first; the blows in between only raise dust.
 
 ## How they look
 
-`VillageGolemBody.cpp` lays each golem of single stones, bricks, slates, tiles or boards, in the village's own textures, so a golem of red brick shows the same bricks as a red brick wall. A number (its salt) moves every stone a little and knocks off other corners, so no two are alike. What is painted (iron, copper, leaves, flowers, mushrooms) has colours of its own, and the eyes shine.
+`VillageGolemBody.cpp` lays each golem of single stones, bricks, slates, tiles or boards, in the village's own textures, so a golem of red brick shows the same bricks as a red brick wall. A number (its salt) moves every stone a little and knocks off other corners, so no two are alike. What is not of that stuff (iron, brass, leather, cloth, rope, leaves, moss, mushrooms, tools) is textured too: each such part takes one of sixteen squares of `unreal/Village/Art/golem_paint.png`, which `scripts/make_golem_paint.py` draws, with its own colour, slope and roughness. The eyes are cut glass and shine.
 
 | Stuff | What it looks like |
 |---|---|
@@ -41,7 +43,7 @@ They wear a red neckerchief and a belt with a pouch. Breaking is worked out for 
 | Timber | a barrel with a chest for a head: iron corners, a lock for a mouth, a rope belt, a twig with leaves |
 | Rotten wood | bark, roots, splinters for teeth, mushrooms, hanging moss, antlers of twigs |
 
-Each is made twice, once in full (33,000 to 110,000 triangles) and once plainer, which is shown from 5.6 m on. That happens on another thread.
+Each is made twice, once in full (38,000 to 75,000 triangles) and once plainer (8,000 to 25,000), which is shown from 5.6 m on. That happens on another thread.
 
 ## How they move
 

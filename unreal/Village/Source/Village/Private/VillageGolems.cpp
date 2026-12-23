@@ -368,6 +368,9 @@ AVillageGolem* AVillageGolemKeeper::Spawn(const FKept& K, const FVector& Feet, d
 	S.p = Flat(Feet);
 	S.h = FMath::DegreesToRadians(Yaw);
 	S.hold = false; S.load = -1; S.stun = S.fear = 0; S.v = S.turn = 0;
+	const Soul Fresh;                                                      // places and others that it knew in another village are not here
+	std::copy(std::begin(Fresh.known), std::end(Fresh.known), std::begin(S.known)); std::copy(std::begin(Fresh.others), std::end(Fresh.others), std::begin(S.others));
+	S.eye = Fresh.eye; S.hasRock = false;
 	GolemYard::hang(S);
 	Yard.add(S);
 	if (bBorn) { OnSound.Broadcast(Feet, K.Stock, ESound::Born, 1.0); if (Village.IsValid()) Village->AddDust(Feet + FVector(0, 0, 12), FVector::UpVector, (int32)skinOf(K.Stock), 1.0); }
@@ -383,7 +386,7 @@ AVillageGolem* AVillageGolemKeeper::Buy(village::Stock S, bool bWorker, const FV
 	K.bWorker = bWorker;
 	K.Salt = hashOf((uint64)FMath::Rand32() << 20 ^ FPlatformTime::Cycles64(), ++Made) >> 12;       // as many bits as a number in the file keeps
 	// A mind of its own: one of its kind that no other golem has, while there are any.
-	const int32 Each = Minds.valid() ? Minds.perKind(bWorker) : 1, From = Minds.valid() ? Minds.first((int)S, bWorker) : 0;
+	const int32 Each = MindsOf(bWorker), From = FirstMind(S, bWorker);
 	TArray<int32> Free;
 	for (int32 Used = 0; Free.Num() == 0; ++Used)
 		for (int32 E = 0; E < Each; ++E)
@@ -465,6 +468,7 @@ void AVillageGolemKeeper::PutDown(const FVector& Push)
 	G->SetCarried(false, Push);
 	if (const int32 I = Golems.IndexOfByKey(G); I != INDEX_NONE)
 	{
+		Drop(I);
 		Works[I] = FWork();
 		if (Push.Size2D() > 250.0) { Soul& S = Yard.souls[I]; S.fear = FMath::Min(1.0, S.fear + 0.35); S.fondYou = FMath::Max(0.0, S.fondYou - 0.1); OnSound.Broadcast(G->Face(), G->Stock, ESound::Voice, -1.0); }
 	}
@@ -474,6 +478,7 @@ void AVillageGolemKeeper::Forget(int32 I)
 {
 	Golems.RemoveAt(I); Loads.RemoveAt(I); LoadParts.RemoveAt(I); LoadFrom.RemoveAt(I); LoadAt.RemoveAt(I); Lost.RemoveAt(I); Works.RemoveAt(I); Speaks.RemoveAt(I); Guided.RemoveAt(I);
 	Yard.remove(I);
+	Events.clear();                             // they speak of golems by their number
 }
 
 void AVillageGolemKeeper::Arrive(const FVector& Where)
@@ -524,6 +529,23 @@ void AVillageGolemKeeper::Drop(int32 I)
 	Yard.souls[I].hold = false; Yard.souls[I].load = -1;
 	if (Golems[I]) Golems[I]->bHolds = false;
 }
+
+/** What a worker takes goes into the bank, for four fifths of its weight as with the person. */
+void AVillageGolemKeeper::Stow(int32 I)
+{
+	AVillageGolem* G = Golems[I];
+	uint8 M = 0;
+	const double Kg = Village->RemoveTaken(Loads[I], M);
+	const village::Stock Of = stockOf((village::Material)M);
+	if (static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog")); bLog) UE_LOG(LogVillage, Log, TEXT("[Golems] %s takes %.1f kg of %s"), *G->Called, Kg, *FString(nameOf(Of)));
+	if (Kg > 0.0 && Of != village::Stock::Count) { Credit(Of, Kg * Salvaged); Earned[(int32)Of] += Kg * Salvaged; Mined += Kg * Salvaged; }
+	OnSound.Broadcast(G->GetActorLocation(), G->Stock, ESound::Stone, 0.4);
+	Loads[I] = INDEX_NONE; Works[I].Bags = -1.0; G->bHolds = false;
+}
+
+int32 AVillageGolemKeeper::MindsOf(bool bWorker) const { return Minds.valid() ? Minds.perKind(bWorker) : bWorker ? 4 : 8; }
+/** Without their file it is still remembered which mind is whose. */
+int32 AVillageGolemKeeper::FirstMind(village::Stock S, bool bWorker) const { return Minds.valid() ? Minds.first((int)S, bWorker) : (bWorker ? 8 * NumStocks + 4 * (int32)S : 8 * (int32)S); }
 
 bool AVillageGolemKeeper::IsLoad(int32 I) const
 {
@@ -654,20 +676,26 @@ void AVillageGolemKeeper::Hunt(int32 I)
 		W.Checks = Time + 0.5;
 		const double Far = FVector::Dist2D(W.Q.At, G->GetActorLocation());
 		const double Left = W.Q.Way.Num() > 1 ? FVector::Dist2D(W.Q.Way[0], G->GetActorLocation()) : Far;
-		if (Left < W.Least - 12.0) { W.Least = Left; W.Tries = FMath::Max(0.0, W.Tries - 1.5); }
+		if (Left < W.Least - 12.0) { W.Least = Left; W.Idle = 0.0; W.Tries = FMath::Max(0.0, W.Tries - 1.5); }
 		else if (Far > 95.0) W.Tries += 0.5;
 		else W.Tries = FMath::Max(0.0, W.Tries - 1.5);
 		if (!Village->IsQuarryThere(W.Q)) { W.bHas = false; W.Next = Time + 0.3; }
-		else if (W.Tries > 9.0 || W.Blows > 40 || FVector::Dist2D(W.Q.At, Middle) > 100.0 * (WorkRoom + 4.0)) { if (W.Not.Num() > 12) W.Not.RemoveAt(0); W.Not.Add(W.Q.At); W.bHas = false; }
+		else if (W.Tries > 9.0 || (W.Idle += 0.5) > 12.0 || W.Blows > 40 || FVector::Dist2D(W.Q.At, Middle) > 100.0 * (WorkRoom + 4.0)) { if (W.Not.Num() > 12) W.Not.RemoveAt(0); W.Not.Add(W.Q.At); W.bHas = false; }
 	}
-	if (!W.bHas && Time > W.Next)
+	if (!W.bHas && Time > W.Next && !bHunted)
 	{
+		bHunted = true;                                                 // one of them at a time: it takes a while to look
 		W.Next = Time + 2.5 + 0.2 * I;                                  // not all in one frame
 		TArray<FVector> Not = W.Not;
+		bool bMore = false;
 		for (int32 J = 0; J < Works.Num(); ++J) if (J != I && Works[J].bHas) Not.Add(Works[J].Q.At);        // each its own
-		W.bHas = Village->FindQuarry((uint8)G->Stock, G->GetActorLocation() - FVector(0, 0, 0.5 * AVillageGolem::Tall), Middle, 100.0 * WorkRoom, Not, W.Q);
-		W.Tries = 0.0; W.Blows = 0; W.Checks = Time + 0.5; W.Least = 1.0e9;
+		W.bHas = Village->FindQuarry((uint8)G->Stock, G->GetActorLocation() - FVector(0, 0, 0.5 * AVillageGolem::Tall), Middle, 100.0 * WorkRoom, Not, W.Q, bMore);
+		W.Tries = 0.0; W.Blows = 0; W.Checks = Time + 0.5; W.Least = 1.0e9; W.Idle = 0.0;
+		if (!W.bHas && bMore && ++W.Looks < 25) { W.Next = Time + 0.01; W.Vain = 0; S.hasRock = false; return; }      // goes on looking at once
+		W.Looks = 0;
 		if (!W.bHas && W.Not.Num()) W.Not.RemoveAt(0);
+		W.Vain = W.bHas ? 0 : W.Vain + 1;
+		W.Next += FMath::Min(2.0 * W.Vain, 8.0);
 		if (static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog")); bLog) UE_LOG(LogVillage, Log, TEXT("[Golems] %s (%s) %s: wall %d, plant %d, piece %d, rest %d, %.1f m off"), *G->Called, *FString(nameOf(G->Stock)), W.bHas ? TEXT("goes for") : TEXT("finds nothing"), W.Q.Panel, W.Q.Plant, W.Q.Piece, W.Q.Rest, 0.01 * FVector::Dist2D(G->GetActorLocation(), W.Q.At));
 	}
 	S.hasRock = W.bHas;
@@ -696,6 +724,7 @@ void AVillageGolemKeeper::Blow(int32 I)
 	const double Time = GetWorld()->GetTimeSeconds();
 	const FVector Eyes(G->GetActorLocation().X, G->GetActorLocation().Y, W.Q.At.Z + 6.0), Way = (W.Q.At - Eyes).GetSafeNormal();
 	++W.Blows;
+	W.Idle = 0.0;
 	const int32 Skin = (int32)skinOf(G->Stock);
 	static const EVillageTool Tools[] = { EVillageTool::Hammer, EVillageTool::Pickaxe, EVillageTool::Axe };
 	// To work out a break takes a while, and the person's blows come first: one at a time, and not while something else is under way.
@@ -763,7 +792,9 @@ void AVillageGolemKeeper::Think()
 	Yard.dangers.clear();
 	for (const FVector& F : Falls) if (Yard.dangers.size() < 24 && FVector::DistSquared2D(F, Middle) < FMath::Square(1500.0)) Yard.dangers.push_back({ Flat(F), 1.0 });
 
-	for (int32 I = 0; I < N; ++I) { if (Golems[I]->bWorker) Hunt(I); Feel(I); }
+	bHunted = false;
+	for (int32 K = 0; K < N; ++K) { const int32 I = (K + Beats / 5) % N; if (Golems[I]->bWorker) Hunt(I); }
+	for (int32 I = 0; I < N; ++I) Feel(I);
 	const double Began = FPlatformTime::Seconds();
 	if (Minds.valid()) Yard.decide(Minds, Dice, 0.5);
 	const double Took = 1000.0 * (FPlatformTime::Seconds() - Began);
@@ -779,8 +810,10 @@ void AVillageGolemKeeper::Think()
 		Lost[I] = FMath::Max(0.0, Lost[I] + (Yard.souls[I].v < 0.25 ? GolemStep : -0.5 * GolemStep));
 		// Stuck, or left far behind: it falls to pieces, and puts itself together again near by.
 		FVector Feet;
-		if ((Lost[I] > 3.0 || Far > Own + 24.0) && FreeSpot(Middle, 600.0, Feet))
+		if ((Lost[I] > 3.0 || Far > Own + 24.0) && Time > NextSpot)
 		{
+			NextSpot = Time + 0.15;                                     // one in a round, and not over and over where there is no room
+			if (!FreeSpot(Middle, 600.0, Feet)) { NextSpot = Time + 1.5; continue; }
 			Drop(I);
 			G->Reform(Feet);
 			Yard.souls[I].p = Flat(Feet);
@@ -892,6 +925,7 @@ void AVillageGolemKeeper::Tell(const GolemEvent& E)
 		break;
 	case GolemEvent::Blow: Blow(E.a); break;
 	case GolemEvent::Lifted:
+		if (IsLoad(E.a)) { if (A->bWorker) Stow(E.a); else Drop(E.a); }         // one at a time
 		if (Village->TakeUp(E.b))
 		{
 			Loads[E.a] = E.b;
@@ -899,6 +933,7 @@ void AVillageGolemKeeper::Tell(const GolemEvent& E)
 			LoadFrom[E.a] = FTransform(LoadParts[E.a]->GetComponentQuat(), LoadParts[E.a]->Bounds.Origin);
 			LoadAt[E.a] = Time;
 			if (A->bWorker) Works[E.a].Bags = Time + 0.75;
+			else { Yard.souls[E.a].hold = true; Yard.souls[E.a].load = E.b; }
 		}
 		else { Yard.souls[E.a].hold = false; Yard.souls[E.a].load = -1; }
 		break;
@@ -918,7 +953,10 @@ void AVillageGolemKeeper::Tell(const GolemEvent& E)
 		break;
 	case GolemEvent::Gave:
 		if (!B) break;
+		if (IsLoad(E.b)) Drop(E.b);
+		if (!IsLoad(E.a)) { Loads[E.a] = INDEX_NONE; Yard.souls[E.b].hold = false; Yard.souls[E.b].load = -1; break; }
 		Loads[E.b] = Loads[E.a]; LoadParts[E.b] = LoadParts[E.a];
+		Yard.souls[E.b].hold = true; Yard.souls[E.b].load = Loads[E.b];
 		if (LoadParts[E.b].IsValid()) LoadFrom[E.b] = FTransform(LoadParts[E.b]->GetComponentQuat(), LoadParts[E.b]->Bounds.Origin);
 		LoadAt[E.b] = Time;
 		Loads[E.a] = INDEX_NONE;
@@ -971,14 +1009,7 @@ void AVillageGolemKeeper::Tick(float DeltaTime)
 		if (!IsLoad(I)) { Loads[I] = INDEX_NONE; Yard.souls[I].hold = false; Yard.souls[I].load = -1; G->bHolds = false; continue; }
 		if (Works[I].Bags > 0.0 && Time > Works[I].Bags)
 		{
-			// What a worker takes goes into the bank, for four fifths of its weight as with the person.
-			uint8 M = 0;
-			const double Kg = Village->RemoveTaken(Loads[I], M);
-			const village::Stock Of = stockOf((village::Material)M);
-			if (static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog")); bLog) UE_LOG(LogVillage, Log, TEXT("[Golems] %s takes %.1f kg of %s"), *G->Called, Kg, *FString(nameOf(Of)));
-			if (Kg > 0.0 && Of != village::Stock::Count) { Credit(Of, Kg * Salvaged); Earned[(int32)Of] += Kg * Salvaged; Mined += Kg * Salvaged; }
-			OnSound.Broadcast(G->GetActorLocation(), G->Stock, ESound::Stone, 0.4);
-			Loads[I] = INDEX_NONE; Works[I].Bags = -1.0; G->bHolds = false;
+			Stow(I);
 			continue;
 		}
 		G->LoadWide = LoadParts[I]->CalcBounds(FTransform::Identity).BoxExtent.Y;
@@ -999,7 +1030,18 @@ void AVillageGolemKeeper::Read()
 {
 	FString Text;
 	TSharedPtr<FJsonObject> Root;
-	if (!FFileHelper::LoadFileToString(Text, *File()) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) || !Root.IsValid()) return;
+	int32 Hired = 0;
+	const auto Load = [&](const FString& Name) { Text.Reset(); Root.Reset(); return FFileHelper::LoadFileToString(Text, *Name, FFileHelper::EHashOptions::None, FILEREAD_Silent) && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) && Root.IsValid(); };
+	if (!Load(File()))
+	{
+		// One that cannot be read is put aside, not written over; and the game may have been stopped between writing the new one and putting it in its place.
+		if (IFileManager::Get().FileExists(*File()))
+		{
+			UE_LOG(LogVillage, Warning, TEXT("%s cannot be read; it is kept as golems.json.bad."), *File());
+			IFileManager::Get().Move(*(File() + TEXT(".bad")), *File(), true);
+		}
+		if (!Load(File() + TEXT(".new"))) return;
+	}
 	const TSharedPtr<FJsonObject>* Kgs = nullptr;
 	double X = 0.0;
 	if (Root->TryGetObjectField(TEXT("bank"), Kgs)) for (int32 S = 0; S < NumStocks; ++S) if ((*Kgs)->TryGetNumberField(FString(nameOf((village::Stock)S)), X) && X >= 0.0 && X < 1.0e9) Bank[S] = X;
@@ -1020,8 +1062,9 @@ void AVillageGolemKeeper::Read()
 			(*O)->TryGetStringField(TEXT("name"), K.Called);
 			K.Salt = (*O)->TryGetNumberField(FString(TEXT("salt")), X) ? (uint64)FMath::Clamp(X, 0.0, 9.0e15) : 1;
 			(*O)->TryGetBoolField(TEXT("worker"), K.bWorker);
-			const int32 Each = Minds.valid() ? Minds.perKind(K.bWorker) : 1;
-			K.Soul.mind = (Minds.valid() ? Minds.first(S, K.bWorker) : 0) + ((*O)->TryGetNumberField(FString(TEXT("mind")), X) ? FMath::Clamp((int32)X, 0, Each - 1) : 0);
+			if (K.bWorker && ++Hired > MostWorkers) continue;
+			const int32 Each = MindsOf(K.bWorker);
+			K.Soul.mind = FirstMind(K.Stock, K.bWorker) + ((*O)->TryGetNumberField(FString(TEXT("mind")), X) ? FMath::Clamp((int32)X, 0, Each - 1) : 0);
 			K.Soul.energy = Get(TEXT("energy"), 0.8); K.Soul.company = Get(TEXT("company"), 0.5); K.Soul.play = Get(TEXT("play"), 0.5); K.Soul.wander = Get(TEXT("wander"), 0.5); K.Soul.fondYou = Get(TEXT("fond"), 0.5);
 			Waiting.Add(K);
 		}
@@ -1049,7 +1092,7 @@ void AVillageGolemKeeper::Write()
 		O->SetStringField(TEXT("name"), K.Called);
 		O->SetNumberField(TEXT("salt"), (double)K.Salt);
 		O->SetBoolField(TEXT("worker"), K.bWorker);
-		O->SetNumberField(TEXT("mind"), Minds.valid() ? K.Soul.mind - Minds.first((int)K.Stock, K.bWorker) : 0);
+		O->SetNumberField(TEXT("mind"), K.Soul.mind - FirstMind(K.Stock, K.bWorker));
 		O->SetNumberField(TEXT("energy"), Short(K.Soul.energy)); O->SetNumberField(TEXT("company"), Short(K.Soul.company)); O->SetNumberField(TEXT("play"), Short(K.Soul.play));
 		O->SetNumberField(TEXT("wander"), Short(K.Soul.wander)); O->SetNumberField(TEXT("fond"), Short(K.Soul.fondYou));
 		List.Add(MakeShared<FJsonValueObject>(O));

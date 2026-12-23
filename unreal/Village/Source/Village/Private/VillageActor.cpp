@@ -19,6 +19,7 @@
 #include "Misc/ConfigCacheIni.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "VillageGolem.h"
+#include "VillageGolems.h"
 #include "VillageScenery.h"
 
 
@@ -1879,7 +1880,8 @@ bool AVillageActor::IsQuarryThere(const FQuarry& Q) const
 	FHitResult Hit;
 	const FVector Eyes(Q.Stand.X, Q.Stand.Y, Q.At.Z);
 	if (Q.bEave && (!Trace(Q.Eave - Q.Down * 40.0, Q.Down, 70.0, Hit) || !Cast<UVillageBody>(Hit.GetComponent()) || Cast<UVillageBody>(Hit.GetComponent())->Panel != Q.Panel)) return false;
-	return Trace(Eyes, (Q.At - Eyes).GetSafeNormal(), FVector::Dist(Eyes, Q.At) + 18.0, Hit);
+	// (A tree that is down leaves a stump, but nothing higher up.)
+	return Trace(Eyes + FVector(0, 0, Q.Plant != INDEX_NONE ? 35.0 : 0.0), (Q.At - Eyes).GetSafeNormal(), FVector::Dist(Eyes, Q.At) + (Q.Plant != INDEX_NONE ? 30.0 : 18.0), Hit);
 }
 
 static FCollisionQueryParams NoOneInTheWay(const UWorld* World)
@@ -1895,46 +1897,64 @@ bool AVillageActor::IsWayFree(const FVector& A, const FVector& B) const
 	return !GetWorld()->SweepTestByChannel(From, To, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeSphere(17.0), NoOneInTheWay(GetWorld()));
 }
 
-bool AVillageActor::FindWay(const FVector& From, const FVector& To, TArray<FVector>& Out) const
+int32 AVillageActor::FindWay(const FVector& From, const TArray<TPair<FVector, double>>& To, TArray<FVector>& Out, bool& bMore) const
 {
 	Out.Reset();
-	if (IsWayFree(From, To)) { Out.Add(To); return true; }
-	// A* over a grid of which only the cells that it comes to are looked at.
+	bMore = false;
+	// It spreads out from where it is, over a grid that lies fixed in the world, until nothing further off could be better.  What it has seen
+	// is kept for a while, for the next search and for everyone; and only so much is looked at in one frame: whoever asks again gets further.
 	constexpr double Side = 40.0;
-	constexpr int32 Half = 60, Wide = 2 * Half + 1, Most = 1500;
-	struct FCell { float Cost = 1.0e9f; int32 By = INDEX_NONE; int8 Free = -1; bool bDone = false; };
+	constexpr int32 Half = 80, Wide = 2 * Half + 1;
+	struct FCell { float Cost = 1.0e9f; int32 By = INDEX_NONE; bool bDone = false; };
 	TArray<FCell> Cells;
 	Cells.SetNum(Wide * Wide);
 	const FCollisionQueryParams Not = NoOneInTheWay(GetWorld());
-	const auto Place = [&](int32 I) { const FVector P(From.X + (I % Wide - Half) * Side, From.Y + (I / Wide - Half) * Side, 0.0); return FVector(P.X, P.Y, GroundAt(P)); };
-	int32 Looked = 0;
-	const auto IsFree = [&](int32 I)
+	const int32 X0 = FMath::FloorToInt32(From.X / Side) - Half, Y0 = FMath::FloorToInt32(From.Y / Side) - Half;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (WayCells.Num() > 30000) WayCells.Reset();
+	const auto Look = [&](int32 I) -> const FWayCell&
 	{
-		FCell& C = Cells[I];
-		if (C.Free < 0)
+		FWayCell& C = WayCells.FindOrAdd(FIntPoint(X0 + I % Wide, Y0 + I / Wide));
+		if (C.Until < Now && WayLooks > 0)
 		{
-			const FVector P = Place(I);
-			++Looked;
-			C.Free = FVector::DistSquared2D(P, From) < FMath::Square(45.0)
-				|| !GetWorld()->OverlapBlockingTestByChannel(P + FVector(0, 0, 48), FQuat::Identity, ECC_Pawn, FCollisionShape::MakeBox(FVector(0.5 * Side, 0.5 * Side, 18.0)), Not);
+			--WayLooks;
+			FVector P((X0 + I % Wide + 0.5) * Side, (Y0 + I / Wide + 0.5) * Side, 0.0);
+			P.Z = GroundAt(P);
+			C.Z = (float)P.Z;
+			C.bFree = !GetWorld()->OverlapBlockingTestByChannel(P + FVector(0, 0, 48), FQuat::Identity, ECC_Pawn, FCollisionShape::MakeBox(FVector(0.5 * Side, 0.5 * Side, 18.0)), Not);
+			C.Until = Now + 20.0 + 0.01 * (I % 700);               // not all of them old at once
 		}
-		return C.Free > 0;
+		return C;
 	};
+	const auto Place = [&](int32 I) { return FVector((X0 + I % Wide + 0.5) * Side, (Y0 + I / Wide + 0.5) * Side, Look(I).Z); };
+	const auto IsFree = [&](int32 I) { return Look(I).bFree || FVector::DistSquared2D(Place(I), From) < FMath::Square(45.0); };
+	WayLooks = 500;
+	TMultiMap<int32, int32> Ends;
+	for (int32 K = 0; K < To.Num(); ++K)
+	{
+		const int32 X = FMath::FloorToInt32(To[K].Key.X / Side) - X0, Y = FMath::FloorToInt32(To[K].Key.Y / Side) - Y0;
+		for (int32 V = Y - 1; V <= Y + 1; ++V) for (int32 U = X - 1; U <= X + 1; ++U)
+			if (U >= 0 && V >= 0 && U < Wide && V < Wide && FVector2D((X0 + U + 0.5) * Side - To[K].Key.X, (Y0 + V + 0.5) * Side - To[K].Key.Y).SizeSquared() < FMath::Square(52.0)) Ends.Add(V * Wide + U, K);
+	}
+	if (!Ends.Num()) return INDEX_NONE;
 	struct FNext { float Rank; int32 Cell; bool operator<(const FNext& O) const { return Rank < O.Rank; } };
 	TArray<FNext> Open;
 	const int32 Start = Half * Wide + Half;
 	Cells[Start].Cost = 0.0f;
 	Open.HeapPush({ 0.0f, Start });
-	int32 End = INDEX_NONE;
-	while (Open.Num() && Looked < Most)
+	int32 End = INDEX_NONE, Which = INDEX_NONE;
+	double Best = 1.0e9;
+	while (Open.Num() && WayLooks > 0)
 	{
 		FNext N;
 		Open.HeapPop(N, EAllowShrinking::No);
 		FCell& C = Cells[N.Cell];
 		if (C.bDone) continue;
 		C.bDone = true;
+		if (N.Rank >= Best) break;
 		const FVector At = Place(N.Cell);
-		if (FVector::DistSquared2D(At, To) < FMath::Square(52.0)) { End = N.Cell; break; }
+		for (auto E = Ends.CreateConstKeyIterator(N.Cell); E; ++E)
+			if (const double All = N.Rank + FVector::Dist2D(At, To[E.Value()].Key) + To[E.Value()].Value; All < Best) { Best = All; End = N.Cell; Which = E.Value(); }
 		const int32 X = N.Cell % Wide, Y = N.Cell / Wide;
 		for (int32 K = 0; K < 8; ++K)
 		{
@@ -1948,12 +1968,12 @@ bool AVillageActor::FindWay(const FVector& From, const FVector& To, TArray<FVect
 			if (Cost >= Cells[I].Cost) continue;
 			Cells[I].Cost = Cost;
 			Cells[I].By = N.Cell;
-			Open.HeapPush({ Cost + 1.02f * (float)FVector::Dist2D(Q, To), I });
+			Open.HeapPush({ Cost, I });
 		}
 	}
-	if (End == INDEX_NONE) return false;
+	if (End == INDEX_NONE) { bMore = WayLooks <= 0; return INDEX_NONE; }
 	TArray<FVector> All;
-	All.Add(To);
+	All.Add(To[Which].Key);
 	for (int32 I = End; I != Start && I != INDEX_NONE; I = Cells[I].By) All.Add(Place(I));
 	Algo::Reverse(All);
 	// Of its cells only the corners matter.
@@ -1966,11 +1986,12 @@ bool AVillageActor::FindWay(const FVector& From, const FVector& To, TArray<FVect
 		At = All[J];
 		I = J + 1;
 	}
-	return true;
+	return Which;
 }
 
-bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Near, double Far, const TArray<FVector>& Not, FQuarry& Out) const
+bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Near, double Far, const TArray<FVector>& Not, FQuarry& Out, bool& bMore) const
 {
+	bMore = false;
 	if (!bReady || !World3.IsValid()) return false;
 	const auto IsOf = [&](const std::shared_ptr<Slab>& S, bool bTree) { return (uint8)(bTree ? Stock::Timber : S ? stockOf(mainStuff(*S)) : Stock::Count) == Of; };
 	TArray<TPair<double, FQuarry>> All;
@@ -1985,13 +2006,27 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 		Q.At = B.GetClosestPointTo(FVector(From.X, From.Y, B.GetCenter().Z));
 		const double High = Q.At.Z - GroundAt(Q.At);
 		if (High > 95.0 || High < -25.0) return;
-		Q.Stand = Q.At + (From - Q.At).GetSafeNormal2D() * 46.0;
+		if (FVector::Dist2D(Q.At, From) < 32.0)
+		{
+			// It stands on it: it takes an end that it can reach, or steps down first.
+			double Off = 1.0e9;
+			const FVector Middle = B.GetCenter(), Wide = B.GetExtent();
+			FVector Best = Middle;
+			for (const FVector2D& E : { FVector2D(1, 0), FVector2D(-1, 0), FVector2D(0, 1), FVector2D(0, -1), FVector2D(0, 0) })
+			{
+				const FVector P(Middle.X + 0.9 * E.X * Wide.X, Middle.Y + 0.9 * E.Y * Wide.Y, Middle.Z);
+				if (const double D = FMath::Abs(FVector::Dist2D(P, From) - 50.0); D < Off) { Off = D; Best = P; }
+			}
+			Q.At = Best;
+		}
+		const FVector Away = (From - Q.At).GetSafeNormal2D();
+		Q.Stand = Q.At + (Away.IsNearlyZero() ? FVector(1, 0, 0) : Away) * 46.0;
 		Add(Q, More);
 	};
 	for (int32 I = 0; I < Pieces.Num(); ++I)
 	{
 		const FPiece& P = Pieces[I];
-		if (!P.Part.IsValid() || I == Held || I == Underfoot || P.bTaken || !P.bFrozen || !IsOf(P.Slab, (bool)P.Tree) || P.Part->BodyInstance.GetBodyMass() <= 14.0) continue;
+		if (!P.Part.IsValid() || I == Held || I == Underfoot || P.bTaken || !P.bFrozen || !IsOf(P.Slab, (bool)P.Tree) || (P.Part->BodyInstance.GetBodyMass() <= 14.0 && P.Part->Bounds.SphereRadius <= 60.0)) continue;      // what it can carry it need not break
 		FQuarry Q; Q.Piece = I;
 		Lying(P.Part->Bounds.GetBox(), Q, 0.0);
 	}
@@ -2005,7 +2040,7 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 	for (size_t K = 0; K < P.panels.size(); ++K)
 	{
 		const Panel& Q = P.panels[K];
-		if (Q.fixed || FMath::Abs(Q.N.z) > 0.3 || Q.width < 30.0 || (uint8)stockOf(Q.core) != Of) continue;
+		if (Q.fixed || FMath::Abs(Q.N.z) > 0.3 || Q.width < 30.0 || (uint8)stockOf(mainStuff(Q)) != Of) continue;
 		if (FVector::DistSquared2D(Vec(Q.at(0.5 * Q.width, 0.0)), Near) > FMath::Square(Far + 0.5 * Q.width)) continue;
 		const Slab& S = World3->Parts.slabs[K];
 		const V3 Along = Plain(From) - Q.origin;
@@ -2028,7 +2063,7 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 		for (size_t K = 0; K < P.panels.size(); ++K)
 		{
 			const Panel& Q = P.panels[K];
-			if (Q.kind != Kind::Roof || Q.fixed || Q.width < 60.0 || FMath::Abs(Q.V.z) < 0.15 || (uint8)stockOf(Q.core) != Of) continue;
+			if (Q.kind != Kind::Roof || Q.fixed || Q.width < 60.0 || FMath::Abs(Q.V.z) < 0.15 || (uint8)stockOf(mainStuff(Q)) != Of) continue;
 			if (FVector::DistSquared2D(Vec(Q.at(0.5 * Q.width, 0.5 * Q.height)), Near) > FMath::Square(Far + 0.5 * (Q.width + Q.height))) continue;
 			const Slab& S = World3->Parts.slabs[K];
 			const bool bUp = Q.V.z > 0.0;
@@ -2052,7 +2087,7 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 		}
 	if (Of == (uint8)Stock::Timber)
 		for (size_t K = 0; K < P.plants.size(); ++K)
-			if (P.plants[K].type != PlantType::Bush && !Standing.Contains((int32)K))
+			if (P.plants[K].type != PlantType::Bush)
 			{
 				FQuarry Q; Q.Plant = (int32)K;
 				const FVector Foot = Vec(P.plants[K].at), To = (From - Foot).GetSafeNormal2D();
@@ -2062,13 +2097,14 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 			}
 	All.Sort([](const TPair<double, FQuarry>& A, const TPair<double, FQuarry>& B) { return A.Key < B.Key; });
 	// The nearest that one can stand before, on the land and not in a room, and rather one with a free way to it.
-	double Best = 1.0e9;
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(GolemQuarry), false);
 	if (const APlayerController* C = GetWorld()->GetFirstPlayerController()) if (C->GetPawn()) Q.AddIgnoredActor(C->GetPawn());
-	int32 Looked = 0, Ways = 0;
+	TArray<FQuarry> Good;
+	TArray<TPair<FVector, double>> Ends;
+	int32 Looked = 0;
 	for (const TPair<double, FQuarry>& A : All)
 	{
-		if (A.Key >= Best || ++Looked > 40) break;
+		if (++Looked > 40 || Good.Num() >= 24) break;
 		FQuarry W = A.Value;
 		FHitResult Hit;
 		if (W.bEave)
@@ -2087,15 +2123,17 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 			if (GetWorld()->LineTraceSingleByChannel(Hit, Eyes + FVector(0, 0, 30), Eyes - FVector(0, 0, 90), ECC_Pawn, Q) && FMath::Abs(Hit.ImpactPoint.Z - W.Stand.Z) > 30.0) continue;
 			if (GetWorld()->LineTraceTestByChannel(Eyes, Eyes + FVector(0, 0, 420), ECC_Visibility, Q)) continue;      // under a roof
 		}
-		// One that it can walk to, and by not too long a way.
-		if (IsWayFree(From, W.Stand)) W.Way = { W.Stand };
-		else if (++Ways > 3 || !FindWay(From, W.Stand, W.Way)) continue;
-		double Long = 0.0;
-		for (int32 I = 0; I < W.Way.Num(); ++I) Long += FVector::Dist2D(I ? W.Way[I - 1] : From, W.Way[I]);
-		const double Cost = A.Key + FMath::Max(0.0, Long - FVector::Dist2D(From, W.Stand));
-		if (Cost < Best) { Best = Cost; Out = W; }
+		else if (W.Plant != INDEX_NONE && !IsQuarryThere(W)) continue;
+		Good.Add(W);
+		Ends.Emplace(W.Stand, FMath::Max(0.0, A.Key - FVector::Dist2D(W.At, From)));
 	}
-	return Best < 1.0e9;
+	TArray<FVector> Way;
+	const int32 I = FindWay(From, Ends, Way, bMore);
+	if (static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("VillageGolemLog")); bLog && !bMore) UE_LOG(LogVillage, Log, TEXT("[Golems] %s: %d places, %d of them to stand before, %s; %d looks left"), *FString(nameOf((Stock)Of)), All.Num(), Good.Num(), I == INDEX_NONE ? TEXT("no way") : TEXT("a way"), WayLooks);
+	if (I == INDEX_NONE) return false;
+	Out = Good[I];
+	Out.Way = MoveTemp(Way);
+	return true;
 }
 
 double AVillageActor::RemoveTaken(int32 I, uint8& Of)
@@ -2344,7 +2382,14 @@ void AVillageActor::Tick(float DeltaTime)
 				C->SetPhysicsLinearVelocity(To * 55.0 + FVector(0.0, 0.0, 25.0));
 				C->SetPhysicsAngularVelocityInRadians(FVector::CrossProduct(FVector::UpVector, To) * 0.75);
 			}
-			if (Q.Still > 1.2) Freeze(I, true);
+			if (Q.Still > 1.2)
+			{
+				// Not while it leans on somebody: they will walk on.
+				const FBox Box = C->Bounds.GetBox().ExpandBy(3.0);
+				bool bOnSomeone = false;
+				for (TActorIterator<AVillageGolem> G(GetWorld()); G && !bOnSomeone; ++G) bOnSomeone = Box.Intersect(G->GetCapsuleComponent()->Bounds.GetBox());
+				if (bOnSomeone) Q.Still = 0.6; else Freeze(I, true);
+			}
 			else if (C->GetComponentLocation().Z < (bLand ? GroundAt(C->GetComponentLocation()) - 300.0 : GetWorld()->GetWorldSettings()->KillZ)) { UE_LOG(LogVillage, Warning, TEXT("A piece fell out of the world.")); RemovePiece(I); }
 		}
 		SleepClock = 0.0;

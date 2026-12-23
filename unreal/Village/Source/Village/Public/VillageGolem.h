@@ -26,6 +26,8 @@ namespace village
 	VILLAGE_API Stock stockOf(Material m);
 	/** What a broken piece mostly is: the tiles of a roof while they lie on it, and else what is inside. */
 	VILLAGE_API Material mainStuff(const Slab& piece);
+	/** What comes of a wall or a roof that is broken. */
+	VILLAGE_API Material mainStuff(const Panel& panel);
 	VILLAGE_API Material skinOf(Stock s);
 
 	/** Its parts, each a stiff piece that turns about a joint; the left one of a pair comes first. */

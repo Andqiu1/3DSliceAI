@@ -105,10 +105,11 @@ public:
 	void FindLight(const FVector& Near, double Far, double LeastKg, double MostKg, TArray<FLight>& Out, bool bWood = false) const;
 	/** For a worker golem: something of its stuff that it can stand before and strike.  What is loose comes before what stands. */
 	struct FQuarry { int32 Panel = INDEX_NONE, Piece = INDEX_NONE, Rest = INDEX_NONE, Plant = INDEX_NONE; FVector At = FVector::ZeroVector, Stand = FVector::ZeroVector, Eave = FVector::ZeroVector, Down = FVector::ZeroVector; bool bEave = false; TArray<FVector> Way; };     // a roof is out of reach: its worker strikes the wall below, and the eave above comes loose
-	bool FindQuarry(uint8 Stock, const FVector& From, const FVector& Near, double Far, const TArray<FVector>& Not, FQuarry& Out) const;
+	bool FindQuarry(uint8 Stock, const FVector& From, const FVector& Near, double Far, const TArray<FVector>& Not, FQuarry& Out, bool& bMore) const;       // bMore: it has not looked everywhere yet; ask again
 	bool IsQuarryThere(const FQuarry& Q) const;
-	/** A way for something small over the land, round walls and fences: the corners it goes by, the last of them where it ends.  False if there is none, or a very long one. */
-	bool FindWay(const FVector& From, const FVector& To, TArray<FVector>& Out) const;
+	/** A way for something small over the land, round walls and fences, to whichever of these places costs least (its way and its own number, in cm): which one,
+	 *  and the corners it goes by, the last of them where it ends.  INDEX_NONE if there is none, or a very long one. */
+	int32 FindWay(const FVector& From, const TArray<TPair<FVector, double>>& To, TArray<FVector>& Out, bool& bMore) const;
 	bool IsWayFree(const FVector& From, const FVector& To) const;
 	/** Takes away a piece that a golem carries.  What it weighed, and what it was of. */
 	double RemoveTaken(int32 Piece, uint8& Of);
@@ -188,6 +189,9 @@ protected:
 
 private:
 	friend class AVillageGolemKeeper;             // it takes loose pieces up and raises dust
+	struct FWayCell { double Until = -1.0; float Z = 0.0f; bool bFree = false; };
+	mutable TMap<FIntPoint, FWayCell> WayCells;        // where something small can walk, as far as anyone has looked
+	mutable int32 WayLooks = 0;
 	bool bLand = true;                         // a village; not a structure of somebody's own
 	TWeakObjectPtr<AVillageActor> Lender;      // another structure, whose textures these are, while it still makes them
 	AVillageActor* FindLender(bool bSameSeed) const;

@@ -412,11 +412,38 @@ static int live(const char* mindsPath, const char* bodyPath, double minutes)
 	return 0;
 }
 
+/** Whether the stuff of every golem can be had: what the walls and roofs of a few villages give, by kind, and what a whole one weighs in as. */
+static int stocks()
+{
+	size_t all[NumStocks] = {}, whole[NumStocks] = {};
+	for (uint64_t seed = 1; seed <= 12; ++seed)
+	{
+		Plan plan; plan.make(seed);
+		Structure s; s.make(plan);
+		for (size_t k = 0; k < plan.panels.size(); ++k)
+		{
+			const Panel& p = plan.panels[k];
+			if (p.fixed || (p.kind != Kind::Wall && p.kind != Kind::Roof && p.kind != Kind::Garden && p.kind != Kind::Fence)) continue;
+			const Stock a = stockOf(mainStuff(p));
+			if (a == Stock::Count) continue;
+			++all[(int)a];
+			whole[(int)a] += s.slabs[k].solids > 0 && stockOf(mainStuff(s.slabs[k])) == a;
+		}
+	}
+	for (int k = 0; k < NumStocks; ++k)
+	{
+		std::printf("%-12s %zu walls and roofs in 12 villages, %zu of them weigh in as that\n", nameOf((Stock)k), all[k], whole[k]);
+		check(all[k] > 0 && whole[k] > 0.5 * all[k], "a stuff that cannot be had", k, (double)all[k]);
+	}
+	return problems;
+}
+
 int main(int argc, char** argv)
 {
 	const std::string what = argc > 1 ? argv[1] : "bodies";
 	if (what == "same" && argc > 4) same(argv[2], argv[3], argv[4]);
 	else if (what == "live" && argc > 3) return live(argv[2], argv[3], argc > 4 ? std::atof(argv[4]) : 10);
+	else if (what == "stocks") stocks();
 	else if (what == "moves" && argc > 2) moves(argv[2]);
 	else bodies();
 	std::printf("%d problems\n", problems);

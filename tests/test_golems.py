@@ -94,6 +94,11 @@ def test_the_game_does_the_same(program, tmp_path):
     assert done.returncode == 0, done.stdout[-3000:]
 
 
+def test_every_stock_can_be_had(program):
+    done = subprocess.run([str(program), "stocks"], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout[-3000:]
+
+
 def test_bodies(program):
     done = subprocess.run([str(program), "bodies"], capture_output=True, text=True)
     assert done.returncode == 0, done.stdout[-3000:]

@@ -46,7 +46,20 @@ namespace village
 			for (const uint8_t c : p.cell) tiled += (c & Slab::Solid) && !(c & Slab::BareFront);
 			return 2 * tiled >= p.solids ? p.panel->front : p.panel->back;
 		}
+		if (p.layered(false) || p.layered(true))
+		{
+			// Plaster, if most of what can be seen of it is that.
+			int plaster = 0;
+			for (const uint8_t c : p.cell) if (c & Slab::Solid) plaster += (p.layered(false) && p.level(c, false) == 0) + (p.layered(true) && p.level(c, true) == 0);
+			if (plaster > 1.2 * p.solids) return p.layered(false) ? p.panel->front : p.panel->back;
+		}
 		return p.panel->core == Rock ? p.panel->front : p.panel->core;      // cut stone has rock inside
+	}
+	Material mainStuff(const Panel& p)
+	{
+		if (p.kind == Kind::Roof) return p.front;
+		if (p.kind == Kind::Wall && stuffOf(p.front).family == Family::Plaster && stuffOf(p.back).family == Family::Plaster) return p.front;
+		return p.core == Rock ? p.front : p.core;
 	}
 
 	namespace
