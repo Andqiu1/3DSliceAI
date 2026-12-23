@@ -746,4 +746,10 @@ the two copies, so regions made apart still agree exactly (tested at 0, 10^6 and
 and line layouts). The clean-up network is not run on these (each pixel already comes from one copy; it was trained
 on cross-faded copies). By eye: brick_floor, herringbone_concrete_tile_03, brick_pavement_03, brick_wall_005,
 patterned_brick_floor_02, grey_roof_tiles, white_sandstone_bricks, rectangular_parquet, oak_wood_planks lose their
-straight cuts; stone_tiles_03 (cobbles out of step from copy to copy) and roof_09 still show a few cut pieces.
+straight cuts; stone_tiles_03 (cobbles out of step from copy to copy) and roof_09 still showed a few cut pieces.
+Then cells choose their copy: even cells of even rows keep their hashed source; the others, in a fixed order, try 8
+hashed sources and keep the one whose seams with the neighbours already fixed cost least (odd columns: left and
+right; odd rows: the rows above and below). Each choice depends on a bounded set of cells, so regions still agree.
+The cobbles then come out whole and in step. Cost: about 4x slower (some 2 s per 600 px region on the CPU).
+Sheet: runs/refine/seams.jpg (before | now at x = 10^6). Left: one cut tile in herringbone_concrete_tile_03, some
+rows of roof_09 out of step.

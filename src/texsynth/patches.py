@@ -989,6 +989,7 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
 
 
 QUILT_FEATHER = 2.0        # px either side of a min-cost seam over which the two copies cross-fade
+QUILT_TRIES = 8            # sources a quilted cell between fixed neighbours tries, keeping the one that meets them best
 QUILT_BAND = 0.25          # quilted cells overlap by this fraction of their size either side (room to go round a stone)
 
 
@@ -1037,22 +1038,56 @@ def _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0,
     phase = lambda j: int(_hash_vals(base, 6, one(j))[0] % _U(sw))
     cache, vcache, ecache = {}, {}, {}
 
+    def cand(i, j, k):          # the k-th source cell (i, j) may take (k = 0: the one the plain layout gives it)
+        b = base if k == 0 else _hash_vals(base, 7, one(k))[0]
+        ia, ja = one(i), one(j)
+        ox, oy = i * sw + shift(j), j * sh
+        sx, sy = _sources(b, ia, ja, one(ox), one(oy), (H, W), lattice, sw, margin + pad, lines, size_y=sh,
+                          margin_y=my + pad)
+        n = int(_hash_vals(b, 5, ia, ja)[0] % _U(len(views))) if len(views) > 1 else 0
+        exv, off = views[n]
+        if n:
+            sx, sy = _sources(b, ia, ja, sx, sy, exv.shape[:2], lattice, sw, margin + pad, lines, off,
+                              size_y=sh, margin_y=my + pad)
+        return (exv, int(sx[0]), int(sy[0]), ox, oy)
+
+    def path_cost(E):
+        p = _dp_path(E)
+        return float(E[np.arange(len(p)), p].mean())
+
     def src(i, j):
+        """Cells of even rows and even columns keep their hashed source. The others, in a fixed order, try
+        QUILT_TRIES and keep the one whose seams with the neighbours already fixed cost least (odd columns: left
+        and right; odd rows: the rows above and below), so each choice depends on a bounded set of cells."""
         if (i, j) not in cache:
-            ia, ja = one(i), one(j)
-            ox, oy = i * sw + shift(j), j * sh
-            sx, sy = _sources(base, ia, ja, one(ox), one(oy), (H, W), lattice, sw, margin + pad, lines, size_y=sh,
-                              margin_y=my + pad)
-            n = int(_hash_vals(base, 5, ia, ja)[0] % _U(len(views))) if len(views) > 1 else 0
-            exv, off = views[n]
-            if n:
-                sx, sy = _sources(base, ia, ja, sx, sy, exv.shape[:2], lattice, sw, margin + pad, lines, off,
-                                  size_y=sh, margin_y=my + pad)
-            cache[(i, j)] = (exv, int(sx[0]), int(sy[0]), ox, oy)
+            if j % 2 == 0 and i % 2 == 0:
+                cache[(i, j)] = cand(i, j, 0)
+                return cache[(i, j)]
+            best = None
+            for k in range(QUILT_TRIES):
+                c = cand(i, j, k)
+                ox = c[3]
+                Y = np.arange(j * sh - my, (j + 1) * sh + my, dtype=np.int64)
+                cost = 0.0
+                if i % 2:
+                    for nb, x in ((i - 1, ox), (i + 1, ox + sw)):
+                        X = np.arange(x - margin + cf, x + margin - cf, dtype=np.int64)
+                        cost += path_cost(_cost(vals(nb, j, X, Y), sample(c, X, Y)))
+                if j % 2:
+                    X = np.arange(ox, ox + sw, dtype=np.int64)
+                    for nj, jb in ((j - 1, j), (j + 1, j + 1)):
+                        Yb = band(jb)
+                        cost += path_cost(_cost(row(nj, X, Yb)[0], sample(c, X, Yb)).T)
+                if best is None or cost < best[0]:
+                    best = (cost, c)
+            cache[(i, j)] = best[1]
         return cache[(i, j)]
 
     def vals(i, j, X, Y):
-        exv, sx, sy, ox, oy = src(i, j)
+        return sample(src(i, j), X, Y)
+
+    def sample(c, X, Y):
+        exv, sx, sy, ox, oy = c
         px = np.clip(sx + X - ox, 0, exv.shape[1] - 1)
         py = np.clip(sy + Y - oy, 0, exv.shape[0] - 1)
         return exv[py[:, None], px[None, :]].astype(np.float64)
