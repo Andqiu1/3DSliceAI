@@ -606,7 +606,7 @@ void AVillageController::FeelAhead(const FVector& Eyes, const FVector& Way)
 	bCanGrip = G.What != EVillageGrip::Nothing && G.What != EVillageGrip::TooHeavy;
 	switch (G.What)
 	{
-	case EVillageGrip::PickUp: Hint = FString::Printf(TEXT("Pick up (%.0f kg)"), FMath::Max(1.0, G.Kg)) + Worth(G.Kg); break;
+	case EVillageGrip::PickUp: Hint = (G.Kg < 1.0 ? FString::Printf(TEXT("Pick up (%.1f kg)"), G.Kg) : FString::Printf(TEXT("Pick up (%.0f kg)"), G.Kg)) + Worth(G.Kg); break;
 	case EVillageGrip::TooHeavy: Hint = G.Piece != INDEX_NONE ? FString::Printf(TEXT("Too heavy to lift (%.0f kg)     right click: push"), G.Kg) : FString(TEXT("Too heavy to pull out")); break;
 	case EVillageGrip::Open: Hint = TEXT("Open"); break;
 	case EVillageGrip::Shut: Hint = TEXT("Shut"); break;
@@ -2344,8 +2344,9 @@ void AVillageController::TourTick(float DeltaTime)
 			}, UE::Tasks::ETaskPriority::BackgroundNormal);
 		});
 	}
-	// -VillageFilm: every other frame of a film is kept, for a run with a fixed time step.
-	if (static const bool bFilm = FParse::Param(FCommandLine::Get(), TEXT("VillageFilm")); bFilm && bFilming && !FScreenshotRequest::IsScreenshotRequested())
+	// -VillageFilm: every other frame of a film is kept, for a run with a fixed time step; with -VillageFilmAll of whatever is done.
+	static const bool bAll = FParse::Param(FCommandLine::Get(), TEXT("VillageFilmAll"));
+	if (static const bool bFilm = FParse::Param(FCommandLine::Get(), TEXT("VillageFilm")); bFilm && (bFilming || (bAll && Tour.Step > 1)) && !FScreenshotRequest::IsScreenshotRequested())
 	{
 		static int32 Frame = 0;
 		if (++Frame % 2) FScreenshotRequest::RequestScreenshot(Tour.Folder / TEXT("Film") / FString::Printf(TEXT("%05d.jpg"), Frame / 2), false, false);

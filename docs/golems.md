@@ -11,7 +11,7 @@ What you break in the village can be picked up, banked by weight, and turned int
 5. Golems come along with you. **G** tells them to stay about where you stand, and G again to come along.
 6. With empty hands (**4**), a left click picks a golem up and puts it down again, and a right click throws it, or pushes one that stands. **F** while you hold one turns it back into **all** that it cost, 100 or 500 kg.
 
-At most 20 golems live at once, and at most 5 of them are workers. The bank and the golems are kept in `Saved/Village/golems.json` and come along into every village.
+At most 20 golems live at once, and at most 5 of them are workers. The bank and the golems are kept in `Saved/Village/golems.json` and come along into every village. If another program holds that file when the game starts, nothing is written over it, and the game says so.
 
 **Workers** look for their own stuff within about 26 m of the others, walls and loose pieces alike, strike it and bring what comes off into the bank, for four fifths of its weight as with you. Their tool goes by the stuff:
 
@@ -100,6 +100,6 @@ python scripts/train_golem_body.py --out models/golem_body --minutes 8 --device 
 python scripts/train_golems.py --body models/golem_body/body.pt --out models/golems --minutes 170 --teach 60 --device gpu
 ```
 
-They write `golembody.bin` and `golems.bin`, which go to `models/village/`; `scripts/export_unreal_village.py` brings them into the game. `report.json` says how often each kind did what.
+They write `golembody.bin` and `golems.bin`, which go to `models/village/`; `scripts/export_unreal_village.py` brings them into the game. `report.json` says how often each kind did what. To go on from what there is: `--init models/golems/minds.pt --lead 0 --teach 0 --anchor 0.4 --anchor-end 0.35`. The numbers in the log are those of golems that try things out; what they do when they mean it is better, and has to be measured apart.
 
 The rules exist twice: in Python for the training and in `VillageGolemMind.cpp` for the game. Change both together. `python -m pytest tests/test_golems.py` compiles the C++, compares the two step by step, and lets the trained ones live together for ten minutes. A change of the body's movements needs the body network trained again, and then the minds, since they fight and lift with it.

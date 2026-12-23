@@ -166,14 +166,34 @@ struct FVillageWorld
 	}
 	static TArray<FVillageBox> BoxesOf(const Slab& S, const V3& Origin, int Most, double Shrink)
 	{
+		const Panel& P = *S.panel;
+		if (S.loose)
+		{
+			// Where only one leaf of a wall came off, a piece is half as thick, and it may be so only in part.
+			constexpr uint8_t Both = Slab::HalfFront | Slab::HalfBack;
+			int Of[4] = {};
+			for (const uint8_t C : S.cell) if (C & Slab::Solid) ++Of[(C & Both) / Slab::HalfFront];
+			if (Of[1] || Of[2])
+			{
+				TArray<FVillageBox> All;
+				for (int K = 0; K < 3; ++K)
+				{
+					if (!Of[K]) continue;
+					Slab Part = S;
+					Part.loose = false;
+					for (uint8_t& C : Part.cell) if ((C & Both) / Slab::HalfFront != K) C &= ~Slab::Solid;
+					All.Append(BoxesOf(Part, Origin, Most, Shrink, K == 1 ? 0.5 * P.thick : 0.0, K == 2 ? 0.5 * P.thick : P.thick));
+				}
+				if (All.Num()) return All;
+			}
+		}
+		return BoxesOf(S, Origin, Most, Shrink, 0.0, P.thick);
+	}
+	static TArray<FVillageBox> BoxesOf(const Slab& S, const V3& Origin, int Most, double Shrink, double T0, double T1)
+	{
 		std::vector<BoxShape> Shapes;
 		S.boxes(Shapes, Most);
 		const Panel& P = *S.panel;
-		// A piece of one leaf of a wall is only half as thick.
-		double T0 = 0.0, T1 = P.thick;
-		if (S.loose)
-			for (const uint8_t C : S.cell)
-				if (C & Slab::Solid) { if (C & Slab::HalfBack) T1 = 0.5 * P.thick; if (C & Slab::HalfFront) T0 = 0.5 * P.thick; break; }
 		const FQuat Turn = FRotationMatrix::MakeFromXY(Vec(P.U), Vec(P.V)).ToQuat();
 		TArray<FVillageBox> Out;
 		for (const BoxShape& B : Shapes)
@@ -337,7 +357,9 @@ struct FVillageWorld
 		Q.slab->mesh(Origin, false, M);
 		N.Mesh = FVillageMeshData::From(M);
 		N.Boxes = BoxesOf(*Q.slab, Origin, 16, 0.6);      // with fewer, ragged pieces reach out of their boxes and into each other
-		N.Volume = Q.slab->volume() * (Leaf ? 0.5 : 1.0);
+		int Halves = 0;
+		for (const uint8_t C : Q.slab->cell) Halves += (C & Slab::Solid) && (C & (Slab::HalfFront | Slab::HalfBack));
+		N.Volume = Q.slab->volume() * (1.0 - 0.5 * Halves / FMath::Max(1, Q.slab->solids));
 		return N;
 	}
 	static void AddPieces(const Outcome& O, const FVector& Way, uint64 Salt, FVillageNews& News)
@@ -2498,7 +2520,7 @@ void AVillageActor::Tick(float DeltaTime)
 				const FBox Box = C->Bounds.GetBox().ExpandBy(3.0);
 				bool bOnSomeone = false;
 				for (TActorIterator<AVillageGolem> G(GetWorld()); G && !bOnSomeone; ++G) bOnSomeone = Box.Intersect(G->GetCapsuleComponent()->Bounds.GetBox());
-				if (bOnSomeone) Q.Still = 0.6; else Freeze(I, true);
+				if (bOnSomeone || AreWallsBusy()) Q.Still = 0.6; else if (!PushApart(I)) Freeze(I, true);
 			}
 			else if (C->GetComponentLocation().Z < (bLand ? GroundAt(C->GetComponentLocation()) - 300.0 : GetWorld()->GetWorldSettings()->KillZ)) { UE_LOG(LogVillage, Warning, TEXT("A piece fell out of the world.")); RemovePiece(I); }
 		}
@@ -2637,8 +2659,10 @@ void AVillageActor::TickBumps(double Now)
 		}
 		if (Q.bPassing || Now - Q.Bump < 0.8 || Now - LastBump < 0.22 || GetWorld()->GetTimeSeconds() - Q.Born < 0.3) continue;      // what the own blow throws up is no surprise
 		const FVector Speed = Q.Speed;                                        // a frame ago, before it bounced
-		const FVector Off = Body - C->Bounds.Origin;
-		if (Speed.SizeSquared() < 260.0 * 260.0 || (Speed | Off) <= 0.0 || C->Bounds.GetBox().Max.Z < Body.Z - Half + 35.0 || !MeetsBody(Body, Radius + 5.0f, Half + 5.0f, C)) continue;
+		const FVector Off = Body - C->Bounds.Origin, Is = C->GetPhysicsLinearVelocity();
+		// What has just bounced may have gone some way off again within this very frame.
+		const float Near = 5.0f + ((Speed - Is).SizeSquared() > 150.0 * 150.0 ? FMath::Min(30.0, Is.Size() * GetWorld()->GetDeltaSeconds()) : 0.0);
+		if (Speed.SizeSquared() < 260.0 * 260.0 || (Speed | Off) <= 0.0 || C->Bounds.GetBox().Max.Z < Body.Z - Half + 35.0 || !MeetsBody(Body, Radius + Near, Half + Near, C)) continue;
 		Q.Bump = LastBump = Now;
 		OnBumped.Broadcast(C->Bounds.Origin, Speed, C->GetMass());
 	}
@@ -2779,22 +2803,75 @@ bool AVillageActor::FindShutter(int32 House, int32 Skip, double Distance, FTrans
 	return false;
 }
 
+/** Whether a place in the world, given as it lay when the slab was whole, is inside it, more than just at its skin. */
+static bool IsInside(const Slab& S, const V3& At)
+{
+	const Panel& P = *S.panel;
+	const V3 D = At - P.origin;
+	const int I = (int)std::floor(D.dot(P.U) / Cell) - S.oi, J = (int)std::floor(D.dot(P.V) / Cell) - S.oj;
+	if (!S.solid(I, J)) return false;
+	const uint8_t C = S.cell[(size_t)J * S.w + I];
+	const double T0 = C & Slab::HalfFront ? 0.5 * P.thick : 0.0, T1 = C & Slab::HalfBack ? 0.5 * P.thick : P.thick, W = -D.dot(P.N), Skin = FMath::Min(2.0, 0.3 * (T1 - T0));
+	return W > T0 + Skin && W < T1 - Skin;
+}
+
+/** Places in a piece as it lies now, three in every cell. */
+static void SpotsOf(const Slab& S, const FTransform& Place, const FVector& Origin, TArray<FVector>& Spots)
+{
+	const Panel& P = *S.panel;
+	for (int J = 0; J < S.h; ++J) for (int I = 0; I < S.w; ++I)
+		if (S.solid(I, J))
+		{
+			const uint8_t F = S.cell[(size_t)J * S.w + I];
+			const double T0 = F & Slab::HalfFront ? 0.5 * P.thick : 0.0, T1 = F & Slab::HalfBack ? 0.5 * P.thick : P.thick;
+			for (const double W : { 0.2, 0.5, 0.8 }) Spots.Add(Place.TransformPosition(Vec(P.at((I + S.oi + 0.5) * Cell, (J + S.oj + 0.5) * Cell, FMath::Lerp(T0, T1, W))) - Origin));
+		}
+}
+
+/** A piece that comes to rest inside another: both are woken and pushed apart, a few times at most.  Whether it was. */
+bool AVillageActor::PushApart(int32 I)
+{
+	// No reference into the list: what is woken here may join it.
+	UVillageMeshComponent* C = Pieces[I].Part.Get();
+	const std::shared_ptr<Slab> Mine = Pieces[I].Slab;
+	const FVector Zero = Pieces[I].Origin;
+	const double Kg = Pieces[I].Kg;
+	if (!C || !Mine || Pieces[I].Apart >= 6 || Pieces[I].bUnderfoot) return false;
+	TArray<FVector> Spots;
+	const FBox Box = C->Bounds.GetBox();
+	bool bAny = false;
+	for (int32 K = 0; K < Pieces.Num(); ++K)
+	{
+		UVillageMeshComponent* O = Pieces[K].Part.Get();
+		if (K == I || K == Held || Pieces[K].bUnderfoot || !O || !Pieces[K].Slab || Pieces[K].bTaken || !O->Bounds.GetBox().Intersect(Box)) continue;
+		if (!Spots.Num()) SpotsOf(*Mine, C->GetComponentTransform(), Zero, Spots);
+		const FTransform There = O->GetComponentTransform();
+		int32 In = 0;
+		FVector Mid = FVector::ZeroVector;
+		for (const FVector& X : Spots) if (IsInside(*Pieces[K].Slab, Plain(There.InverseTransformPosition(X) + Pieces[K].Origin))) { ++In; Mid += X; }
+		if (In < 6 && In * 25 < Spots.Num()) continue;
+		// Away from the place where they meet, and a little up, the lighter one faster.
+		const FBox Was = O->Bounds.GetBox();
+		Freeze(K, false);
+		WakeOn(Was);
+		Mid /= In;
+		FVector Way = (C->GetCenterOfMass() - Mid).GetSafeNormal() - (O->GetCenterOfMass() - Mid).GetSafeNormal();
+		if (!Way.Normalize()) Way = FVector::UpVector;
+		const double Share = Pieces[K].Kg / FMath::Max(0.1, Pieces[K].Kg + Kg);
+		C->SetPhysicsLinearVelocity(Way * (90.0 * Share) + FVector(0, 0, 25.0));
+		O->SetPhysicsLinearVelocity(Way * (-90.0 * (1.0 - Share)));
+		Pieces[K].Still = 0.0;
+		bAny = true;
+	}
+	if (bAny) { ++Pieces[I].Apart; Pieces[I].Still = 0.0; }
+	return bAny;
+}
+
 void AVillageActor::CountClipping(int32& Each, int32& Built) const
 {
 	Each = Built = -1;
 	if (!World3.IsValid() || Running.IsValid()) return;
 	Each = Built = 0;
-	/** Whether a place in the world, given as it lay when the slab was whole, is inside it, more than just at its skin. */
-	const auto Inside = [](const Slab& S, const V3& At)
-	{
-		const Panel& P = *S.panel;
-		const V3 D = At - P.origin;
-		const int I = (int)std::floor(D.dot(P.U) / Cell) - S.oi, J = (int)std::floor(D.dot(P.V) / Cell) - S.oj;
-		if (!S.solid(I, J)) return false;
-		const uint8_t C = S.cell[(size_t)J * S.w + I];
-		const double T0 = C & Slab::HalfFront ? 0.5 * P.thick : 0.0, T1 = C & Slab::HalfBack ? 0.5 * P.thick : P.thick, W = -D.dot(P.N), Skin = FMath::Min(2.0, 0.3 * (T1 - T0));
-		return W > T0 + Skin && W < T1 - Skin;
-	};
 	for (int32 A = 0; A < Pieces.Num(); ++A)
 	{
 		const UVillageMeshComponent* C = Pieces[A].Part.Get();
@@ -2804,25 +2881,30 @@ void AVillageActor::CountClipping(int32& Each, int32& Built) const
 		const FTransform Place = C->GetComponentTransform();
 		const FBox Box = C->Bounds.GetBox();
 		TArray<FVector> Spots;
-		for (int J = 0; J < S.h; ++J) for (int I = 0; I < S.w; ++I)
-			if (S.solid(I, J))
-			{
-				const uint8_t F = S.cell[(size_t)J * S.w + I];
-				const double T0 = F & Slab::HalfFront ? 0.5 * P.thick : 0.0, T1 = F & Slab::HalfBack ? 0.5 * P.thick : P.thick;
-				for (const double W : { 0.2, 0.5, 0.8 }) Spots.Add(Place.TransformPosition(Vec(P.at((I + S.oi + 0.5) * Cell, (J + S.oj + 0.5) * Cell, FMath::Lerp(T0, T1, W))) - Pieces[A].Origin));
-			}
+		SpotsOf(S, Place, Pieces[A].Origin, Spots);
 		bool bEach = false, bBuilt = false;
 		for (int32 K = 0; K < Pieces.Num() && !bEach; ++K)
 		{
 			const UVillageMeshComponent* O = Pieces[K].Part.Get();
 			if (K == A || !O || !Pieces[K].Slab || !O->Bounds.GetBox().Intersect(Box)) continue;
 			const FTransform There = O->GetComponentTransform();
-			for (const FVector& X : Spots) if (Inside(*Pieces[K].Slab, Plain(There.InverseTransformPosition(X) + Pieces[K].Origin))) { bEach = true; break; }
+			int32 In = 0;
+			for (const FVector& X : Spots) In += IsInside(*Pieces[K].Slab, Plain(There.InverseTransformPosition(X) + Pieces[K].Origin));
+			if (!In) continue;
+			bEach = true;
+			const FPiece &P1 = Pieces[A], &P2 = Pieces[K];
+			UE_LOG(LogVillage, Log, TEXT("A piece of %.1f kg (panel kind %d, born %.2f, %s%s) is with %d of its %d places in one of %.1f kg (kind %d, born %.2f, %s%s), at %s."), P1.Kg, (int32)P.kind, P1.Born, P1.bFrozen ? TEXT("still") : TEXT("loose"), P1.bThrough ? TEXT(", leaving its wall") : TEXT(""), In, Spots.Num(),
+				P2.Kg, (int32)Pieces[K].Slab->panel->kind, P2.Born, P2.bFrozen ? TEXT("still") : TEXT("loose"), P2.bThrough ? TEXT(", leaving its wall") : TEXT(""), *C->Bounds.Origin.ToCompactString());
 		}
 		for (int32 K = 0; K < (int32)World3->Parts.slabs.size() && !bBuilt; ++K)      // the last body is the rim of the map
 		{
 			if (!Bodies[K] || !Bodies[K]->Bounds.GetBox().Intersect(Box)) continue;
-			for (const FVector& X : Spots) if (Inside(World3->Parts.slabs[K], Plain(X))) { bBuilt = true; break; }
+			int32 In = 0;
+			for (const FVector& X : Spots) In += IsInside(World3->Parts.slabs[K], Plain(X));
+			if (!In) continue;
+			bBuilt = true;
+			UE_LOG(LogVillage, Log, TEXT("A piece of %.1f kg (kind %d, born %.2f, %s) is with %d of its %d places in panel %d (kind %d%s), at %s."), Pieces[A].Kg, (int32)P.kind, Pieces[A].Born,
+				Pieces[A].bFrozen ? TEXT("still") : TEXT("loose"), In, Spots.Num(), K, (int32)World3->ThePlan.panels[K].kind, Pieces[A].Slab->panel == &World3->ThePlan.panels[K] ? TEXT(", its own") : TEXT(""), *C->Bounds.Origin.ToCompactString());
 		}
 		Each += bEach; Built += bBuilt;
 	}

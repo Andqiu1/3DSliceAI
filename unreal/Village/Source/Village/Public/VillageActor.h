@@ -204,6 +204,7 @@ private:
 		std::shared_ptr<village::TreePart> Tree;   // a tree, with leaves that hang on it
 		TWeakObjectPtr<UVillageMeshComponent> Leaves;
 		FVector Along = FVector::ZeroVector;       // the way its trunk points, if it has one
+		int32 Apart = 0;                           // how often it was pushed out of another
 		int32 Blows = 0, Leaned = 0;               // how often it has broken what it fell on, and slid on because it leaned
 		double Bump = -9.0;
 		FVector Origin = FVector::ZeroVector;      // where its zero lay when it was still in the wall
@@ -345,6 +346,7 @@ private:
 	int32 AddPiece(const struct FVillageNewPiece& New, const FTransform& From, const FVector& Speed);
 	void RemovePiece(int32 Index);
 	void Freeze(int32 Index, bool bOn);
+	bool PushApart(int32 I);
 	void WakeOn(const FBox& Was);                 // what lay on something that has gone or changed moves again
 	void TickCrumbs(float DeltaTime);
 	void AddDust(const FVector& At, const FVector& Out, int32 Of, double Much);

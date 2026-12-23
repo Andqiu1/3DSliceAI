@@ -192,7 +192,7 @@ With `-VillageTour` the game plays itself: it walks, gives one part of each kind
 
 With `-VillageTour -VillageFaces` it stands before one wall, roof and floor of each kind without striking and takes pictures head-on and aslant, in about a minute.
 
-With `-VillageTour -VillageDeeds` it fells trees, cuts bushes, breaks fences and ground floors, takes up pieces that fell by themselves, opens doors, pulls bricks out, throws them, is put into the middle of twelve walls and has pieces of wall fall on its head, and the log says what went badly. `-VillageOnlyDeeds` stops after that.
+With `-VillageTour -VillageDeeds` it fells trees, cuts bushes, breaks fences and ground floors, takes up pieces that fell by themselves, opens doors, pulls bricks out, throws them, is put into the middle of twelve walls and has pieces of wall fall on its head, and the log says what went badly. `-VillageOnlyDeeds` stops after that. `-VillageDeed=tree+clip` does only these, `-VillageHeaps=24` walks over so many heaps of rubble, and `-VillageFilm -VillageFilmAll` keeps every other frame as a picture, for a film.
 
 With `-VillageTour -VillageFeet` the player's own body goes in at every door, up every stair and along every lane, about five minutes a village, and the log says where it was stopped and by what. A door that was left shut it breaks open with the axe. `-VillageFeetOnly=door+stai` leaves out the lanes.
 
