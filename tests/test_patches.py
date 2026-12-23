@@ -356,7 +356,9 @@ def _courses(x, y, bw=64, bh=26.6, joint=3):
     """A running bond whose courses are not a whole number of px tall (as in photos)."""
     row = np.floor(y / bh)
     xs = x + (row % 2) * (bw // 2)
-    img = 0.35 + 0.25 * np.sin(xs * 0.37 + row * 1.7) ** 2
+    k = np.floor_divide(xs, bw)
+    img = 0.3 + 0.35 * np.mod(np.sin(k * 12.9898 + row * 78.233) * 43758.5453, 1.0)    # each brick its own shade
+    img = img + 0.06 * (np.mod(np.sin(x * 12.9898 + y * 78.233) * 43758.5453, 1.0) - 0.5)  # and grain
     img = np.where((y - row * bh < joint) | (xs % bw < joint), 0.92, img)
     return np.repeat(img[..., None], 3, axis=2).astype(np.float32)
 
@@ -381,3 +383,34 @@ def test_cell_rows_meet_on_the_courses(origin):
     starts = rows[np.r_[True, np.diff(rows) > 1]]
     assert len(starts) >= 280 // 27 - 1
     assert np.all(np.abs(np.diff(starts) - 26.6) <= 2.5)
+
+
+@pytest.mark.parametrize("origin", [(5, 9), (1_000_003, 77)])
+def test_a_regular_bond_is_cut_along_its_joints(origin):
+    """In a regular running bond the cells' borders follow each course's vertical joints (a staircase), so no
+    brick is cut: every run of brick between two mortar columns is a whole brick long."""
+    from texsynth.patches import joints_for
+    y, x = np.mgrid[0:512, 0:512]
+    ex = _courses(x + 7, y + 4)
+    lat = ((64.0, 0.0), (32.0, 26.6))
+    j = joints_for(ex, lat, target=96)
+    assert j is not None and "K" in j
+    x0, y0 = origin
+    out = patch_region(ex, 5, x0, y0, 400, 260, lattice=lat, size=96, margin=16, preserve=0.0, joints=j)
+    mortar = out[..., 0] > 0.9
+    gaps = []
+    for r in np.flatnonzero(mortar.mean(1) < 0.2)[::3]:              # rows through bricks
+        cols = np.flatnonzero(mortar[r])
+        starts = cols[np.r_[True, np.diff(cols) > 1]]
+        starts = starts[starts > 0]                                   # not a joint cut off by the region's edge
+        gaps += list(np.diff(starts))                                 # from one vertical joint to the next
+    gaps = np.array(gaps)
+    assert len(gaps) > 50 and np.all(np.abs(gaps - 64) <= 3)
+    # and no brick is two bricks: away from its joints (the cross-fade) each brick is one shade
+    for r in np.flatnonzero(mortar.mean(1) < 0.2)[::3]:
+        cols = np.flatnonzero(mortar[r])
+        starts = cols[np.r_[True, np.diff(cols) > 1]]
+        starts = starts[starts > 0]
+        for a, b in zip(starts[:-1], starts[1:]):
+            inner = out[r, a + 14:b - 11, 0]
+            assert abs(inner[:8].mean() - inner[-8:].mean()) < 0.03

@@ -721,3 +721,13 @@ brick_wall_12, factory_brick, whitewashed_brick, double_brick_floor, the linoleu
 patterned_paving. Sheet: `runs/refine/courses.jpg`. No more horizontal cuts through bricks; some vertical cuts
 between two bricks of a course remain.
 
+**Staircase cells for regular bonds.** In a regular bond the vertical joints fall every brick length in each
+course, shifted by the stagger from one course to the next. `_bond_for` finds their phase (the share of predicted
+joints that stand out, within 4 px, against a typical phase; ties to the strongest joints; with no stagger they must
+stand out nearly everywhere, which rejects brick_wall_04's irregular bond). Cells then cut along them as a staircase:
+each copy starts on a course joint and on one of that course's vertical joints, so its joints fall on its cell's
+borders in every course (no world coordinate enters), with an 8 px cross-fade. Used on brick_wall_11,
+whitewashed_brick, factory_brick, the linoleum; brick_wall_04, brick_wall_12, roofs and slates keep course rows with
+wide fades across. On a synthetic bond with a shade per brick, 0 of 385 bricks are cut (149 with course rows alone).
+Still cut: brick_wall_04, whose vertical joints follow no regular stagger.
+

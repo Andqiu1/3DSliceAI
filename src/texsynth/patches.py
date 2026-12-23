@@ -284,7 +284,12 @@ def joints_for(rgb, lattice, lines=((), ()), target=256):
         axes.append((period, js))
     (ty, ys), (tx, xs) = axes
     if xs is None:
-        return _rows_for(vecs, ty, ys, H, target)
+        rows = _rows_for(vecs, ty, ys, H, target)
+        if rows is not None:
+            bond = _bond_for(rgb, rows, target)
+            if bond is not None and bond["K"] + 2 * rows["length"] + 2 * JOINT_MARGIN < W - 1:
+                rows.update(bond)
+        return rows
     lam = []
     for v in vecs:
         u = np.array([v[0] / tx, v[1] / ty])
@@ -320,7 +325,77 @@ def _rows_for(vecs, ty, ys, H, target):
     if not vs:
         return None
     return dict(mode="rows", ys=tuple(int(y) for y in ys), starts=tuple(vs), ky=ky, h=h, stagger=stagger,
-                length=float(length), margin=m)
+                length=float(length), margin=m, ty=float(ty))
+
+
+BOND_RUN = 0.85            # share of a bond's vertical joints (each course's) that stand out (by 0.3 of the best
+                           # phase's mean contrast) where the bond puts them
+BOND_GAIN = 0.15           # ... this much more often than at a typical phase
+BOND_STRAIGHT = 0.97       # with no stagger the joints should line up from course to course; they must then stand
+                           # out nearly everywhere (an irregular bond, brick_wall_04, has no regular stagger at all)
+BOND_TOL = 4               # px a real wall's joint may wander from where the bond puts it
+
+
+def _bond_hits(h, ys, L, st, e0):
+    """Signed contrast of each vertical joint the bond (phase e0) predicts, best within BOND_TOL px: (n, 2) of the
+    lightest and darkest."""
+    W = h.shape[1]
+    off = max(4, int(L / 6))
+    out = []
+    for v in range(len(ys) - 1):
+        a, b = ys[v] + 3, ys[v + 1] - 3
+        if b - a < 4:
+            continue
+        p = h[a:b].mean(0)
+        for x in np.arange(np.mod(e0 + st * v, L), W, L):
+            x = int(round(x))
+            if x - off - BOND_TOL >= 1 and x + off + BOND_TOL < W - 1:
+                d = [p[x + t - 1:x + t + 2].mean() - 0.5 * (p[x + t - off] + p[x + t + off])
+                     for t in range(-BOND_TOL, BOND_TOL + 1)]
+                out.append((max(d), min(d)))
+    return np.array(out).reshape(-1, 2)
+
+
+def _bond_for(rgb, rows, target):
+    """The vertical joints of a bond: when in every course they fall every `length` px, shifted by the stagger
+    from course to course (to within BOND_TOL px), their phase e0 in the photo's first course and the cell width
+    (whole bricks). Cells then cut along them as a staircase. None when no phase stands out."""
+    g = np.asarray(rgb, np.float64).mean(-1)
+    h = g - _blur(g, 6.0)
+    ys, L, st = rows["ys"], rows["length"], rows["stagger"]
+    cs = [(e0, _bond_hits(h, ys, L, st, e0)) for e0 in np.arange(0.0, L, 2.0)]
+    if any(len(c) == 0 for _, c in cs):
+        return None
+    top = max(max(c[:, 0].mean(), -c[:, 1].mean()) for _, c in cs)     # the strongest phase's mean contrast
+    if top <= 0:
+        return None
+    rates = [(max(np.mean(c[:, 0] > 0.3 * top), np.mean(-c[:, 1] > 0.3 * top)), e0) for e0, c in cs]
+    means = {e0: max(c[:, 0].mean(), -c[:, 1].mean()) for e0, c in cs}
+    hit, e0 = max(rates, key=lambda r: (round(r[0], 2), means[r[1]]))     # ties: the strongest joints
+    typical = float(np.median([r for r, _ in rates]))
+    straight = min(np.mod(st, L), L - np.mod(st, L)) < 4.0
+    if hit < (BOND_STRAIGHT if straight else BOND_RUN) or hit - typical < BOND_GAIN:
+        return None
+    k = max(1, int(round(target / L)))
+    return dict(e0=float(e0), K=float(k * L))
+
+
+def _bond_sources(base, i, j, joints, W, margin):
+    """Sources for the staircase cells of a bond: a start on a course joint v (by the cell's hash) and across on one
+    of that course's vertical joints, e0 + stagger * v + n * length, chosen evenly where the copy fits. Each copy's
+    joints then fall on its cell's borders in every course; no world coordinate enters."""
+    hs = _hash_vals(base, 1, i, j)
+    starts = np.asarray(joints["starts"], np.int64)
+    v = starts[(_hash_vals(hs, 4) % _U(len(starts))).astype(np.int64)]
+    sy = np.asarray(joints["ys"], np.int64)[v]
+    L, st, K = joints["length"], joints["stagger"], joints["K"]
+    lo, hi = L + margin + 1, W - 2 - K - L - margin
+    e = np.mod(joints["e0"] + st * v.astype(np.float64), L)
+    n_lo = np.ceil((lo - e) / L)
+    n_hi = np.floor((hi - e) / L)
+    count = np.maximum(n_hi - n_lo + 1, 1).astype(np.int64)
+    n = n_lo + (_hash_vals(hs, 5) % count.astype(_U)).astype(np.float64)
+    return np.floor(e + n * L + 0.5).astype(np.int64), sy
 
 
 def _course_sources(base, i, j, ox, joints, W, sw, margin):
@@ -742,10 +817,14 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     rows = joints is not None and joints.get("mode") == "rows"
     turns = tuple(turns) or ((0, 0, 0),)
     gy = 0
+    bond = rows and "K" in joints
     if rows:                    # cell rows on the courses' joints, narrow cross-fades there; across as usual
         sh, warp = joints["h"], 0.0
         turns = tuple(t for t in turns if t[0] == 0 or (t[0] == 4 and abs(t[2]) <= 3))  # left-right mirrors keep
         # the courses (when they line up with the photo's own)
+        if bond:                # ... and across, borders on each course's vertical joints (a staircase)
+            turns, grid, margin = ((0, 0, 0),), True, JOINT_MARGIN + BOND_TOL // 2
+            sw = int(np.ceil(joints["K"]))
     elif joints is not None:
         sw, sh, margin, grid, warp, size = joints["w"], joints["h"], joints["margin"], True, 0.0, min(joints["w"], joints["h"])
         joints = joints if joints.get("mode", "grid") == "grid" else None
@@ -774,16 +853,31 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
     else:
         xw, yw = xs[None, :], ys[:, None]
         j_lo = np.floor_divide(yw - gy - my, sh)
+    if bond:
+        L, st, K, e0, ky = joints["length"], joints["stagger"], joints["K"], joints["e0"], joints["ky"]
+        jr = np.floor_divide(ys, sh)
+        course = jr * ky + np.clip(np.floor((ys - jr * sh) / joints["ty"]).astype(np.int64), 0, ky - 1)
+        shear = e0 + np.mod(st * course.astype(np.float64), L)            # (h,) where course's joints start
+        xw = xs[None, :] - shear[:, None]
     for dj in (0, 1):
         j = j_lo + dj                                          # (h, 1), or (h, w) with warp
         wy = _weights(yw - gy - j * sh, sh, my)
         shift = np.zeros_like(j) if grid else (_hash_vals(base, 0, j) % _U(sw)).astype(np.int64)
-        i_lo = np.floor((xw - shift - margin) / sw).astype(np.int64) if warp > 0 else \
-            np.floor_divide(xw - shift - margin, sw)          # (h, w)
+        if bond:
+            i_lo = np.floor((xw - margin) / K).astype(np.int64)
+        else:
+            i_lo = np.floor((xw - shift - margin) / sw).astype(np.int64) if warp > 0 else \
+                np.floor_divide(xw - shift - margin, sw)      # (h, w)
         for di in (0, 1):
             i = i_lo + di
-            ox = i * sw + shift
-            wx = _weights(xw - ox, sw, margin)
+            if bond:
+                wx = _weights(xw - i * K, K, margin)
+                # the cell's border in its top course; the copy is one translation from there
+                ox = np.floor(e0 + np.mod(st * (np.broadcast_to(j, i.shape) * ky).astype(np.float64), L)
+                              + i * K + 0.5).astype(np.int64)
+            else:
+                ox = i * sw + shift
+                wx = _weights(xw - ox, sw, margin)
             wt = wy * wx
             if not wt.any():
                 if want_parts:
@@ -794,7 +888,9 @@ def patch_region(ex, seed, x0, y0, w, h, lattice=(), size=160, margin=24, preser
             oy = jj * sh + gy
             pick = (_hash_vals(base, 5, i, jj) % _U(len(views))).astype(np.int64) if len(views) > 1 else None
             vals = np.empty((h, w, C), np.float32)
-            if rows:
+            if bond:
+                sx0, sy0 = _bond_sources(base, i, jj, joints, W, margin)
+            elif rows:
                 sx0, sy0 = _course_sources(base, i, jj, ox, joints, W, sw, margin)
             elif joints is not None:
                 sx0, sy0 = _joint_sources(base, i, jj, joints, (H, W))
