@@ -77,6 +77,7 @@ AVillageGolem::AVillageGolem(const FObjectInitializer& With)
 	Move->bEnablePhysicsInteraction = false;
 	Move->bOrientRotationToMovement = false;
 	Move->MaxStepHeight = 34.0f;
+	Move->MaxDepenetrationWithGeometry = 6.0f;
 	Move->SetWalkableFloorAngle(52.0f);
 	Move->MaxAcceleration = 700.0f;
 	Move->BrakingDecelerationWalking = 700.0f;
@@ -463,7 +464,7 @@ AVillageGolem* AVillageGolemKeeper::Buy(village::Stock S, bool bWorker, const FV
 	K.Soul.energy = 1.0; K.Soul.company = 0.9; K.Soul.play = 0.7; K.Soul.wander = 0.4;             // it wants to meet everyone
 	if (!Golems.Num()) { Middle = Feet; Yard.hasHeap = false; }
 	AVillageGolem* G = Spawn(K, Feet, Yaw, true);
-	if (G) { Bank[(int32)S] -= Price(bWorker); bDirty = true; Write(); }
+	if (G) { Bank[(int32)S] -= Price(bWorker); bDirty = true; Write(false); }
 	return G;
 }
 
@@ -480,7 +481,7 @@ double AVillageGolemKeeper::Reclaim(int32 I)
 	G->Destroy();
 	Forget(I);
 	Credit(S, Much);
-	Write();
+	Write(false);
 	return Much;
 }
 
@@ -752,7 +753,9 @@ void AVillageGolemKeeper::Hunt(int32 I)
 	Soul& S = Yard.souls[I];
 	AVillageGolem* G = Golems[I];
 	const double Time = GetWorld()->GetTimeSeconds();
-	if (W.bHas && Time > W.Checks)
+	// While a break is worked out the walls belong to that thread: they are looked at when it is done.
+	const bool bWallsFree = !Village->AreWallsBusy();
+	if (W.bHas && Time > W.Checks && bWallsFree)
 	{
 		W.Checks = Time + 0.5;
 		const double Far = FVector::Dist2D(W.Q.At, G->GetActorLocation());
@@ -763,7 +766,7 @@ void AVillageGolemKeeper::Hunt(int32 I)
 		if (!Village->IsQuarryThere(W.Q)) { W.bHas = false; W.Next = Time + 0.3; }
 		else if (W.Tries > 9.0 || (W.Idle += 0.5) > 12.0 || W.Blows > 24 || FVector::Dist2D(W.Q.At, Middle) > 100.0 * (WorkRoom + 4.0)) { if (W.Not.Num() > 12) W.Not.RemoveAt(0); W.Not.Add(W.Q.At); W.bHas = false; }
 	}
-	if (!W.bHas && Time > W.Next && !bHunted)
+	if (!W.bHas && Time > W.Next && !bHunted && bWallsFree)
 	{
 		bHunted = true;                                                 // one of them at a time: it takes a while to look
 		W.Next = Time + 2.5 + 0.2 * I;                                  // not all in one frame
@@ -1183,6 +1186,7 @@ void AVillageGolemKeeper::Tick(float DeltaTime)
 		if (Q < 1.0) { FTransform Mid; Mid.Blend(LoadFrom[I], To, (float)Q); To = Mid; }
 		Village->MoveTaken(Loads[I], To);
 	}
+	if (*WriteFailed) { *WriteFailed = false; bDirty = true; KeepClock = Time + 10.0; }
 	if (bKeeps && bDirty && Time > KeepClock) { KeepClock = Time + 10.0; Write(false); }
 }
 
@@ -1196,15 +1200,22 @@ void AVillageGolemKeeper::Read()
 	TSharedPtr<FJsonObject> Root;
 	int32 Hired = 0;
 	const auto Load = [&](const FString& Name) { Text.Reset(); Root.Reset(); return FFileHelper::LoadFileToString(Text, *Name, FFileHelper::EHashOptions::None, FILEREAD_Silent) && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) && Root.IsValid(); };
-	if (!Load(File()))
+	// The game may have been stopped between writing the new one and putting it in its place: then that is the later one.
+	if (!Load(File() + TEXT(".new")))
 	{
-		// One that cannot be read is put aside, not written over; and the game may have been stopped between writing the new one and putting it in its place.
-		if (IFileManager::Get().FileExists(*File()))
+		bool bRead = Load(File());
+		// Another program may be looking at it just now.
+		for (int32 Try = 0; Try < 4 && !bRead && IFileManager::Get().FileExists(*File()); ++Try) { FPlatformProcess::Sleep(0.1f); bRead = Load(File()); }
+		if (!bRead)
 		{
-			UE_LOG(LogVillage, Warning, TEXT("%s cannot be read; it is kept as golems.json.bad."), *File());
-			IFileManager::Get().Move(*(File() + TEXT(".bad")), *File(), true);
+			// One that cannot be read is put aside, and never written over.
+			if (IFileManager::Get().FileExists(*File()))
+			{
+				if (IFileManager::Get().Move(*(File() + TEXT(".bad")), *File(), true, false, false, true)) { UE_LOG(LogVillage, Warning, TEXT("%s cannot be read; it is kept as golems.json.bad."), *File()); }
+				else { bKeeps = false; UE_LOG(LogVillage, Warning, TEXT("%s can be neither read nor moved: another program holds it.  Nothing is kept this time."), *File()); }
+			}
+			return;
 		}
-		if (!Load(File() + TEXT(".new"))) return;
 	}
 	const TSharedPtr<FJsonObject>* Kgs = nullptr;
 	double X = 0.0;
@@ -1238,7 +1249,7 @@ void AVillageGolemKeeper::Read()
 
 void AVillageGolemKeeper::Write(bool bNow)
 {
-	if (!bNow && Writing.IsValid() && !Writing.IsCompleted()) return;       // next time
+	if (!bNow && Writing.IsValid() && !Writing.IsCompleted()) { KeepClock = 0.0; return; }       // as soon as that is done
 	bDirty = false;
 	if (!bKeeps) return;
 	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>(), Kgs = MakeShared<FJsonObject>();
@@ -1268,11 +1279,14 @@ void AVillageGolemKeeper::Write(bool bNow)
 	FString Text;
 	FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Text));
 	// First beside it, then in its place: a game that is stopped half way leaves the old one whole.
-	auto Save = [Text = MoveTemp(Text), Name = File()]
+	auto Save = [Text = MoveTemp(Text), Name = File(), Failed = WriteFailed]
 	{
 		const FString Beside = Name + TEXT(".new");
 		if (!FFileHelper::SaveStringToFile(Text, *Beside, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) || !IFileManager::Get().Move(*Name, *Beside, true))
+		{
+			*Failed = true;                                         // tried again with the next one
 			UE_LOG(LogVillage, Warning, TEXT("Could not keep the bank and the golems in %s."), *Name);
+		}
 	};
 	if (Writing.IsValid()) Writing.Wait();                          // never two at once, and never an old one after a new one
 	if (bNow) Save();

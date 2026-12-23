@@ -13,6 +13,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "VillageActor.h"
 #include "Tasks/Task.h"
+#include <atomic>
 #include "VillageGolemRig.h"
 #include "VillageGolems.generated.h"
 
@@ -156,6 +157,7 @@ public:
 	/** They come along with the person, or stay about where they are told to. */
 	void Call(const FVector& To);
 	bool IsFollowing() const { return bFollow; }
+	bool IsKeeping() const { return bKeeps; }                      // or another program held the file
 	/** The person's tool comes down: better to stand back. */
 	void OnSwing() { SwungAt = GetWorld()->GetTimeSeconds(); }
 
@@ -239,6 +241,7 @@ private:
 	/** `bNow`: it is in the file when this returns; otherwise another thread writes it. */
 	void Write(bool bNow = true);
 	UE::Tasks::FTask Writing;
+	TSharedRef<std::atomic<bool>> WriteFailed = MakeShared<std::atomic<bool>>(false);
 	FString File() const;
 	village::V2 Flat(const FVector& P) const { return { (P.X - Home.X) / 100.0, (P.Y - Home.Y) / 100.0 }; }
 };

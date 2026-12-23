@@ -103,7 +103,14 @@ namespace
 
 // ---- The person -----------------------------------------------------------------------------------------------------------
 
-AVillageWalker::AVillageWalker()
+void UVillageWalk::UpdateBasedMovement(float DeltaSeconds)
+{
+	if (const UVillageMeshComponent* On = CharacterOwner ? Cast<UVillageMeshComponent>(CharacterOwner->GetMovementBaseObject()) : nullptr; On && On->Debris != INDEX_NONE) return;
+	Super::UpdateBasedMovement(DeltaSeconds);
+}
+
+AVillageWalker::AVillageWalker(const FObjectInitializer& With)
+	: Super(With.SetDefaultSubobjectClass<UVillageWalk>(ACharacter::CharacterMovementComponentName).DoNotCreateDefaultSubobject(ACharacter::MeshComponentName))
 {
 	GetCapsuleComponent()->InitCapsuleSize(28.0f, 0.5f * Tall);
 	Eyes = CreateDefaultSubobject<UCameraComponent>(TEXT("Eyes"));
@@ -142,10 +149,29 @@ AVillageWalker::AVillageWalker()
 	Move->MaxWalkSpeedCrouched = 130.0f;
 	Move->bPushForceScaledToMass = true;
 	Move->PushForceFactor = 90000.0f;
+	// Whoever is caught in something is eased out of it, and not flung.
+	Move->MaxDepenetrationWithGeometry = 6.0f;
 	// A loose piece underfoot neither turns nor throws whoever stands on it, and is not set rocking by their weight.
 	Move->StandingDownwardForceScale = 0.0f;
 	Move->bIgnoreBaseRotation = true;
 	Move->bImpartBaseVelocityX = Move->bImpartBaseVelocityY = Move->bImpartBaseVelocityZ = Move->bImpartBaseAngularVelocity = false;
+}
+
+void AVillageWalker::BeginPlay()
+{
+	Super::BeginPlay();
+	OnCharacterMovementUpdated.AddUniqueDynamic(this, &AVillageWalker::OnMoved);
+}
+
+/** Between two loose stones the engine may push somebody to and fro by a centimetre each frame: who stands still, stays. */
+void AVillageWalker::OnMoved(float, FVector, FVector)
+{
+	const UCharacterMovementComponent* Move = GetCharacterMovement();
+	const FVector At = GetActorLocation();
+	if (!Move->IsMovingOnGround() || Move->Velocity.SizeSquared2D() > 1.0 || Move->GetCurrentAcceleration().SizeSquared2D() > 1.0) { bStands = false; return; }
+	const double Off = FVector::DistSquared2D(At, StandsAt);
+	if (!bStands || Off > FMath::Square(4.0)) { bStands = true; StandsAt = At; }
+	else if (Off > 1.0e-4) SetActorLocation(FVector(StandsAt.X, StandsAt.Y, At.Z), false, nullptr, ETeleportType::TeleportPhysics);
 }
 
 void AVillageWalker::Tick(float DeltaTime)
@@ -352,6 +378,8 @@ void AVillageController::Arrive()
 	Me->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	SetControlRotation(FRotator(0.0, At.Rotator().Yaw, 0.0));
 	bArrived = true;
+	if (Keeper && !Keeper->IsKeeping() && !Tour.bOn)
+		for (const TCHAR* Line : { TEXT("Another program holds the file with your bank and golems."), TEXT("They are safe, but nothing is kept this time: close it and start the game again.") }) Notes.Add({ Line, GetWorld()->GetTimeSeconds(), FLinearColor(1.0f, 0.75f, 0.45f), 12.0 });
 	Frees.Reset();
 	StuckSince = PressedSince = 0.0;
 	if (Keeper) Keeper->Arrive(At.GetLocation() + At.GetRotation().GetForwardVector() * 330.0);
@@ -966,7 +994,7 @@ double AVillageController::SinceBanked() const { return GetWorld()->GetTimeSecon
 void AVillageController::Note(const FString& Text, const FLinearColor& Color)
 {
 	const double Now = GetWorld()->GetTimeSeconds();
-	Notes.RemoveAll([&](const FNote& N) { return Now - N.At > 3.0; });
+	Notes.RemoveAll([&](const FNote& N) { return Now - N.At > 3.0 + N.Stays; });
 	if (Notes.Num() > 5) Notes.RemoveAt(0);
 	Notes.Add({ Text, Now, Color });
 }
@@ -1480,7 +1508,8 @@ void AVillageHUD::DrawHUD()
 	for (int32 I = C->GetNotes().Num() - 1; I >= 0; --I)
 	{
 		const AVillageController::FNote& N = C->GetNotes()[I];
-		const double Ago = GetWorld()->GetTimeSeconds() - N.At;
+		double Ago = GetWorld()->GetTimeSeconds() - N.At;
+		if (Ago > 0.3) Ago = FMath::Max(0.3, Ago - N.Stays);
 		if (Ago > 2.6) continue;
 		Middle(N.Text, Up - (float)(22.0 * S * FMath::Min(1.0, Ago * 4.0)), 1.5f * S, FLinearColor(N.Color.R, N.Color.G, N.Color.B, (float)FMath::Clamp(FMath::Min(Ago / 0.1, (2.6 - Ago) / 0.6), 0.0, 1.0)), Font);
 		Up -= 30.0f * S;
@@ -1633,7 +1662,9 @@ void AVillageController::DeedsTick(double Now)
 	UCharacterMovementComponent* Move = Me->GetCharacterMovement();
 	const FVector Eyes = Me->Eyes->GetComponentLocation(), Way = GetControlRotation().Vector();
 	const FString Name = Deed < End ? FString::Printf(TEXT("deed_%s_%d"), Names[Deed], Round) : FString();
-	const auto Next = [&] { Phase = 0; Tour.Next = Now + 0.4; if (Village->IsCarrying()) Village->LetGo(FVector::ZeroVector); if (++Round >= Rounds[Deed]) { Round = 0; ++Deed; } };
+	// -VillageHeaps=N: so many heaps of rubble to walk on.
+	static const int32 Heaps = [] { int32 N = 0; FParse::Value(FCommandLine::Get(), TEXT("VillageHeaps="), N); return N; }();
+	const auto Next = [&] { Phase = 0; Tour.Next = Now + 0.4; if (Village->IsCarrying()) Village->LetGo(FVector::ZeroVector); if (++Round >= (Deed == Rubble && Heaps ? Heaps : Rounds[Deed])) { Round = 0; ++Deed; } };
 	const auto Say = [&](const FString& Text) { UE_LOG(LogVillage, Log, TEXT("[Deeds] %s %d: %s"), Names[Deed], Round, *Text); };
 	const auto Stand = [&](FTransform At, bool bFly)
 	{
@@ -1891,7 +1922,7 @@ void AVillageController::DeedsTick(double Now)
 		static int32 Thrown, Frames, Dropped;
 		static FVector Last, Stood;
 		static FRotator Faced;
-		const FVector Spot = Village->GetStart().GetLocation() + FVector(260.0, 260.0 * Round - 650.0, 0.0);
+		const FVector Spot = Village->GetStart().GetLocation() + FVector(260.0 + 300.0 * (Round / 6 % 4), 260.0 * (Round % 6) - 650.0, 0.0);
 		const double Ground = Village->GroundAt(Spot);
 		if (Phase == 0) { Dropped = 0; Tour.Blow = 0; SetTool(EVillageTool::Hands); ++Phase; return; }
 		if (Phase == 1)
@@ -1904,12 +1935,26 @@ void AVillageController::DeedsTick(double Now)
 		}
 		const FVector Here = Me->GetActorLocation(), V = Me->GetVelocity();
 		const double Left = Until - Now;
+		static TWeakObjectPtr<UPrimitiveComponent> Base;
+		static FVector BaseWas;
+		// Since the last look they have moved for as long as the last frame took, not this one.
+		static double Took = 0.0;
+		const double Then = Took;
+		Took = GetWorld()->GetDeltaSeconds();
+		const FVector BaseBy = Base.IsValid() ? Base->Bounds.Origin - BaseWas : FVector::ZeroVector;
+		const TWeakObjectPtr<UPrimitiveComponent> Under = Base;
+		Base = Cast<UPrimitiveComponent>(Me->GetMovementBaseObject());
+		if (Base.IsValid()) BaseWas = Base->Bounds.Origin;
 		if (Left < 10.0)                                                     // it has landed
 		{
 			++Frames;
 			Fastest = FMath::Max(Fastest, V.Size2D());
 			Highest = FMath::Max(Highest, V.Z);
-			Thrown += V.Size2D() > 330.0 || V.Z > 330.0 || FVector::Dist2D(Here, Last) > 25.0;
+			if (V.Size2D() > 330.0 || V.Z > 330.0 || FVector::Dist2D(Here, Last) > 7.0 + 330.0 * Then)
+			{
+				++Thrown;
+				UE_LOG(LogVillage, Log, TEXT("[Deeds] rubble %d: thrown by %s in %.1f ms, mode %d, speed %s, on %s, %.1f s left; before on %s, which went %s"), Round, *(Here - Last).ToCompactString(), 1000.0 * Then, (int32)Move->MovementMode.GetValue(), *V.ToCompactString(), *Village->Describe(Move->CurrentFloor.HitResult.GetComponent()), Left, *Village->Describe(Under.Get()), *BaseBy.ToCompactString());
+			}
 			if (Left > 4.0)
 			{
 				// To and fro over the heap, never far from it.
@@ -1919,7 +1964,16 @@ void AVillageController::DeedsTick(double Now)
 				Stood = Here;
 			}
 			else if (Left > 3.4) Stood = Here;                              // time to come to a stop
-			else { Path += FVector::Dist(Here, Last); Walked = FMath::Max(Walked, FVector::Dist(Here, Stood)); }
+			else
+			{
+				static int32 Told = 0;
+				if (FVector::Dist(Here, Last) > 0.2 && ++Told < 60)
+				{
+					const FFindFloorResult& F = Move->CurrentFloor;
+					UE_LOG(LogVillage, Log, TEXT("[Deeds] rubble %d: stirs by %s in %.1f ms, mode %d, speed %s, on %s (%s, %.2f cm under, normal %s)"), Round, *(Here - Last).ToCompactString(), 1000.0 * GetWorld()->GetDeltaSeconds(),
+						(int32)Move->MovementMode.GetValue(), *V.ToCompactString(), *Village->Describe(F.HitResult.GetComponent()), F.bWalkableFloor ? TEXT("walkable") : TEXT("not walkable"), F.FloorDist, *F.HitResult.ImpactNormal.ToCompactString());
+				}
+				Path += FVector::Dist(Here, Last); Walked = FMath::Max(Walked, FVector::Dist(Here, Stood)); }
 			Turn = FMath::Max(Turn, FMath::Abs(FRotator::NormalizeAxis(GetControlRotation().Yaw - Faced.Yaw)));
 		}
 		Last = Here;

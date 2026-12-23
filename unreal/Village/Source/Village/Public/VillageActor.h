@@ -127,10 +127,11 @@ public:
 	/** Someone who pushes on but does not move: loose pieces that touch them let them through. */
 	void LetThroughNear(const FVector& At, float Radius, float HalfHeight);
 	/** For tests: something of a kind that hands can use, and where to stand before it. */
-	bool FindGrip(EVillageGrip What, int32 Skip, FTransform& View) const;
+	bool FindGrip(EVillageGrip What, int32 Skip, FTransform& View);
 
 	/** Blows and falls still being worked out. */
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsBusy() const;
+	bool AreWallsBusy() const { return Running.IsValid() && !RunningWork.Stones.Num(); }       // another thread is changing them: do not look into them now
 	UFUNCTION(BlueprintPure, Category = "Village") int32 NumPieces() const { return NumLoose; }
 	UFUNCTION(BlueprintPure, Category = "Village") int32 NumMoving() const;
 	/** Of the last blow: how long the worker took and how long the game thread took to put it in place, in milliseconds. */
@@ -211,7 +212,7 @@ private:
 		bool bFrozen = false, bThrough = false;
 		bool bUnderfoot = false;                   // the person stands on it, or did until a moment ago: their shell does not push it
 		bool bTaken = false;                       // a golem carries it
-		double TakenKg = 0.0;                      // and what it weighs: the physics forget that of what cannot be touched
+		double Kg = 0.0;                           // what it weighs.  The physics give the smallest chips more, so that they fall well.
 		bool bPassing = false;                     // the person may pass through it until they are clear of it
 	};
 	/** A door on its way, in a part of its own.  At rest it belongs to its house. */

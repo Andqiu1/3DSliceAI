@@ -14,6 +14,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
@@ -28,12 +29,21 @@ class USoundAttenuation;
 class SWidget;
 class FVillageMouse;
 
+/** Walks as anybody does, but a loose stone that tips or rolls away under the feet does not take the person along. */
+UCLASS()
+class VILLAGE_API UVillageWalk : public UCharacterMovementComponent
+{
+	GENERATED_BODY()
+protected:
+	virtual void UpdateBasedMovement(float DeltaSeconds) override;
+};
+
 UCLASS()
 class VILLAGE_API AVillageWalker : public ACharacter
 {
 	GENERATED_BODY()
 public:
-	AVillageWalker();
+	AVillageWalker(const FObjectInitializer& With);
 	static constexpr float Tall = 175.0f;
 	UPROPERTY(VisibleAnywhere, Category = "Village") TObjectPtr<UCameraComponent> Eyes;
 	UPROPERTY(VisibleAnywhere, Category = "Village") TObjectPtr<UVillageMeshComponent> InHand;
@@ -41,6 +51,10 @@ public:
 	/** What falling pieces bounce off.  The walker's own capsule lets small ones pass, or rubble would stop every step. */
 	UPROPERTY(VisibleAnywhere, Category = "Village") TObjectPtr<UCapsuleComponent> Shell;
 	virtual void Tick(float DeltaTime) override;
+	virtual void BeginPlay() override;
+	UFUNCTION() void OnMoved(float DeltaTime, FVector From, FVector Speed);
+	FVector StandsAt = FVector::ZeroVector;
+	bool bStands = false;
 private:
 	double EyesLag = 0.0, LastZ = 0.0;            // steps of a stair are smoothed for the eyes
 };
@@ -73,7 +87,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Village") bool Salvage();
 	AVillageGolemKeeper* GetKeeper() const { return Keeper.Get(); }
 	/** Lines of text that rise and fade: what came into the bank, and what the golems were told. */
-	struct FNote { FString Text; double At = 0.0; FLinearColor Color = FLinearColor::White; };
+	struct FNote { FString Text; double At = 0.0; FLinearColor Color = FLinearColor::White; double Stays = 0.0; };      // seconds longer than usual
 	const TArray<FNote>& GetNotes() const { return Notes; }
 	double SinceBanked() const;
 	UFUNCTION(BlueprintCallable, Category = "Village") void NewVillage(int64 Seed);

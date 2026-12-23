@@ -546,7 +546,7 @@ class Yard:
         thrown = (hit + parry + duck)
         r += T["play"] * fun * (1.3 * hit.sum(-1) + 0.35 * parry.sum(-1) + 0.15 * duck.sum(-1))
         r += T["play"] * fun * (2.2 * parry.sum(1) + 4.0 * duck.sum(1)) - 0.25 * hit.sum(1)
-        r += STEP * T["play"] * fun * 2.0 * spar.any(-1).float()
+        r += STEP * T["play"] * fun * 2.6 * spar.any(-1).float()
         play = (play - 0.05 * (thrown.sum(-1) + thrown.sum(1)) - STEP * 0.03 * spar.any(-1).float()).clamp(min=0)
         self.bout = (self.bout + 0.12 * (thrown + thrown.transpose(1, 2))).clamp(max=1) * (1 - STEP / 25)
         r += rude.sum(-1) * (3.0 * (T["mischief"] - 0.55) * fun) - rude.sum(1) * 1.2
@@ -567,7 +567,7 @@ class Yard:
         # ---- Palms.
         five = E["five"].clamp(max=1)
         up = (w[..., PALMS] > 0.4)
-        r += 6.0 * (0.5 * T["company"] + 0.7 * T["play"]) * (five * like * (1 + 1.5 * self.bout)).sum(-1) * fun
+        r += 4.5 * (0.5 * T["company"] + 0.7 * T["play"]) * (five * like * (1 + 2.0 * self.bout)).sum(-1) * fun
         r += STEP * 1.2 * (0.5 * T["company"] + 0.7 * T["play"]) * (up[:, :, None] & up[:, None] & both & (d < 0.75) & (self.fived <= 0)).any(-1).float() * fun
         play = (play - 0.25 * five.amax(-1)).clamp(min=0)
         joy += 0.8 * five.amax(-1)

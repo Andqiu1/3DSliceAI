@@ -51,7 +51,7 @@ struct FVillageNewPiece
 	FVector Spin = FVector::ZeroVector;           // radians a second
 	FVector Along = FVector::ZeroVector;          // the way its trunk points
 };
-inline double KgOf(const FVillageNewPiece& N) { return FMath::Clamp(N.Volume * (N.Tree ? 0.7 : stuffOf(N.Part->panel->core).density) / 1000.0, 0.4, 900.0); }
+inline double KgOf(const FVillageNewPiece& N) { return N.Volume * (N.Tree ? 0.7 : stuffOf(N.Part->panel->core).density) / 1000.0; }
 
 /** A piece that fell long before the player came, where it lies.  Only the game thread touches it once the village stands. */
 struct FVillageRest
@@ -1297,7 +1297,7 @@ int32 AVillageActor::AddPiece(const FVillageNewPiece& New, const FTransform& Fro
 	if (bThrough) C->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Ignore);
 	C->BodyInstance.bUseCCD = true;                            // thin and fast: else it is through a wall, or another piece, between two frames
 	C->CastShadow = New.Volume > 2500.0;
-	C->BodyInstance.SetMassOverride(KgOf(New));
+	C->BodyInstance.SetMassOverride(FMath::Clamp(KgOf(New), 0.4, 900.0));
 	C->BodyInstance.LinearDamping = New.Tree ? 0.03f : 0.08f;
 	C->BodyInstance.AngularDamping = New.Tree ? 0.15f : 0.6f;
 	C->BodyInstance.SetMaxDepenetrationVelocity(120.0f);
@@ -1326,6 +1326,7 @@ int32 AVillageActor::AddPiece(const FVillageNewPiece& New, const FTransform& Fro
 	}
 	Q.Origin = New.Origin;
 	Q.Volume = New.Volume;
+	Q.Kg = KgOf(New);
 	Q.Born = GetWorld()->GetTimeSeconds();
 	Q.bThrough = bThrough;
 	Loose[I] = C;
@@ -1338,14 +1339,15 @@ void AVillageActor::RemovePiece(int32 I)
 {
 	if (!Pieces.IsValidIndex(I) || !Pieces[I].Part.IsValid()) return;
 	const FBox Was = Pieces[I].Part->Bounds.GetBox();
+	SlabStuff.Remove(Pieces[I].Slab.get());                    // another may come to lie at its address
 	if (Pieces[I].Leaves.IsValid()) Pieces[I].Leaves->DestroyComponent();
 	Pieces[I].Part->DestroyComponent();
 	Pieces[I] = FPiece();
-	WakeOn(Was);
 	Loose[I] = nullptr;
 	--NumLoose;
 	if (Held == I) Held = INDEX_NONE;
 	if (Underfoot == I) Underfoot = INDEX_NONE;
+	WakeOn(Was);                                               // last: what wakes may take this place
 }
 
 void AVillageActor::WakeOn(const FBox& Was)
@@ -1421,7 +1423,7 @@ FVillageGrip AVillageActor::Feel(const FVector& Eyes, const FVector& Way, double
 	if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Hit.GetComponent()); C && C->Debris != INDEX_NONE)
 	{
 		G.Piece = C->Debris;
-		G.Kg = C->BodyInstance.GetBodyMass();                                 // the part itself complains when it is asked while it lies still
+		G.Kg = Pieces[C->Debris].Kg;
 		G.What = G.Kg > MostKg ? EVillageGrip::TooHeavy : EVillageGrip::PickUp;
 		return G;
 	}
@@ -1468,7 +1470,7 @@ void AVillageActor::Hold(int32 I)
 double AVillageActor::CarriedKg() const
 {
 	const UVillageMeshComponent* C = Pieces.IsValidIndex(Held) ? Pieces[Held].Part.Get() : nullptr;
-	return C ? C->GetMass() : 0.0;
+	return C ? Pieces[Held].Kg : 0.0;
 }
 
 bool AVillageActor::Use(const FVillageGrip& G, const FVector& Way)
@@ -1731,7 +1733,7 @@ void AVillageActor::LetThroughNear(const FVector& At, float Radius, float HalfHe
 			LetThrough(I, (C->Bounds.Origin - At).GetSafeNormal2D());
 }
 
-bool AVillageActor::FindGrip(EVillageGrip What, int32 Skip, FTransform& View) const
+bool AVillageActor::FindGrip(EVillageGrip What, int32 Skip, FTransform& View)
 {
 	if (!bReady || Running.IsValid()) return false;
 	const Plan& P = World3->ThePlan;
@@ -1747,7 +1749,8 @@ bool AVillageActor::FindGrip(EVillageGrip What, int32 Skip, FTransform& View) co
 			const FVector Out = Vec(Q.N) * (Try % 2 ? -1.0 : 1.0), Eye = Vec(Q.at(U, V, 0.5 * Q.thick)) + Out * (0.5 * Q.thick + 110.0);
 			if (Eye.Z < GroundAt(Eye) + 60.0 || Eye.Z > GroundAt(Eye) + 230.0) continue;
 			const FVillageGrip G = Feel(Eye, -Out, 200.0);
-			if (G.What != What || G.Panel != (int32)K || --Skip >= 0) continue;
+			// A person must have room there.
+			if (G.What != What || G.Panel != (int32)K || !MakeRoom(Eye - FVector(0.0, 0.0, 77.0), 28.0f, 80.0f, nullptr) || --Skip >= 0) continue;
 			View = FTransform((-Out).Rotation(), Eye);
 			return true;
 		}
@@ -1867,7 +1870,7 @@ void AVillageActor::FindLight(const FVector& Near, double Far, double LeastKg, d
 		const FPiece& Q = Pieces[I];
 		const UVillageMeshComponent* C = Q.Part.Get();
 		if (!C || I == Held || I == Underfoot || Q.bTaken || !Q.bFrozen || (Q.Tree && !bWood)) continue;
-		const double Kg = C->BodyInstance.GetBodyMass();
+		const double Kg = Q.Kg;
 		if (Kg < LeastKg || Kg > MostKg || FVector::DistSquared2D(C->Bounds.Origin, Near) > Far * Far) continue;
 		Out.Add({ I, C->Bounds.Origin, Kg, (uint8)(Q.Tree ? Pine : Q.Slab ? mainStuff(*Q.Slab) : Soil) });
 	}
@@ -2127,7 +2130,7 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 	for (int32 I = 0; I < Pieces.Num(); ++I)
 	{
 		const FPiece& P = Pieces[I];
-		if (!P.Part.IsValid() || I == Held || I == Underfoot || P.bTaken || !P.bFrozen || !IsOf(P.Slab, (bool)P.Tree) || (P.Part->BodyInstance.GetBodyMass() <= 14.0 && P.Part->Bounds.SphereRadius <= 60.0)) continue;      // what it can carry it need not break
+		if (!P.Part.IsValid() || I == Held || I == Underfoot || P.bTaken || !P.bFrozen || !IsOf(P.Slab, (bool)P.Tree) || (P.Kg <= 14.0 && P.Part->Bounds.SphereRadius <= 60.0)) continue;      // what it can carry it need not break
 		FQuarry Q; Q.Piece = I;
 		Lying(P.Part->Bounds.GetBox(), Q, 0.0);
 	}
@@ -2242,7 +2245,7 @@ bool AVillageActor::FindQuarry(uint8 Of, const FVector& From, const FVector& Nea
 double AVillageActor::RemoveTaken(int32 I, uint8& Of)
 {
 	if (!Pieces.IsValidIndex(I) || !Pieces[I].bTaken || !Pieces[I].Part.IsValid()) return 0.0;
-	const double Kg = Pieces[I].TakenKg;
+	const double Kg = Pieces[I].Kg;
 	Of = (uint8)(Pieces[I].Tree ? Pine : Pieces[I].Slab ? mainStuff(*Pieces[I].Slab) : Soil);
 	const FVector At = Pieces[I].Part->Bounds.Origin;
 	RemovePiece(I);
@@ -2255,7 +2258,6 @@ bool AVillageActor::TakeUp(int32 I)
 	if (!Pieces.IsValidIndex(I) || !Pieces[I].Part.IsValid() || I == Held || Pieces[I].bTaken) return false;
 	UVillageMeshComponent* C = Pieces[I].Part.Get();
 	const FBox Was = C->Bounds.GetBox();
-	Pieces[I].TakenKg = C->BodyInstance.GetBodyMass();
 	Freeze(I, true);
 	Pieces[I].bTaken = true;
 	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -2295,7 +2297,7 @@ double AVillageActor::Remove(const FVillageGrip& G, uint8& Of)
 	int32 I = Held;
 	if (I == INDEX_NONE) I = G.Rest != INDEX_NONE ? WakeRest(G.Rest) : G.Piece;
 	if (!Pieces.IsValidIndex(I) || !Pieces[I].Part.IsValid() || Pieces[I].bTaken) return 0.0;
-	const double Kg = Pieces[I].Part->BodyInstance.GetBodyMass();
+	const double Kg = Pieces[I].Kg;
 	Of = (uint8)(Pieces[I].Tree ? Pine : Pieces[I].Slab ? mainStuff(*Pieces[I].Slab) : Soil);
 	if (stockOf((village::Material)Of) == Stock::Count) return 0.0;
 	const FVector At = Pieces[I].Part->Bounds.Origin;
@@ -2365,7 +2367,12 @@ void AVillageActor::Tick(float DeltaTime)
 	if (!Lender.IsExplicitlyNull())
 	{
 		if (!Lender.IsValid() || Lender->IsActorBeingDestroyed()) { StartTextures(); MakeTextures(); }     // it went before it was done
-		else if (Lender->bReady && Lender->TexturesDone >= Lender->TexturesDue) Lender.Reset();
+		else if (Lender->bReady && Lender->TexturesDone >= Lender->TexturesDue)
+		{
+			const bool bSame = Lender->Colors == Colors;
+			Lender.Reset();
+			if (!bSame) { StartTextures(); MakeTextures(); }            // it began anew meanwhile, and these were never finished
+		}
 	}
 	if (Running.IsValid() && Running.IsCompleted())
 	{
@@ -2858,7 +2865,7 @@ FString AVillageActor::Describe(const UPrimitiveComponent* Part) const
 		return FString::Printf(TEXT("%s %d of house %d, %.0f by %.0f by %.0f cm, %.0f%% left"), Kinds[(int32)P.kind], B->Panel, P.building, P.width, P.height, P.thick, 100.0 * World3->Parts.slabs[B->Panel].solids / FMath::Max(1, World3->Parts.slabs[B->Panel].w * World3->Parts.slabs[B->Panel].h));
 	}
 	if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Part); C && C->Plant != INDEX_NONE) return TEXT("a tree");
-	if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Part); C && C->Debris != INDEX_NONE) return FString::Printf(TEXT("a loose piece of %.0f kg"), C->GetMass());
+	if (const UVillageMeshComponent* C = Cast<UVillageMeshComponent>(Part); C && C->Debris != INDEX_NONE) return FString::Printf(TEXT("a loose piece of %.0f kg"), Pieces.IsValidIndex(C->Debris) ? Pieces[C->Debris].Kg : 0.0);
 	return Part->GetName();
 }
 
