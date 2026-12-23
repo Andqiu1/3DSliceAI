@@ -710,7 +710,7 @@
   "surface": "smooth"
  },
  "red_slate_roof_tiles_01": {
-  "kind": "R",
+  "kind": "S",
   "role": "train",
   "surface": "smooth"
  },
@@ -795,7 +795,7 @@
   "surface": "rough"
  },
  "roof_slates_03": {
-  "kind": "R",
+  "kind": "S",
   "role": "train",
   "surface": "rough"
  },

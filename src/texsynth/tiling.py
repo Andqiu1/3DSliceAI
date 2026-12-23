@@ -284,6 +284,7 @@ def _edges(rgb, n=768):
     return (e - e.mean()) / (e.std() + 1e-9)
 
 
+STRIPS = 0.88           # strips explaining this share of what the 2-D repeat explains: no tiling, just rows
 ALT_GAIN = 0.15         # share of the colours' variance a doubled repeat must explain beyond the single one
 
 
@@ -427,6 +428,27 @@ def fold(e, a, b, M):
     return m.reshape(M, M), float(r2)
 
 
+def fold_strips(e, a, b, M=48):
+    """Share of the map's variance explained by strips: the map folded across the lines along a, b, a + b or a - b
+    only, the best of them.  A tiling whose second repeat adds little to this is just strips (planks running the
+    whole length, corrugation)."""
+    H, W = e.shape
+    y, x = np.mgrid[0:H, 0:W].astype(np.float64)
+    D = abs(a[0] * b[1] - a[1] * b[0])
+    best = 0.0
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    for v in (a, b, a + b, a - b):              # the courses of a running bond lie along a + b or a - b
+        nrm = np.array([-v[1], v[0]]) / np.hypot(*v)
+        w = D / np.hypot(*v)                                # spacing of the lines along v
+        t = np.mod((x * nrm[0] + y * nrm[1]) / w, 1.0)
+        k = (t * M).astype(np.int64).ravel() % M
+        cnt = np.bincount(k, minlength=M)
+        m = np.bincount(k, weights=e.ravel(), minlength=M) / np.maximum(cnt, 1)
+        r2 = 1 - ((e.ravel() - m[k]) ** 2).mean() / (e.var() + 1e-12)
+        best = max(best, float(r2))
+    return best
+
+
 def refine(e, a, b, M=48, steps=(1.0, 0.5, 0.25, 0.12)):
     """Adjust the repeat vectors so that the folded map explains the most (coordinate search)."""
     a, b = np.array(a, float), np.array(b, float)
@@ -460,6 +482,17 @@ def detect_tiling(rgb, M=M_DEFAULT, joint_share=None):
         return None, info
     a, b, s = found
     a, b, r2 = refine(e, a, b)
+    # also start from the bricks `pitch.lattice_params` measures (size and stagger): the autocorrelation's peaks can
+    # lead the search to a lattice of the same area with the wrong stagger (slanted bricks)
+    from .pitch import lattice_params
+    px, py, bond, vert, sx, sy = lattice_params(np.asarray(rgb, np.float64))
+    if px and py and sx and sy:
+        pa, pb = ((np.array([px, 0.0]), np.array([bond * px, py])) if not vert
+                  else (np.array([px, bond * py]), np.array([0.0, py])))
+        a2, b2, r2b = refine(e, pa, pb)
+        if r2b > r2:
+            a, b, r2 = a2, b2, r2b
+            info["seed"] = "pitch"
     a, b = _reduce(a, b)
     la, lb = sorted((np.hypot(*a), np.hypot(*b)))
     if la < MIN_VEC or la < MIN_ASPECT * lb:
@@ -467,6 +500,11 @@ def detect_tiling(rgb, M=M_DEFAULT, joint_share=None):
         return None, info
     # pieces that differ only in colour (a chequerboard, alternating bricks): the colours repeat over two of the
     # edges' repeats.  Keep a doubled repeat when it explains the colours clearly better.
+    strips = fold_strips(e, a, b)
+    info["strips"] = round(strips / max(fold(e, a, b, 48)[1], 1e-9), 2)
+    if info["strips"] >= STRIPS:
+        info["reason"] = "strips: the second repeat adds little (rows are left to pitch.lattice_params)"
+        return None, info
     lum = _luminance_map(rgb)
     base_l = fold(lum, a, b, 48)[1]
     best = (base_l + ALT_GAIN, None)
