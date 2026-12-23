@@ -28,7 +28,7 @@ The game goes to somebody else as the whole folder, zipped. A Mac that did not m
 
 On the Mac both networks run on the processor, because Unreal's way to run them on the graphics card (DirectML) exists on Windows only.
 
-**State on 2026-12-22:** on Windows the steps `project`, `data` and `build` have been run from an empty folder, and `setup`, `package` and `finish` have not yet been run by this script. On a Mac nobody has run any of it. The settings for the Mac come from Unreal's documentation and source, so expect to have to fix something the first time.
+**State on 2026-12-22:** all steps have been run on Windows, and on a Mac with macOS 27, Xcode 27.3 and Apple silicon. On the Windows laptop without a graphics card they took about half an hour, 21 minutes of it for `setup`, which compiles the materials the first time. The Windows game was started from its zip and walked through.
 
 ## Set up in a project of your own
 

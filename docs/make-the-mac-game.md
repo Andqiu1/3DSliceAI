@@ -2,7 +2,7 @@
 
 For whoever has the Mac. One script does all the work: it makes the Unreal project, builds it and packs the game. You install four things, run one command and try the game at the end.
 
-Unreal can only make a Mac game on a Mac, so we can't do this on the Windows laptop. **Nobody has run it on a Mac yet.** Expect that something may need fixing the first time, and see "If a step fails" below.
+Unreal can only make a Mac game on a Mac, so we can't do this on the Windows laptop. It has been run to the end on one Mac (macOS 27, Xcode 27.3, Apple silicon). On another one something may need fixing, see "If a step fails" below. The game runs on Macs with Apple silicon only.
 
 ## 1. Install
 
@@ -75,9 +75,19 @@ Pack it with this command. It keeps the app's signature whole, which some other 
 ditto -c -k --sequesterRsrc --keepParent ~/VillageBuild/Game/Mac ~/Desktop/AbandonedVillage-Mac.zip
 ```
 
-- Share the zip through a drive, not through git. It is too big for the repository.
+- Do not add the zip to git, it is too big for the repository. It goes on the release page, see below.
 - Leave `How to play.txt` in it. It credits Artec 3D for the scan of the hands, which their licence asks for.
 - Another Mac refuses to open the game at first, because no developer Apple knows has signed it. Try to open it once, then allow it under System Settings > Privacy & Security > Open Anyway.
+
+## 5. Release both games on one page
+
+A GitHub release is a page of the repository with files to download. Both of us can edit it.
+
+1. The Windows side makes a draft with the tag `village-v1`, attaches `AbandonedVillage-Windows.zip` and saves it as a draft. Only people who can push to the repository see a draft.
+2. The Mac side opens the [releases page](https://github.com/Andqiu1/3DSliceAI/releases), clicks the pencil on the draft, drops `AbandonedVillage-Mac.zip` into the box for files and waits until the upload ends. A file may have up to 2 GB.
+3. Whoever comes last checks that both zips are listed and clicks **Publish release**.
+
+To replace a game later, edit the release, remove the old zip and attach the new one.
 
 ## If a step fails
 

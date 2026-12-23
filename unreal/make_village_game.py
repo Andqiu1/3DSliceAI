@@ -306,6 +306,12 @@ def finish(a):
                           "Try to open it once, then allow it under System Settings > Privacy & Security > Open Anyway.")
         subprocess.run(["codesign", "--verify", "--deep", str(start)], check=False)
     else:
+        # AbandonedVillage.exe looks here for what a PC may lack, and offers to install it.
+        redist = "Engine/Extras/Redist/en-us"
+        for name in ("vc_redist.x64.exe", "GameInputRedist.msi"):
+            if (a.engine / redist / name).exists():
+                (a.game / redist).mkdir(parents=True, exist_ok=True)
+                shutil.copy2(a.engine / redist / name, a.game / redist / name)
         (a.game / "Play village.bat").write_bytes(f"@echo off\r\nrem Alt+F4 closes the game.\r\nstart \"\" \"%~dp0{NAME}.exe\" %*\r\n".encode())
         text = HOW.format(start="Play village.bat", leave="Alt+F4", again="Village 2:  open a terminal here and type   & '.\\Play village.bat' -VillageSeed=2")
     (a.game / "How to play.txt").write_text(text, encoding="utf-8", newline="\n" if MAC else "\r\n")
