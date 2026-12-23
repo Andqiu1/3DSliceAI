@@ -2661,7 +2661,7 @@ void AVillageActor::TickBumps(double Now)
 		const FVector Speed = Q.Speed;                                        // a frame ago, before it bounced
 		const FVector Off = Body - C->Bounds.Origin, Is = C->GetPhysicsLinearVelocity();
 		// What has just bounced may have gone some way off again within this very frame.
-		const float Near = 5.0f + ((Speed - Is).SizeSquared() > 150.0 * 150.0 ? FMath::Min(30.0, Is.Size() * GetWorld()->GetDeltaSeconds()) : 0.0);
+		const float Near = 5.0f + ((Speed - Is).SizeSquared() > 150.0 * 150.0 ? FMath::Min(30.0, Is.Size() * FMath::Max(0.04, GetWorld()->GetDeltaSeconds())) : 0.0);
 		if (Speed.SizeSquared() < 260.0 * 260.0 || (Speed | Off) <= 0.0 || C->Bounds.GetBox().Max.Z < Body.Z - Half + 35.0 || !MeetsBody(Body, Radius + Near, Half + Near, C)) continue;
 		Q.Bump = LastBump = Now;
 		OnBumped.Broadcast(C->Bounds.Origin, Speed, C->GetMass());
@@ -2854,6 +2854,8 @@ bool AVillageActor::PushApart(int32 I)
 		const FBox Was = O->Bounds.GetBox();
 		Freeze(K, false);
 		WakeOn(Was);
+		if (Pieces[I].Part.Get() != C) return true;                            // what woke may have taken the place of the oldest
+		if (Pieces[K].Part.Get() != O) continue;
 		Mid /= In;
 		FVector Way = (C->GetCenterOfMass() - Mid).GetSafeNormal() - (O->GetCenterOfMass() - Mid).GetSafeNormal();
 		if (!Way.Normalize()) Way = FVector::UpVector;
