@@ -9,8 +9,8 @@ works in a folder of its own, SliceKitBuild in your home folder (--work names an
   build     compiles it for the Unreal editor
   setup     makes its materials, one set of finished textures and the example level, in an editor without a window
   plugin    has Unreal build the plugin for use in any project, for the editor and for packaged games
-  try       puts the result into an empty project, for a look at the example level
   zip       packs it: SliceKit-Windows.zip or SliceKit-Mac.zip, ready to be unpacked into a project's Plugins folder
+  try       unpacks that zip into an empty project, for a look at the example level
 Name steps to do only those:  python unreal/make_sdk.py setup plugin zip
 
 A plugin that is built on Windows runs in the editor on Windows.  Its source comes with it, so that a Mac can build its own.
@@ -18,6 +18,7 @@ A plugin that is built on Windows runs in the editor on Windows.  Its source com
 import argparse
 import json
 import platform
+import re
 import shutil
 import sys
 import time
@@ -28,7 +29,7 @@ import make_village_game as game
 from make_village_game import MAC, REPO, SYSTEM, VERSION, failed, find_engine, run, stop, write
 
 NAME = "SliceKitHost"
-STEPS = ["gather", "data", "build", "setup", "plugin", "try", "zip"]
+STEPS = ["gather", "data", "build", "setup", "plugin", "zip", "try"]
 CODE = {"InfiniteTexture": ["InfiniteTexture", "InfiniteTextureEditor"], "SliceSim": ["SliceSim"], "Village": ["Village"], "SliceKit": ["SliceKit"]}
 MARK = "made by make_sdk.txt"
 RENDERING = "\n".join(game.FILES["Config/DefaultEngine.ini"].split("\n")[4:])        # as the village's, without its start level
@@ -121,22 +122,27 @@ def plugin(a):
             run([script, "BuildPlugin", f"-Plugin={a.plugin / 'SliceKit.uplugin'}", f"-Package={a.made}", f"-TargetPlatforms={SYSTEM}", "-NoP4", "-utf8output", "-unattended"], log)
             break
         except SystemExit:                     # Unreal builds one thing at a time on a computer, and this step does not wait by itself
-            if "ConflictingInstance" not in log.read_text(encoding="utf-8", errors="replace"):
+            if not re.search("conflicting ?instance", log.read_text(encoding="utf-8", errors="replace"), re.I):
                 raise
             print("  Another Unreal build is running.  This one tries again in 20 seconds.", flush=True)
             time.sleep(20)
     for part in (f"Binaries/{SYSTEM}/UnrealEditor.modules", "Data/VillageData/textures.onnx", "Content/Example/SliceKitExample.umap", "Content/Example/EveryMaterial.umap"):
         if not (a.made / part).exists():
             failed(f"the plugin was built, but {part} is missing in it.", log)
+    # A plugin that is on by itself does not make Unreal compile a program for a project without code: the packaged game would lack
+    # all of this code, without an error.  So it has to be switched on by hand, and Unreal's plugin builder drops the line that says so.
+    about = a.made / "SliceKit.uplugin"
+    write(about, json.dumps({**json.loads(about.read_text(encoding="utf-8-sig")), "EnabledByDefault": False}, indent="\t") + "\n")
 
 
 def try_(a):
-    """An empty project without any code of its own, as a game designer would start one."""
+    """An empty project without any code of its own, as a game designer would start one, with what is in the zip."""
     if a.empty.exists():
         shutil.rmtree(a.empty)
     project_file(a.empty / "Empty.uproject", ["SliceKit"])
     write(a.empty / "Config/DefaultEngine.ini", "[/Script/EngineSettings.GameMapsSettings]\nGameDefaultMap=/SliceKit/Example/SliceKitExample\nEditorStartupMap=/SliceKit/Example/SliceKitExample\n")
-    shutil.copytree(a.made, a.empty / "Plugins/SliceKit")
+    with zipfile.ZipFile(a.zip) as z:
+        z.extractall(a.empty / "Plugins")
     print(f"  {a.empty / 'Empty.uproject'}\n  Open it, or play the example at once:\n"
           f"  \"{a.engine / 'Engine/Binaries' / SYSTEM / 'UnrealEditor'}\" \"{a.empty / 'Empty.uproject'}\" /SliceKit/Example/SliceKitExample -game -windowed -ResX=1280 -ResY=720")
 
@@ -149,19 +155,22 @@ def hide_home(blob):
             for folder in ("Users", "users", "home"):
                 was = f"{folder}{slash}{user}".encode(form)
                 blob = blob.replace(was, f"{folder}{slash}{'x' * len(user)}".encode(form))
+    # Compiled files also name every text after its first letters, with ?2 for a backslash, and wide ones with ?$AA before each letter.
+    wide = lambda text: "".join("?$AA" + c for c in text)
+    for was, now in ((f"?2{user}?2", f"?2{'x' * len(user)}?2"), (f"?2{wide(user)}", f"?2{wide('x' * len(user))}")):
+        blob = blob.replace(was.encode(), now.encode())
     return blob
 
 
 def zip_(a):
-    out = a.work / f"SliceKit-{'Mac' if MAC else 'Windows'}.zip"
     size = 0
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+    with zipfile.ZipFile(a.zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for p in sorted(a.made.rglob("*")):
             if p.is_file() and p.suffix not in (".pdb", ".log"):
                 blob = hide_home(p.read_bytes())
                 size += len(blob)
                 z.writestr("SliceKit/" + p.relative_to(a.made).as_posix(), blob, zipfile.ZIP_STORED if p.name.startswith("textures_") else zipfile.ZIP_DEFLATED)
-    print(f"\nThe SDK is {out} ({out.stat().st_size / 1e6:.0f} MB, {size / 1e6:.0f} MB unpacked).")
+    print(f"\nThe SDK is {a.zip} ({a.zip.stat().st_size / 1e6:.0f} MB, {size / 1e6:.0f} MB unpacked).")
 
 
 def main():
@@ -179,7 +188,7 @@ def main():
         stop(f"there is no step {unknown[0]}.  The steps are {', '.join(STEPS)}.")
     a.engine, a.work = find_engine(a.engine), a.work.expanduser().resolve()
     a.host, a.made, a.empty = a.work / NAME, a.work / "Made/SliceKit", a.work / "Empty"
-    a.plugin = a.host / "Plugins/SliceKit"
+    a.plugin, a.zip = a.host / "Plugins/SliceKit", a.work / f"SliceKit-{'Mac' if MAC else 'Windows'}.zip"
     print(f"Unreal: {a.engine}\nWorking in: {a.work}")
     for step in [s for s in STEPS if not a.steps or s in a.steps]:
         began = time.time()

@@ -4,6 +4,7 @@
 #include "Async/ParallelFor.h"
 #include "BreakableStructure.h"
 #include "BreakerComponent.h"
+#include "Components/MeshComponent.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -11,10 +12,15 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
 #include "InfiniteTextureLibrary.h"
+#include "MaterialDomain.h"
+#include "MaterialShared.h"
+#include "Materials/Material.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
 #include "Misc/Parse.h"
+#include "RHIShaderPlatform.h"
+#include "ShaderCompiler.h"
 #include "SliceBlockActor.h"
 #include "SliceKitLibrary.h"
 #include "VillageTextures.h"
@@ -100,6 +106,23 @@ namespace
 		const bool bGood = L.Mean > 0.03 && L.Mean < 0.95 && L.Around > 0.008 && H.Around > 0.02 && Worst < 1.15 && FMath::Abs(NX.Mean - 0.5) < 0.04 && FMath::Abs(NY.Mean - 0.5) < 0.04 && NX.Around > 0.01 && NY.Around > 0.01 && Fit > 0.25;
 		return { bGood, FString::Printf(TEXT("brightness %.2f, varies by %.3f, height by %.3f, slopes by %.3f, step over the seam %.2f of the largest elsewhere, normals follow the height by %.2f"),
 			L.Mean, L.Around, H.Around, FMath::Min(NX.Around, NY.Around), Worst, Fit) };
+	}
+
+	/** The first part of something that has no material of its own and shows Unreal's grey squares; none if all is well. */
+	FString Grey(const AActor& Of)
+	{
+		TInlineComponentArray<UMeshComponent*> Meshes(&Of);
+		for (const UMeshComponent* Mesh : Meshes)
+			for (int32 K = 0; K < Mesh->GetNumMaterials(); ++K)
+			{
+				const UMaterialInterface* Has = Mesh->GetMaterial(K);
+				const UMaterial* Base = Has ? Has->GetMaterial() : nullptr;
+				if (!Base || Base == UMaterial::GetDefaultMaterial(MD_Surface)) return Mesh->GetName() + TEXT(" has no material");
+				if (!FPlatformProperties::RequiresCookedData()) continue;           // the editor compiles what it needs when it needs it
+				const FMaterialResource* Made = Base->GetMaterialResource(GMaxRHIShaderPlatform);
+				if (!Made || !Made->GetGameThreadShaderMap()) return Base->GetName() + TEXT(" was not packed for these graphics");
+			}
+		return FString();
 	}
 
 	/** The spot where something is struck, and where the player stands for it. */
@@ -193,7 +216,12 @@ bool ASliceKitCheck::FindThings()
 {
 	const APlayerController* C = GetWorld()->GetFirstPlayerController();
 	if (!C || !C->GetPawn()) return false;
-	const bool bPatient = FPlatformTime::Seconds() - Began < 180.0;
+	const double Waited = FPlatformTime::Seconds() - Began;
+#if WITH_EDITOR
+	// The first start of a project compiles the materials, and until then Unreal shows grey squares.
+	if (GShaderCompilingManager && GShaderCompilingManager->IsCompiling() && Waited < 1200.0) return false;
+#endif
+	const bool bPatient = Waited < 180.0;
 	Things.Reset();
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 	{
@@ -259,6 +287,7 @@ void ASliceKitCheck::Tick(float DeltaTime)
 		const AVillageActor* Built = Cast<AVillageActor>(T.What.Get());
 		const int32 Pieces = Block ? Block->NumPieces() : Built ? Built->NumPieces() : 0;
 		Say(Pieces > T.Pieces, FString::Printf(TEXT("%s: %d pieces after four blows, longest frame %.0f ms"), *T.Name, Pieces, T.Longest));
+		if (const FString Bare = T.What.IsValid() ? Grey(*T.What) : FString(); !Bare.IsEmpty()) Say(false, T.Name + TEXT(": ") + Bare);
 		Picture(FString::Printf(TEXT("%02d_"), Turn) + T.Name.Replace(TEXT(" "), TEXT("_")));
 		Blows = 0;
 		++Turn;

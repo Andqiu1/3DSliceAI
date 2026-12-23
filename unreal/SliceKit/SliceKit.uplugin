@@ -6,6 +6,7 @@
 	"Description": "Walls, houses and blocks of stone that break where they are struck, and textures without end, both made by small neural networks inside the game.  From the student project 3DSliceAI.",
 	"Category": "Simulation",
 	"CreatedBy": "3DSliceAI",
+	"EnabledByDefault": false,
 	"CanContainContent": true,
 	"Modules": [
 		{

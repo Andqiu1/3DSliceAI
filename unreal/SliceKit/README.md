@@ -13,10 +13,10 @@ It is a student project (3DSliceAI, <https://github.com/Andqiu1/3DSliceAI>) and 
 
 1. Close Unreal. Make a folder called `Plugins` in your project's folder, next to the `.uproject` file, if there is none.
 2. Unpack the zip there. You should then have `YourProject/Plugins/SliceKit/SliceKit.uplugin`.
-3. Open the project. If Unreal asks whether to build missing modules, say yes (see "Which computers" below).
+3. Open the project, tick **SliceKit** under **Edit > Plugins** and let Unreal restart. If it asks whether to build missing modules, say yes (see "Which computers" below).
 4. Open the example: in the Content Browser, switch on **Settings > Show Plugin Content**, then open `SliceKit Content/Example/SliceKitExample` and press **Play**.
 
-The first start takes several minutes, because Unreal prepares the materials for your computer. It does that once.
+The first start takes several minutes, because Unreal prepares the materials for your computer. Until it is done, things show grey squares. It does that once.
 
 `EveryMaterial`, next to it, is a lane with a wall of each of the 22 materials and their names, to choose from and to try the tools on.
 
@@ -135,7 +135,7 @@ Start the example with `-SliceKitCheck`, in a packaged game or like this:
 & "<Unreal>\Engine\Binaries\Win64\UnrealEditor.exe" "<your project>.uproject" /SliceKit/Example/SliceKitExample -game -windowed -SliceKitCheck -log
 ```
 
-It strikes everything in the level, looks over the textures of every material (do they repeat without a seam, are they flat, does the shading follow the height), makes each endless texture, writes one line for each into the log ("Check: good" or "Check: BAD") and closes. Give it `/SliceKit/Example/EveryMaterial` in place of `SliceKitExample` to test all 22 materials. With `-SliceKitPictures` it also saves a picture of everything it struck in `Saved/Screenshots`.
+It strikes everything in the level, sees whether everything has its material, looks over the textures of every material (do they repeat without a seam, are they flat, does the shading follow the height), makes each endless texture, writes one line for each into the log ("Check: good" or "Check: BAD") and closes. Give it `/SliceKit/Example/EveryMaterial` in place of `SliceKitExample` to test all 22 materials. With `-SliceKitPictures` it also saves a picture of everything it struck in `Saved/Screenshots`.
 
 ## What it cannot do yet
 
