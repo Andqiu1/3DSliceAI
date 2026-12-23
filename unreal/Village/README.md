@@ -192,7 +192,7 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public tree_test.cpp  ..\Source\Vill
 
 `structure_test.cpp`, compiled like `break_test.cpp`, checks what the SDK builds with this code: single walls, houses on their own and things put together from parts.
 
-`built_test.cpp`, compiled like `break_test.cpp`, strikes built parts of every stuff until nothing stands: nothing may be lost, and what still stands must have a foot. Then it sets powder off at every house of three villages (`Structure::blast`).
+`built_test.cpp`, compiled like `break_test.cpp` with `VillageGolemBody.cpp` and `VillageGolemMind.cpp` added (it asks them what each stuff looks like), strikes built parts of every stuff until nothing stands: nothing may be lost, and what still stands must have a foot. Then it sets powder off at every house of three villages (`Structure::blast`).
 
 `golem_test.cpp` checks the golems' bodies, and compares their rules with those they were trained by; `python -m pytest tests/test_golems.py` compiles and runs it. `golem_view.cpp` draws every kind into a picture without Unreal.
 
