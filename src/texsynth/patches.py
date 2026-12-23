@@ -1060,20 +1060,39 @@ def second_vector(rgb, v):
     return tuple(float(c) for c in (w - m * v))
 
 
-def _dp_path(E, start=None, end=None):
-    """Index into each row of cost E (n, m) of the cheapest path from the first row to the last that moves at most
-    one column per row (optionally starting and ending at given columns). Ties go to the lower index."""
+QUILT_STEP_MAX = 16        # px a seam may move sideways between rows (paying for each px it runs along), so it
+                           # can follow a joint that turns across it
+
+
+def _dp_path(E, start=None, end=None, k=QUILT_STEP_MAX):
+    """Index into each row of cost E (n, m) of the cheapest path from the first row to the last (optionally
+    starting and ending at given columns). Between rows it may move up to k columns, paying the cost of the
+    columns it runs along in the row it leaves. Ties go to the smaller move, then the lower index."""
     n, m = E.shape
-    M = E[0].astype(np.float64).copy()
+    E = E.astype(np.float64)
+    M = E[0].copy()
     if start is not None:
         M = np.where(np.arange(m) == start, M, np.inf)
     back = np.zeros((n, m), np.int64)
     cols = np.arange(m)
+    k = max(1, min(int(k), m - 1))
+    order = sorted(range(-k, k + 1), key=lambda d: (abs(d), d))
     for r in range(1, n):
-        cand = np.stack([np.r_[np.inf, M[:-1]], M, np.r_[M[1:], np.inf]])
-        k = np.argmin(cand, 0)
-        back[r] = k - 1
-        M = E[r] + cand[k, cols]
+        C = np.concatenate([[0.0], np.cumsum(E[r - 1])])        # C[x] = sum of E[r-1, :x]
+        best = np.full(m, np.inf)
+        arg = np.zeros(m, np.int64)
+        for d in order:                    # from column x + d of the row above
+            src = cols + d
+            ok = (src >= 0) & (src < m)
+            s_ = np.clip(src, 0, m - 1)
+            lo, hi = np.minimum(s_, cols), np.maximum(s_, cols)
+            run = C[hi + 1] - C[lo] - E[r - 1, s_]                # the columns run along, beyond the one left
+            v = np.where(ok, M[s_] + run, np.inf)
+            better = v < best
+            best = np.where(better, v, best)
+            arg = np.where(better, d, arg)
+        back[r] = arg
+        M = E[r] + best
     c = int(np.argmin(M)) if end is None else int(end)
     path = np.empty(n, np.int64)
     path[-1] = c
@@ -1093,6 +1112,7 @@ def _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0,
     cheapest point of the band there. So regions made apart still agree exactly. `anchor` (two lattice vectors)
     replaces `lattice` for the cells that keep their hashed source, so those stay in step in both directions."""
     H, W = shape
+    match = not (lines[0] or lines[1]) and (anchor is not None or len(lattice) < 2)
     lattice = anchor if anchor is not None else lattice
     f = QUILT_FEATHER
     cf = int(np.ceil(f))
@@ -1131,8 +1151,9 @@ def _quilt_region(views, base, lattice, lines, sw, sh, margin, my, grid, x0, y0,
         positions by hash. Each choice depends on a bounded set of cells, so regions made apart agree."""
         if (i, j) in cache:
             return cache[(i, j)]
-        if (j % 2 == 0 and i % 2 == 0) or lines[0] or lines[1]:     # long lines: each row (column) of cells
-            # shares its source height (x) to keep them whole, so only the seams are chosen
+        if (j % 2 == 0 and i % 2 == 0) or not match:     # long lines: each row (column) of cells shares its source
+            # height (x) to keep them whole; a photo's own two-vector lattice already keeps every copy in step, and
+            # matching would favour its plainest parts (climbing_wall's holds): only the seams are chosen
             cache[(i, j)] = cand(i, j, 0)
             return cache[(i, j)]
         ox, oy = i * sw + shift(j), j * sh

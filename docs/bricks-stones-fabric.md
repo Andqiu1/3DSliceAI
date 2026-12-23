@@ -782,3 +782,11 @@ come 1.5 times as often as in the photo (LINE_OFTEN), so a window the photo's si
 runs/refine/special.jpg. Still off on the special photos: climbing_wall shows mostly the small holds (best matches
 favour plain wall; a wider tolerance shows more holds but fuses cobbles elsewhere), asphalt_02's wandering crack,
 wooden_barrel's hoops and the tyre tracks of snow_04 and snow_05 come out broken.
+
+**Matching only where copies would be out of step; seams that can turn.** Choosing copies to match their
+neighbours favoured the plainest parts of a photo: climbing_wall's big holds hardly came. Where the photo's own
+lattice has two vectors every copy is already in step, so now only the seams are chosen there (climbing_wall gets
+its holds back, mostly whole); matching stays for one-vector layouts (with `second_vector`), cobbles and herringbone.
+Seams may also move up to 16 px sideways between rows, paying for each pixel they run along, so they can follow a
+joint that turns across them (stone_tiles_03's cobbles come out cleaner). brick_pavement_03 still shows a few
+pavers half light, half dark. Cost: some 3 to 6 s per 600 px region on the CPU.
