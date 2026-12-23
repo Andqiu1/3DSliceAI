@@ -104,7 +104,7 @@ DefaultGraphicsRHI=DefaultGraphicsRHI_DX12
 [/Script/MacTargetPlatform.MacTargetSettings]
 -TargetedRHIs=SF_METAL_SM5
 +TargetedRHIs=SF_METAL_SM6
-TargetArchitecture=MacTargetArchitectureHost
+TargetArchitecture=MacTargetArchitectureAppleSilicon
 DefaultArchitecture=MacTargetArchitectureHost
 EditorDefaultArchitecture=MacTargetArchitectureHost
 
@@ -281,6 +281,12 @@ def package(a):
     script = a.engine / "Engine/Build/BatchFiles" / ("RunUAT.sh" if MAC else "RunUAT.bat")
     run([script, "BuildCookRun", f"-project={a.uproject}", f"-target={NAME}", "-noP4", f"-platform={SYSTEM}", "-clientconfig=Development", "-build", "-cook", "-iterativecooking", "-map=/Game/Village/VillageMap",
          "-stage", "-pak", "-archive", f"-archivedirectory={a.game.parent}", "-nocompileeditor", "-skipbuildeditor", "-nodebuginfo", "-utf8output", "-unattended"], log)
+    app, whole = a.game / f"{NAME}.app", staged / f"{SYSTEM}/{NAME}.app"
+    if MAC and whole.exists():
+        # Unreal 5.9 archives the bare program from Binaries/Mac, without the game's content, over whatever app was
+        # there; the staged app has the content inside, signed.  ditto keeps the signature whole.
+        shutil.rmtree(app, ignore_errors=True)
+        run(["ditto", whole, app], log, quiet=True)
     paks = [p for p in a.game.rglob("*.pak") if p.stat().st_mtime > began - 2]
     if not paks:
         failed(f"the packager ended without an error, but there is no new game in {a.game}.", log)
