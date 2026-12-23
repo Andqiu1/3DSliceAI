@@ -89,7 +89,9 @@ Four plugins for Unreal 5.9:
 ```mermaid
 flowchart TB
   subgraph Engine["With Unreal"]
-    Game["VillageGame<br>keys, hands, screen, menus, tests"]
+    Game["VillageGame<br>keys, hands, screen, menus"]
+    Tour["VillageTour<br>the game plays itself: tests"]
+    Rush["VillageRush<br>the wrecking day: jobs, levels, points"]
     Keeper["VillageGolems<br>bank, golems in the world, saving"]
     Actor["VillageActor<br>the village, loose pieces, built parts, jobs"]
     Tex["VillageTextures<br>networks, texture making"]
@@ -102,6 +104,8 @@ flowchart TB
     Golem["VillageGolemBody, Mind, Rig<br>shape, networks, limbs"]
   end
   Game --> Keeper --> Actor
+  Game --> Rush --> Keeper & Actor
+  Tour --> Game
   Game --> Actor
   Actor --> Tex & Mesh
   Actor --> Plan & Break & Tree
@@ -136,6 +140,10 @@ Loose pieces break further with `Structure::split`. Parts that the player built 
 Five times a second each golem perceives (others, the player, stones, how it feels), and its network answers: where to go, where to look, what to do with its hands. Another network turns that into a posture, and `GolemRig` puts the feet on the ground. **There are no scripted states.** The game decides only what a golem *perceives* and what follows in the world: if a worker should do something else, change what it sees, or train it.
 
 Workers get their target from `AVillageActor::FindQuarry` and the way there from `FindWay`. They strike with the same `Strike` as the player.
+
+### The two ways to play
+
+The free village is the game without `VillageRush`. On a wrecking day the controller owns an `FVillageRush`, which has all the rules (jobs, levels, gifts, points) and draws them on the screen. It only uses what the others offer: `AVillageActor::Blast` for powder, `GetSites` and `StandingKg` for what there is to break, the bank through the keeper. `AVillageGolemKeeper::SetApart` puts the player's own bank and golems aside for that time, and nothing is saved until they are back.
 
 ### What is saved
 
@@ -188,5 +196,7 @@ There is no automatic run on GitHub: run them before pushing.
 | add a material to the village | `VillagePlan` (`stuffOf`), `tile.py` (`UNITS`), then `tests/test_materials.py` |
 | change how something breaks | `VillageBreak.cpp`, and `panel.py` + `train_panel.py` if the network should learn it |
 | add a key or something on the screen | `VillageGame.cpp` (`PlayerTick`, `DrawHUD`) |
+| add a test that plays the game | a deed in `VillageTour.cpp` (`DeedsTick`) |
+| change the wrecking day | `VillageRush.cpp`; its numbers are in [wrecking-day.md](wrecking-day.md) |
 | add a part one can build | the table `Shapes` in `VillageActor.cpp` |
 | change what golems do | what they perceive (`VillageGolems.cpp`), or their lessons and rewards (`golem_guide.py`, `golems.py`) and train |

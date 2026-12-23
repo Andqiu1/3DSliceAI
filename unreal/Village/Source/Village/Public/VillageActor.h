@@ -134,6 +134,23 @@ public:
 	static constexpr int32 MostBuilt = 200;
 	void AddDust(const FVector& At, const FVector& Out, int32 Of, double Much);
 	double LooseKg() const;                                           // what all the loose pieces weigh, without what is built
+	/** Powder goes off: what is within the radius (in cm) flies outwards, and what it held up comes down. */
+	void Blast(const FVector& At, double Radius);
+	/** Something solid of one stuff is let go: a crate to throw, a boulder. */
+	UVillageMeshComponent* LetFall(uint8 Stock, const FVector& Size, const FVector& At, const FVector& Speed);
+	/** What has been broken off the village so far, in kg, and what still stands of some of its panels. */
+	/** Takes a loose thing out of the world. */
+	void TakeAway(const UVillageMeshComponent* Thing);
+	int32 NumBuiltNear(const FVector& At, double Far) const;
+	/** What was built within `Far` of `At` belongs to the village from now on. */
+	void GiveAway(const FVector& At, double Far);
+	bool IsGiven(int32 Piece) const { return Pieces.IsValidIndex(Piece) && Pieces[Piece].bGiven; }
+	double GetBrokenKg() const { return BrokenKg; }
+	double StandingKg(const TArray<int32>& Panels) const;
+	/** Its houses and garden walls. */
+	struct FSite { FString Name; FVector Middle = FVector::ZeroVector, Door = FVector::ZeroVector; TArray<int32> Panels; double Kg = 0.0; uint8 Stock = 0; bool bHouse = false; };
+	void GetSites(TArray<FSite>& Out) const;
+	FVector GetSquare() const;
 	/** So many kilograms of a stuff fall in pieces from here: a golem that was smashed. */
 	void Scatter(const FVector& At, uint8 Stock, double Kg, int32 Parts, const FVector& Push);
 	/** A way for something small over the land, round walls and fences, to whichever of these places costs least (its way and its own number, in cm): which one,
@@ -242,6 +259,8 @@ private:
 		bool bFrozen = false, bThrough = false;
 		bool bUnderfoot = false;                   // the person stands on it, or did until a moment ago: their shell does not push it
 		bool bTaken = false;                       // a golem carries it
+		bool bKeep = false;                        // never taken away to make room for newer pieces: see LetFall
+		bool bGiven = false;                       // built for a job: it is not taken back for its weight
 		int32 Built = INDEX_NONE;                  // the person set it up: which shape,
 		uint8 Stock = 0;                           // of what,
 		FTransform BuiltAt;                        // and where.  Once it has fallen it is a piece like any other.
@@ -260,6 +279,7 @@ private:
 		double Floor = -1.0e9;                    // of the house it falls in
 	};
 	/** A puff of dust: a soft disc that faces the eyes, grows and fades. */
+	bool bPowder = false, bFewSteps = false;                // a blast went off in this village; physics takes fewer steps under its heap
 	struct FPuff { FVector At, Way; FLinearColor Color; float Age = 0.0f, Life = 1.0f, Size = 20.0f, Grow = 60.0f, Turn = 0.0f, Salt = 0.0f, Thick = 0.5f; };
 	struct FWork
 	{
@@ -271,6 +291,7 @@ private:
 		FVector Way = FVector::ForwardVector, Hit = FVector::ZeroVector;
 		std::vector<int> Touched;
 		std::shared_ptr<village::Slab> Slab;
+		double Blast = 0.0;                                 // powder: how far it reaches
 		bool bPull = false;                                 // by hand, not with a tool
 		int32 Door = INDEX_NONE;                            // a door leaves its house to swing, or (bHome) is back at rest, `Angle` open
 		bool bHome = false;
@@ -279,7 +300,7 @@ private:
 		int32 Plant = INDEX_NONE;                           // a tree or a bush that stands, or
 		std::shared_ptr<village::TreePart> Tree;            // a part of one that lies about; `Local` and `LocalWay`: the blow as the tree grew
 		village::V3 Local, LocalWay;
-		bool IsDeed() const { return Panel != INDEX_NONE || Slab || Door != INDEX_NONE || Plant != INDEX_NONE || Tree; }
+		bool IsDeed() const { return Panel != INDEX_NONE || Slab || Door != INDEX_NONE || Plant != INDEX_NONE || Tree || Blast > 0.0; }
 	};
 
 	bool bReady = false;
@@ -388,5 +409,8 @@ private:
 	std::shared_ptr<village::Slab> SlabFor(uint8 Stock, int32 Shape);
 	TWeakObjectPtr<UVillageMeshComponent> Ghost;
 	int32 GhostOf = INDEX_NONE;
+	TArray<float> Standing3;                     // what each panel weighs now
+	double BrokenKg = 0.0;
+	double PanelKg(int32 Panel) const;
 	bool Trace(const FVector& Eyes, const FVector& Way, double Reach, FHitResult& Hit) const;
 };

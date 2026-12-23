@@ -5,6 +5,7 @@ Start with [architecture.md](architecture.md): the parts of the project, how the
 **The village game**
 - [The game's README](../unreal/Village/README.md): what it needs, how it works, how fast it is, its tests
 - [golems.md](golems.md): the salvage bank, the golems, and how their networks learned
+- [wrecking-day.md](wrecking-day.md): the mode with levels and jobs, its numbers, and ideas for more
 - [make-the-mac-game.md](make-the-mac-game.md): making the game on a Mac
 
 **Other Unreal work**

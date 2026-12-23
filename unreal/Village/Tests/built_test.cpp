@@ -1,4 +1,5 @@
 // What the person builds, struck until nothing of it stands: every stuff, a few shapes, every tool.
+// Then powder at the front of every house of three villages: what is gone must have come off, and what is left must come to rest.
 #include "VillageBreak.h"
 #include "VillageGolem.h"
 #include <cstdio>
@@ -48,6 +49,43 @@ int main()
 				}
 				never += stands;
 			}
+	int blasts = 0, none = 0, most = 0;
+	for (int seed = 1; seed <= 3; ++seed)
+	{
+		Plan plan; plan.make(seed);
+		Structure s; s.make(plan);
+		int number = 0;
+		for (const Building& b : plan.buildings)
+		{
+			static const double Radii[] = { 145, 190, 230, 330 };
+			const double radius = Radii[number++ % 4];
+			const V2 in = b.right.side();
+			const V3 at{ b.door.x + in.x * 100 + b.right.x * 120, b.door.y + in.y * 100 + b.right.y * 120, b.floor + 70 };
+			std::vector<int> before;
+			for (const Slab& q : s.slabs) before.push_back(q.solids);
+			Outcome out;
+			s.blast(at, radius, hashOf(seed, number), 40, out);
+			++blasts;
+			none += !out.gone;
+			most = std::max(most, (int)out.pieces.size());
+			int lost = 0;
+			for (size_t k = 0; k < s.slabs.size(); ++k)
+			{
+				int count = 0;
+				for (const uint8_t c : s.slabs[k].cell) count += (c & Slab::Solid) != 0;
+				if (count != s.slabs[k].solids) { ++bad; printf("BAD: panel %d counts %d cells and has %d\n", (int)k, s.slabs[k].solids, count); }
+				lost += before[k] - count;
+			}
+			if (lost != out.gone) { ++bad; printf("BAD: %d cells are lost, %d came off\n", lost, out.gone); }
+			if (out.pieces.size() > 40) { ++bad; printf("BAD: %d pieces\n", (int)out.pieces.size()); }
+			std::vector<int> ask = s.neighbours(out.changed);
+			int round = 0;
+			for (; round < 40; ++round) { Outcome fall; s.settle(ask, fall); if (fall.pieces.empty() && !fall.gone) break; ask = s.neighbours(fall.changed); }
+			if (round == 40) { ++bad; printf("BAD: village %d, house %d does not come to rest\n", seed, number - 1); }
+		}
+	}
+	if (none) { ++bad; printf("BAD: %d blasts broke nothing\n", none); }
+	printf("%d blasts, at most %d pieces\n", blasts, most);
 	printf("%d built parts, %d blows, %d never fell\n%s\n", walls, blows, never, bad ? "BAD" : "good");
 	return bad != 0;
 }

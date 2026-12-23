@@ -163,7 +163,13 @@ A golem that is struck with a tool cracks, and after about three blows it falls 
 5 builds with what is in the bank.  A preview shows where the part would stand, green where it can.  Left click builds it, right
 click takes one back at its full weight, the wheel turns it, R changes the part (block, walls, door, window, pillar, floor,
 steps) and T the stuff.  What you build stays in its village, and breaks like everything else
-E opens the menu: another village by number or at random, mouse speed, graphics
+
+Two ways to play.  Free village: no aim and no clock.  Wrecking day: ten minutes, a whole village and an empty bank of its own.
+What you break lifts your level: light hands, big hammer, powder (Q throws a crate), thunder, mountain (X calls a boulder).
+Three or four jobs are open at once, each with its own clock, and you cannot do them all.  H hands over an order from the
+bank; 7, 8 and 9 choose the gift of a new level.  Your bank and golems of the free village wait and are not touched
+
+E opens the menu: the way to play, another village by number or at random, mouse speed, graphics
 {leave} closes the game
 
 Each village makes its textures the first time, behind a loading screen that says how long it will take, about a minute or

@@ -54,7 +54,12 @@ Build the project, open it, run `unreal/setup_village.py` with File > Execute Py
 | B | the bank: 100 kg of one stuff make a golem, 500 kg a worker that brings in more by itself |
 | 5 | build: left button builds, right button takes back, the wheel turns, R changes the part, T the stuff (with Shift the other way) |
 | G | the golems come along, or stay where you stand |
-| E, Esc or Tab | menu: another seed, mouse speed, graphics, what the networks run on |
+| Q, X, H, 7 to 9 | only on a wrecking day: throw powder, call a boulder, hand an order over, choose a gift |
+| E, Esc or Tab | menu: free village or wrecking day, another seed, mouse speed, graphics, what the networks run on |
+
+## Two ways to play
+
+The game asks at the start, and the menu can change it. The **free village** has no aim and no clock. A **wrecking day** lasts ten minutes: destruction starts with light tools and grows to powder and boulders, and several jobs are open at once, so one has to choose. It begins with a whole village and an empty bank, and leaves the bank and the golems of the free village alone. [docs/wrecking-day.md](../../docs/wrecking-day.md) has its rules.
 
 ## The bank and the golems
 
@@ -187,7 +192,7 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public tree_test.cpp  ..\Source\Vill
 
 `structure_test.cpp`, compiled like `break_test.cpp`, checks what the SDK builds with this code: single walls, houses on their own and things put together from parts.
 
-`built_test.cpp`, compiled like `break_test.cpp`, strikes built parts of every stuff until nothing stands: nothing may be lost, and what still stands must have a foot.
+`built_test.cpp`, compiled like `break_test.cpp`, strikes built parts of every stuff until nothing stands: nothing may be lost, and what still stands must have a foot. Then it sets powder off at every house of three villages (`Structure::blast`).
 
 `golem_test.cpp` checks the golems' bodies, and compares their rules with those they were trained by; `python -m pytest tests/test_golems.py` compiles and runs it. `golem_view.cpp` draws every kind into a picture without Unreal.
 
@@ -195,11 +200,11 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public tree_test.cpp  ..\Source\Vill
 
 `plan_test 100 201` tests villages 201 to 300, and `break_test seed 3` and `tree_test seed 3` test village 3, so several can run side by side. `break_test` also takes the posts of every fence away and strikes every ground floor; `tree_test` fells every tree.
 
-With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` opens the menu while the first village loads, then asks for another village after 8 seconds, while the first one's textures are still being made. The loading screen is saved as `loading.png`. `-VillageRounds=5` tours five villages in a row and logs the memory in use. `-VillageDeeds` tries out what one can do; two of its deeds, `-VillageDeed=clip+footing -VillageOnlyDeeds`, count loose pieces that reach into something and measure how steadily one stands on them. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
+With `-VillageTour` the game plays itself (`VillageTour.cpp`): it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` opens the menu while the first village loads, then asks for another village after 8 seconds, while the first one's textures are still being made. The loading screen is saved as `loading.png`. `-VillageRounds=5` tours five villages in a row and logs the memory in use. `-VillageDeeds` tries out what one can do; two of its deeds, `-VillageDeed=clip+footing -VillageOnlyDeeds`, count loose pieces that reach into something and measure how steadily one stands on them. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
 
 With `-VillageTour -VillageFaces` it stands before one wall, roof and floor of each kind without striking and takes pictures head-on and aslant, in about a minute.
 
-With `-VillageTour -VillageDeeds` it fells trees, cuts bushes, breaks fences and ground floors, takes up pieces that fell by themselves, opens doors, pulls bricks out, throws them, is put into the middle of twelve walls and has pieces of wall fall on its head, and the log says what went badly. `-VillageOnlyDeeds` stops after that. `-VillageDeed=tree+clip` does only these, `-VillageHeaps=24` walks over so many heaps of rubble, and `-VillageFilm -VillageFilmAll` keeps every other frame as a picture, for a film.
+With `-VillageTour -VillageDeeds` it fells trees, cuts bushes, breaks fences and ground floors, takes up pieces that fell by themselves, opens doors, pulls bricks out, throws them, is put into the middle of twelve walls and has pieces of wall fall on its head, and the log says what went badly. `-VillageOnlyDeeds` stops after that. `-VillageDeed=tree+clip` does only these (`day`, `play`, `boom` and `pace` test the wrecking day: see [docs/wrecking-day.md](../../docs/wrecking-day.md)), `-VillageHeaps=24` walks over so many heaps of rubble, and `-VillageFilm -VillageFilmAll` keeps every other frame as a picture, for a film.
 
 With `-VillageTour -VillageFeet` the player's own body goes in at every door, up every stair and along every lane, about five minutes a village, and the log says where it was stopped and by what. A door that was left shut it breaks open with the axe. `-VillageFeetOnly=door+stai` leaves out the lanes.
 

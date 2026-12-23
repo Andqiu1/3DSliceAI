@@ -174,6 +174,10 @@ public:
 	void WriteBuilt();
 	/** For a test: all that is built is written to a file beside the real one, taken down, and read back.  What it weighed before and after. */
 	void TryBuilt(double& Before, double& After);
+	/** For a game of its own: the bank and the golems of the player wait aside, untouched and safe in their file, and come back after it.
+	 *  Call it after Leave. */
+	void SetApart(bool bOn);
+	bool IsApart() const { return bApart; }
 	/** Pays for something, if there is enough. */
 	bool Spend(village::Stock S, double Kg);
 	double Mined = 0.0;
@@ -196,6 +200,7 @@ private:
 	village::GolemMotion Motion;
 	village::Random Dice{ 1 };
 	struct FKept { village::Stock Stock; uint64 Salt; FString Called; village::Soul Soul; bool bWorker = false; };
+	struct FAside { double Bank[village::NumStocks] = {}; TArray<FKept> Waiting; TArray<float> Fond; bool bFollow = true, bDirty = false; } Aside;
 	TArray<FKept> Waiting;                      // golems without a village just now
 	TArray<float> KeptFond;                     // how they like each other, row by row
 	TArray<int32> Loads;                        // the loose piece each one carries, or INDEX_NONE
@@ -244,7 +249,7 @@ private:
 	void Hunt(int32 I);
 	uint32 BuiltSeen = 0;
 	double BuiltClock = 0.0;
-	bool bTryBuilt = false;
+	bool bTryBuilt = false, bApart = false, bKept = false;
 	FString BuiltFile() const;
 	void ReadBuilt();
 	void Heed(int32 I);

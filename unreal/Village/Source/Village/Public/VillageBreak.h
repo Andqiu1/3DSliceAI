@@ -214,6 +214,8 @@ namespace village
 		/** A blow on something that was built and stands by itself: what is struck comes off, with all that then has no way down to its foot
 		 *  (a floor keeps its largest part).  What stays is the last of the parts, and `stands` is true; if it cannot stand, all of it falls. */
 		void chip(const Slab& piece, double u, double v, Tool tool, double power, uint64_t salt, Outcome& out, bool& stands);
+		/** Powder: everything within `radius` of a place is torn out of the panels, in at most about `most` pieces.  How they fly is up to the caller. */
+		void blast(const V3& at, double radius, uint64_t salt, int most, Outcome& out);
 		/** What bare hands can take at (u, v): a brick or stone of which a good part of the rim is free (the near half of a thick wall
 		 *  first), or a light board, sill or rail as a whole.  Gives its weight in kg, 0 if it holds fast.  With `out` it comes off,
 		 *  unless it weighs more than `most`. */

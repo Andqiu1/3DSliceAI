@@ -721,6 +721,32 @@ bool AVillageGolemKeeper::Smash(int32 I, const FVector& Way, EVillageTool Tool, 
 	return true;
 }
 
+void AVillageGolemKeeper::SetApart(bool bOn)
+{
+	if (bOn == bApart && !bOn) return;
+	const bool bAgain = bApart;
+	bApart = bOn;
+	if (bOn && bAgain) std::fill(std::begin(Bank), std::end(Bank), 0.0);       // another day: it begins with nothing
+	else if (bOn)
+	{
+		std::copy(std::begin(Bank), std::end(Bank), std::begin(Aside.Bank));
+		Aside.Waiting = MoveTemp(Waiting); Aside.Fond = MoveTemp(KeptFond);
+		bKept = bKeeps; bKeeps = false;
+		Aside.bFollow = bFollow; Aside.bDirty = bDirty;        // also whether they were told to stay, and a save that did not succeed
+		std::fill(std::begin(Bank), std::end(Bank), 0.0);
+	}
+	else
+	{
+		std::copy(std::begin(Aside.Bank), std::end(Aside.Bank), std::begin(Bank));
+		Waiting = MoveTemp(Aside.Waiting); KeptFond = MoveTemp(Aside.Fond);
+		bKeeps = bKept;
+	}
+	if (bOn) { Waiting.Reset(); KeptFond.Reset(); }
+	std::fill(std::begin(Earned), std::end(Earned), 0.0);
+	bDirty = !bOn && Aside.bDirty;
+	bFollow = bOn || Aside.bFollow;
+}
+
 bool AVillageGolemKeeper::Spend(village::Stock S, double Kg)
 {
 	if (S >= village::Stock::Count || Kg < 0.0 || Bank[(int32)S] < Kg - 0.001) return false;

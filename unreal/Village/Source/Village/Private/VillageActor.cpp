@@ -19,6 +19,7 @@
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/ConfigCacheIni.h"
+#include "PhysicsEngine/PhysicsSettings.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "VillageGolem.h"
 #include "VillageGolems.h"
@@ -352,7 +353,10 @@ struct FVillageWorld
 		AddPieces(O, Way, Salt, News);
 		News.Crumbs.insert(News.Crumbs.end(), O.crumbs.begin(), O.crumbs.end());
 	}
-	static FVillageNewPiece PieceFrom(const Piece& Q, Mesh& M, bool& Leaf)
+	/** Since powder went off here, what comes down in heaps has simpler bodies: with 16 boxes each, a heap takes a tenth of a second a frame. */
+	bool bBlasted = false;
+
+	static FVillageNewPiece PieceFrom(const Piece& Q, Mesh& M, bool& Leaf, int Most = 16)
 	{
 		const Panel& P = *Q.slab->panel;
 		Leaf = false;
@@ -364,13 +368,13 @@ struct FVillageWorld
 		N.Origin = Vec(Origin);
 		Q.slab->mesh(Origin, false, M);
 		N.Mesh = FVillageMeshData::From(M);
-		N.Boxes = BoxesOf(*Q.slab, Origin, 16, 0.6);      // with fewer, ragged pieces reach out of their boxes and into each other
+		N.Boxes = BoxesOf(*Q.slab, Origin, Most, 0.6);      // with fewer, ragged pieces reach out of their boxes and into each other
 		int Halves = 0;
 		for (const uint8_t C : Q.slab->cell) Halves += (C & Slab::Solid) && (C & (Slab::HalfFront | Slab::HalfBack));
 		N.Volume = Q.slab->volume() * (1.0 - 0.5 * Halves / FMath::Max(1, Q.slab->solids));
 		return N;
 	}
-	static void AddPieces(const Outcome& O, const FVector& Way, uint64 Salt, FVillageNews& News)
+	void AddPieces(const Outcome& O, const FVector& Way, uint64 Salt, FVillageNews& News)
 	{
 		Random R(hashOf(Salt, 31));
 		for (const Piece& Q : O.pieces)
@@ -378,7 +382,7 @@ struct FVillageWorld
 			const Panel& P = *Q.slab->panel;
 			Mesh M;
 			bool Leaf;
-			FVillageNewPiece N = PieceFrom(Q, M, Leaf);
+			FVillageNewPiece N = PieceFrom(Q, M, Leaf, bBlasted && O.pieces.size() > 6 ? 8 : 16);
 			const FVector Loose3(R.range(-1, 1), R.range(-1, 1), R.range(-0.4, 1));
 			// What goes through the wall flies on; the near leaf falls back towards whoever struck it.
 			N.Speed = Q.speed > 0 ? (Leaf ? Way * -FMath::Max(110.0, 0.4 * Q.speed) : Way * FMath::Max(90.0, Q.speed)) + Loose3 * (0.22 * Q.speed) : Loose3 * 14.0;
@@ -624,8 +628,17 @@ void AVillageActor::SetNetworksOnCard(bool bOnCard)
 	LoadNetworks();
 }
 
+/** Physics may take at most two steps a frame, or as many as the project says. */
+static void SetFewSteps(bool bFew)
+{
+	UPhysicsSettings* Physics = GetMutableDefault<UPhysicsSettings>();
+	static const int32 Usual = Physics->MaxSubsteps;
+	Physics->MaxSubsteps = bFew ? FMath::Min(2, Usual) : Usual;
+}
+
 void AVillageActor::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (bFewSteps) SetFewSteps(bFewSteps = false);
 	if (TextureWork.IsValid())
 	{
 		TextureWork->bStop = true;
@@ -683,10 +696,15 @@ UVillageMeshComponent* AVillageActor::NewPart(UMaterialInterface* With)
 
 void AVillageActor::PlaceVillage(FVillageNews& News)
 {
+	bPowder = false;
+	if (bFewSteps) SetFewSteps(bFewSteps = false);
 	const double Began = FPlatformTime::Seconds();
 	World3 = News.World;
 	const Plan& P = World3->ThePlan;
 	PlaceName = UTF8_TO_TCHAR(P.name.c_str());
+	Standing3.SetNumUninitialized((int32)World3->Parts.slabs.size());
+	for (int32 I = 0; I < Standing3.Num(); ++I) Standing3[I] = (float)PanelKg(I);
+	BrokenKg = 0.0;
 	Start = FTransform(FRotator(0.0, P.startYaw, 0.0), FVector(P.start.x, P.start.y, P.groundAt(P.start) + 100.0));
 	for (int32 G = 0; G < News.GroupPlaces.Num(); ++G)
 	{
@@ -1084,7 +1102,7 @@ void AVillageActor::Finish(FVillageNews& News)
 		StruckAt = 0.0;
 	}
 	// A part that lost its support holds for a moment, then comes down.
-	if (News.Touched.size() && (RunningWork.Panel != INDEX_NONE || News.bMore))
+	if (News.Touched.size() && (RunningWork.Panel != INDEX_NONE || RunningWork.Blast > 0.0 || News.bMore))
 	{
 		FWork Next;
 		Next.Touched = News.Touched;
@@ -1092,6 +1110,12 @@ void AVillageActor::Finish(FVillageNews& News)
 		Waiting.Add(MoveTemp(Next));
 	}
 	RunningWork = FWork();
+}
+
+/** Pieces of a blast.  More of them are only slower, not bigger. */
+static int32 BlastMost(double Radius)
+{
+	return FMath::RoundToInt32(FMath::Clamp(Radius / 9.0, 16.0, 26.0));
 }
 
 void AVillageActor::Begin(FWork&& Work)
@@ -1137,6 +1161,26 @@ void AVillageActor::Begin(FWork&& Work)
 			W->Report(O, J.Way, Salt, *News);
 			for (FVillageNewPiece& N : News->Pieces) { N.Speed = FVector::ZeroVector; N.bThrough = true; }
 		}
+		else if (J.Blast > 0.0)
+		{
+			W->bBlasted = true;
+			W->Parts.blast(Plain(J.Hit), J.Blast, Salt, BlastMost(J.Blast), O);
+			++W->Changes;
+			Random R(hashOf(Salt, 73));
+			for (Crumb& C : O.crumbs) { const FVector Out = (Vec(C.at) - J.Hit).GetSafeNormal(); C.way = Plain(Out * R.range(150, 700) + FVector(R.range(-80, 80), R.range(-80, 80), R.range(60, 380))); }
+			if (O.crumbs.size() > 220) O.crumbs.resize(220);
+			W->Report(O, FVector::UpVector, Salt, *News);
+			for (FVillageNewPiece& N : News->Pieces)
+			{
+				const FVector Out = N.Origin - J.Hit;
+				N.Speed = Out.GetSafeNormal() * FMath::Clamp(900.0 * (1.0 - 0.55 * Out.Size() / J.Blast), 260.0, 900.0) * R.range(0.6, 1.1) + FVector(0, 0, R.range(60, 300));
+				// Out of its wall, also when the powder went off inside it: else it would stay in the wall's thickness, and be stuck there.
+				const FVector Across = N.Panel >= 0 ? Vec(W->ThePlan.panels[N.Panel].N).GetSafeNormal() : FVector::UpVector;
+				const double Side = FVector::DotProduct(Out, Across) >= 0.0 ? 1.0 : -1.0;
+				N.Speed += Across * Side * FMath::Max(0.0, 240.0 - Side * FVector::DotProduct(N.Speed, Across));
+				N.bThrough = true;
+			}
+		}
 		else if (J.Panel != INDEX_NONE)
 		{
 			const Network Ask = [&Net](const float* In, float* Out) { return Net.IsValid() && Net->Run(In, Out); };
@@ -1174,7 +1218,7 @@ void AVillageActor::Begin(FWork&& Work)
 		{
 			if (J.bBuilt) W->Parts.chip(*J.Slab, J.U, J.V, J.Tool, J.Power, Salt, O, News->bStands);
 			else W->Parts.split(*J.Slab, J.U, J.V, J.Tool, J.Power, Salt, O);
-			FVillageWorld::AddPieces(O, J.Way, Salt, *News);
+			W->AddPieces(O, J.Way, Salt, *News);
 			News->Crumbs = O.crumbs;
 		}
 		else
@@ -1192,6 +1236,8 @@ void AVillageActor::Begin(FWork&& Work)
 void AVillageActor::Apply(FVillageNews& News)
 {
 	const double Began = FPlatformTime::Seconds();
+	for (const int P : News.Touched)
+		if (Standing3.IsValidIndex(P)) { const float Kg = (float)PanelKg(P); BrokenKg += FMath::Max(0.0f, Standing3[P] - Kg); Standing3[P] = Kg; }
 	for (TPair<int32, FVillageMeshPtr>& G : News.Groups) if (Groups.IsValidIndex(G.Key)) Groups[G.Key]->SetMesh(G.Value);
 	for (TPair<int32, FVillageMeshPtr>& S : News.Stones) SetStones(S.Key, S.Value);
 	for (const TPair<int32, TArray<FVillageBox>>& B : News.Bodies) DropSwing(B.Key);       // it is home, or something broke it on its way
@@ -1323,7 +1369,7 @@ int32 AVillageActor::AddPiece(const FVillageNewPiece& New, const FTransform& Fro
 		int32 Out = INDEX_NONE;
 		double Best = MAX_dbl;
 		for (int32 I = 0; I < Pieces.Num(); ++I)
-			if (Pieces[I].Part.IsValid() && I != Held && !Pieces[I].bTaken && Pieces[I].Built == INDEX_NONE)
+			if (Pieces[I].Part.IsValid() && I != Held && !Pieces[I].bTaken && !Pieces[I].bKeep && Pieces[I].Built == INDEX_NONE)
 			{
 				const double Rank = Pieces[I].Born + FMath::Min(Pieces[I].Volume / 4000.0, 40.0) + (Pieces[I].bFrozen ? 0.0 : 30.0);
 				if (Rank < Best) { Best = Rank; Out = I; }
@@ -2159,6 +2205,144 @@ void AVillageActor::HideGhost()
 	GhostOf = INDEX_NONE;
 }
 
+double AVillageActor::PanelKg(int32 I) const
+{
+	const Slab& S = World3->Parts.slabs[I];
+	// A cell of which one leaf has come off counts half, as it does in the weight of the piece that came off.
+	double Cells = 0.0;
+	for (const uint8_t C : S.cell) if (C & Slab::Solid) Cells += C & (Slab::HalfFront | Slab::HalfBack) ? 0.5 : 1.0;
+	return Cells * Cell * Cell * S.panel->thick * stuffOf(S.panel->core).density / 1000.0;
+}
+
+double AVillageActor::StandingKg(const TArray<int32>& Panels) const { double Kg = 0.0; for (const int32 P : Panels) if (Standing3.IsValidIndex(P)) Kg += Standing3[P]; return Kg; }
+FVector AVillageActor::GetSquare() const { return World3.IsValid() ? FVector(World3->ThePlan.square.x, World3->ThePlan.square.y, World3->ThePlan.squareHeight) : FVector::ZeroVector; }
+
+void AVillageActor::GetSites(TArray<FSite>& Out) const
+{
+	Out.Reset();
+	if (!World3.IsValid()) return;
+	const Plan& P = World3->ThePlan;
+	static const TCHAR* Names[] = { TEXT("cottage"), TEXT("house"), TEXT("long house"), TEXT("barn"), TEXT("hall"), TEXT("shed") };
+	for (const Building& B : P.buildings)
+	{
+		FSite& S = Out.AddDefaulted_GetRef();
+		S.bHouse = true;
+		S.Name = Names[(int32)B.type];
+		S.Middle = FVector(B.middle.x, B.middle.y, B.floor + 120.0);
+		S.Door = FVector(B.door.x, B.door.y, P.groundAt(B.door));
+		double Of[NumStocks] = {};
+		for (int32 K = B.firstPanel; K < B.firstPanel + B.numPanels; ++K)
+		{
+			const Panel& Q = P.panels[K];
+			if (Q.fixed || Q.kind == Kind::Prop) continue;
+			S.Panels.Add(K);
+			S.Kg += Standing3[K];
+			if (const Stock Its = stockOf(Q.core); Its < Stock::Count && Q.kind == Kind::Wall) Of[(int32)Its] += Standing3[K];
+		}
+		for (int32 K = 0; K < NumStocks; ++K) if (Of[K] > Of[S.Stock]) S.Stock = (uint8)K;
+	}
+	for (int32 K = 0; K < (int32)P.panels.size(); ++K)
+	{
+		const Panel& Q = P.panels[K];
+		if (Q.kind != Kind::Garden || Q.fixed || Standing3[K] < 350.0) continue;
+		FSite& S = Out.AddDefaulted_GetRef();
+		S.Name = TEXT("garden wall");
+		S.Middle = Vec(Q.at(0.5 * Q.width, FMath::Min(0.5 * Q.height, 70.0)));
+		S.Door = S.Middle + Vec(Q.N) * 120.0;
+		S.Door.Z = GroundAt(S.Door);
+		S.Panels.Add(K);
+		S.Kg = Standing3[K];
+		if (const Stock Its = stockOf(Q.core); Its < Stock::Count) S.Stock = (uint8)Its;
+	}
+}
+
+void AVillageActor::TakeAway(const UVillageMeshComponent* Thing)
+{
+	if (Thing && Pieces.IsValidIndex(Thing->Debris) && Pieces[Thing->Debris].Part.Get() == Thing) { if (Held == Thing->Debris) LetGo(FVector::ZeroVector); RemovePiece(Thing->Debris); }
+}
+
+int32 AVillageActor::NumBuiltNear(const FVector& At, double Far) const
+{
+	int32 N = 0;
+	for (const FPiece& Q : Pieces) N += Q.Part.IsValid() && Q.Built != INDEX_NONE && FVector::Dist2D(Q.BuiltAt.GetLocation(), At) < Far;
+	return N;
+}
+
+void AVillageActor::GiveAway(const FVector& At, double Far)
+{
+	for (FPiece& Q : Pieces) if (Q.Part.IsValid() && Q.Built != INDEX_NONE && FVector::Dist2D(Q.BuiltAt.GetLocation(), At) < Far) Q.bGiven = true;
+}
+
+void AVillageActor::Blast(const FVector& At, double Radius)
+{
+	if (!bReady || !World3.IsValid()) return;
+	// What has lain there since long ago is rubble like the rest.
+	for (int32 I = 0; I < RestBodies.Num(); ++I)
+		if (const UVillageBody* C = RestBodies[I]; C && C->Bounds.GetBox().ComputeSquaredDistanceToPoint(At) < FMath::Square(1.3 * Radius)) WakeRest(I);
+	// What lies or was built there is thrown aside at once.
+	TArray<FBox> Left;
+	for (int32 I = 0; I < Pieces.Num(); ++I)
+	{
+		UVillageMeshComponent* C = Pieces[I].Part.Get();
+		if (!C || I == Held || Pieces[I].bTaken) continue;
+		// A blow on it is being worked out: that goes first.
+		if ((Running.IsValid() && RunningWork.Piece == I) || Waiting.ContainsByPredicate([I](const FWork& W) { return W.Piece == I; })) continue;
+		const FVector Out = C->Bounds.GetBox().GetClosestPointTo(At) - At;
+		if (Out.Size() > 1.3 * Radius) continue;
+		if (Pieces[I].bFrozen) Left.Add(C->Bounds.GetBox());
+		if (Pieces[I].Built != INDEX_NONE) { Pieces[I].Built = INDEX_NONE; ++BuiltChanges; }
+		Freeze(I, false);
+		C->SetPhysicsLinearVelocity(C->GetPhysicsLinearVelocity() + (C->Bounds.Origin - At).GetSafeNormal() * 700.0 * (1.0 - 0.6 * Out.Size() / Radius) / FMath::Max(1.0, FMath::Pow(Pieces[I].Kg / 60.0, 0.4)) + FVector(0, 0, 160));
+	}
+	for (const FBox& B : Left) WakeOn(B);                      // what lay on them, further out, falls
+	bPowder = true;
+	FWork W;
+	W.Blast = Radius;
+	W.Hit = At;
+	Begin(MoveTemp(W));
+	const FVector Low(At.X, At.Y, FMath::Max(At.Z, GroundAt(At) + 10.0));
+	// Fire for a moment, dark smoke that rises, and a cloud of dust that hangs there for some seconds.
+	const auto Puff = [&](const FLinearColor& Color, double Off, double Fast, double Up, double Size, double Grow, double Life, double Thick)
+	{
+		if (Puffs.Num() >= 80) Puffs.RemoveAt(0, 1, EAllowShrinking::No);
+		FVector Out = FMath::VRand();
+		Out.Z = 0.7 * FMath::Abs(Out.Z);
+		FPuff& P = Puffs.AddDefaulted_GetRef();
+		P.At = Low + Out * Off * Radius;
+		P.Way = Out * Fast * Radius + FVector(0, 0, Up);
+		P.Color = Color * FMath::FRandRange(0.85f, 1.12f);
+		P.Life = (float)(Life * FMath::FRandRange(0.7, 1.3));
+		P.Size = (float)(Size * Radius); P.Grow = (float)(Grow * Radius);
+		P.Turn = FMath::FRandRange(0.0f, 360.0f); P.Salt = FMath::FRand(); P.Thick = (float)Thick;
+	};
+	for (int32 K = 0; K < 7; ++K) Puff(FLinearColor(9.0f, 3.2f, 0.7f), 0.2, 2.2, 60.0, 0.22, 0.5, 0.32, 1.0);
+	for (int32 K = 0; K < 8; ++K) Puff(FLinearColor(0.10f, 0.09f, 0.08f), 0.3, 1.8, 190.0, 0.22, 0.55, 2.4, 0.75);
+	for (int32 K = 0; K < 13; ++K) Puff(FLinearColor(0.62f, 0.54f, 0.44f), 0.45, 3.4, 40.0, 0.20, 0.75, 3.6, 0.6);
+}
+
+UVillageMeshComponent* AVillageActor::LetFall(uint8 Of, const FVector& Size, const FVector& At, const FVector& Speed)
+{
+	if (!bReady || !World3.IsValid() || Of >= NumStocks) return nullptr;
+	Panel P;
+	P.kind = Kind::Wall;
+	P.front = P.back = P.core = skinOf((Stock)Of);
+	P.U = { 1, 0, 0 }; P.V = { 0, 0, 1 }; P.N = { 0, -1, 0 };
+	P.width = Size.X; P.height = Size.Z; P.thick = Size.Y;
+	P.salt = FMath::Rand32();
+	World3->Made.push_back(P);
+	Piece One;
+	One.slab = std::make_shared<Slab>();
+	One.slab->make(World3->Made.back(), World3->Parts.joints);
+	One.slab->loose = One.slab->touched = true;
+	One.middle = One.slab->middle();
+	Mesh M;
+	bool bLeaf;
+	const int32 I = AddPiece(FVillageWorld::PieceFrom(One, M, bLeaf), FTransform(FRotator(0.0, FMath::FRandRange(0.0, 360.0), 0.0), At), Speed);
+	if (I == INDEX_NONE) return nullptr;
+	Pieces[I].bKeep = true;                                    // whoever let it fall takes it away again
+	return Pieces[I].Part.Get();
+}
+
 void AVillageActor::Scatter(const FVector& At, uint8 Of, double Kg, int32 Parts, const FVector& Push)
 {
 	if (!bReady || !World3.IsValid() || Parts < 1 || Of >= NumStocks) return;
@@ -2804,6 +2988,8 @@ void AVillageActor::Tick(float DeltaTime)
 		}
 		else { StartAhead(); TickStones(Now); }
 	}
+	// Physics makes up for a slow frame with more steps, which makes the next one slower.  Under a big heap it may run a little slow instead.
+	if (bLand && (bPowder || bFewSteps)) SetFewSteps(bFewSteps = bPowder && NumMoving() > 45);
 	TickSwings(DeltaTime);
 	TickFooting(DeltaTime);
 	if (WarmUp > 0 && --WarmUp == 0)
@@ -3130,7 +3316,7 @@ bool AVillageActor::DropOn(const FVector& At, double Side)
 		One.slab = Q; One.panel = (int)K; One.speed = 0; One.middle = Q->middle();
 		O.pieces.push_back(One);
 		FVillageNews News;
-		FVillageWorld::AddPieces(O, FVector::DownVector, K, News);
+		World3->AddPieces(O, FVector::DownVector, K, News);
 		for (const FVillageNewPiece& N1 : News.Pieces) AddPiece(N1, FTransform(FRotator(12.0, 40.0, 25.0), At), FVector::ZeroVector);
 		return News.Pieces.Num() > 0;
 	}

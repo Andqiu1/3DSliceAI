@@ -1901,6 +1901,54 @@ namespace village
 		stands = true;
 	}
 
+	void Structure::blast(const V3& at, double radius, uint64_t salt, int most, Outcome& out)
+	{
+		struct Torn { int panel; std::vector<int> label; int count; };
+		std::vector<Torn> all;
+		int total = 0;
+		for (int k = 0; k < (int)slabs.size(); ++k)
+		{
+			const Slab& s = slabs[k];
+			const Panel& p = *s.panel;
+			if (p.fixed || !s.solids) continue;
+			const V3 in = at - p.origin;
+			const double w = in.dot(p.N), off = w > 0 ? w : std::max(0.0, -p.thick - w), u = in.dot(p.U), v = in.dot(p.V);
+			// Thick walls take more, the floor on the ground gives way downwards.
+			const double far = radius * (1.06 - 0.3 * std::min(1.0, p.thick / 70)) * (p.grounded && p.kind == Kind::Floor ? 0.55 : 1.0);
+			if (off >= far || u < -far || v < -far || u > p.width + far || v > p.height + far) continue;
+			const double wide = std::sqrt(far * far - off * off);
+			Torn t{ k, std::vector<int>(s.cell.size(), -1), 0 };
+			for (int j = std::max(0, (int)((v - 1.2 * wide) / Cell)); j < std::min(s.h, (int)((v + 1.2 * wide) / Cell) + 1); ++j)
+				for (int i = std::max(0, (int)((u - 1.2 * wide) / Cell)); i < std::min(s.w, (int)((u + 1.2 * wide) / Cell) + 1); ++i)
+				{
+					const size_t c = (size_t)j * s.w + i;
+					if (!(s.cell[c] & Slab::Solid)) continue;
+					const double d = std::hypot((i + 0.5) * Cell - u, (j + 0.5) * Cell - v);
+					if (d < wide * (0.95 + 0.2 * noise((uint32_t)(salt + k * 7), i / 5.0, j / 5.0))) { t.label[c] = 0; ++t.count; }
+				}
+			if (!t.count) continue;
+			total += t.count;
+			all.push_back(std::move(t));
+		}
+		for (Torn& t : all)
+		{
+			Random r(hashOf(salt, 71, t.panel));
+			slabs[t.panel].partition(t.label, std::max(1, std::min(14, (int)std::lround((double)most * t.count / total))), r);
+			int count = 0;
+			for (const int l : t.label) count = std::max(count, l + 1);
+			take(t.panel, t.label, count, std::vector<double>(count, 200.0), out, true, r);
+		}
+		// Many small ones are only seen as crumbs.
+		std::stable_sort(out.pieces.begin(), out.pieces.end(), [](const Piece& a, const Piece& b) { return a.slab->volume() > b.slab->volume(); });
+		Random r(hashOf(salt, 72));
+		while ((int)out.pieces.size() > most)
+		{
+			const Piece& q = out.pieces.back();
+			for (int k = 0; k < 3; ++k) out.crumbs.push_back({ q.slab->panel->at(q.middle.x, q.middle.y, 0), {}, (float)r.range(2.0, 5.0), (uint8_t)q.slab->panel->core });
+			out.pieces.pop_back();
+		}
+	}
+
 	std::vector<int> Structure::neighbours(const std::vector<int>& panels) const
 	{
 		std::vector<int> all;

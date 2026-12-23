@@ -104,6 +104,12 @@ public:
 	const FGlint& GetBlowGlint() const { return BlowGlint; }
 	/** What the hands can do with the thing in the middle of the screen, in words; empty with a tool in hand. */
 	const FString& GetHint() const { return Hint; }
+	/** Two ways to play: the free village as ever, or a wrecking day in it, with jobs and a clock (VillageRush.h).  Either begins with a whole village. */
+	UFUNCTION(BlueprintCallable, Category = "Village") void PlayRush(int64 Seed);
+	UFUNCTION(BlueprintCallable, Category = "Village") void PlayFree();
+	const class FVillageRush* GetRush() const { return Rush.Get(); }
+	void Tell(const FString& Text, const FLinearColor& Color) { Note(Text, Color); }
+	void OnBoom(const FVector& At, double Radius);
 	/** Slot 5: the hands build.  The place of what would be built is drawn with its edges, green where it can stand. */
 	UFUNCTION(BlueprintCallable, Category = "Village") void SetBuilding(bool bOn);
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsBuilding() const { return bBuilding; }
@@ -129,6 +135,17 @@ private:
 	void TellGolems();
 	bool MakeGolem(village::Stock Of, bool bWorker);
 	// Building, with bare hands: what, of which stuff, how far turned, and where it would stand now.
+	// The wrecking day.  The menu shows one of four faces.
+	enum class EFace : uint8 { Menu, Modes, Over };
+	EFace Face = EFace::Menu;
+	TSharedPtr<class FVillageRush> Rush;
+	bool bRushDue = false, bAsked = false, bRushHeld = false;
+	int64 FreeSeed = 0;                                         // the village to go back to
+	struct FOver { double Points = 0.0, Broken = 0.0, Best = 0.0, BestHere = 0.0; int32 Won = 0, Missed = 0, Level = 1, Blasts = 0; int64 Seed = 0; } Over;
+	void OpenFace(EFace Which);
+	TSharedRef<SWidget> MakeModes();
+	TSharedRef<SWidget> MakeOver();
+	void EndRush();
 	int32 BuildShape = 2, BuildStock = 0, BuildTurn = 0;
 	bool bBuilding = false, bBuildFits = false;
 	FTransform BuildAt;
