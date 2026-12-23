@@ -286,6 +286,7 @@ def joints_for(rgb, lattice, lines=((), ()), target=256):
     if xs is None:
         rows = _rows_for(vecs, ty, ys, H, target)
         if rows is not None:
+            rows["stagger"] = _course_stagger(rgb, rows["ys"], rows["length"])
             bond = _bond_for(rgb, rows, target)
             if bond is not None and bond["K"] + 2 * rows["length"] + 2 * JOINT_MARGIN < W - 1:
                 rows.update(bond)
@@ -334,6 +335,34 @@ BOND_GAIN = 0.15           # ... this much more often than at a typical phase
 BOND_STRAIGHT = 0.97       # with no stagger the joints should line up from course to course; they must then stand
                            # out nearly everywhere (an irregular bond, brick_wall_04, has no regular stagger at all)
 BOND_TOL = 4               # px a real wall's joint may wander from where the bond puts it
+
+
+def _course_stagger(rgb, ys, L):
+    """How far each course's vertical joints are shifted against the course above, measured (the cross-correlation
+    of neighbouring courses' column profiles, folded on the bond's length): the lattice can miss it when the long
+    horizontal joints dominate (brick_wall_04's lattice says 0, its courses are shifted by half a brick)."""
+    g = np.asarray(rgb, np.float64).mean(-1)
+    h = g - _blur(g, 6.0)
+    W = h.shape[1]
+    F = []
+    for v in range(len(ys) - 1):
+        a, b = ys[v] + 4, ys[v + 1] - 4
+        if b - a < 4:
+            F.append(None)
+            continue
+        p = h[a:b].mean(0)
+        F.append(np.fft.rfft(np.r_[p - p.mean(), np.zeros(W)]))
+    xc = np.zeros(2 * W)
+    for f, q in zip(F[:-1], F[1:]):
+        if f is not None and q is not None:
+            xc += np.fft.irfft(q * np.conj(f), n=2 * W)
+    lags = np.arange(2 * W)
+    lags = np.where(lags < W, lags, lags - 2 * W)
+    sel = np.abs(lags) < W // 2
+    nb = int(round(L))
+    acc = np.zeros(nb)
+    np.add.at(acc, np.round(np.mod(lags[sel], L)).astype(np.int64) % nb, xc[sel])
+    return float(np.argmax(acc)) * L / nb
 
 
 def _bond_hits(h, ys, L, st, e0):

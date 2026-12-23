@@ -729,5 +729,8 @@ each copy starts on a course joint and on one of that course's vertical joints, 
 borders in every course (no world coordinate enters), with an 8 px cross-fade. Used on brick_wall_11,
 whitewashed_brick, factory_brick, the linoleum; brick_wall_04, brick_wall_12, roofs and slates keep course rows with
 wide fades across. On a synthetic bond with a shade per brick, 0 of 385 bricks are cut (149 with course rows alone).
-Still cut: brick_wall_04, whose vertical joints follow no regular stagger.
+The stagger is now measured from the photo (neighbouring courses' column profiles cross-correlated, folded on the
+brick length), not read off the lattice: brick_wall_04's lattice said 0 because its long horizontal joints dominate,
+while its courses are shifted by half a brick (99 of 198 px). With that it gets staircase cells and whole bricks,
+and so do red_slate_roof_tiles_01 and patterned_paving.
 
