@@ -1805,7 +1805,8 @@ static TAutoConsoleVariable<int32> RestPhysics(TEXT("Village.RestPhysics"), 1, T
 /** Two thousand walls stand still nearly all the time, yet the engine would go through them every frame. */
 void AVillageActor::TickRest(double Now)
 {
-	if (World3->Changes != ChangesSeen || (Running.IsValid() && !RunningWork.Stones.Num()) || Waiting.Num()) { ChangesSeen = World3->Changes; MovesUntil = Now + 1.5; }
+	const int64 Changes = (int64)World3->Changes;
+	if (Changes != ChangesSeen || (Running.IsValid() && !RunningWork.Stones.Num()) || Waiting.Num()) { ChangesSeen = Changes; MovesUntil = Now + 1.5; }
 	bool bMoves = Held != INDEX_NONE || Swings.Num() || Now < MovesUntil || !RestPhysics.GetValueOnGameThread();
 	for (const FPiece& Q : Pieces) bMoves |= Q.Part.IsValid() && !Q.bFrozen;
 	GetWorld()->bShouldSimulatePhysics = bMoves;

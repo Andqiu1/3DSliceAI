@@ -167,8 +167,9 @@ def stop(message):
 def failed(why, log):
     """Stops, with the lines of the log that look like errors, and says which file to send to whoever helps."""
     lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
-    bad = [line.strip()[:300] for line in lines if re.search(r"\berror\b|Traceback|BUILD FAILED", line, re.I) and not re.search(r"\b0 error", line)]
-    for line in list(dict.fromkeys(bad))[:12] or [line[:300] for line in lines[-12:]]:
+    # Unreal marks what matters with "Error:" and also shows harmless messages of its shader compiler that contain the word.
+    bad = [re.sub(r"^\[[\d.:-]+\]\[ *\d+\]", "", line.rstrip())[:300] for line in lines if re.search(r"\berror\b|Traceback|BUILD FAILED", line, re.I) and not re.search(r"\b0 error|: Display:", line)]
+    for line in list(dict.fromkeys(bad))[:20] or [line[:300] for line in lines[-12:]]:
         print("    " + line)
     stop(f"{why}\nThe whole log is {log}")
 
@@ -214,12 +215,13 @@ def find_engine(given):
     stop(f"Unreal Engine {VERSION} was not found" + (f" in {given}" if given else "") + ".  Name its folder, the one with Engine in it:  --engine \"<folder>\"")
 
 
-def write(path, text):
+def write(path, what):
     """Writes a file only if it would change, so that Unreal does not build everything again."""
-    if path.exists() and path.read_text(encoding="utf-8") == text:
+    what = what.encode("utf-8") if isinstance(what, str) else what.replace(b"\r\n", b"\n") if path.suffix in (".h", ".cpp", ".cs", ".uplugin") else what
+    if path.exists() and path.read_bytes() == what:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8", newline="\n")
+    path.write_bytes(what)
 
 
 def project(a):
@@ -235,10 +237,10 @@ def project(a):
     for name, text in FILES.items():
         write(folder / name, text)
     source, plugin = REPO / "unreal/Village", folder / "Plugins/Village"
-    wanted = [p.relative_to(source) for p in source.rglob("*") if p.is_file() and p.relative_to(source).parts[0] in ("Source", "Village.uplugin")]
+    wanted = [p.relative_to(source) for p in source.rglob("*") if p.is_file() and p.relative_to(source).parts[0] in ("Source", "Art", "Village.uplugin")]
     for name in wanted:
-        write(plugin / name, (source / name).read_text(encoding="utf-8"))
-    for old in [p for p in (plugin / "Source").rglob("*") if p.is_file() and p.relative_to(plugin) not in wanted]:
+        write(plugin / name, (source / name).read_bytes())
+    for old in [p for part in ("Source", "Art") for p in (plugin / part).rglob("*") if p.is_file() and p.relative_to(plugin) not in wanted]:
         old.unlink()                           # a file that the repository no longer has
     print(f"  {folder}")
 

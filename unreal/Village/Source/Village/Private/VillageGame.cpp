@@ -179,7 +179,7 @@ void AVillageController::BeginPlay()
 	}
 	Tour.bOn = FParse::Param(FCommandLine::Get(), TEXT("VillageTour"));
 	if (Tour.bOn) bCaptureMouse = false;
-	for (TActorIterator<AVillageActor> It(GetWorld()); It; ++It) { Village = *It; break; }
+	if (TActorIterator<AVillageActor> It(GetWorld()); It) Village = *It;
 	ApplyGraphics();
 	if (Village.IsValid())
 	{

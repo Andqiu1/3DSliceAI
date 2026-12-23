@@ -228,7 +228,7 @@ namespace village
 		};
 		const int first = cellAt(from);
 		if (first < 0) return false;
-		std::vector<double> cost(LaneCells * LaneCells, std::numeric_limits<double>::infinity());
+		std::vector<double> cost(LaneCells * LaneCells, std::numeric_limits<double>::max());
 		std::vector<int> came(LaneCells * LaneCells, -1);
 		std::vector<float> z(LaneCells * LaneCells);
 		for (int c = 0; c < LaneCells * LaneCells; ++c) z[c] = (float)groundAt(middle(c));
