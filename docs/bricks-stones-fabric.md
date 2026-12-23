@@ -790,3 +790,5 @@ its holds back, mostly whole); matching stays for one-vector layouts (with `seco
 Seams may also move up to 16 px sideways between rows, paying for each pixel they run along, so they can follow a
 joint that turns across them (stone_tiles_03's cobbles come out cleaner). brick_pavement_03 still shows a few
 pavers half light, half dark. Cost: some 3 to 6 s per 600 px region on the CPU.
+Then no line feature in two strips side by side (`_keep_lines(u_prev=...)`): the running track's lane lines came
+80 px apart where the photo has them 500 px apart.

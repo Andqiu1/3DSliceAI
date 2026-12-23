@@ -685,11 +685,8 @@ def _line_free(a, b, lines, size, margin):
     return np.array([starts[k] for k in keep], np.float64), np.array([lens[k] for k in keep], np.float64)
 
 
-def _keep_lines(u_line, u_cell, a, b, lines, size, margin):
-    """Source starts along one axis that keep `lines` whole. `u_line` is the uniform shared by the cells of a strip
-    (a row for horizontal lines), `u_cell` each cell's own. A strip whose shared start holds a line copies from that
-    start in every cell, so the line runs through it; any other cell picks its own start, among those holding no
-    line, so no line is cut short. Lines then come as often as in the photo."""
+def _line_hold(u_line, a, b, lines, size, margin):
+    """Whether a strip with shared uniform `u_line` holds a line feature, and the start that puts it inside."""
     groups = []             # lines this close are one feature (a seam's two stitches, a painted line's two edges)
     for l in sorted(lines):
         if groups and l - groups[-1][1] <= 2 * LINE_MERGE:
@@ -714,6 +711,18 @@ def _keep_lines(u_line, u_cell, a, b, lines, size, margin):
         span = (c_line - margin - LINE_MERGE <= l) & (l <= c_line + size + margin + LINE_MERGE)
         ins = (c_line + margin + LINE_MERGE <= l) & (l <= c_line + size - margin - LINE_MERGE)
         held &= ~span | ins
+    return held, c_line
+
+
+def _keep_lines(u_line, u_cell, a, b, lines, size, margin, u_prev=None):
+    """Source starts along one axis that keep `lines` whole. `u_line` is the uniform shared by the cells of a strip
+    (a row for horizontal lines), `u_cell` each cell's own, `u_prev` the previous strip's. A strip whose shared
+    start holds a line feature copies from that start in every cell, so the line runs through it; any other cell
+    picks its own start, among those holding no line, so no line is cut short. Features come about as often as in
+    the photo, never in two strips side by side (the running track's lane lines are far apart)."""
+    held, c_line = _line_hold(u_line, a, b, lines, size, margin)
+    if u_prev is not None:
+        held &= ~_line_hold(u_prev, a, b, lines, size, margin)[0]
     starts, lens = _line_free(a, b, lines, size, margin)
     if not len(lens):
         return np.where(held, c_line, a + u_cell * (b - a))      # lines everywhere: every strip carries some
@@ -782,8 +791,10 @@ def _sources(base, i, j, ox, oy, shape, lattice, size, margin, lines=((), ()), o
         full = None
     ax, bx = lo + slack[0], hi_x - slack[0]
     ay, by = ly + slack[1], hi_y - slack[1]
-    cx = _keep_lines(unit(_hash_vals(base, 3, i)), ux, ax, bx, lines[0], size, margin) if lines[0] else ax + ux * (bx - ax)
-    cy = _keep_lines(unit(_hash_vals(base, 4, j)), uy, ay, by, lines[1], size_y, margin_y) if lines[1] else ay + uy * (by - ay)
+    cx = _keep_lines(unit(_hash_vals(base, 3, i)), ux, ax, bx, lines[0], size, margin,
+                     unit(_hash_vals(base, 3, i - 1))) if lines[0] else ax + ux * (bx - ax)
+    cy = _keep_lines(unit(_hash_vals(base, 4, j)), uy, ay, by, lines[1], size_y, margin_y,
+                     unit(_hash_vals(base, 4, j - 1))) if lines[1] else ay + uy * (by - ay)
     dx, dy = cx - ox.astype(np.float64) - offset[0], cy - oy.astype(np.float64) - offset[1]
     if len(vecs) == 2:
         (ax, ay), (bx, by) = vecs                          # d = p * v1 + q * v2, solved by hand (2 x 2)
