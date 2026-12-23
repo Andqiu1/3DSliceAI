@@ -283,12 +283,12 @@ def test_wandering_borders_are_not_straight():
     assert rows(straight) > 0.99 and rows(wander) < 0.6
 
 
-def _tiles(x, y, p=32):
+def _tiles(x, y, p=32, gw=3):
     """Square tiles, each symmetric under every turn and mirror about its centre, light and dark in a chequer."""
     u, v = (x % p) - (p - 1) / 2, (y % p) - (p - 1) / 2
     shade = np.where(((x // p) + (y // p)) % 2 == 0, 0.7, 0.35)
     r = np.maximum(np.abs(u), np.abs(v))
-    img = np.where(r > p / 2 - 3, 0.95, shade - 0.15 * np.cos(r / 3.0) ** 2)
+    img = np.where(r > p / 2 - gw, 0.95, shade - 0.15 * np.cos(r / 3.0) ** 2)
     return np.repeat(img[..., None], 3, axis=2).astype(np.float32)
 
 
@@ -324,3 +324,29 @@ def test_grain_and_baked_light_limit_the_turns():
     noise = rng.random((256, 256))
     t = [s[0] for s in symmetries_for(np.repeat(noise[..., None], 3, 2), None, ())]
     assert len(t) == 8
+
+
+@pytest.mark.parametrize("origin", [(5, 9), (1_000_003, 77), (2**40 + 3, -(2**39) + 11)])
+def test_cells_meet_on_the_joints_of_a_tile_grid(origin):
+    """joints_for finds the grout of a grid of tiles; cells are then whole tiles that start on joints, so the
+    texture keeps the tiling (the chequer included) at any distance, with seams and determinism."""
+    from texsynth.patches import joints_for, symmetries_for
+    y, x = np.mgrid[0:448, 0:448]
+    ex = _tiles(x + 21, y + 9, p=64)
+    lat = ((64.3, 63.7), (63.7, -64.3))                 # measured a little off
+    j = joints_for(ex, lat, target=128)
+    assert j is not None and (j["kx"], j["ky"]) == (2, 2) and j["lam"] == ((1, 1), (1, -1))
+    x0, y0 = origin
+    kw = dict(lattice=lat, size=128, margin=12, preserve=0.0, joints=j, turns=symmetries_for(ex, None, lat))
+    big = patch_region(ex, 5, x0, y0, 300, 280, **kw)
+    part = patch_region(ex, 5, x0 + 37, y0 + 51, 190, 177, **kw)
+    assert np.array_equal(big[51:51 + 177, 37:37 + 190], part)
+    assert np.array_equal(big, patch_region(ex, 5, x0, y0, 300, 280, **kw))
+    # every cell border lies in the grout: the grout runs straight across the whole region, every 64 px or so
+    g = big[..., 0] > 0.9
+    full = np.flatnonzero(g.mean(0) > 0.97)
+    assert len(full) >= 300 // 64 and np.all(np.diff(full)[np.diff(full) > 3] >= 64 - 2 * 6 - 2)
+    full = np.flatnonzero(g.mean(1) > 0.97)
+    assert len(full) >= 280 // 64 and np.all(np.diff(full)[np.diff(full) > 3] >= 64 - 2 * 6 - 2)
+    tile = big[..., 0][~g]
+    assert ((tile > 0.5).mean() > 0.3) and ((tile < 0.5).mean() > 0.3)

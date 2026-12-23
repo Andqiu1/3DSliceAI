@@ -697,6 +697,15 @@ after, at x = 1,000,000).
 A turned copy is snapped to the lattice relative to the unturned copy's source (a few steps), not from the world
 origin: the lattice is measured to a fraction of a pixel, and at x = 1,000,000 the turned copies otherwise drifted
 off the tiling by hundreds of pixels (floor_tiles_06 swapped light and dark tiles; caught on the sheet, now a test).
-Still visible: on floor_tiles_06 the clean-up network sometimes joins two copies inside a tile, because the cells
-are a tile wide but not aligned with the tiles.
+
+**Cells that meet on the joints** (`joints_for`). The cells were a tile wide but not lined up with the tiles, so on
+floor_tiles_06 two copies still met inside a tile, and the cut showed. When the photo's long straight lines fall on
+the lattice's spacing both across and down, and each runs unbroken (sharper across than the tile beside it along
+three quarters of its length, which a running bond's staggered joints are not), the cells become whole tiles: a
+copy starts on a joint of the fitted grid, cells cross-fade over 6 px either side of the joint, and which copies may
+meet is decided in whole joints (a chequer is ((1, 1), (1, -1)) in joints), so it is exact at any distance. It
+applies to floor_tiles_06, floor_tiles_08, brown_floor_tiles, granite_tile_02, floor_pavement and
+patterned_concrete_pavers_03 among the 92 regular photos; running bonds, the octagon linoleum and the patterned
+bricks keep the wide cross-fades. Sheet: `runs/refine/joints.jpg` (this morning against now, full-size crops):
+no more cuts inside tiles.
 
