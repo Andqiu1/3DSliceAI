@@ -1,6 +1,7 @@
 #include "VillageMesh.h"
 
 #include "DynamicMeshBuilder.h"
+#include "Engine/CollisionProfile.h"
 #include "Interfaces/Interface_CollisionDataProvider.h"
 #include "LocalVertexFactory.h"
 #include "MaterialDomain.h"
@@ -88,6 +89,8 @@ public:
 		, Relevance(Component->GetMaterialRelevance(GetScene().GetShaderPlatform()))
 	{
 		bVerifyUsedMaterials = false;
+		// It is always drawn with its own numbers (see Fill), so when it moves only those change, and not how it is drawn.
+		bStaticElementsAlwaysUseProxyPrimitiveUniformBuffer = true;
 	}
 	virtual ~FVillageMeshProxy() { Factory.ReleaseResource(); }
 

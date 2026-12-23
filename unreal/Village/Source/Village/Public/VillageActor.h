@@ -9,6 +9,7 @@
 #include "GameFramework/Actor.h"
 #include "Tasks/Task.h"
 #include "VillageMesh.h"
+#include "VillageTree.h"
 #include "VillageTextures.h"
 #include "VillageActor.generated.h"
 
@@ -21,6 +22,17 @@ enum class EVillageTool : uint8 { Hammer, Pickaxe, Axe, Hands };
 
 struct FVillageWorld;
 struct FVillageNews;
+
+/** What bare hands can do with the thing in front of them. */
+enum class EVillageGrip : uint8 { Nothing, PickUp, TooHeavy, Open, Shut, PullOut, Take };
+struct FVillageGrip
+{
+	EVillageGrip What = EVillageGrip::Nothing;
+	int32 Panel = INDEX_NONE, Piece = INDEX_NONE, Rest = INDEX_NONE;
+	double U = 0.0, V = 0.0, Kg = 0.0;
+	bool bBack = false;
+	FVector At = FVector::ZeroVector;
+};
 
 UCLASS()
 class VILLAGE_API AVillageActor : public AActor
@@ -40,6 +52,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> PlantMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> ToolMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UStaticMesh> CrumbMesh;
+	/** What the golems are painted with, and their eyes.  Without them, the ones in Game/Village are taken. */
+	UPROPERTY() TObjectPtr<UMaterialInterface> GolemMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInterface> GolemEyeMaterial;
 	/** How many broken pieces may lie about; beyond it the oldest small ones go. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village", meta = (ClampMin = "10")) int32 MaxPieces = 140;
 	/** Threads that make a new seed's textures, at most: never more than the processor has cores or the memory room for. */
@@ -73,14 +88,99 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Village") void DropAim() { bAimed = false; }
 	/** A blow from the eyes along a direction.  Power 1 is a firm blow.  True if it met something within reach. */
 	UFUNCTION(BlueprintCallable, Category = "Village") bool Strike(const FVector& Eyes, const FVector& Way, const FVector& Up, EVillageTool Tool, double Power, double Reach);
-	/** Takes hold of the loose piece looked at, and carries it to where it is told each frame. */
-	UFUNCTION(BlueprintCallable, Category = "Village") bool Grab(const FVector& Eyes, const FVector& Way, double Reach);
+	/** What the hands would do with what is looked at, and doing it: a loose piece is taken up, a door or shutter opens or shuts, a brick
+	 *  with little left to hold it is pulled out of its wall, a light board is taken off.  What is taken is then carried to where it is told each frame. */
+	FVillageGrip Feel(const FVector& Eyes, const FVector& Way, double Reach) const;
+	bool Use(const FVillageGrip& Grip, const FVector& Way);
+	/** A push with both hands: loose pieces slide, doors fly open, rotten wood gives way.  True if it met something. */
+	bool Shove(const FVector& Eyes, const FVector& Way, double Reach);
+	static constexpr double MostKg = 120.0;                            // what can be carried
+	static constexpr double MostPull = 60.0;                           // and pulled out of a wall
 	UFUNCTION(BlueprintCallable, Category = "Village") void Carry(const FVector& To, const FRotator& Turn, float DeltaTime);
 	UFUNCTION(BlueprintCallable, Category = "Village") void LetGo(const FVector& Push);
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsCarrying() const { return Held != INDEX_NONE; }
+	double CarriedKg() const;
+	/** How far what is carried reaches from its middle along a direction, in cm. */
+	double CarriedReach(const FVector& Along) const;
+
+	// For the golems: things light enough for them, which they pick up, carry and put down, and what is coming down.
+	struct FLight { int32 Piece = INDEX_NONE; FVector At = FVector::ZeroVector; double Kg = 0.0; uint8 Of = 0; };
+	void FindLight(const FVector& Near, double Far, double LeastKg, double MostKg, TArray<FLight>& Out, bool bWood = false) const;
+	/** For a worker golem: something of its stuff that it can stand before and strike.  What is loose comes before what stands. */
+	struct FQuarry { int32 Panel = INDEX_NONE, Piece = INDEX_NONE, Rest = INDEX_NONE, Plant = INDEX_NONE; FVector At = FVector::ZeroVector, Stand = FVector::ZeroVector, Eave = FVector::ZeroVector, Down = FVector::ZeroVector; bool bEave = false; TArray<FVector> Way; };     // a roof is out of reach: its worker strikes the wall below, and the eave above comes loose
+	bool FindQuarry(uint8 Stock, const FVector& From, const FVector& Near, double Far, const TArray<FVector>& Not, FQuarry& Out, bool& bMore) const;       // bMore: it has not looked everywhere yet; ask again
+	bool IsQuarryThere(const FQuarry& Q) const;
+	/** What this is to a worker of that stuff, if it can break it; and a place that nobody small gets through for a while. */
+	bool QuarryOf(const UPrimitiveComponent* C, uint8 Of, FQuarry& Out) const;
+	void ShutWay(const FVector& At) const;
+
+	// Building: walls, floors and such of one stuff, set up by the person.  Each stands as one thing, breaks where it is struck, and falls
+	// when nothing carries it.
+	enum EBuild : int32 { Block, LowWall, Wall, Doorway, Window, Pillar, Floor, Steps, NumBuilds };
+	static const TCHAR* BuildName(int32 Shape);
+	static FVector BuildSize(int32 Shape);                             // along it, through it, and up
+	/** What it weighs, which is what it costs. */
+	double BuildKg(uint8 Stock, int32 Shape) const;
+	/** Where it would stand if one built where one looks, a quarter or part of a turn round, next to what is built there already.  False, and why, if it cannot. */
+	bool PlaceBuild(int32 Shape, const FVector& Eyes, const FVector& Way, int32 Turn, FTransform& Out, FString& Why) const;
+	int32 Build(uint8 Stock, int32 Shape, const FTransform& At, const TArray<uint8>* Cells = nullptr);
+	/** The built thing looked at, or none; and taking it down.  Its whole weight comes back. */
+	int32 BuiltAhead(const FVector& Eyes, const FVector& Way, double Reach) const;
+	double TakeDown(int32 Piece, uint8& Stock);
+	void ShowGhost(uint8 Stock, int32 Shape, const FTransform& At);
+	void HideGhost();
+	struct FBuilt { uint8 Stock = 0; int32 Shape = 0; FTransform At; TArray<uint8> Cells; };       // cells: only if something of it is gone
+	void GetBuilt(TArray<FBuilt>& Out) const;
+	int32 NumBuilt() const;
+	double Weight(int32 Piece) const { return Pieces.IsValidIndex(Piece) ? Pieces[Piece].Kg : 0.0; }
+	uint32 BuiltChanges = 0;
+	static constexpr int32 MostBuilt = 200;
+	void AddDust(const FVector& At, const FVector& Out, int32 Of, double Much);
+	double LooseKg() const;                                           // what all the loose pieces weigh, without what is built
+	/** Powder goes off: what is within the radius (in cm) flies outwards, and what it held up comes down. */
+	void Blast(const FVector& At, double Radius);
+	/** Something solid of one stuff is let go: a crate to throw, a boulder. */
+	UVillageMeshComponent* LetFall(uint8 Stock, const FVector& Size, const FVector& At, const FVector& Speed);
+	/** What has been broken off the village so far, in kg, and what still stands of some of its panels. */
+	/** Takes a loose thing out of the world. */
+	void TakeAway(const UVillageMeshComponent* Thing);
+	int32 NumBuiltNear(const FVector& At, double Far) const;
+	/** What was built within `Far` of `At` belongs to the village from now on. */
+	void GiveAway(const FVector& At, double Far);
+	bool IsGiven(int32 Piece) const { return Pieces.IsValidIndex(Piece) && Pieces[Piece].bGiven; }
+	double GetBrokenKg() const { return BrokenKg; }
+	double StandingKg(const TArray<int32>& Panels) const;
+	/** Its houses and garden walls. */
+	struct FSite { FString Name; FVector Middle = FVector::ZeroVector, Door = FVector::ZeroVector; TArray<int32> Panels; double Kg = 0.0; uint8 Stock = 0; bool bHouse = false; };
+	void GetSites(TArray<FSite>& Out) const;
+	FVector GetSquare() const;
+	/** So many kilograms of a stuff fall in pieces from here: a golem that was smashed. */
+	void Scatter(const FVector& At, uint8 Stock, double Kg, int32 Parts, const FVector& Push);
+	/** A way for something small over the land, round walls and fences, to whichever of these places costs least (its way and its own number, in cm): which one,
+	 *  and the corners it goes by, the last of them where it ends.  INDEX_NONE if there is none, or a very long one. */
+	int32 FindWay(const FVector& From, const TArray<TPair<FVector, double>>& To, TArray<FVector>& Out, bool& bMore) const;
+	bool IsWayFree(const FVector& From, const FVector& To) const;
+	/** Where a blow from here meets a loose thing that is somebody's quarry; false if there is no such place within reach. */
+	bool AimAt(const FQuarry& Q, const FVector& Eyes, double Reach, FVector& At) const;
+	/** Takes away a piece that a golem carries.  What it weighed, and what it was of. */
+	double RemoveTaken(int32 Piece, uint8& Of);
+	bool TakeUp(int32 Piece);
+	void MoveTaken(int32 Piece, const FTransform& Middle);
+	void PutDown(int32 Piece, const FVector& Speed);
+	void FindFalling(TArray<FVector>& Out) const;
+	/** Takes a loose thing out of the world, the one in the hands if there is one.  What it weighed, and what it was of. */
+	double Remove(const FVillageGrip& Grip, uint8& Of);
+
+	/** Whether a body fits in somewhere.  Given `Out`, loose pieces in its way are told to let it through, and `Out` gets the way out of the walls it is in. */
+	bool MakeRoom(const FVector& At, float Radius, float HalfHeight, FVector* Out, FString* What = nullptr);
+	/** Someone who pushes on but does not move: loose pieces that touch them let them through. */
+	void LetThroughNear(const FVector& At, float Radius, float HalfHeight);
+	/** For tests: something of a kind that hands can use, and where to stand before it. */
+	bool FindGrip(EVillageGrip What, int32 Skip, FTransform& View);
 
 	/** Blows and falls still being worked out. */
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsBusy() const;
+	bool AreWallsBusy() const { return Running.IsValid() && !RunningWork.Stones.Num(); }       // another thread is changing them: do not look into them now
 	UFUNCTION(BlueprintPure, Category = "Village") int32 NumPieces() const { return NumLoose; }
 	UFUNCTION(BlueprintPure, Category = "Village") int32 NumMoving() const;
 	/** Of the last blow: how long the worker took and how long the game thread took to put it in place, in milliseconds. */
@@ -105,6 +205,23 @@ public:
 
 	DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnBlow, const FVector&, int32 /* material */, double /* power */);
 	FOnBlow OnBlow;                              // what was hit, for the sound of it
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FOnHinge, const FVector&, double /* seconds */);
+	FOnHinge OnHinge;                            // a door begins to swing
+	DECLARE_MULTICAST_DELEGATE_OneParam(FOnFell, const FVector&);
+	FOnFell OnFell;                              // a tree begins to fall
+	DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnBumped, const FVector& /* from where */, const FVector& /* its speed */, double /* kg */);
+	FOnBumped OnBumped;                          // something loose has run into the person
+	/** For tests: where to stand before a tree or bush, the `Skip`-th nearest to a place. */
+	bool FindPlant(bool bBush, int32 Skip, const FVector& From, FTransform& View) const;
+	/** For tests: something light enough to take up that fell by itself, before the player came or since, and where to stand before it. */
+	bool FindFallen(bool bLongAgo, int32 Skip, FTransform& View);
+	int32 NumRests() const;
+	/** For tests: lets a heavy piece of a wall fall on a place. */
+	bool DropOn(const FVector& At, double Side);
+	/** A view of an open shutter of a house, from before its wall. */
+	bool FindShutter(int32 House, int32 Skip, double Distance, FTransform& View) const;
+	/** How many loose pieces reach into another one, and how many into a part of the village; -1 while something is being worked out. */
+	void CountClipping(int32& Each, int32& Built) const;
 
 	virtual void Tick(float DeltaTime) override;
 
@@ -112,16 +229,49 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
+	/** For actors that are something else than a village (SliceKit's ABreakableStructure): what makes their plan, on a worker thread.
+	 *  They have no land, leave the rest of the level alone, and share networks and textures with each other. */
+	virtual TFunction<void(village::Plan&)> GetPlanner() const { return nullptr; }
+	/** Something came off: how many pieces, and about where. */
+	virtual void PiecesCameOff(int32 Num, const FVector& At) {}
+	/** It stands. */
+	virtual void Placed() {}
+	/** Everything hangs on this, in the axes of the world. */
+	UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
+
 private:
+	friend class AVillageGolemKeeper;             // it takes loose pieces up and raises dust
+	mutable TMap<FIntPoint, double> WayShut;           // where nothing small can walk although the plan has nothing there, and until when that is believed
+	mutable TMap<const village::Slab*, TPair<int32, uint8>> SlabStuff;      // what each part is mostly made of, and how many cells it had then
+	bool bLand = true;                         // a village; not a structure of somebody's own
+	TWeakObjectPtr<AVillageActor> Lender;      // another structure, whose textures these are, while it still makes them
+	AVillageActor* FindLender(bool bSameSeed) const;
 	struct FPiece
 	{
 		TWeakObjectPtr<UVillageMeshComponent> Part;
-		std::shared_ptr<village::Slab> Slab;
+		std::shared_ptr<village::Slab> Slab;       // what it is a piece of: a slab, or
+		std::shared_ptr<village::TreePart> Tree;   // a tree, with leaves that hang on it
+		TWeakObjectPtr<UVillageMeshComponent> Leaves;
+		FVector Along = FVector::ZeroVector;       // the way its trunk points, if it has one
+		int32 Apart = 0;                           // how often it was pushed out of another
+		int32 Blows = 0, Leaned = 0;               // how often it has broken what it fell on, and slid on because it leaned
+		double Bump = -9.0;
 		FVector Origin = FVector::ZeroVector;      // where its zero lay when it was still in the wall
 		double Volume = 0.0, Still = 0.0, Born = 0.0, Knock = 0.0;
 		FVector Speed = FVector::ZeroVector;       // a frame ago: a sudden change is a knock against something
 		bool bFrozen = false, bThrough = false;
+		bool bUnderfoot = false;                   // the person stands on it, or did until a moment ago: their shell does not push it
+		bool bTaken = false;                       // a golem carries it
+		bool bKeep = false;                        // never taken away to make room for newer pieces: see LetFall
+		bool bGiven = false;                       // built for a job: it is not taken back for its weight
+		int32 Built = INDEX_NONE;                  // the person set it up: which shape,
+		uint8 Stock = 0;                           // of what,
+		FTransform BuiltAt;                        // and where.  Once it has fallen it is a piece like any other.
+		double Kg = 0.0;                           // what it weighs.  The physics give the smallest chips more, so that they fall well.
+		bool bPassing = false;                     // the person may pass through it until they are clear of it
 	};
+	/** A door on its way, in a part of its own.  At rest it belongs to its house. */
+	struct FSwing { int32 Panel = INDEX_NONE; TWeakObjectPtr<UVillageMeshComponent> Part; double Start = 0.0, From = 0.0, To = 0.0, Now = 0.0, Time = 0.0, Took = 1.0, Waited = 0.0; bool bDone = false; };
 	struct FCrumb
 	{
 		FVector At, Way;
@@ -132,16 +282,28 @@ private:
 		double Floor = -1.0e9;                    // of the house it falls in
 	};
 	/** A puff of dust: a soft disc that faces the eyes, grows and fades. */
+	bool bPowder = false, bFewSteps = false;                // a blast went off in this village; physics takes fewer steps under its heap
 	struct FPuff { FVector At, Way; FLinearColor Color; float Age = 0.0f, Life = 1.0f, Size = 20.0f, Grow = 60.0f, Turn = 0.0f, Salt = 0.0f, Thick = 0.5f; };
 	struct FWork
 	{
 		int32 Panel = INDEX_NONE, Piece = INDEX_NONE;       // a blow on a wall, on a loose piece, or neither: see what falls
 		double U = 0.0, V = 0.0, Angle = 0.0, Power = 1.0, At = 0.0;
 		bool bBack = false, bAhead = false;                 // bAhead: worked out before the blow lands
+		bool bBuilt = false;                                // the piece was built by the person and stands
 		village::Tool Tool = village::Tool::Hammer;
 		FVector Way = FVector::ForwardVector, Hit = FVector::ZeroVector;
 		std::vector<int> Touched;
 		std::shared_ptr<village::Slab> Slab;
+		double Blast = 0.0;                                 // powder: how far it reaches
+		bool bPull = false;                                 // by hand, not with a tool
+		int32 Door = INDEX_NONE;                            // a door leaves its house to swing, or (bHome) is back at rest, `Angle` open
+		bool bHome = false;
+		double Took = 1.0, Aim = 0.0;                       // how long it will swing, and how far
+		TArray<int32> Stones;                               // faces whose stones are to be made (2 x panel, + 1 for the back)
+		int32 Plant = INDEX_NONE;                           // a tree or a bush that stands, or
+		std::shared_ptr<village::TreePart> Tree;            // a part of one that lies about; `Local` and `LocalWay`: the blow as the tree grew
+		village::V3 Local, LocalWay;
+		bool IsDeed() const { return Panel != INDEX_NONE || Slab || Door != INDEX_NONE || Plant != INDEX_NONE || Tree || Blast > 0.0; }
 	};
 
 	bool bReady = false;
@@ -156,11 +318,45 @@ private:
 	void TickRest(double Now);
 	void LoadNetworks();
 
-	UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageMeshComponent>> Groups;
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageBody>> Bodies;
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageMeshComponent>> Grounds;
 	UPROPERTY(Transient) TArray<TObjectPtr<UVillageMeshComponent>> Loose;
+	UPROPERTY(Transient) TMap<int32, TObjectPtr<UVillageMeshComponent>> Stones;      // near by, the stones of the walls stand out of them, face by face
+	double StonesClock = 0.0;
+	void TickStones(double Now);
+	void SetStones(int32 Face, const FVillageMeshPtr& Mesh);
+	/** Trees that have been struck stand as parts of their own; the others belong to their square of the land. */
+	struct FStanding { TWeakObjectPtr<UVillageMeshComponent> Wood, Leaves; };
+	TMap<int32, FStanding> Standing;
+	TMap<int32, FStanding> Greens;             // of every square of the land
+	TSet<int32> Bared;                         // bushes that are cut
+	TWeakObjectPtr<UVillageBody> EdgePart;     // the trunks, and the rim of the map
+	int32 PlantAt(const FVector& Eyes, const FVector& Way, double Reach, const FHitResult* Hit, FVector& At) const;
+	void SetGreen(FStanding& Parts, const FVector& At, const FVillageMeshPtr& Wood, const FVillageMeshPtr& Leaves);
+	double CrashClock = 0.0, LastBump = -9.0;
+	/** What fell before the player came is drawn house by house and only stands in the way.  Whatever is touched becomes a loose piece like any other. */
+	UPROPERTY(Transient) TArray<TObjectPtr<UVillageMeshComponent>> RestParts;
+	UPROPERTY(Transient) TArray<TObjectPtr<UVillageBody>> RestBodies;
+	int32 WakeRest(int32 Rest);
+	void WakeHit(FHitResult& Hit);
+	void Crash(FPiece& Q, const FVector& Was, double Hit);
+	void TickBumps(double Now);
+	TArray<FSwing> Swings;
+	void TickSwings(float DeltaTime);
+	bool SwingDoor(int32 Panel, double To, double Took);
+	void DropSwing(int32 Panel);
+	void LetThrough(int32 Index, const FVector& Away);
+	bool MeetsBody(const FVector& At, float Radius, float HalfHeight, const UPrimitiveComponent* Part) const;
+	bool BodyOfPerson(FVector& At, float& Radius, float& HalfHeight) const;
+	mutable FVillageGrip Felt;
+	double HeldAt = 0.0;
+	/** The loose piece the person stands on is brought to rest, so that it does not carry, turn or throw them. */
+	void TickFooting(float DeltaTime);
+	int32 Underfoot = INDEX_NONE;
+	double Steady = 0.0;                        // how long it has hardly moved
+	bool IsClearOfWall(const FPiece& Q, float DeltaTime) const;
+	void Hold(int32 Index);
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> CrumbPart;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> DustPart;
 	int32 DepthSteps = 14;
@@ -207,11 +403,17 @@ private:
 	int32 AddPiece(const struct FVillageNewPiece& New, const FTransform& From, const FVector& Speed);
 	void RemovePiece(int32 Index);
 	void Freeze(int32 Index, bool bOn);
+	bool PushApart(int32 I);
 	void WakeOn(const FBox& Was);                 // what lay on something that has gone or changed moves again
 	void TickCrumbs(float DeltaTime);
-	void AddDust(const FVector& At, const FVector& Out, int32 Of, double Much);
 	void TickDust(float DeltaTime);
 	void TickKnocks(double Now);                 // what lands is heard, and raises dust
 	UVillageMeshComponent* NewPart(UMaterialInterface* With);
+	std::shared_ptr<village::Slab> SlabFor(uint8 Stock, int32 Shape);
+	TWeakObjectPtr<UVillageMeshComponent> Ghost;
+	int32 GhostOf = INDEX_NONE;
+	TArray<float> Standing3;                     // what each panel weighs now
+	double BrokenKg = 0.0;
+	double PanelKg(int32 Panel) const;
 	bool Trace(const FVector& Eyes, const FVector& Way, double Reach, FHitResult& Hit) const;
 };

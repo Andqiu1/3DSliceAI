@@ -51,7 +51,7 @@ public:
 
 	/** marble, dark_rock or pine: a block of SliceData/cut/index.json. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") FString BlockName = TEXT("marble");
-	/** Where export_unreal_sim.py put the data; empty for <Project>/SliceData. */
+	/** Where export_unreal_sim.py put the data; empty for <Project>/SliceData, or else the plugin's own Data/SliceData. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") FString DataDirectory;
 	/** A material with a volume texture parameter "Volume", sampled at (UV0.x, UV0.y, UV1.x). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice") TObjectPtr<UMaterialInterface> VolumeMaterial;
@@ -258,6 +258,7 @@ private:
 	bool ScoreNow(const TArray<FSliceScorePoint>& Line);
 	bool bStatueFound = false;
 	FString StatuePath() const;
+	FString DataFolder() const;
 	void StartAgain(int32 Statue, const FString& News);   // Statue: 1 to start as the statue, 0 as the block, -1 as it is
 	void UpdateVolume(const FIntVector& Min, const FIntVector& Max);   // the voxels of a box, sent to the volume texture again
 

@@ -12,6 +12,8 @@ Python 3.10 or newer with PyTorch:
 pip install torch numpy pillow pytest
 ```
 
+Training with the VGG loss also needs `torchvision`, and exporting networks to Unreal needs `onnx`.
+
 ## Run the tests
 
 ```
@@ -175,11 +177,23 @@ The exponent says how fast the bumps shrink with their size, and ours is inside 
 
 ## The village game
 
-`unreal/Village` is a small Unreal 5.9 game: an abandoned village to walk through and break with a hammer, a pickaxe or an axe. One seed decides the land, the lanes, the houses, their furniture and every texture. Brick, plaster, roof tiles, sound wood and rotten wood each break in their own way, with a network that learned from a simulation where a blow makes cracks. The textures come from the generator above, computed on the processor while the game runs. It runs on a laptop without a graphics card; [its README](unreal/Village/README.md) says how to set it up, how it works and how fast it is.
+`unreal/Village` is a small Unreal 5.9 game: an abandoned village to walk through and break with a hammer, a pickaxe or an axe. One seed decides the land, the lanes, the houses, their furniture and every texture. Brick, plaster, roof tiles, sound wood and rotten wood each break in their own way, with a network that learned from a simulation where a blow makes cracks. Plaster, roof tiles, wood, cobbles and the ground come from the generator above, computed on the processor while the game runs. Walls of brick and stone are laid from CC0 photographs, stone by stone. It runs on a laptop without a graphics card; `python unreal/make_village_game.py` makes the game on Windows or on a Mac. [Its README](unreal/Village/README.md) says what that needs, how the game works and how fast it is.
+
+## Use it in your own game
+
+`python unreal/make_sdk.py` packs the breaking and the textures into one Unreal 5.9 plugin, SliceKit. It adds walls, whole houses and blocks of stone that can be put into any level and broken there, a component that lets a character strike and carry things, and functions that make textures while a game runs. All of it can be used from Blueprints. [Its guide](unreal/SliceKit/README.md) shows how.
 
 ## Layout
 
-- `src/texsynth/` — the Python package
-- `tests/` — pytest suite
-- `assets/` — exemplar textures, `<material>_<kind>.png` with `kind` one of `diff` (color), `disp` (height), `nor` (normal)
-- `reports/`, `research_notes/` — a findings-only survey of prior work on the spec's topics, and a reading report on natural fracture surfaces
+[docs/architecture.md](docs/architecture.md) says how the parts fit together, and [docs/README.md](docs/README.md) lists every document.
+
+- `src/texsynth/`: the Python package
+- `scripts/`: training, rendering, measuring and exporting, [listed by purpose](scripts/README.md)
+- `tests/`: the pytest suite
+- `assets/`: exemplar textures, `<material>_<kind>.png` with `kind` one of `diff` (color), `disp` (height), `nor` (normal), and the simulated breaks, photographs and scans that other parts use
+- `models/`: the trained networks that the pages, the games and the tests load. Commands above that name `runs/...` need a model you trained yourself.
+- `pages/`: the project page with its demos
+- `unreal/`: the Unreal 5.9 plugins, and the scripts that make the village game and the SDK
+- `docs/`: documents
+- `reports/`, `research_notes/`: a findings-only survey of prior work on the spec's topics, and a reading report on natural fracture surfaces
+- `roadmap.md`: the spec

@@ -1,6 +1,7 @@
 # Unreal Engine: how our pieces fit
 
-Status: the three routes below are still exploration, and each lists what to test. The breaking sim further down
+Status: the three routes below were written as an exploration, and each lists what to test. Since then the endless
+texture (`unreal/InfiniteTexture`) and the crack and fracture networks (in `unreal/SliceSim`) have been ported to C++. The breaking sim further down
 (the plugin `unreal/SliceSim`) is built and runs in the editor.
 
 The files named below come from `python scripts/export_unreal.py --out <a folder outside the repo>`.

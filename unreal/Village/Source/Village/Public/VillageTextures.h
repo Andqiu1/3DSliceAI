@@ -18,7 +18,7 @@ class UTexture2DArray;
 struct FVillageNetwork;
 namespace UE::NNE { class IModelInstanceRunSync; }
 
-DECLARE_LOG_CATEGORY_EXTERN(LogVillage, Log, All);
+VILLAGE_API DECLARE_LOG_CATEGORY_EXTERN(LogVillage, Log, All);
 
 /** One finished material: its mips, packed as the graphics card reads them. */
 struct FVillageSlice
@@ -63,6 +63,8 @@ public:
 	VILLAGE_API static UTexture2DArray* MakeArray(UObject* Outer, const TArray<FVillageSlice>& Slices, bool bNormals);
 	/** Puts one slice into an array that is in use.  Game thread. */
 	VILLAGE_API static void Replace(UTexture2DArray* Array, int32 Slice, const FVillageSlice& New, bool bNormals);
+	/** One material as an ordinary texture that repeats: colour with height in its alpha, or normals.  Game thread. */
+	VILLAGE_API static class UTexture2D* MakeSingle(UObject* Outer, const FVillageSlice& Slice, bool bNormals);
 
 private:
 	struct FMaterialDef

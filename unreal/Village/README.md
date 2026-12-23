@@ -2,7 +2,35 @@
 
 A game for Unreal 5.9: walk around an abandoned village and break its walls, roofs, floors and doors with a hammer, a pickaxe or an axe. One number, the seed, decides the map, the houses, how far each has decayed, and every texture. The same seed gives the same village again.
 
-## Set up
+## Make the game, on Windows or on a Mac
+
+One script makes the whole game from this repository. It makes the Unreal project too, so there is nothing to set up in Unreal first:
+
+```
+python unreal/make_village_game.py
+```
+
+Unreal can only make a Windows game on Windows and a Mac game on a Mac, so run it on the kind of computer the game is for. What has to be there first:
+
+| | Windows | Mac |
+|---|---|---|
+| Unreal | Unreal Engine 5.9 from the Epic Games Launcher | the same |
+| Compiler | Visual Studio 2022 with "Desktop development with C++" | Xcode, opened once. From Xcode 26 on also `xcodebuild -downloadComponent MetalToolchain` |
+| Python | 3.10 or newer, with `pip install torch numpy pillow onnx` | the same, `python3` and `pip3` |
+| The game is in | `VillageBuild\Game\Windows` in your home folder; start `Play village.bat` | `VillageBuild/Game/Mac` in your home folder; start `AbandonedVillage.app` |
+| Close it with | Alt+F4 | Cmd+Q |
+
+The first run takes long, since Unreal prepares every shader. Later ones only do what changed. `--work` names another folder, `--engine` the folder of Unreal if the script does not find it, and with the names of steps it does only those: `python unreal/make_village_game.py setup package finish`. If a step fails, the script stops and says which one and where its log is.
+
+The game goes to somebody else as the whole folder, zipped. A Mac that did not make the game refuses to open it at first, since it is not signed by a developer Apple knows. Try to open it once, then allow it under System Settings > Privacy & Security > Open Anyway.
+
+[docs/make-the-mac-game.md](../../docs/make-the-mac-game.md) goes through all of this step by step for the Mac.
+
+On the Mac both networks run on the processor, because Unreal's way to run them on the graphics card (DirectML) exists on Windows only.
+
+**State on 2026-12-22:** all steps have been run on Windows, and on a Mac with macOS 27, Xcode 27.3 and Apple silicon. On the Windows laptop without a graphics card they took about half an hour, 21 minutes of it for `setup`, which compiles the materials the first time. The Windows game was started from its zip and walked through.
+
+## Set up in a project of your own
 
 In a C++ project with this folder copied to `Plugins/Village` and the engine plugin `NNERuntimeORT` turned on:
 
@@ -11,16 +39,35 @@ python scripts/export_unreal_village.py --textures models/village/textures.pt --
 python scripts/export_village_photos.py --out <project>/VillageData
 ```
 
-Build the project, open it, run `unreal/setup_village.py` with File > Execute Python Script (with `materials` or `tool` behind its name it makes only those and leaves the level alone), open `/Game/Village/VillageMap` and press Play. `unreal/package_slice_demo.ps1` makes a game that runs without Unreal.
+Build the project, open it, run `unreal/setup_village.py` with File > Execute Python Script (with `materials` or `tool` behind its name it makes only those and leaves the level alone), open `/Game/Village/VillageMap` and press Play. `unreal/package_slice_demo.ps1` makes a Windows game of it, together with the block to break.
+
+## Keys
 
 | Key | What it does |
 |---|---|
 | WASD, mouse, Space | walk, look, jump |
 | Shift, Ctrl or C | run, crouch |
 | 1, 2, 3, 4 or the wheel | hammer, pickaxe, axe, hands |
-| Left button | a quick blow; with the hands, pick up or put down |
-| Right button | a heavy blow; with the hands, throw |
-| E, Esc or Tab | menu: another seed, mouse speed, graphics, what the networks run on |
+| Left button | a quick blow; with the hands: pick up or put down, open or shut a door or shutter, pull a loose brick out, take a board off |
+| Right button | a heavy blow; with the hands: push, or throw what you hold |
+| F | takes a loose piece, looked at or carried, into the bank, for four fifths of its weight; held: one after another |
+| B | the bank: 100 kg of one stuff make a golem, 500 kg a worker that brings in more by itself |
+| 5 | build: left button builds, right button takes back, the wheel turns, R changes the part, T the stuff (with Shift the other way) |
+| G | the golems come along, or stay where you stand |
+| Q, X, H, 7 to 9 | only on a wrecking day: throw powder, call a boulder, hand an order over, choose a gift |
+| E, Esc or Tab | menu: free village or wrecking day, another seed, mouse speed, graphics, what the networks run on |
+
+## Two ways to play
+
+The game asks at the start, and the menu can change it. The **free village** has no aim and no clock. A **wrecking day** lasts ten minutes: destruction starts with light tools and grows to powder and boulders, and several jobs are open at once, so one has to choose. It begins with a whole village and an empty bank, and leaves the bank and the golems of the free village alone. [docs/wrecking-day.md](../../docs/wrecking-day.md) has its rules.
+
+## The bank and the golems
+
+What is broken can be salvaged for four fifths of its weight, and 100 kg of one stuff make a golem of it, about 0.8 m tall. For 500 kg it is a worker with a hammer, a pickaxe or an axe, which looks for more of its stuff. There can be 20 golems, 5 of them workers. Each has a small network of its own that moves its body; that they talk, spar, dance or embrace comes from that and is nowhere written down. They can be picked up with the hands, and F turns one back into all that it cost. A tool cracks a golem; after about three blows, more for a worker, it falls to pieces that weigh what it cost, and the others who saw it are afraid. [docs/golems.md](../../docs/golems.md) says how it plays, how it is made and how to train it.
+
+## Building
+
+With 5 the bank becomes walls, doorways, windows, pillars, floors, steps and blocks of any stuff in it, at their real weight. A part stands where something carries it and nothing is in its way, and lines up with what is built beside it. It is made of the same cells as the village (`AVillageActor::Build`), so a blow knocks a hole in it, and what loses its foot falls (`Structure::chip`). A part that was taken back in time gives its whole weight; what was broken off is salvaged like all rubble. Up to 200 parts are kept for each village in `Saved/Village/built_<seed>.json`, with the holes in them.
 
 ## How a village comes about
 
@@ -39,18 +86,33 @@ The test walks each map on foot, as a person 56 cm wide who can climb a step of 
 
 ## How things break
 
-A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or boards. A blow asks a small network where cracks run. The network learned that from a simulation on the graphics card (`texsynth/panel.py`): a thin panel of points and beams that bends, cracks and throws pieces out. `VillageBreak.cpp` then cuts along those cracks. Afterwards every part that lost its support comes down too. Masonry reaches only a short way over nothing: 36 cm without mortar and 56 to 68 cm with it when one side holds it, and at most 0.9 m and 2.5 to 2.8 m between two sides that both stand, as an arch would (`overhang` in `VillageBreak.cpp`). What breaks off is a solid body that falls, lands with a sound and a puff of dust, and stays where it lies. The hands can pick it up and throw it.
+A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or boards. A blow asks a small network where cracks run. The network learned that from a simulation on the graphics card (`texsynth/panel.py`): a thin panel of points and beams that bends, cracks and throws pieces out. `VillageBreak.cpp` then cuts along those cracks. Afterwards every part that lost its support comes down too. Masonry reaches only a short way over nothing: 36 cm without mortar and 56 to 68 cm with it when one side holds it, and at most 0.9 m and 2.5 to 2.8 m between two sides that both stand, as an arch would (`overhang` in `VillageBreak.cpp`). What breaks off is a solid body that falls, lands with a sound and a puff of dust, and stays where it lies. A piece passes through the wall it was knocked out of until it has left it, but through nothing else (`IsClearOfWall` in `VillageActor.cpp`).
+
+A lintel, a sill or a shelf stays up only while solid cells touch it on both sides of its middle (`gripped` in `VillageBreak.cpp`), so a stub that sticks out of a wall by more than half falls.
+
+Everything breaks, except the earth itself. Fences stand on posts, so a rail comes down when a post it is nailed to is gone. Ground floors lie on the earth, and what is struck out of them jumps up.
 
 | Material | How it breaks |
 |---|---|
 | Brick, cut stone | along the mortar in steps, so whole bricks and clumps of bricks come out. About two in five of the bricks at the edge of a hole snap through instead, more under a heavy blow or the pickaxe, and fewer of the stones. The half by the hole falls, the other stays in the wall |
 | Plaster | comes off in ragged flakes around the hole and shows the bricks behind it |
-| Roof tiles, slate | shatter into small pieces |
+| Roof tiles, slate | come off as whole tiles and show the boards they are nailed to; those split like planks |
 | Planks, beams | split along the grain with long splinters; an axe works best |
 | Rotten wood | crumbles into blocks; brown rot cracks wood across the grain as well as along it |
-| Doors, shutters | split like planks; when a third is gone, or after a few hard blows, the hinges give and the rest falls. About one door in seven was left shut |
+| Trees | see below |
+| Doors, shutters | split like planks; when a third is gone, or after a few hard blows, the hinges give and the rest falls, and also when the wall at both hinges is gone. About one door in seven was left shut |
 
 What a break lays open is not the weathered outside again. A brick is baked clay with grit and small stones in it, with a paler skin of mortar where a neighbour sat. Cut stone shows grey, sandy or dark rock. Both come from the rock texture, coloured in the material.
+
+**Trees** (`VillageTree.cpp`) have a trunk of tapering rings with limbs on it. Each blow with the axe cuts a notch as deep as its force allows, and an axe fells an ordinary tree in three to five heavy blows. The part above the cut then turns about it, away from whoever struck and to the side the tree leans to. Its boxes follow the trunk and the limbs, so it lands on its branches. Lying trunks can be cut up, limbs cut off, and bushes cut down. Whatever weighs more than 55 kg and lands hard strikes what it lands on, so a tree goes through a fence or a roof.
+
+**The hands** pull a brick or stone out where the joints around it are open enough, near an edge of a hole or in a dry wall. How much holds it is the same sum that decides which bricks stay up after a blow (`Structure::pull`). They lift up to 120 kg, and what is heavy slows you down. They are a 3D scan of a real hand, ["Hand"](https://www.artec3d.com/3d-models/hand) by Artec 3D ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), which we thinned, bent into poses and coloured (`scripts/make_village_hands.py`, `assets/village/README.md`). They are seen only while the hands are chosen, not on the tools.
+
+**Rubble from long ago** is as real as what you break yourself. What fell while the village decayed is drawn house by house, since most of it is never touched, but each piece has its weight and its shape. The first time you take, push, kick or strike one it becomes a loose piece like any other (`WakeRest` in `VillageActor.cpp`).
+
+**The player** has a body. Falling pieces bounce off it, which is felt and heard, and small rubble is pushed aside by the feet. If a wall or a door comes to stand where the player is, the game moves them out by the shortest way, or back to the last place with room (`KeepFree` in `VillageGame.cpp`). A loose piece under the player's feet is brought to rest (`TickFooting` in `VillageActor.cpp`), so that it does not carry, turn or throw them.
+
+**The mouse** is held in the middle of the window while one plays (`VillageMouse.cpp`). The game reads how far the mouse moves, not where its cursor is, so the hidden cursor can stay in a square of two pixels and never reaches the taskbar or another window. Unreal alone opens that hold to the whole window at every click, and Windows can drop it too, so the game looks in every frame and takes it again. The menu, Alt+Tab and the title bar give the mouse back. This is for Windows; on a Mac the system itself holds a hidden cursor still.
 
 **The swing gives time to compute.** While a tool rests on a wall, the break it would make is already being worked out on a copy of that wall. A swing takes 0.66 s, a heavy one 1.1 s, with a shine running along the tool and a glint at its end, and the finished break is put in place when the tool lands. If the wall changed meanwhile, or the player turned, it is worked out anew.
 
@@ -78,7 +140,9 @@ The generator makes a colour and a height for every point. Both are used:
 - **Depth.** The material follows the line of sight into the height map until it meets the surface (parallax occlusion mapping). Seen aslant, stones cover the joints behind them. From the place it finds, a second line runs towards the sun, and a stone in its way throws a shadow there. How deep each material goes is `RELIEF` in `scripts/export_unreal_village.py`, the same number its normals are made with.
 - **Hollows** get less light from the sky than what stands out around them.
 
-This is done for each pixel, so walls need no more triangles. It fades out between 10 and 17 m, where nobody sees it. The fast graphics take 12 steps along the line of sight and the full ones 28. `-VillageDepth=0` turns depth and shadows off, to compare.
+Within 11 m the stones also stand out as real shapes: every whole stone, brick and tile gets a raised face with rounded edges, one to three centimetres in front of its joint (`Slab::raise`). So the edge of a wall is no straight line, and corners show single bricks. `Village.Stones 0` in the console turns this off. Unreal's own way to do this, Nanite tessellation, needs a graphics card the laptop we test on does not have.
+
+The depth inside a face is worked out for each pixel. It fades out between 10 and 17 m, where nobody sees it. The fast graphics take 12 steps along the line of sight and the full ones 28. `-VillageDepth=0` turns depth and shadows off, to compare.
 
 ### Colours and light
 
@@ -121,13 +185,26 @@ The runtime for the networks can give all of them one shared pool of threads. Th
 ```
 cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public plan_test.cpp  ..\Source\Village\Private\VillagePlan.cpp
 cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public break_test.cpp ..\Source\Village\Private\VillagePlan.cpp ..\Source\Village\Private\VillageBreak.cpp
+cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public tree_test.cpp  ..\Source\Village\Private\VillagePlan.cpp ..\Source\Village\Private\VillageBreak.cpp ..\Source\Village\Private\VillageTree.cpp ..\Source\Village\Private\VillageScenery.cpp
 ```
 
-`plan_test 100 201` tests villages 201 to 300, so several can run side by side.
+`material_test.cpp`, compiled the same way, takes every material as the walls, roofs and floors it is used for and strikes them with every tool: does it stand, does it break along its joints or its grain, does the right tool do the most, does a break show the right inside. `python -m pytest tests/test_materials.py` compiles it, lets the trained network work out the blows and tests the textures too, with one line for every material (`-k FieldStone` for one).
 
-With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` opens the menu while the first village loads, then asks for another village after 8 seconds, while the first one's textures are still being made. The loading screen is saved as `loading.png`. `-VillageRounds=5` tours five villages in a row and logs the memory in use. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
+`structure_test.cpp`, compiled like `break_test.cpp`, checks what the SDK builds with this code: single walls, houses on their own and things put together from parts.
+
+`built_test.cpp`, compiled like `break_test.cpp` with `VillageGolemBody.cpp` and `VillageGolemMind.cpp` added (it asks them what each stuff looks like), strikes built parts of every stuff until nothing stands: nothing may be lost, and what still stands must have a foot. Then it sets powder off at every house of three villages (`Structure::blast`).
+
+`golem_test.cpp` checks the golems' bodies, and compares their rules with those they were trained by; `python -m pytest tests/test_golems.py` compiles and runs it. `golem_view.cpp` draws every kind into a picture without Unreal.
+
+`glitch_test.cpp`, compiled like `break_test.cpp`, counts what looks wrong: faces of two parts in one plane, which flicker, open shutters inside their wall, and broken pieces that stay in the air. `glitch_test 1 8` tests villages 1 to 8 and ends with `good` or `BAD`; `glitch_test 3 3 list` names every case in village 3.
+
+`plan_test 100 201` tests villages 201 to 300, and `break_test seed 3` and `tree_test seed 3` test village 3, so several can run side by side. `break_test` also takes the posts of every fence away and strikes every ground floor; `tree_test` fells every tree.
+
+With `-VillageTour` the game plays itself (`VillageTour.cpp`): it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` opens the menu while the first village loads, then asks for another village after 8 seconds, while the first one's textures are still being made. The loading screen is saved as `loading.png`. `-VillageRounds=5` tours five villages in a row and logs the memory in use. `-VillageDeeds` tries out what one can do; two of its deeds, `-VillageDeed=clip+footing -VillageOnlyDeeds`, count loose pieces that reach into something and measure how steadily one stands on them. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
 
 With `-VillageTour -VillageFaces` it stands before one wall, roof and floor of each kind without striking and takes pictures head-on and aslant, in about a minute.
+
+With `-VillageTour -VillageDeeds` it fells trees, cuts bushes, breaks fences and ground floors, takes up pieces that fell by themselves, opens doors, pulls bricks out, throws them, is put into the middle of twelve walls and has pieces of wall fall on its head, and the log says what went badly. `-VillageOnlyDeeds` stops after that. `-VillageDeed=tree+clip` does only these (`day`, `play`, `boom` and `pace` test the wrecking day: see [docs/wrecking-day.md](../../docs/wrecking-day.md)), `-VillageHeaps=24` walks over so many heaps of rubble, and `-VillageFilm -VillageFilmAll` keeps every other frame as a picture, for a film.
 
 With `-VillageTour -VillageFeet` the player's own body goes in at every door, up every stair and along every lane, about five minutes a village, and the log says where it was stopped and by what. A door that was left shut it breaks open with the axe. `-VillageFeetOnly=door+stai` leaves out the lanes.
 

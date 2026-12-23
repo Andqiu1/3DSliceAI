@@ -1,10 +1,13 @@
 #include "VillageTextures.h"
 
+#include "Async/ParallelFor.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Texture2D.h"
 #include "Engine/Texture2DArray.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformMemory.h"
 #include "Misc/FileHelper.h"
+#include "Interfaces/IPluginManager.h"
 #include "Misc/Paths.h"
 #include "NNE.h"
 #include "NNEModelData.h"
@@ -16,6 +19,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "TextureResource.h"
+#include "UObject/Package.h"
 #include "VillageBreak.h"
 
 DEFINE_LOG_CATEGORY(LogVillage);
@@ -106,7 +110,18 @@ int32 FVillageTextures::BytesOfSlice()
 	return Bytes;
 }
 
-FString FVillageTextures::DataFolder() { return FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("VillageData")); }
+FString FVillageTextures::DataFolder()
+{
+	// In the project, or in the plugin that brought this code along (SliceKit).
+	static const FString Found = []
+	{
+		const FString Own = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("VillageData"));
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("SliceKit"));
+		const FString Brought = Plugin.IsValid() ? FPaths::ConvertRelativePathToFull(Plugin->GetBaseDir() / TEXT("Data/VillageData")) : Own;
+		return !FPaths::FileExists(Own / TEXT("textures.json")) && FPaths::FileExists(Brought / TEXT("textures.json")) ? Brought : Own;
+	}();
+	return Found;
+}
 
 TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> FVillageTextures::Load(FString& OutError)
 {
@@ -669,16 +684,14 @@ UTexture2DArray* FVillageTextures::MakeArray(UObject* Outer, const TArray<FVilla
 	return T;
 }
 
-void FVillageTextures::Replace(UTexture2DArray* Array, int32 Slice, const FVillageSlice& New, bool bNormals)
+UTexture2D* FVillageTextures::MakeSingle(UObject* Outer, const FVillageSlice& Slice, bool bNormals)
 {
-	if (!Array || !Array->GetResource()) return;
-	// A small texture with the new slice, then a copy on the graphics card: the rest of the array is left alone.
-	UTexture2D* T = NewObject<UTexture2D>(GetTransientPackage(), NAME_None, RF_Transient);
+	UTexture2D* T = NewObject<UTexture2D>(Outer, NAME_None, RF_Transient);
 	FTexturePlatformData* P = new FTexturePlatformData();
 	P->SizeX = P->SizeY = Size;
 	P->PixelFormat = bNormals ? PF_BC5 : PF_DXT5;
 	P->SetNumSlices(1);
-	const uint8* From = (bNormals ? New.Normal : New.Color).GetData();
+	const uint8* From = (bNormals ? Slice.Normal : Slice.Color).GetData();
 	for (int32 M = 0; M < NumMips; ++M)
 	{
 		const int32 S = Size >> M, One = FMath::Square(S / 4) * 16;
@@ -691,8 +704,18 @@ void FVillageTextures::Replace(UTexture2DArray* Array, int32 Slice, const FVilla
 	}
 	T->SetPlatformData(P);
 	T->SRGB = !bNormals;
+	if (bNormals) T->CompressionSettings = TC_Normalmap;
 	T->NeverStream = true;
+	T->AddressX = T->AddressY = TA_Wrap;
 	T->UpdateResource();
+	return T;
+}
+
+void FVillageTextures::Replace(UTexture2DArray* Array, int32 Slice, const FVillageSlice& New, bool bNormals)
+{
+	if (!Array || !Array->GetResource()) return;
+	// A small texture with the new slice, then a copy on the graphics card: the rest of the array is left alone.
+	UTexture2D* T = MakeSingle(GetTransientPackage(), New, bNormals);
 	FTextureResource *Source = T->GetResource(), *Target = Array->GetResource();
 	ENQUEUE_RENDER_COMMAND(ReplaceVillageSlice)([Source, Target, Slice](FRHICommandListImmediate& RHICmdList)
 	{
@@ -727,6 +750,23 @@ bool FVillagePanelNet::Run(const float* In, float* Out)
 	const UE::NNE::FTensorBindingCPU A{ const_cast<float*>(In), sizeof(float) * Channels * Patch * Patch }, B{ Out, sizeof(float) * 3 * Patch * Patch };
 	return Runner->RunSync(MakeArrayView(&A, 1), MakeArrayView(&B, 1)) == UE::NNE::EResultStatus::Ok;
 }
+
+static FAutoConsoleCommand MakeTextures(TEXT("Village.MakeTextures"), TEXT("Make the textures of a seed now and keep them in Saved/Village: Village.MakeTextures 5"),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		FString Error;
+		const uint64 Seed = Args.Num() ? (uint64)FCString::Atoi64(*Args[0]) : 1;
+		TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> T = FVillageTextures::Load(Error);
+		if (!T.IsValid()) { UE_LOG(LogVillage, Error, TEXT("Village.MakeTextures: %s"), *Error); return; }
+		const double Began = FPlatformTime::Seconds();
+		TArray<FVillageSlice> Slices;
+		Slices.SetNum(FVillageTextures::NumSlices);
+		TAtomic<int32> Next{ 0 }, Made{ 0 };
+		const int32 Threads = FMath::Clamp((int32)(FPlatformMemory::GetStats().AvailablePhysical / (700ull << 20)), 1, FMath::Min(6, FPlatformMisc::NumberOfCores()));
+		ParallelFor(Threads, [&](int32) { for (int32 I; (I = Next++) < Slices.Num();) if (T->Make(I, Seed, Slices[I])) ++Made; }, EParallelForFlags::Unbalanced);
+		if (Made.Load() == Slices.Num()) T->Keep(Seed, Slices);
+		UE_LOG(LogVillage, Display, TEXT("Village.MakeTextures: %d of %d textures of seed %llu in %.0f s"), Made.Load(), Slices.Num(), Seed, FPlatformTime::Seconds() - Began);
+	}));
 
 // ---- Village.SelfTest ---------------------------------------------------------------------------------------------------
 

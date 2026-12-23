@@ -9,6 +9,6 @@ public class Village : ModuleRules
 		CppCompileWarningSettings.ShadowVariableWarningLevel = WarningLevel.Off;
 
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "PhysicsCore" });
-		PrivateDependencyModuleNames.AddRange(new string[] { "NNE", "Json", "RenderCore", "RHI", "Slate", "SlateCore", "ApplicationCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "NNE", "Json", "Projects", "RenderCore", "RHI", "Slate", "SlateCore", "ApplicationCore" });
 	}
 }

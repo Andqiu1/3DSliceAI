@@ -17,6 +17,7 @@ and `tool` instead of `materials` makes only the material of the tools.
 """
 import json
 import math
+import os
 import sys
 
 import unreal
@@ -34,6 +35,12 @@ towards = (-math.cos(a) * math.cos(b), -math.cos(a) * math.sin(b), -math.sin(a))
 
 def log(msg):
     unreal.log("[Village] " + msg)
+
+
+def found(*places):
+    """The first of these files that the project has: its own, or the one that came with the SDK (unreal/make_sdk.py)."""
+    root = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
+    return root + next((p for p in places if os.path.exists(root + p)), places[0])
 
 
 def connect(a, out, b, *ins):
@@ -129,7 +136,7 @@ def to_surface(mat, x, y, e, out=""):
 
 def depths():
     """For every material number, how deep its height map reaches, in textures, and how its stones are laid: from VillageData/textures.json."""
-    path = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()) + "VillageData/textures.json"
+    path = found("VillageData/textures.json", "Plugins/SliceKit/Data/VillageData/textures.json")
     made = json.load(open(path))["materials"]
     deep = [m["relief"] / 1024.0 for m in made]
     rock = deep[15]
@@ -337,7 +344,7 @@ dirt = lerp(dirt, lerp(0.84, 1.08, big), real);
 c *= lerp(dirt, 1.0, fresh);
 if (id < 24.0) c = lerp(c, c * 1.35 + 0.012, fresh);
 // The next leaf of a wall, where the first has fallen: the same stones, under what is left of the mortar between the two.
-if (!wood && !plaster && id < 24.0 && id != 15.0 && id != 16.0) c = lerp(c, float3(0.255, 0.230, 0.190) * (0.6 + 0.9 * h) * (1.0 + 0.4 * Fine.x), step(0.7, Vc.b) * step(Vc.b, 0.9) * (0.25 + 0.6 * smoothstep(0.40, 0.62, Big + 0.3 * (0.5 - h))));
+if (!wood && !plaster && id < 24.0 && id != 15.0 && id != 16.0) c = lerp(c, float3(0.150, 0.130, 0.103) * (0.6 + 0.9 * h) * (1.0 + 0.4 * Fine.x), step(0.7, Vc.b) * step(Vc.b, 0.9) * (0.12 + 0.62 * smoothstep(0.46, 0.66, Big + 0.3 * (0.5 - h))));
 // Joints lie in shadow, both the sun's (At.w) and that of the stones around them, which leave them little sky.
 float deep = id == 3.0 || id == 4.0 ? 0.4 : id >= 8.0 && id <= 11.0 ? 0.6 : 1.0;
 deep *= 1.0 - (id == 2.0 || id == 18.0 ? 0.25 : 0.65) * real * (1.0 - fresh);   // cut stone was photographed in flat light
@@ -526,7 +533,7 @@ def make_sky(sun):
 def plants_picture():
     """Tufts of grass and twigs with leaves, drawn by scripts/make_village_plants.py: Art/plants.png of the plugin."""
     task = unreal.AssetImportTask()
-    path = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_plugins_dir()) + "Village/Art/plants.png"
+    path = found("Plugins/Village/Art/plants.png", "Plugins/SliceKit/Art/plants.png")
     for k, v in dict(filename=path, destination_path=FOLDER, destination_name="T_VillagePlants", automated=True, replace_existing=True, save=True).items():
         task.set_editor_property(k, v)
     tools.import_asset_tasks([task])

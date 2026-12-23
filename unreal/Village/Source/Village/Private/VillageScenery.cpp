@@ -1,117 +1,17 @@
 #include "VillageScenery.h"
 
+#include "VillageDraw.h"
+#include "VillageTree.h"
+
 #include <algorithm>
+#include <cstring>
 
 namespace village
 {
+	using namespace draw;
+
 	namespace
 	{
-		constexpr double Pi = 3.14159265358979323846;
-		uint8_t byteOf(double v) { return (uint8_t)std::lround(std::min(1.0, std::max(0.0, v)) * 255); }
-		double smoothstep(double a, double b, double x) { const double t = std::min(1.0, std::max(0.0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
-		struct Color { double r, g, b; };
-
-		/** Adds a triangle so that it is seen from the side its normal points to. */
-		void face(Mesh& m, uint32_t a, uint32_t b, uint32_t c, V3 n)
-		{
-			const auto at = [&](uint32_t i) { const Vertex& v = m.vertices[i]; return V3{ v.x, v.y, v.z }; };
-			const bool turn = (at(b) - at(a)).cross(at(c) - at(a)).dot(n) > 0;
-			m.indices.push_back(a);
-			m.indices.push_back(turn ? c : b);
-			m.indices.push_back(turn ? b : c);
-		}
-		uint32_t put(Mesh& m, V3 p, V3 n, V3 a, V3 b, double s, double t, uint8_t c0, uint8_t c1, uint8_t c2, uint8_t c3)
-		{
-			Vertex v;
-			v.x = (float)p.x; v.y = (float)p.y; v.z = (float)p.z;
-			v.nx = (float)n.x; v.ny = (float)n.y; v.nz = (float)n.z;
-			v.ax = (float)a.x; v.ay = (float)a.y; v.az = (float)a.z;
-			v.bx = (float)b.x; v.by = (float)b.y; v.bz = (float)b.z;
-			v.s = (float)s; v.t = (float)t;
-			v.material = c0; v.light = c1; v.broken = c2; v.spare = c3;
-			m.vertices.push_back(v);
-			return (uint32_t)m.vertices.size() - 1;
-		}
-
-		/** A tapered tube from a to b.  `turns`: how often the texture goes round. */
-		void tube(Mesh& m, V3 a, V3 b, double ra, double rb, int sides, Material bark, double turn)
-		{
-			const V3 way = (b - a).unit(), x = way.cross(std::fabs(way.z) > 0.9 ? V3{ 1, 0, 0 } : V3{ 0, 0, 1 }).unit(), y = way.cross(x);
-			const double tile = stuffOf(bark).tile, round = std::max(0.12, 2 * Pi * ra / tile);
-			const uint32_t first = (uint32_t)m.vertices.size();
-			for (int k = 0; k <= sides; ++k)
-			{
-				const double f = (double)k / sides, w = 2 * Pi * f;
-				const V3 n = x * std::cos(w) + y * std::sin(w), along = y * std::cos(w) - x * std::sin(w);
-				for (int e = 0; e < 2; ++e)
-				{
-					const V3 p = e ? b + n * rb : a + n * ra;
-					// The bark's furrows run along the branch, as the grain does up this texture.  8: grown, not made of boards.
-					put(m, p, n, along, way, f * round + turn, (e ? (b - a).length() : 0) / tile + turn, (uint8_t)bark, 235, 8, 0);
-				}
-			}
-			for (int k = 0; k < sides; ++k)
-			{
-				const uint32_t i = first + 2 * k;
-				const double w = 2 * Pi * (k + 0.5) / sides;
-				const V3 n = x * std::cos(w) + y * std::sin(w);
-				face(m, i, i + 1, i + 2, n);
-				face(m, i + 2, i + 1, i + 3, n);
-			}
-		}
-
-		/** Two triangles on which the plant material draws a tuft of grass (kind 0) or a twig with leaves (kind 2).  p: the middle of its foot. */
-		void card(Mesh& m, V3 p, V3 wide, V3 tall, V3 n, V3 seen, Color c, double low, double top, int kind, int which)
-		{
-			const auto one = [&](double x, double y, double sway) { return put(m, p + wide * (x - 0.5) + tall * y, n, wide.unit(), tall.unit(), which + 0.001 + 0.998 * x, kind + y, byteOf(c.r), byteOf(c.g), byteOf(c.b), byteOf(sway)); };
-			const uint32_t a = one(0, 0, low), b = one(1, 0, low), d = one(1, 1, top), e = one(0, 1, top);
-			face(m, a, b, d, seen);
-			face(m, a, d, e, seen);
-		}
-
-		/** A twig with leaves. */
-		void leaf(Mesh& m, V3 p, V3 way, V3 up, double size, Color c, double sway)
-		{
-			const V3 side = way.cross(up).unit(), n = (up + V3{ 0, 0, 0.8 }).unit();
-			card(m, p, side * size, way * size, n, up, c, sway, sway, 2, Random(hashOf((uint64_t)(int64_t)(p.x * 100), (uint64_t)(int64_t)(p.y * 100))).pick(40));
-		}
-
-		void branch(Mesh& wood, Mesh& leaves, V3 from, V3 way, double length, double radius, int depth, bool leafy, bool plain, Color color, Random& r)
-		{
-			const int parts = depth == 0 ? 4 : depth == 1 ? 3 : 2;
-			V3 p = from, w = way;
-			double rad = radius;
-			for (int k = 0; k < parts; ++k)
-			{
-				const double bend = depth == 0 ? 0.16 : 0.34;
-				w = (w + V3{ r.range(-bend, bend), r.range(-bend, bend), depth == 0 ? 0.08 : r.range(-0.12, 0.26) }).unit();
-				const V3 q = p + w * (length / parts);
-				const double next = radius * (1 - 0.72 * (k + 1.0) / parts);
-				tube(wood, p, q, rad, next, depth == 0 ? 8 : depth == 1 ? 5 : 3, RottenWood, r.unit());
-				if (depth < (plain ? 1 : 2))
-				{
-					const int count = depth == 0 ? (k == 0 ? 0 : 3) : 2;
-					for (int c = 0; c < count; ++c)
-					{
-						const double a = r.range(0, 2 * Pi), lift = r.range(0.25, 0.9);
-						const V3 x = w.cross(V3{ 0.3, 0.1, 1 }).unit(), y = w.cross(x);
-						const V3 out = (x * std::cos(a) + y * std::sin(a) + w * lift).unit();
-						const double f = r.unit();
-						branch(wood, leaves, p + (q - p) * f, out, length * r.range(0.32, 0.55), (rad + (next - rad) * f) * 0.55, depth + 1, leafy, plain, color, r);
-					}
-				}
-				if (leafy && depth > 0)
-					for (int c = 0; c < (plain ? 6 : depth == 1 ? 3 : 4); ++c)
-					{
-						const V3 out = V3{ r.range(-1, 1), r.range(-1, 1), r.range(-0.6, 0.7) }.unit();
-						const double shade = r.range(0.65, 1.15);
-						leaf(leaves, p + (q - p) * r.unit(), out, V3{ r.range(-0.7, 0.7), r.range(-0.7, 0.7), 1 }.unit(), r.range(24, 46) * (plain ? 1.9 : 1.0), { color.r * shade, color.g * shade, color.b * shade }, 0.5);
-					}
-				p = q;
-				rad = next;
-			}
-		}
-
 		void tuft(Mesh& m, V3 p, V3 ground, double size, Color c, int cards, Random& r)
 		{
 			const double turn = r.range(0, Pi);
@@ -257,30 +157,8 @@ namespace village
 				face(ground, b, d, c, { 0, 0, 1 });
 			}
 
-		// Trees and bushes that stand here.
 		const V3 low{ x0 * S - Plan::Half, y0 * S - Plan::Half, 0 };
-		static const Color autumn[4] = { { 0.33, 0.24, 0.07 }, { 0.30, 0.16, 0.05 }, { 0.22, 0.22, 0.08 }, { 0.36, 0.29, 0.11 } };
-		for (const Plant& t : plan.plants)
-		{
-			if (t.at.x < low.x || t.at.y < low.y || t.at.x >= low.x + step * S || t.at.y >= low.y + step * S) continue;
-			Random r(hashOf(plan.seed, 120, t.salt));
-			const V3 at = t.at - origin - V3{ 0, 0, 12 };
-			const Color c = autumn[r.pick(4)];
-			if (t.type == PlantType::Bush)
-			{
-				for (int k = 0, n = 5 + r.pick(4); k < n; ++k)
-				{
-					const double a = r.range(0, 2 * Pi);
-					branch(wood, leaves, at + V3{ r.range(-9, 9), r.range(-9, 9), 0 }, V3{ std::cos(a) * r.range(0.2, 0.9), std::sin(a) * r.range(0.2, 0.9), 1 }.unit(), t.height * r.range(0.6, 1.05), r.range(0.8, 1.6), 1, r.chance(0.8), false, c, r);
-				}
-				continue;
-			}
-			const double lean = r.range(0, 0.22), a = r.range(0, 2 * Pi);
-			double near = 1e9;                                            // far from every house a tree has fewer twigs and larger leaves
-			for (const Building& b : plan.buildings) near = std::min(near, (b.middle - V2{ t.at.x, t.at.y }).length());
-			const bool plain = near > 2300;
-			branch(wood, leaves, at, V3{ lean * std::cos(a), lean * std::sin(a), 1 }.unit(), t.height * 0.86, 0.02 * t.height + 2, 0, t.type == PlantType::Tree, plain, c, r);
-		}
+		growPlants(plan, x0, y0, step, origin, nullptr, wood, leaves);
 
 		// Grass: thick beside the lanes and houses, where one walks; farther off fewer and larger tufts do.
 		Random r(hashOf(plan.seed, 130, (uint64_t)x0, (uint64_t)y0));
@@ -310,6 +188,18 @@ namespace village
 				}
 			}
 		return origin;
+	}
+
+	void growPlants(const Plan& plan, int x0, int y0, int step, const V3& origin, const std::vector<uint8_t>* felled, Mesh& wood, Mesh& leaves)
+	{
+		constexpr double S = Plan::Spacing;
+		const V3 low{ x0 * S - Plan::Half, y0 * S - Plan::Half, 0 };
+		for (size_t k = 0; k < plan.plants.size(); ++k)
+		{
+			const Plant& t = plan.plants[k];
+			if (t.at.x < low.x || t.at.y < low.y || t.at.x >= low.x + step * S || t.at.y >= low.y + step * S || (felled && (*felled)[k])) continue;
+			growPlant(plan, (int)k, t.at - origin, nullptr, &wood, &leaves, nullptr);
+		}
 	}
 
 	void makeCountry(const Plan& plan, Mesh& out)
@@ -350,6 +240,59 @@ namespace village
 				face(out, a, b, c, { 0, 0, 1 });
 				face(out, b, d, c, { 0, 0, 1 });
 			}
+	}
+
+	bool HandScan::read(const uint8_t* bytes, size_t count)
+	{
+		uint32_t head[4];
+		if (count < sizeof(head)) return false;
+		std::memcpy(head, bytes, sizeof(head));
+		const size_t n = head[1], t = head[2], k = head[3];
+		if (head[0] != 0x31444E48 || n > 65535 || k < Poses || count != sizeof(head) + 3 * n + 6 * t + k * 9 * n) return false;
+		size_t from = sizeof(head);
+		const auto take = [&](auto& to, size_t many) { to.resize(many); std::memcpy(to.data(), bytes + from, many * sizeof(to[0])); from += many * sizeof(to[0]); };
+		take(colors, 3 * n);
+		take(faces, 3 * t);
+		for (int p = 0; p < Poses; ++p) { take(at[p], 3 * n); take(normal[p], 3 * n); }
+		for (const uint16_t f : faces) if (f >= n) { colors.clear(); return false; }
+		return true;
+	}
+
+	void makeHand(const HandScan& scan, bool left, const double (&share)[HandScan::Poses], Mesh& m)
+	{
+		// The scan is of a left hand; the right one is its mirror image.
+		const double side = left ? 1 : -1;
+		const size_t n = scan.colors.size() / 3;
+		m.vertices.reserve(n + 2000);
+		m.indices.reserve(scan.faces.size() + 6000);
+		for (size_t i = 0; i < n; ++i)
+		{
+			V3 p{ 0, 0, 0 }, q{ 0, 0, 0 };
+			for (int k = 0; k < HandScan::Poses; ++k)
+				if (share[k] > 0)
+				{
+					const int16_t* a = &scan.at[k][3 * i];
+					const int8_t* b = &scan.normal[k][3 * i];
+					p = p + V3{ (double)a[0], (double)a[1], (double)a[2] } * (share[k] / 1000);
+					q = q + V3{ (double)b[0], (double)b[1], (double)b[2] } * share[k];
+				}
+			p.y *= side; q.y *= side;
+			q = (q + V3{ 0, 0, 1e-6 }).unit();
+			const V3 along = (V3{ 1, 0, 0 } - q * q.x + V3{ 0, 1e-5, 0 }).unit();
+			const auto color = [&](int c) { return (uint8_t)std::lround(scan.colors[3 * i + c] * 0.6); };
+			put(m, p, q, along, q.cross(along), 0, 0, color(0), color(1), color(2), 0);
+		}
+		for (size_t f = 0; f + 2 < scan.faces.size(); f += 3)
+		{
+			const uint32_t a = scan.faces[f], b = scan.faces[f + 1], c = scan.faces[f + 2];
+			const Vertex& u = m.vertices[a], & v = m.vertices[b], & w = m.vertices[c];
+			face(m, a, b, c, { (double)u.nx + v.nx + w.nx, (double)u.ny + v.ny + w.ny, (double)u.nz + v.nz + w.nz });
+		}
+		// The sleeve of a coat over the wrist, where the scan ends.
+		const Color cloth{ 0.082, 0.092, 0.080 }, hem{ 0.055, 0.062, 0.055 };
+		const double y = -0.85 * side;
+		forge(m, { { { -36, 0.4 * y, -1.2 }, 5.6, 5.2, cloth }, { { -21, 0.7 * y, 0.1 }, 5.0, 4.6, cloth }, { { -10, 0.95 * y, 0.95 }, 4.3, 3.8, cloth }, { { -4.6, y, 1.1 }, 3.85, 3.2, cloth },
+			{ { -4.3, y, 1.1 }, 4.0, 3.35, hem }, { { -2.9, y, 1.1 }, 3.9, 3.25, hem }, { { -2.6, y, 1.1 }, 3.6, 2.95, hem } }, { 0, 1, 0 }, true, left ? 61 : 41);
 	}
 
 	void makeTool(Tool tool, Mesh& m)

@@ -6,12 +6,16 @@
   textures.onnx  the generator for one part of 512 x 512 px of a repeating 1024 px tile (texsynth.tile): inputs z, code, s1, s2
   textures.json  the sizes and offsets of those inputs, and per material its code, its lattice and its mean colour
   panel.onnx     x (1, 7, 64, 64) -> y (1, 3, 64, 64): cracks along right and lower borders, and speeds (texsynth.panelnet)
+  golems.bin     the minds of the golems, one network each (models/village, scripts/train_golems.py)
+  golembody.bin  the network that moves their bodies (models/village, scripts/train_golem_body.py)
+  hands.bin      the hands, a 3D scan bent into poses (assets/village, scripts/make_village_hands.py)
   selftest.bin   one part of one material as PyTorch makes it, 8 bit, for the console command Village.SelfTest
   textures_<seed>.bin  written by the game: the finished textures of a seed, so they are made only once
 """
 import argparse
 import json
 import os
+import shutil
 import sys
 
 import numpy as np
@@ -40,6 +44,9 @@ def main():
     import torch
     from texsynth import checkpoint, panelnet, tile
     os.makedirs(a.out, exist_ok=True)
+    shutil.copyfile(os.path.join(ROOT, "assets", "village", "hands.bin"), os.path.join(a.out, "hands.bin"))
+    for name in ("golems.bin", "golembody.bin"):
+        shutil.copyfile(os.path.join(ROOT, "models", "village", name), os.path.join(a.out, name))
 
     if a.panel:
         net, path = panelnet.load(a.panel), os.path.join(a.out, "panel.onnx")

@@ -140,8 +140,52 @@ namespace village
 		z += shape.bowl * smoothstep(9000, 26000, r) * (0.8 + 0.6 * noise(seed + 14, p.x / 9000, p.y / 9000));
 		return z;
 	}
+	void Plan::makeOf(uint64_t s, const std::vector<Panel>& parts, bool indoors, double ground)
+	{
+		*this = Plan();
+		seed = s;
+		V3 low{ 1e18, 1e18, 1e18 }, high{ -1e18, -1e18, -1e18 };
+		for (const Panel& p : parts)
+			for (int k = 0; k < 8; ++k)
+			{
+				const V3 c = p.at(k & 1 ? p.width : 0, k & 2 ? p.height : 0, k & 4 ? p.thick : 0);
+				low = { std::min(low.x, c.x), std::min(low.y, c.y), std::min(low.z, c.z) };
+				high = { std::max(high.x, c.x), std::max(high.y, c.y), std::max(high.z, c.z) };
+			}
+		if (parts.empty()) low = high = V3{ 0, 0, 0 };
+		Building b;
+		b.middle = { 0.5 * (low.x + high.x), 0.5 * (low.y + high.y) };
+		b.right = { 1, 0 };
+		b.width = high.x - low.x; b.depth = high.y - low.y;
+		b.floor = b.base = low.z;
+		level = ground;
+		buildings.push_back(b);
+		for (Panel p : parts) { p.building = 0; add(std::move(p)); }
+		if (!indoors)
+			for (Panel& p : panels) p.building = -1;           // they still count as one building's when it is asked what touches what
+		findContacts();
+	}
+	std::vector<Panel> Plan::partsOf(int index) const
+	{
+		std::vector<Panel> out;
+		if (index < 0 || index >= (int)buildings.size()) return out;
+		const Building& b = buildings[index];
+		const V2 along = b.right, in = b.right.side(), front = b.middle - in * (0.5 * b.depth);
+		const V3 zero{ front.x, front.y, groundAt(b.door) };
+		const auto turn = [&](V3 d) { return V3{ d.x * along.x + d.y * along.y, d.x * in.x + d.y * in.y, d.z }; };
+		for (int k = 0; k < b.numPanels; ++k)
+		{
+			Panel p = panels[b.firstPanel + k];
+			p.origin = turn(p.origin - zero);
+			p.U = turn(p.U); p.V = turn(p.V); p.N = turn(p.N); p.shut = turn(p.shut); p.swing = turn(p.swing);
+			p.building = 0;
+			out.push_back(std::move(p));
+		}
+		return out;
+	}
 	double Plan::groundAt(V2 p) const
 	{
+		if (height.empty()) return level;
 		const double gx = (p.x + Half) / Spacing, gy = (p.y + Half) / Spacing;
 		if (gx < 0 || gy < 0 || gx >= Nodes - 1 || gy >= Nodes - 1) return rawHeight(p);
 		const int i = (int)gx, j = (int)gy;
@@ -228,7 +272,7 @@ namespace village
 		};
 		const int first = cellAt(from);
 		if (first < 0) return false;
-		std::vector<double> cost(LaneCells * LaneCells, std::numeric_limits<double>::infinity());
+		std::vector<double> cost(LaneCells * LaneCells, std::numeric_limits<double>::max());
 		std::vector<int> came(LaneCells * LaneCells, -1);
 		std::vector<float> z(LaneCells * LaneCells);
 		for (int c = 0; c < LaneCells * LaneCells; ++c) z[c] = (float)groundAt(middle(c));
@@ -462,16 +506,13 @@ namespace village
 				if (distanceToBox(box, l.points[i].p) < l.points[i].half + 55) return false;
 		return true;
 	}
-	bool Plan::placeBuilding(BuildingType type, int index)
+	void Plan::sizeOf(Building& b, Random& r)
 	{
-		Random r(hashOf(seed, 40, (uint64_t)index));
-		Building b;
-		b.type = type;
 		const auto size = [&](double a0, double a1, double d0, double d1, int storeys)
 		{
 			b.width = std::round(r.range(a0, a1) / 20) * 20; b.depth = std::round(r.range(d0, d1) / 20) * 20; b.storeys = storeys;
 		};
-		switch (type)
+		switch (b.type)
 		{
 		case BuildingType::Cottage: size(560, 780, 460, 560, 1); break;
 		case BuildingType::House: size(660, 880, 520, 640, 2); break;
@@ -480,6 +521,28 @@ namespace village
 		case BuildingType::Hall: size(1280, 1580, 760, 900, 2); break;
 		case BuildingType::Shed: size(320, 440, 280, 340, 1); break;
 		}
+	}
+	void Plan::makeHouse(uint64_t s, BuildingType type, double decay)
+	{
+		*this = Plan();
+		seed = s;
+		Random r(hashOf(seed, 40, 0));
+		Building b;
+		b.type = type;
+		sizeOf(b, r);
+		b.right = { 1, 0 };
+		b.floor = 22;
+		b.decay = clamp(decay, 0, 1);
+		b.door = b.middle - b.right.side() * (b.depth / 2 + 130);
+		buildings.push_back(b);
+		raise(0);
+	}
+	bool Plan::placeBuilding(BuildingType type, int index)
+	{
+		Random r(hashOf(seed, 40, (uint64_t)index));
+		Building b;
+		b.type = type;
+		sizeOf(b, r);
 		const bool big = type == BuildingType::Hall;
 		const double reach = big ? squareRadius + 1500 : 2800 + 5400 * std::sqrt(clamp(index / 26.0, 0, 1));
 		Building best;
@@ -620,7 +683,7 @@ namespace village
 		const double pitch = (b.type == BuildingType::Hall ? r.range(42, 50) : timber ? r.range(30, 40) : r.range(36, 47)) * Pi / 180;
 		const double tanP = std::tan(pitch), cosP = std::cos(pitch), sinP = std::sin(pitch);
 
-		// Foundations: from the floor down into the lowest ground around the house.  They do not break.
+		// Foundations: from the floor down into the lowest ground around the house.  The earth is packed behind them: only their near half breaks off.
 		double base = 1e18;
 		for (int k = 0; k <= 24; ++k)
 			for (const V2 p : { corner + right * (W * k / 24), corner + right * (W * k / 24) + in * D, corner + in * (D * k / 24), corner + in * (D * k / 24) + right * W })
@@ -631,7 +694,7 @@ namespace village
 		for (int k = 0; k <= 12; ++k)
 			for (const V2 p : { corner + right * (W * k / 12) - in * 150, corner + right * (W * k / 12) + in * (D + 150), corner + in * (D * k / 12) - right * 150, corner + in * (D * k / 12) + right * (W + 150) })
 				low = std::min(low, groundAt(p));
-		const double deep = b.floor - low + 40, F = T + 10;
+		const double deep = b.floor - low + 40, F = std::max(T + 10, 26.0), rim = F - 6;      // rim: how far they reach into the house
 		const auto footing = [&](V3 o, V3 u, V3 n, double width)
 		{
 			Panel p; p.kind = Kind::Wall; p.building = index; p.origin = o; p.U = u; p.V = Up; p.N = n;
@@ -640,13 +703,20 @@ namespace village
 		};
 		footing(at(-6, -6, -deep), R, I * -1, W + 12);
 		footing(at(-6, D + 6, -deep), R, I, W + 12);
-		footing(at(-6, T, -deep), I, R * -1, D - 2 * T);
-		footing(at(W + 6, T, -deep), I, R, D - 2 * T);
+		// All tops lie at the height of the floor, so no two of them, and no floor, may lie over each other: that flickers.
+		footing(at(-6, rim, -deep), I, R * -1, D - 2 * rim);
+		footing(at(W + 6, rim, -deep), I, R, D - 2 * rim);
 		{
-			Panel p; p.kind = Kind::Floor; p.building = index; p.origin = at(T, T, 0); p.U = R; p.V = I; p.N = Up;
-			p.width = W - 2 * T; p.height = D - 2 * T; p.thick = 12; p.fixed = p.grounded = true;
+			Panel p; p.kind = Kind::Floor; p.building = index; p.origin = at(rim, rim, 0); p.U = R; p.V = I; p.N = Up;
+			p.width = W - 2 * rim; p.height = D - 2 * rim; p.thick = 12; p.grounded = true;
 			p.front = timber ? Soil : b.type == BuildingType::Hall ? Ashlar : r.chance(0.7) ? FloorPlanks : Cobble; p.back = p.core = p.front;
+			p.fixed = p.front == Soil;
 			add(p);
+			if (!p.fixed)
+			{                                                                 // the bare earth it is laid on
+				p.origin = at(rim, rim, -12); p.thick = 10; p.fixed = true; p.front = p.back = p.core = Soil;
+				add(p);
+			}
 		}
 
 		// Openings: the front has a door and windows in regular bays, the other sides a few windows.
@@ -756,13 +826,13 @@ namespace village
 				p.width = two ? wide / 2 - 2 : wide - 4; p.height = tall - (w.door ? 4 : 2); p.thick = w.door ? 6 : 4;
 				const bool left = side == 0;
 				// A door opens inwards, shutters open outwards; some stand ajar, some were left shut.
-				const double open = (w.door ? (r.chance(0.14) ? 0 : r.range(72, 112)) : (r.chance(0.12) ? 0 : r.range(120, 176))) * Pi / 180;
-				const V3 hinge = o + along * (left ? w.at.u0 + 2 : w.at.u1 - 2) + Up * (w.at.v0 + 2) - out * (w.door ? 6 : 1);
+				const double open = (w.door ? (r.chance(0.14) ? 0 : 72 + 0.9 * (r.range(72, 112) - 72)) : (r.chance(0.12) ? 0 : 120 + 0.875 * (r.range(120, 176) - 120))) * Pi / 180;
+				// A door hangs at the inner face of the wall and a shutter before the outer one, clear of the stones that stand out of it
+				// (Slab::raise, up to 4.2 cm): neither reaches into the wall when it is open.
+				const V3 hinge = o + along * (left ? w.at.u0 + 2 : w.at.u1 - 2) + Up * (w.at.v0 + 2) + out * (w.door ? -T - 1 : 4.5);
 				const V3 way = along * (left ? 1 : -1), swing = w.door ? out * -1 : out;
 				p.origin = hinge;
-				p.U = way * std::cos(open) + swing * std::sin(open);
-				p.N = (swing * -1) * std::cos(open) + way * std::sin(open);
-				if (w.door) p.origin = p.origin + p.N * 0.0;
+				p.shut = way; p.swing = swing; p.openTo(open);
 				add(p);
 			}
 		}
@@ -783,7 +853,7 @@ namespace village
 			for (int s = 0; s < 2; ++s)
 			{
 				if (r.chance(ruin ? 0.55 : 0.12 * decay)) continue;
-				const double a = T + 8 + (W - 2 * T - 16) * k / (rafters - 1.0) - 5;
+				const double a = T + 8 + (W - 2 * T - 16) * k / (rafters - 1.0) - 5 + s;      // a pair crosses at the ridge: not in one plane
 				const V3 up = (s == 0 ? I : I * -1) * cosP + Up * sinP, n = Up * cosP - (s == 0 ? I : I * -1) * sinP;
 				Panel p; p.kind = Kind::Beam; p.building = index; p.front = p.back = p.core = beam;
 				// under the slope: from the wall's top to the ridge
@@ -796,10 +866,10 @@ namespace village
 			{
 				const V3 slope = s == 0 ? I : I * -1;
 				Panel p; p.kind = Kind::Roof; p.building = index; p.U = R; p.V = slope * cosP + Up * sinP; p.N = Up * cosP - slope * sinP;
-				p.front = roof; p.back = roof == RottenWood ? RottenWood : FloorPlanks; p.core = roof;
-				p.thick = thick; p.width = W + 2 * verge; p.height = (D / 2 + eave) / cosP + thick * std::min(tanP, 1.0) * 0.9;
-				p.origin = at(-verge, s == 0 ? -eave : D + eave, H - eave * tanP) + p.N * thick;
-				p.grainAlongU = 0;
+				p.front = roof; p.back = p.core = roof == RottenWood ? RottenWood : FloorPlanks;      // tiles, nailed to boards
+				p.thick = thick; p.width = W + 2 * verge; p.height = (D / 2 + eave) / cosP + thick * std::min(tanP, 1.0) * 0.8;
+				p.origin = at(-verge + s, s == 0 ? -eave : D + eave, H - eave * tanP) + p.N * thick;      // 1 cm along, so that their ends are not in one plane
+				p.grainAlongU = roof == RottenWood ? 0 : 1;                      // the boards lie across the rafters
 				decayed(p, clamp(0.15 + 0.85 * decay, 0, 0.9), 34, 60 + 110 * decay, 3);
 				if (decay > 0.45 && r.chance(0.5)) p.raggedTop = r.range(10, 70) * decay;
 				add(p);
@@ -869,7 +939,7 @@ namespace village
 					missing = !missing && k < (int)steps && r.chance(0.16 * decay);
 					if (missing) continue;
 					Panel q; q.kind = Kind::Step; q.building = index; q.front = q.back = q.core = tread; q.U = I; q.V = R * way; q.N = Up; q.grainAlongU = 1;
-					q.origin = at(a0 + way * (k - 1) * run, D - T - rail + 3, k * riseEach); q.width = rail - 8; q.height = run + 5; q.thick = 5;
+					q.origin = at(a0 + way * (k - 1) * run, D - T - rail + 3, k * riseEach); q.width = rail - 8; q.height = k < (int)steps ? run + 5 : run - 2; q.thick = 5;      // the last one ends at the floor
 					add(q);
 				}
 			}
@@ -905,7 +975,7 @@ namespace village
 		{
 			const double wide = 84, out = 44, tall = ridge + r.range(60, 110);
 			Panel p; p.kind = Kind::Chimney; p.building = index; p.U = I; p.V = Up; p.N = chimneySide == 2 ? R * -1 : R;
-			p.origin = at(chimneySide == 2 ? -out : W + out, D / 2 - wide / 2, -deep); p.width = wide; p.height = tall + deep; p.thick = out;
+			p.origin = at(chimneySide == 2 ? -out : W + out, D / 2 - wide / 2, 4 - deep); p.width = wide; p.height = tall + deep - 4; p.thick = out;
 			p.front = p.back = p.core = wall == Ashlar || r.chance(0.4) ? Ashlar : plaster ? OldBrick : wall; p.grounded = true;
 			if (ruin || r.chance(decay * 0.7)) p.raggedTop = r.range(20, 160) * (ruin ? 1.8 : 1);
 			add(p);
@@ -1189,6 +1259,7 @@ namespace village
 			const V2 corners[4] = { c - b.right * (b.width / 2 + side), c - b.right * (b.width / 2 + side) + in * back, c + b.right * (b.width / 2 + side) + in * back, c + b.right * (b.width / 2 + side) };
 			static const Material Dry[] = { Cobble, FieldStone, OldBrick, FieldStone, GreyStone, GreyStone };
 			const Material stone = Dry[r.pick(6)];
+			std::vector<V2> posts;
 			for (int e = 0; e < 3; ++e)
 			{
 				const V2 a = corners[e], d = corners[e + 1] - a, way = d.unit();
@@ -1205,15 +1276,24 @@ namespace village
 					if (high - low > 130) continue;
 					if (fence)
 					{
-						Panel post; post.kind = Kind::Fence; post.U = flat(way); post.V = Up; post.N = flat(way.side()) * -1; post.grounded = true; post.grainAlongU = 0;
-						post.front = post.back = post.core = RottenWood; post.origin = up3(p0, z0 - 30); post.width = 12; post.height = 150; post.thick = 12;
-						add(post);
+						// A post at either end, unless one stands there already: rails hang on them and on nothing else.
+						for (const bool far : { false, true })
+						{
+							const V2 at = far ? p1 : p0;
+							bool there = false;
+							for (const V2 q : posts) there |= (q - at).length() < 20;
+							if (there) continue;
+							posts.push_back(at);
+							Panel post; post.kind = Kind::Fence; post.U = flat(way); post.V = Up; post.N = flat(way.side()) * -1; post.grounded = true; post.grainAlongU = 0;
+							post.front = post.back = post.core = RottenWood; post.origin = up3(at, (far ? z1 : z0) - 30); post.width = 12; post.height = 150; post.thick = 12;
+							add(post);
+						}
 						const V3 slope = (up3(p1, z1) - up3(p0, z0)).unit();
 						for (int s = 0; s < 2; ++s)
 						{
 							if (r.chance(0.22)) continue;
 							Panel rail; rail.kind = Kind::Fence; rail.U = slope; rail.N = flat(way.side()) * -1; rail.V = V3{ -slope.x * slope.z, -slope.y * slope.z, 1 - slope.z * slope.z }.unit();
-							rail.front = rail.back = rail.core = RottenWood; rail.grounded = true;
+							rail.front = rail.back = rail.core = RottenWood;
 							rail.origin = up3(p0, z0 + 42 + 44 * s) + rail.N * 4; rail.width = each + 10; rail.height = 12; rail.thick = 4;
 							add(rail);
 						}
@@ -1251,7 +1331,7 @@ namespace village
 			p.origin = up3(c + t * (s ? inner + 4 : -inner - 18) - t.side() * 7, z - 20); p.width = 14; p.height = 236; p.thick = 14;
 			add(p);
 		}
-		Panel p; p.kind = Kind::Fence; p.U = flat(t); p.V = Up; p.N = flat(t.side()) * -1; p.front = p.back = p.core = Pine; p.grounded = true;
+		Panel p; p.kind = Kind::Fence; p.U = flat(t); p.V = Up; p.N = flat(t.side()) * -1; p.front = p.back = p.core = Pine;
 		p.origin = up3(c - t * (inner + 30) - t.side() * 6, z + 210); p.width = 2 * inner + 60; p.height = 12; p.thick = 12;
 		add(p);
 	}
@@ -1439,6 +1519,26 @@ namespace village
 			}
 			return e;
 		};
+		// Out of doors: the rails of a fence, and the beam over the well, hang on their posts.
+		for (size_t i = 0; i < panels.size(); ++i)
+		{
+			const Panel& p = panels[i];
+			if (p.kind != Kind::Fence || p.building >= 0 || p.grounded) continue;
+			for (size_t k = 0; k < panels.size(); ++k)
+			{
+				const Panel& q = panels[k];
+				if (q.kind != Kind::Fence || q.building >= 0 || !q.grounded || (q.origin - p.origin).length() > p.width + q.height + 40) continue;
+				double u0 = 1e18, u1 = -1e18; V2 on;
+				for (double u = 2; u < p.width; u += 2)
+				{
+					const V3 d = p.at(u, 0.5 * p.height, 0.5 * p.thick) - q.origin;
+					const double a = d.dot(q.U), v = d.dot(q.V), t = -d.dot(q.N);
+					if (a < -8 || a > q.width + 8 || v < 0 || v > q.height + 0.5 * p.height || t < -8 || t > q.thick + 8) continue;
+					u0 = std::min(u0, u); u1 = std::max(u1, u); on = { clamp(a, 1, q.width - 1), clamp(v, 1, q.height - 1) };
+				}
+				if (u1 >= u0) contacts.push_back({ (int)i, (int)k, { 0.5 * (u0 + u1), 0.5 * p.height }, on });
+			}
+		}
 		for (Building& b : buildings)
 		{
 			std::vector<Extent> box(b.numPanels);
@@ -1449,8 +1549,32 @@ namespace village
 				b.low = { std::min(b.low.x, box[k].low.x), std::min(b.low.y, box[k].low.y), std::min(b.low.z, box[k].low.z) };
 				b.high = { std::max(b.high.x, box[k].high.x), std::max(b.high.y, box[k].high.y), std::max(b.high.z, box[k].high.z) };
 			}
+			// Doors and shutters hang on two hinges in the wall beside their opening, and on nothing else they may touch.
+			std::vector<char> hinged(b.numPanels, 0);
 			for (int k = 0; k < b.numPanels; ++k)
 			{
+				const Panel& p = panels[b.firstPanel + k];
+				if (p.kind != Kind::Door || p.swing.length() < 0.5) continue;
+				for (int m = 0; m < b.numPanels; ++m)
+				{
+					const Panel& q = panels[b.firstPanel + m];
+					if (q.kind != Kind::Wall || q.fixed || std::fabs(q.N.dot(p.swing)) < 0.9) continue;
+					for (const double share : { 0.15, 0.85 })
+					{
+						const V3 d = p.at(0, share * p.height) - p.shut * 6 - q.origin;
+						const double u = d.dot(q.U), v = d.dot(q.V), t = -d.dot(q.N);
+						if (u < 0 || v < 0 || t < -12 || u > q.width || t > q.thick + 12 || v > q.topAt(u)) continue;
+						bool gap = false;
+						for (const Rect& o : q.openings) if (u > o.u0 && u < o.u1 && v > o.v0 && v < o.v1) gap = true;
+						if (gap) continue;
+						contacts.push_back({ b.firstPanel + k, b.firstPanel + m, { 2, share * p.height }, { u, v } });
+						hinged[k] = 1;
+					}
+				}
+			}
+			for (int k = 0; k < b.numPanels; ++k)
+			{
+				if (hinged[k]) continue;
 				const Panel& p = panels[b.firstPanel + k];
 				// Places along the edges, a little outside, in the middle of the thickness and near both faces.
 				struct Place { double u, v, ou, ov; };
@@ -1470,7 +1594,7 @@ namespace village
 				}
 				for (int m = 0; m < b.numPanels; ++m)
 				{
-					if (m == k) continue;
+					if (m == k || hinged[m]) continue;
 					const Panel& q = panels[b.firstPanel + m];
 					const Extent &A = box[k], &B = box[m];
 					if (A.low.x > B.high.x + 10 || B.low.x > A.high.x + 10 || A.low.y > B.high.y + 10 || B.low.y > A.high.y + 10 || A.low.z > B.high.z + 10 || B.low.z > A.high.z + 10) continue;
