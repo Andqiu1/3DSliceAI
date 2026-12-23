@@ -23,7 +23,7 @@ class VILLAGE_API AVillageGolem : public ACharacter
 {
 	GENERATED_BODY()
 public:
-	AVillageGolem();
+	AVillageGolem(const FObjectInitializer& With);
 	static constexpr float Tall = 80.0f;
 	static constexpr float Wide = 17.0f;
 	/** Builds its body, on another thread; it is seen a few frames later.  `bBorn`: its parts come together out of the ground. */

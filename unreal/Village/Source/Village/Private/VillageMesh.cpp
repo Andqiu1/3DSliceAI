@@ -89,6 +89,8 @@ public:
 		, Relevance(Component->GetMaterialRelevance(GetScene().GetShaderPlatform()))
 	{
 		bVerifyUsedMaterials = false;
+		// It is always drawn with its own numbers (see Fill), so when it moves only those change, and not how it is drawn.
+		bStaticElementsAlwaysUseProxyPrimitiveUniformBuffer = true;
 	}
 	virtual ~FVillageMeshProxy() { Factory.ReleaseResource(); }
 

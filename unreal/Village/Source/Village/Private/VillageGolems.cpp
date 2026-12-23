@@ -52,7 +52,8 @@ struct FGolemTimer
 
 // ---- One golem -------------------------------------------------------------------------------------------------------------
 
-AVillageGolem::AVillageGolem()
+AVillageGolem::AVillageGolem(const FObjectInitializer& With)
+	: Super(With.DoNotCreateDefaultSubobject(ACharacter::MeshComponentName))       // it has no skeleton of Unreal's, which would only cost time
 {
 	PrimaryActorTick.bCanEverTick = true;
 	UCapsuleComponent* C = GetCapsuleComponent();
@@ -907,7 +908,7 @@ void AVillageGolemKeeper::Think()
 	for (int32 K = 0; K < N; ++K) { const int32 I = (K + Beats / 5) % N; if (Golems[I]->bWorker) Hunt(I); }
 	Timer.Emplace(FGolemTimes::Minds);
 	const double Began = FPlatformTime::Seconds();
-	if (Minds.valid()) Yard.decide(Minds, Dice, 0.5);
+	if (Minds.valid()) Yard.decide(Minds, Dice, 0.3);
 	const double Took = 1000.0 * (FPlatformTime::Seconds() - Began);
 	ThoughtMost = FMath::Max(ThoughtMost, Took); ThoughtSum += Took; ++Thoughts;
 
