@@ -244,7 +244,8 @@ def test_param_lattice_pitch_is_exact_after_a_billion_rows():
 
 # --- herringbone, basketweave and 45-degree layouts -----------------------------------------------------------
 LAYOUTS = [(96, 24, 0, 0, 1, 1, 1), (96, 96, 0, 0, 1, 1, 8), (96, 48, 0.5, 1, 1, 1, 8), (66, 28, 0, 0, 1, 1, 3), (66, 28, 0, 0, 1, 1, 11), (105, 36, 0, 0, 1, 1, 1), (301, 70, 0, 0, 1, 1, 13), (96, 48, 0, 0, 1, 1, 9), (90, 30, 0, 0, 1, 1, 5), (112, 28, 0, 0, 1, 1, 13),
-           (104, 52, 0, 0, 1, 1, 2), (102, 51, 0, 0, 1, 1, 6), (120, 60, 0.5, 0, 1, 1, 4), (80, 0, 0, 0, 1, 0, 4)]
+           (104, 52, 0, 0, 1, 1, 2), (102, 51, 0, 0, 1, 1, 6), (120, 60, 0.5, 0, 1, 1, 4), (80, 0, 0, 0, 1, 0, 4),
+           (85, 85, 0, 0, 1, 1, 0, 18), (90, 90, 0, 0, 1, 1, 4, 20)]
 
 
 @pytest.mark.parametrize("params", LAYOUTS)
@@ -360,3 +361,13 @@ def test_chequerboard_alternates_from_tile_to_tile():
     assert c[(y2 + 48) % 400, 200] == -c[(y2 + 48 + 96) % 400, 200]   # next tile down: the other colour
     from texsynth.noise import transform_params
     assert transform_params((96, 96, 0, 0, 1, 1, 8), 1, 1.0, True)[6] == 8
+
+
+def test_corner_squares_cut_the_tiles_corners():
+    """Octagon and square: small squares turned 45 degrees at the grid's corners, each a piece of its own."""
+    f = _pl((85, 85, 0, 0, 1, 1, 0, 18), w=340, h=340, stride=1)
+    sq = f[1] > 0
+    assert abs(sq.float().mean().item() - 2 * 18 * 18 / 85 ** 2) < 0.003        # 4 quarter squares per tile
+    assert set(torch.unique(f[1]).tolist()) == {-1.0, 1.0}
+    from texsynth.noise import transform_params
+    assert transform_params((85, 85, 0, 0, 1, 1, 0, 18), 1, 2.0, False)[7] == 36

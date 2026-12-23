@@ -26,7 +26,9 @@ FINE = 512              # and the fine one
 MIN_W, MAX_W = 14.0, 310.0    # piece widths searched, in photo px (the short side of a brick, plank or tile)
 # (kind, ratio of length to width) for the patterned layouts; a grid is measured by pitch.lattice_params instead,
 # but also fitted here so that the scores compare
-SHAPES = {0: (1.0, 1.5, 2.0, 3.0, 4.0), 1: (1.5, 2.0, 2.5, 3.0, 4.0, 5.0), 2: (2.0, 3.0), 3: (2.0, 2.5, 3.0, 4.0)}
+SHAPES = {0: (1.0, 1.5, 2.0, 3.0, 4.0), 1: (1.5, 2.0, 2.5, 3.0, 4.0, 5.0), 2: (2.0, 3.0), 3: (2.0, 2.5, 3.0, 4.0),
+          4: (1.0,)}           # 4: square tiles with small squares at their corners (octagon and square), as a grid
+CORNERS = (0.12, 0.17, 0.22, 0.28)     # half-diagonal of the corner squares, as a share of the tile
 
 
 def _edges(rgb, n):
@@ -47,7 +49,7 @@ def _edges(rgb, n):
 def border_map(params, n, scale, raw=False):
     """Standardised map of the lattice's borders (n x n px), with the lattice's sizes divided by `scale`; with `raw`,
     the plain 0/1 map of border pixels as well."""
-    p = (params[0] / scale, params[1] / scale) + tuple(params[2:])
+    p = (params[0] / scale, params[1] / scale) + tuple(params[2:7]) + tuple(c / scale for c in params[7:])
     f = param_lattice_field(3, 0, 0, n, n, p, stride=1).numpy()
     kind = int(round(float(params[6]))) % 4 if len(params) > 6 else 0
     fx = f[4] / (1.41 if kind == 3 else 1.0) if (params[0] and params[4]) or kind else np.inf
@@ -81,6 +83,10 @@ def _candidates(kind, widths):
         for r in SHAPES[kind]:
             l = w * r
             for rot in (0, 1):
+                if kind == 4:
+                    for q in CORNERS:
+                        yield (w, w, 0, 0, 1, 1, 4 * rot, q * w)
+                    continue
                 for mir in (0, 1):
                     if kind == 0:
                         if mir:                      # a grid's mirror bit is the chequerboard: same borders
@@ -99,7 +105,8 @@ def _candidates(kind, widths):
 
 
 def fit_layouts(rgb, keep=6, extra=()):
-    """Best fit of each layout kind, square and at 45 degrees: {(kind, rot45): (correlation, contrast, params)},
+    """Best fit of each layout kind (4: tiles with corner squares), square and at 45 degrees:
+    {(kind, rot45): (correlation, contrast, params)},
     params in photo px.  `extra`: more params to score in the fine search (the grid `pitch.lattice_params` found)."""
     E, sc = _edges(rgb, COARSE)
     FE = np.conj(np.fft.rfft2(E))
@@ -125,7 +132,9 @@ def fit_layouts(rgb, keep=6, extra=()):
         for c, p in res:
             for f in ((0.94, 0.97, 1.0, 1.03, 1.06) if c is not None else (1.0,)):
                 for g in ((0.94, 1.0, 1.06) if c is not None else (1.0,)):
-                    q = (p[0] * f, p[1] * f * g) + p[2:]
+                    q = (p[0] * f, p[1] * f * g) + tuple(p[2:7]) + tuple(c * f for c in p[7:])
+                    if kind == 4 and g != 1.0:
+                        continue
                     if kind == 1 and q[0] <= q[1]:
                         continue
                     s = _score(FE2, q, FINE, sc2, E2)

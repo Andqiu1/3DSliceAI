@@ -162,6 +162,9 @@ def lattice_field(seed, x0, y0, w, h, stride=4, device=None):
 #            kind 3   chevron, columns px wide of planks py wide slanted at 45 degrees, whose joints meet on the
 #            straight seams between columns (planks cut at 45 degrees, as in chevron parquet)
 #   rot45    the layout turned 45 degrees (lengths measured along the turned axes)
+#   corner   (8th element, grid only, square or at 45 degrees, no bond) the half-diagonal in px of a small square
+#            turned 45 degrees at every corner of the grid, a piece of its own (octagon-and-square floors); the
+#            row-value channel is then +1 on the small squares and -1 on the tiles
 #   mirror   grid: a chequerboard, whose row-value channel says which colour of tile the pixel is in (+1 or -1)
 #            instead of a random value per row; herringbone: its zigzag runs along the other diagonal of its axes;
 #            chevron: seams run along the first axis (horizontal) instead of the second
@@ -212,6 +215,8 @@ def transform_params(params, k=0, scale=1.0, flip=False):
     if kind == 3:
         mirror ^= k % 2                                  # a chevron mirrored is the same chevron, shifted
     out = (px, py, bond, vert, sx, sy)
+    if len(params) > 7:
+        return out + (kind + 4 * rot + 8 * mirror, params[7] * scale)
     return out + (kind + 4 * rot + 8 * mirror,) if len(params) > 6 else out
 
 
@@ -344,6 +349,24 @@ def param_lattice_field(seed, x0, y0, w, h, params, stride=4, device=None):
         fu, fv = axis_feats(remu, Pu), axis_feats(remv, Pv)
         fx, fy = (fu, fv) if vert == 0 else (fv, fu)
         sa = max(sx, sy)
+        corner = float(params[7]) if len(params) > 7 else 0.0
+        if corner > 0 and Pu and Pv and not num:
+            # small squares turned 45 degrees at the grid's corners: |du| + |dv| < q from the nearest corner
+            du, dv = np.minimum(remu, Pu - remu), np.minimum(remv, Pv - remv)          # integer units
+            Q = int(round(corner * PL_UNIT * k2))
+            sdist = du + dv                                                            # exact int64
+            inside = sdist < Q
+            cr, cc = r + (2 * remv >= Pv), c + (2 * remu >= Pu)                         # the nearest corner
+            cval = _to_unit(_hash_vals(base, 5, cr, cc))
+            val = np.where(inside, cval, val)
+            edge = np.abs(sdist - Q).astype(np.float64) / (PL_UNIT * k2 * np.sqrt(2.0))  # px to the small square's edge
+            erel = (edge * PL_UNIT * k2 / (np.array([Pu, Pv], np.float64)[:, None, None] / 2))
+            for feats, j in ((fu, 0), (fv, 1)):
+                rel = np.minimum(np.where(inside, 1.0, feats[0]), erel[j]).astype(np.float32)
+                px_ = np.minimum(np.where(inside, 1.0, feats[1]), np.minimum(edge, 12.0) / 12.0).astype(np.float32)
+                feats[0], feats[1] = rel, px_
+            rowval = np.where(inside, np.float32(1.0), np.float32(-1.0))
+            mirror = 0
         out[0] = val * np.float32(sa)
         if mirror and Pu and Pv:                 # chequerboard: +1 on one colour of tiles, -1 on the other
             out[1] = np.where((r + c) % 2 == 0, np.float32(1.0), np.float32(-1.0)) * np.float32(sa)
