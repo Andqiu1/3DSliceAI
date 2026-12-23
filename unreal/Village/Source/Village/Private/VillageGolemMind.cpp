@@ -634,7 +634,10 @@ namespace village
 			if (!(bad && sees(1, bad->p, 5.0)) && you.here && you.swing > 0) sees(1, you.p, 4.0);
 			const Soul* rock = nullptr; best = 1e9;
 			for (const Soul& o : souls) if (o.worker && o.hasRock) if (const double d = (o.rock - s.p).length(); d < best) { best = d; rock = &o; }
-			if (rock) sees(2, rock->rock, 3.0);
+			if (rock && sees(2, rock->rock, 3.0)) continue;
+			const V2* sight = nullptr; best = 2.6;
+			for (const V2& q : sights) if (const double d = (q - s.p).length(); d < best) { best = d; sight = &q; }
+			if (sight) sees(2, *sight, 2.7);
 		}
 	}
 }

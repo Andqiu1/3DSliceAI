@@ -157,6 +157,7 @@ namespace village
 		struct Person { V2 p; double look = 0, v = 0, swing = 0; bool here = false; } you;
 		struct Danger { V2 p; double left = 0; };
 		std::vector<Danger> dangers;                  // where something comes down
+		std::vector<V2> sights;                       // small things to be seen, a bird's nest or a beetle: news like a worker's find
 		double music = 0;                             // the phase of the beat they all dance to
 		double blur = 0.25;                           // how far off the places are that one is told
 

@@ -60,6 +60,10 @@ public:
 	double Time() const { return Clock; }
 	/** Its parts go to where it is at once, without waiting for its joints. */
 	void Follow();
+	/** Its joints, worked out; many golems at the same time, for each touches nothing but itself.  Then its parts are put there. */
+	void Pose();
+	void Show();
+	bool bDue = false;                      // they are to be seen to in this frame
 	/** Falls to pieces and puts itself together again elsewhere. */
 	void Reform(const FVector& Feet);
 	/** Its feelers, while other threads look. */
@@ -84,6 +88,7 @@ private:
 	bool bPlain = false;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> EyeSkin;
 	village::GolemRig Rig;                      // its joints and how they move
+	village::RigInput Sensed;
 	double EyeHigh = 0.0, Clock = 0.0, Behind = 0.0, Floored = 0.0;
 	village::V3 WasSole[2];
 	bool bWasDown[2] = {};
@@ -164,7 +169,10 @@ public:
 	int32 Thoughts = 0;
 	double Spent = 0.0;
 	/** For tests: asleep, they and all that moves them stand still. */
-	void Rouse(bool bAwake, bool bSeen);
+	/** What they have done so far, in words. */
+	FString Deeds() const;
+	void Rouse(bool bAwake, bool bSeen, bool bLives = true, bool bJoints = true);
+	bool bNoLives = false, bNoJoints = false;
 	const village::GolemYard& GetYard() const { return Yard; }
 	bool HasMinds() const { return Minds.valid(); }
 
@@ -228,7 +236,9 @@ private:
 	void Forget(int32 I);
 	void Keep(TArray<FKept>& Out, TArray<float>& Fond) const;
 	void Read();
-	void Write();
+	/** `bNow`: it is in the file when this returns; otherwise another thread writes it. */
+	void Write(bool bNow = true);
+	UE::Tasks::FTask Writing;
 	FString File() const;
 	village::V2 Flat(const FVector& P) const { return { (P.X - Home.X) / 100.0, (P.Y - Home.Y) / 100.0 }; }
 };

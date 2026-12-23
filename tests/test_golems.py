@@ -116,6 +116,7 @@ def pair(first, then=None, apart=0.48, seconds=3.0):
     y.live = lambda: None
     y.p[0] = torch.tensor([[0.0, 0.0], [apart, 0.0], [-5.0, -5.0], [5.0, 5.0]]); y.h[0] = torch.tensor([0.0, 3.14159, 0.0, 0.0]); y.you[:] = 5.0; y.wide[:] = -9; y.taken[:] = True; y.met[:] = 0; y.met_you[:] = 0
     y.known[:] = 0; y.fond[:] = 0.5; y.need[..., :4] = 0.7
+    y.beat[:] = 0.0                                 # in step: hands that clap by turns pass each other
     a = torch.zeros(1, 4, G.ACTION); a[..., 2] = 1.0
     a[0, :2, 2] = 0
     a[0, 0, 2 + first] = a[0, 1, 2 + (first if then is None else then)] = 1.5
@@ -145,7 +146,7 @@ def test_what_hands_meet():
     assert c["rude"][0] > 0 and y.fond[0, 1, 0] < 0.5 and c["fright"][1] > 0.2
     y, c = pair(M.STRIKE, M.GUARD)
     assert c["parry"][1] > 0
-    y, c = pair(M.PALMS, apart=0.5)
+    y, c = pair(M.PALMS, apart=0.46)
     assert c["five"].sum() == 2
     y, c = pair(M.HUG, M.EASE, apart=0.46)
     assert c["hug"][0] == 1

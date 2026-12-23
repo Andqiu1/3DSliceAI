@@ -137,6 +137,7 @@ private:
 	// Nobody stays inside a wall: out of it by the shortest way, or back to where there was room.
 	TArray<FVector> Frees;                        // where the feet were free, the last one last
 	double StuckSince = 0.0, PressedSince = 0.0;
+	double UnderSince = 0.0;                // since when the person has been half in the land
 	int32 TimesStuck = 0, TimesBack = 0;
 	void KeepFree(double Now, float DeltaTime);
 	// Something ran into the person: the head jerks, and comes back.

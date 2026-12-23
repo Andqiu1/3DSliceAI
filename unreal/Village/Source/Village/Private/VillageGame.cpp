@@ -434,8 +434,20 @@ void AVillageController::PlayerTick(float DeltaTime)
 	// Should a falling wall have pushed the person under the land, they are set back on it.
 	const FVector At = Me->GetActorLocation();
 	const double Ground = Village->GroundAt(At);
-	if (At.Z < Ground - 60.0)
+	bool bUnder = At.Z < Ground - 60.0;
+	if (const double Half = Me->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(), Feet = At.Z - Half; !bUnder && Feet < Ground - 30.0 && Me->GetCharacterMovement()->MovementMode != MOVE_Flying)
 	{
+		// Half in the land, with nothing to stand on.  (The floor of a house may well lie lower than the land beside it.)
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(PersonUnder), false, Me);
+		FHitResult Hit;
+		if (GetWorld()->LineTraceSingleByChannel(Hit, At, FVector(At.X, At.Y, Feet - 25.0), ECC_Pawn, Q)) UnderSince = Now;
+		else bUnder = Now - UnderSince > 0.35;
+	}
+	else UnderSince = Now;
+	if (bUnder)
+	{
+		UE_LOG(LogVillage, Log, TEXT("The person was under the land at %s and is set back on it."), *At.ToCompactString());
+		UnderSince = Now;
 		Me->GetCharacterMovement()->StopMovementImmediately();
 		Me->TeleportTo(FVector(At.X, At.Y, Ground + 110.0), Me->GetActorRotation(), false, true);
 	}
@@ -1632,6 +1644,8 @@ void AVillageController::DeedsTick(double Now)
 		SetControlRotation(At.Rotator());
 		Look = At.Rotator();
 	};
+	// The start says where the middle of a person goes, `Stand` wants their eyes.
+	const auto Eyed = [&](FTransform At) { At.AddToTranslation(FVector(0, 0, Me->Eyes->GetRelativeLocation().Z)); return At; };
 	const auto Pieces = [&] { return FString::Printf(TEXT("%d pieces, %d of them moving"), Village->NumPieces(), Village->NumMoving()); };
 	if (SwingAt >= 0.0 && Now < SwingAt + SwingTook) return;
 	// -VillageDeed=tree+fence: only these.
@@ -1974,7 +1988,7 @@ void AVillageController::DeedsTick(double Now)
 		else if (Phase == 20)
 		{
 			SetBankOpen(false);
-			Stand(Village->GetStart(), false);
+			Stand(Eyed(Village->GetStart()), false);
 			SetControlRotation(FRotator(-28.0, Village->GetStart().Rotator().Yaw, 0.0));
 			Tour.Next = Now + 0.5;
 			++Phase;
@@ -2002,7 +2016,7 @@ void AVillageController::DeedsTick(double Now)
 		{
 			SetTool(EVillageTool::Hands);
 			while (Keeper->NumGolems()) Keeper->Reclaim(0);
-			Stand(S0, false);
+			Stand(Eyed(S0), false);
 			SetControlRotation(FRotator(-17.0, Ahead.Rotation().Yaw, 0.0));
 			++Phase; Tour.Next = Now + 0.4; Tour.Blow = 0;
 			return;
@@ -2054,26 +2068,24 @@ void AVillageController::DeedsTick(double Now)
 		static const double Lasts = [] { double L = 75.0; FParse::Value(FCommandLine::Get(), TEXT("VillageGolemsFor="), L); return L; }();
 		if (T < Lasts) return;
 		// What they cost: the same picture with them, with them standing still, and without them.
-		if (Phase == NumStocks + 5 && T < Lasts + 9.0)
+		if (Phase == NumStocks + 5 && T < Lasts + 15.0)
 		{
-			static FVector4 Costs[3];
+			static FVector4 Costs[5];
 			static int32 Was9 = -1;
-			const int32 Part = FMath::Min(2, (int32)((T - Lasts) / 3.0));
-			if (Part != Was9) { Was9 = Part; Costs[Part] = FVector4(0, 0, 0, 0); Keeper->Rouse(Part == 0, Part < 2); }
+			const int32 Part = FMath::Min(4, (int32)((T - Lasts) / 3.0));
+			if (Part != Was9) { Was9 = Part; Costs[Part] = FVector4(0, 0, 0, 0); Keeper->Rouse(Part < 3, Part < 4, Part < 1, Part < 2); }
 			if (T - Lasts - 3.0 * Part > 1.0) Costs[Part] += FVector4(FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), 1.0);
-			if (Part == 2 && T + 2.0 * GetWorld()->GetDeltaSeconds() > Lasts + 9.0 && Costs[2].W > 5.0)
+			if (Part == 4 && T + 2.0 * GetWorld()->GetDeltaSeconds() > Lasts + 15.0 && Costs[4].W > 5.0)
 			{
 				const auto Mean = [&](int32 I) { return Costs[I] / FMath::Max(1.0, Costs[I].W); };
-				const FVector4 A = Mean(0), Q = Mean(1), C = Mean(2);
-				Say(FString::Printf(TEXT("a frame takes the game %.1f ms with them, %.1f with them asleep, %.1f without them; its drawing %.1f, %.1f, %.1f; the graphics card %.1f, %.1f, %.1f"), A.X, Q.X, C.X, A.Y, Q.Y, C.Y, A.Z, Q.Z, C.Z));
+				const FVector4 A = Mean(0), L = Mean(1), J = Mean(2), Q = Mean(3), C = Mean(4);
+				Say(FString::Printf(TEXT("a frame takes the game %.1f ms with them, %.1f without what they think and do, %.1f with stiff joints too, %.1f with them asleep, %.1f without them; its drawing %.1f, %.1f, %.1f; the graphics card %.1f, %.1f, %.1f"), A.X, L.X, J.X, Q.X, C.X, A.Y, Q.Y, C.Y, A.Z, Q.Z, C.Z));
 				Costs[2].W = 0.0;
 			}
 			return;
 		}
 		if (Phase == NumStocks + 5) Keeper->Rouse(true, true);
-		static const TCHAR* Things[] = { TEXT("greeted"), TEXT("told"), TEXT("clapped"), TEXT("hugged"), TEXT("hit"), TEXT("rude"), TEXT("parried"), TEXT("ducked"), TEXT("lifted"), TEXT("heaped"), TEXT("dropped"), TEXT("gave"), TEXT("blows"), TEXT("hurt"), TEXT("hailed"), TEXT("smacked") };
-		FString All;
-		for (int32 K = 0; K < GolemEvent::Count; ++K) All += FString::Printf(TEXT(" %s %d,"), Things[K], Keeper->Did[K]);
+		const FString All = Keeper->Deeds();
 		Say(FString::Printf(TEXT("%d golems for %.0f s:%s %.1f kg brought in; they think %.2f ms, at most %.2f; a frame costs %.2f ms for their lives and %.2f for their bodies, %.2f of it their joints"), Keeper->NumGolems(), T, *All, Keeper->Mined, Keeper->ThoughtSum / FMath::Max(1, Keeper->Thoughts), Keeper->ThoughtMost, Keeper->Spent / FMath::Max(1, Frames.Num()), AVillageGolem::Spent / FMath::Max(1, Frames.Num()), AVillageGolem::SpentJoints / FMath::Max(1, Frames.Num())));
 		if (!Keeper->HasMinds() || Keeper->Did[GolemEvent::Greeted] + Keeper->Did[GolemEvent::Told] + Keeper->Did[GolemEvent::Hit] == 0) { ++Bad; Say(TEXT("BAD: they do not live together")); }
 		if (Phase == NumStocks + 5)
@@ -2144,7 +2156,7 @@ void AVillageController::DeedsTick(double Now)
 		{
 			if (int32 First = 0; Round == 0 && FParse::Value(FCommandLine::Get(), TEXT("VillageFilmFrom="), First)) Round = FMath::Clamp(First, 0, 2);      // 1: the workers, 2: the company
 			while (Keeper->NumGolems()) Keeper->Reclaim(0);
-			Stand(FTransform(S0.GetRotation(), S0.GetLocation() - Ahead * 60.0 + Side * 60.0), false);
+			Stand(Eyed(FTransform(S0.GetRotation(), S0.GetLocation() - Ahead * 60.0 + Side * 60.0)), false);
 			++Phase; Shots = 0; Star = -1; Began = Now; Cut = -9.0;
 			return;
 		}

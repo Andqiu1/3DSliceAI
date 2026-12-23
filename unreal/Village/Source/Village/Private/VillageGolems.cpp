@@ -1,6 +1,7 @@
 #include "VillageGolems.h"
 
 #include "Camera/PlayerCameraManager.h"
+#include "Async/ParallelFor.h"
 #include "Components/CapsuleComponent.h"
 #include "Dom/JsonObject.h"
 #include "Engine/OverlapResult.h"
@@ -269,12 +270,18 @@ void AVillageGolem::Tick(float DeltaTime)
 	}
 	// Far away, and where it is not drawn, its joints are seen to less often, and not at all where nobody can make them out.
 	const bool bSeldom = !bCarried && (Far > 1600.0 || (Clock > 1.0 && !Parts[0]->WasRecentlyRendered(0.4f)));
+	if (const float Every = bSeldom ? 0.045f : 0.0f; Move->PrimaryComponentTick.TickInterval != Every) Move->SetComponentTickIntervalAndCooldown(Every);
 	Behind += DeltaTime;
 	if (Rig.whole() && (Far > 7000.0 || (bSeldom && Behind < 0.045))) { if (Far > 7000.0) { Behind = 0.0; Follow(); } return; }
-	const RigInput In = Senses();
+	Sensed = Senses();
+	bDue = true;                                                    // the keeper does it for all of them together
+}
+
+void AVillageGolem::Pose()
+{
+	const RigInput& In = Sensed;
 	static const GolemMotion Still;
 	const auto Floor = [this](const V3& N, double& Z, V3& Up) { return GroundAt(N, Z, Up); };
-	const double Joints = FPlatformTime::Seconds();
 	// In steps short enough for the springs, also when the game is slow.
 	const int32 Steps = FMath::Clamp(FMath::CeilToInt32(Behind / 0.0222), 1, 5);
 	for (int32 K = 1; K <= Steps; ++K)
@@ -285,7 +292,12 @@ void AVillageGolem::Tick(float DeltaTime)
 		Rig.step(FMath::Min(Behind, 0.111) / Steps, I, Motion ? *Motion : Still, Floor);
 	}
 	Behind = 0.0;
-	SpentJoints += 1000.0 * (FPlatformTime::Seconds() - Joints);
+}
+
+void AVillageGolem::Show()
+{
+	const RigInput& In = Sensed;
+	bDue = false;
 	const GolemPose& P = Rig.pose();
 	// All of its parts are told where they go, and then moved in one pass.
 	const auto Put = [](USceneComponent* C, const V3& Where, const Basis& Turn) { C->SetRelativeLocation_Direct(At(Where)); C->SetRelativeRotation_Direct(At(Turn).Rotator()); };
@@ -369,22 +381,24 @@ bool AVillageGolemKeeper::FreeSpot(const FVector& Near, double Far, FVector& Fee
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(GolemSpot), false);
 	const APawn* Person = GetWorld()->GetFirstPlayerController() ? GetWorld()->GetFirstPlayerController()->GetPawn() : nullptr;
 	if (Person) Q.AddIgnoredActor(Person);
+	int32 No[5] = {};
 	for (int32 Try = 0; Try < 60; ++Try)
 	{
 		const double A = FMath::FRandRange(0.0, UE_TWO_PI), D = Far * Try / 60.0;
 		const FVector P = Near + FVector(D * FMath::Cos(A), D * FMath::Sin(A), 0.0);
 		FHitResult Hit;
-		if (!GetWorld()->LineTraceSingleByChannel(Hit, P + FVector(0, 0, 110.0), P - FVector(0, 0, 260.0), ECC_Pawn, Q) || Hit.bStartPenetrating || Hit.ImpactNormal.Z < 0.75) continue;
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, P + FVector(0, 0, 110.0), P - FVector(0, 0, 260.0), ECC_Pawn, Q) || Hit.bStartPenetrating || Hit.ImpactNormal.Z < 0.75) { ++No[0]; continue; }
 		const FVector Middle = Hit.ImpactPoint + FVector(0, 0, 0.5 * AVillageGolem::Tall + 3.0);
-		if (GetWorld()->OverlapBlockingTestByChannel(Middle, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(AVillageGolem::Wide + 4.0f, 0.5f * AVillageGolem::Tall), Q)) continue;
-		if (GetWorld()->LineTraceTestByChannel(Near + FVector(0, 0, 60.0), Middle + FVector(0, 0, 20.0), ECC_Pawn, Q)) continue;        // behind a wall
-		if (Person && FVector::Dist2D(Person->GetActorLocation(), Middle) < 75.0) continue;
+		if (GetWorld()->OverlapBlockingTestByChannel(Middle, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(AVillageGolem::Wide + 4.0f, 0.5f * AVillageGolem::Tall), Q)) { ++No[1]; continue; }
+		if (GetWorld()->LineTraceTestByChannel(Near + FVector(0, 0, 60.0), Middle + FVector(0, 0, 20.0), ECC_Pawn, Q)) { ++No[2]; continue; }        // behind a wall
+		if (Person && FVector::Dist2D(Person->GetActorLocation(), Middle) < 75.0) { ++No[3]; continue; }
 		bool bNear = false;
 		for (const AVillageGolem* G : Golems) bNear |= G && FVector::DistSquared(G->GetActorLocation(), Middle) < FMath::Square(55.0);
-		if (bNear) continue;
+		if (bNear) { ++No[4]; continue; }
 		Feet = Hit.ImpactPoint;
 		return true;
 	}
+	UE_LOG(LogVillage, Log, TEXT("[Golems] no room about %s: %d times no ground, %d something there, %d behind a wall, %d too near the person, %d too near another"), *Near.ToCompactString(), No[0], No[1], No[2], No[3], No[4]);
 	return false;
 }
 
@@ -869,6 +883,20 @@ void AVillageGolemKeeper::Think()
 		if (!bTheirs && Yard.hasHeap && (Flat(L.At) - Yard.heap).length() < 0.9) continue;       // it lies there already
 		Yard.stones.push_back({ Flat(L.At), FMath::Clamp(High, 2.0, 26.0), bTheirs ? 100 + (int)Of : -1, L.Piece });
 	}
+	// Small things to see and to tell of, one in every few steps, now here and now there.
+	if (Beats % 50 == 0 || Yard.sights.empty())
+	{
+		constexpr double Cell = 5.0;
+		Yard.sights.clear();
+		const V2 M = Flat(Middle);
+		for (int32 Y = FMath::FloorToInt32((M.y - Room) / Cell); Y <= FMath::FloorToInt32((M.y + Room) / Cell); ++Y)
+			for (int32 X = FMath::FloorToInt32((M.x - Room) / Cell); X <= FMath::FloorToInt32((M.x + Room) / Cell); ++X)
+			{
+				const uint64 Of = hashOf((uint64)(uint32)X << 32 | (uint32)Y, 77);
+				Random R(hashOf(Of, (uint64)FMath::FloorToInt64(Time / 70.0 + (double)(Of % 64) / 64.0)));
+				Yard.sights.push_back(V2((X + R.range(0.1, 0.9)) * Cell, (Y + R.range(0.1, 0.9)) * Cell));
+			}
+	}
 	TArray<FVector> Falls;
 	Village->FindFalling(Falls);
 	Yard.dangers.clear();
@@ -1056,8 +1084,19 @@ void AVillageGolemKeeper::Tell(const GolemEvent& E)
 	}
 }
 
-void AVillageGolemKeeper::Rouse(bool bAwake, bool bSeen)
+FString AVillageGolemKeeper::Deeds() const
 {
+	static const TCHAR* Things[] = { TEXT("greeted"), TEXT("told"), TEXT("clapped"), TEXT("hugged"), TEXT("hit"), TEXT("rude"), TEXT("parried"), TEXT("ducked"), TEXT("lifted"), TEXT("heaped"), TEXT("dropped"), TEXT("gave"), TEXT("blows"), TEXT("hurt"), TEXT("hailed"), TEXT("smacked") };
+	static_assert(UE_ARRAY_COUNT(Things) == GolemEvent::Count);
+	FString All;
+	for (int32 K = 0; K < GolemEvent::Count; ++K) All += FString::Printf(TEXT(" %s %d,"), Things[K], Did[K]);
+	return All;
+}
+
+void AVillageGolemKeeper::Rouse(bool bAwake, bool bSeen, bool bLives, bool bJoints)
+{
+	bNoLives = !bLives;
+	bNoJoints = !bJoints;
 	SetActorTickEnabled(bAwake);
 	for (AVillageGolem* G : Golems)
 	{
@@ -1070,9 +1109,20 @@ void AVillageGolemKeeper::Rouse(bool bAwake, bool bSeen)
 void AVillageGolemKeeper::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	if (!bNoJoints)
+	{
+		const double Since = FPlatformTime::Seconds();
+		TArray<AVillageGolem*, TInlineAllocator<Most>> Due;
+		for (AVillageGolem* G : Golems) if (IsValid(G) && G->bDue) Due.Add(G);
+		ParallelFor(TEXT("Golems.Pose"), Due.Num(), 1, [&Due](int32 K) { Due[K]->Pose(); });
+		const double Posed = FPlatformTime::Seconds();
+		for (AVillageGolem* G : Due) G->Show();
+		AVillageGolem::SpentJoints += 1000.0 * (Posed - Since);
+		AVillageGolem::Spent += 1000.0 * (FPlatformTime::Seconds() - Since);
+	}
 	const double Since = FPlatformTime::Seconds();
 	ON_SCOPE_EXIT { Spent += 1000.0 * (FPlatformTime::Seconds() - Since); };
-	if (!Village.IsValid() || !Village->IsReady()) return;
+	if (!Village.IsValid() || !Village->IsReady() || bNoLives) return;
 	for (int32 I = Golems.Num() - 1; I >= 0; --I) if (!IsValid(Golems[I])) Forget(I);
 	const double Time = GetWorld()->GetTimeSeconds();
 	{ FGolemTimer Timer(FGolemTimes::Feels); Felt(); }
@@ -1093,6 +1143,7 @@ void AVillageGolemKeeper::Tick(float DeltaTime)
 		FString All;
 		for (int32 K = 0; K < FGolemTimes::Parts; ++K) All += FString::Printf(TEXT(" %s %.2f (at most %.2f),"), Names9[K], Times.Sum[K] / Times.Frames, Times.Most[K]);
 		UE_LOG(LogVillage, Log, TEXT("[Golems] ms a frame, %d of them:%s"), Golems.Num(), *All);
+		UE_LOG(LogVillage, Log, TEXT("[Golems] after %.0f s, %d stones about, a heap %d:%s"), Time, (int32)Yard.stones.size(), Yard.hasHeap, *Deeds());
 		Times = FGolemTimes();
 	}
 	const auto Aside = [&](AVillageGolem* G, FVector Way, double Wide, double Far)
@@ -1131,7 +1182,7 @@ void AVillageGolemKeeper::Tick(float DeltaTime)
 		if (Q < 1.0) { FTransform Mid; Mid.Blend(LoadFrom[I], To, (float)Q); To = Mid; }
 		Village->MoveTaken(Loads[I], To);
 	}
-	if (bKeeps && bDirty && Time > KeepClock) { KeepClock = Time + 10.0; Write(); }
+	if (bKeeps && bDirty && Time > KeepClock) { KeepClock = Time + 10.0; Write(false); }
 }
 
 // ---- What is kept from one time to the next ----------------------------------------------------------------------------------
@@ -1184,8 +1235,9 @@ void AVillageGolemKeeper::Read()
 	if (Root->TryGetArrayField(TEXT("bonds"), Fond)) for (const TSharedPtr<FJsonValue>& V : *Fond) { double Y = 0.4; V->TryGetNumber(Y); KeptFond.Add((float)FMath::Clamp(Y, 0.0, 1.0)); }
 }
 
-void AVillageGolemKeeper::Write()
+void AVillageGolemKeeper::Write(bool bNow)
 {
+	if (!bNow && Writing.IsValid() && !Writing.IsCompleted()) return;       // next time
 	bDirty = false;
 	if (!bKeeps) return;
 	const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>(), Kgs = MakeShared<FJsonObject>();
@@ -1215,7 +1267,13 @@ void AVillageGolemKeeper::Write()
 	FString Text;
 	FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Text));
 	// First beside it, then in its place: a game that is stopped half way leaves the old one whole.
-	const FString Beside = File() + TEXT(".new");
-	if (!FFileHelper::SaveStringToFile(Text, *Beside, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) || !IFileManager::Get().Move(*File(), *Beside, true))
-		UE_LOG(LogVillage, Warning, TEXT("Could not keep the bank and the golems in %s."), *File());
+	auto Save = [Text = MoveTemp(Text), Name = File()]
+	{
+		const FString Beside = Name + TEXT(".new");
+		if (!FFileHelper::SaveStringToFile(Text, *Beside, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) || !IFileManager::Get().Move(*Name, *Beside, true))
+			UE_LOG(LogVillage, Warning, TEXT("Could not keep the bank and the golems in %s."), *Name);
+	};
+	if (Writing.IsValid()) Writing.Wait();                          // never two at once, and never an old one after a new one
+	if (bNow) Save();
+	else Writing = UE::Tasks::Launch(UE_SOURCE_LOCATION, MoveTemp(Save), UE::Tasks::ETaskPriority::BackgroundNormal);
 }
