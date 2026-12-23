@@ -65,7 +65,7 @@ A flat ground around the camera that never repeats. `Texture` is one of twelve: 
 
 ### Breakable Village
 
-The whole abandoned village of our game from one `Seed`, with land, lanes and trees. It needs a level of its own: open `SliceKit Content/Village/VillageMap` and press Play.
+The whole abandoned village of our game from one `Seed`, with land, lanes and trees. It needs a level of its own: open `SliceKit Content/Village/VillageMap` and press Play. There you can also bank what you break (F), build with it (5) and make golems of it (B), small helpers that follow you. These belong to the village and cannot be used in other levels yet.
 
 ## Letting the player break things
 
@@ -117,9 +117,18 @@ Keep the textures you get in a variable, or Unreal clears them away.
 
 ## Packaging a game
 
-Nothing special is needed: the networks in `Plugins/SliceKit/Data` are packed by themselves. They add about 130 MB. If you do not need the ready textures of seed 1, delete `Data/VillageData/textures_1.bin` (62 MB); they are then made at the first start.
+Nothing special is needed: the networks in `Plugins/SliceKit/Data` are packed by themselves. They add about 150 MB. If you do not need the ready textures of seed 1, delete `Data/VillageData/textures_1.bin` (62 MB); they are then made at the first start. If you do not use the village, you can also delete `golems.bin` (20 MB).
 
-If you use other seeds, add this to `Config/DefaultEngine.ini`. The textures are made on several threads at once, and each network then keeps to its own:
+We recommend these lines in `Config/DefaultEngine.ini`. On a slow frame, Unreal then works out falling pieces in several small steps; without them, pieces more easily end up inside other things. This holds for all physics in your project:
+
+```ini
+[/Script/Engine.PhysicsSettings]
+bSubstepping=True
+MaxSubstepDeltaTime=0.016667
+MaxSubsteps=4
+```
+
+If you use other seeds, also add this to the same file. The textures are made on several threads at once, and each network then keeps to its own:
 
 ```ini
 [/Script/NNERuntimeORT.NNERuntimeORTSettings]
@@ -135,15 +144,15 @@ Start the example with `-SliceKitCheck`, in a packaged game or like this:
 & "<Unreal>\Engine\Binaries\Win64\UnrealEditor.exe" "<your project>.uproject" /SliceKit/Example/SliceKitExample -game -windowed -SliceKitCheck -log
 ```
 
-It strikes everything in the level, sees whether everything has its material, looks over the textures of every material (do they repeat without a seam, are they flat, does the shading follow the height), makes each endless texture, writes one line for each into the log ("Check: good" or "Check: BAD") and closes. Give it `/SliceKit/Example/EveryMaterial` in place of `SliceKitExample` to test all 22 materials. With `-SliceKitPictures` it also saves a picture of everything it struck in `Saved/Screenshots`.
+It strikes everything in the level, sees whether everything has its material, looks over the textures of every material (do they repeat without a seam, are they flat, does the shading follow the height), makes each endless texture, writes one line for each into the log ("Check: good" or "Check: BAD") and closes, while textures are still being made, which must not crash either: the last line of the log is then "Log file closed". Give it `/SliceKit/Example/EveryMaterial` in place of `SliceKitExample` to test all 22 materials. With `-SliceKitPictures` it also saves a picture of everything it struck in `Saved/Screenshots`.
 
 ## What it cannot do yet
 
 - **One player.** Nothing is sent over a network, and the first player is the one that loose pieces make way for.
 - **Structures do not move** once they are built. Only their pieces do.
-- **Small faults you may see in houses.** Some open shutters reach into the wall behind them and flicker, and a broken lintel or shelf sometimes hangs on by too little.
 - **Structures do not hold each other up.** Put what belongs together into one structure.
 - **Saving.** What is broken is whole again when the level is loaded anew.
+- **Closing the game** waits until the textures that are just being made are done: a few seconds with an endless ground, longer after asking for a large region with `Generate Textures (Async)`.
 - **Slabs only.** Structures are made of flat slabs, in cells of 4 cm. Round towers are not possible.
 
 ## Building the plugin from the repository

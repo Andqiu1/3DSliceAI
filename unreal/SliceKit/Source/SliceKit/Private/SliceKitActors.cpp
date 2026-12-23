@@ -33,4 +33,10 @@ AEndlessGround::AEndlessGround()
 	Texture = TEXT("trail");
 }
 
-ABreakableVillage::ABreakableVillage() { SliceKit::GiveMaterials(this); }
+ABreakableVillage::ABreakableVillage()
+{
+	SliceKit::GiveMaterials(this);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Paint(TEXT("/SliceKit/Village/M_GolemPaint")), Eyes(TEXT("/SliceKit/Village/M_GolemEyes"));
+	GolemMaterial = Paint.Object;
+	GolemEyeMaterial = Eyes.Object;
+}

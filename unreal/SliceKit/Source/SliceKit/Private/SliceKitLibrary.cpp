@@ -7,8 +7,14 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
+#include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/ScopeExit.h"
+#include "InfiniteTextureGround.h"
+#include "InfiniteTextureLibrary.h"
 #include "SliceBlockActor.h"
 #include "UObject/Package.h"
+#include "UObject/UObjectIterator.h"
 #include "VillageTextures.h"
 
 bool USliceKitLibrary::StrikeAlong(const UObject* Context, FVector Origin, FVector Direction, AActor*& What, EVillageTool Tool, float Power, float Reach)
@@ -106,6 +112,42 @@ UMakeMaterialTextures* UMakeMaterialTextures::MakeMaterialTextures(UObject* Cont
 	return A;
 }
 
+/** Set when the game closes: textures that are still being made are given up. */
+static TAtomic<bool> bClosing{ false };
+static TAtomic<int32> NumMaking{ 0 };
+
+void SliceKit::FinishTextures()
+{
+	bClosing = true;
+	// An endless ground gives its textures to other threads and forgets them.  Unreal would take the network away from under those.
+	// A network is held by whoever keeps it, by this list, and by every one of those threads.
+	TArray<TSharedPtr<InfiniteTexture::FGenerator, ESPMode::ThreadSafe>> Networks;
+	UInfiniteTextureSubsystem* Sub = UInfiniteTextureSubsystem::Get();
+	const auto Add = [&](const FString& Model)
+	{
+		FString Error;
+		if (const TSharedPtr<InfiniteTexture::FGenerator, ESPMode::ThreadSafe> G = Sub ? Sub->GetGenerator(Model, Error) : nullptr; G.IsValid()) Networks.AddUnique(G);
+	};
+	for (TObjectIterator<UInfiniteTextureGenerateAsync> It; It; ++It) if (It->IsRooted()) { Add(FString()); break; }
+	for (TObjectIterator<AInfiniteTextureGround> It(RF_ClassDefaultObject | RF_ArchetypeObject); It; ++It)
+	{
+		Add(It->Model);
+		It->Regenerate();                                      // it lets go of the network
+	}
+	if (Sub) Sub->Reset();
+	const double Began = FPlatformTime::Seconds();
+	const auto IsBusy = [&]
+	{
+		if (NumMaking > 0) return true;
+		for (const TSharedPtr<InfiniteTexture::FGenerator, ESPMode::ThreadSafe>& G : Networks) if (G.GetSharedReferenceCount() > 1) return true;
+		return false;
+	};
+	while (IsBusy() && FPlatformTime::Seconds() - Began < 60.0) FPlatformProcess::Sleep(0.01f);
+	const double Took = FPlatformTime::Seconds() - Began;
+	if (IsBusy()) UE_LOG(LogVillage, Warning, TEXT("SliceKit: textures were still being made %.0f s after the game was closed."), Took);
+	if (Took > 0.02) UE_LOG(LogVillage, Log, TEXT("SliceKit: closing waited %.1f s for textures that were still being made."), Took);
+}
+
 void UMakeMaterialTextures::Activate()
 {
 	// Read once for all of these that run at the same time.
@@ -120,15 +162,20 @@ void UMakeMaterialTextures::Activate()
 		SetReadyToDestroy();
 		return;
 	}
-	Async(EAsyncExecution::ThreadPool, [Maker, Material = (int32)Of, Seed = (uint64)From, Me = TWeakObjectPtr<UMakeMaterialTextures>(this)]
+	if (bClosing) { SetReadyToDestroy(); return; }
+	++NumMaking;
+	Async(EAsyncExecution::ThreadPool, [Maker, Material = (int32)Of, Seed = (uint64)From, Me = TWeakObjectPtr<UMakeMaterialTextures>(this)]() mutable
 	{
+		ON_SCOPE_EXIT { Maker.Reset(); --NumMaking; };          // in this order: when nobody is counted any more, nobody holds a network
+		if (bClosing) return;
 		TSharedPtr<FVillageSlice, ESPMode::ThreadSafe> S = MakeShared<FVillageSlice, ESPMode::ThreadSafe>();
 		TArray<FVillageSlice> All;
 		if (Maker->ReadKept(Seed, All) && All.IsValidIndex(Material)) *S = MoveTemp(All[Material]);
-		else if (!Maker->Make(Material, Seed, *S)) *S = FVillageSlice();
-		AsyncTask(ENamedThreads::GameThread, [S, Me, Maker]
+		else if (!Maker->Make(Material, Seed, *S, &bClosing)) *S = FVillageSlice();
+		if (bClosing) return;
+		AsyncTask(ENamedThreads::GameThread, [S, Me]
 		{
-			UMakeMaterialTextures* A = Me.Get();
+			UMakeMaterialTextures* A = bClosing ? nullptr : Me.Get();
 			if (!A) return;
 			if (S->IsValid()) A->OnMade.Broadcast(FVillageTextures::MakeSingle(GetTransientPackage(), *S, false), FVillageTextures::MakeSingle(GetTransientPackage(), *S, true));
 			else A->OnFailed.Broadcast(nullptr, nullptr);

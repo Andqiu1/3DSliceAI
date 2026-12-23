@@ -142,14 +142,16 @@ void AVillageGolem::Assemble(const FMade& M)
 		C->RegisterComponent();
 		return C;
 	};
-	UMaterialInterface* Painted = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Village/M_GolemPaint.M_GolemPaint"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UMaterialInterface* Painted = Village->GolemMaterial;
+	if (!Painted) Painted = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Village/M_GolemPaint.M_GolemPaint"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	if (!Painted) Painted = Village->ToolMaterial;
 	for (int32 K = 0; K < NumLimbs; ++K)
 	{
 		Parts.Add(Part(Ground, Village->GetMaterial(), M.Skin[0][K], K != (int32)Limb::BrowL && K != (int32)Limb::BrowR));
 		if (M.Paint[0][K].IsValid()) { Paints.Add(Part(Parts[K], Painted, M.Paint[0][K], false)); PaintOf.Add(K); }
 	}
-	UMaterialInterface* Shining = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Village/M_GolemEyes.M_GolemEyes"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UMaterialInterface* Shining = Village->GolemEyeMaterial;
+	if (!Shining) Shining = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Village/M_GolemEyes.M_GolemEyes"), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	EyeSkin = UMaterialInstanceDynamic::Create(Shining ? Shining : Village->ToolMaterial.Get(), this);
 	EyeSkin->SetScalarParameterValue(TEXT("Glow"), Shining ? 5.0f : 3.0f);
 	if (!Shining) EyeSkin->SetScalarParameterValue(TEXT("Shine"), 20.0f);

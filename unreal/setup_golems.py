@@ -9,7 +9,8 @@ Without them the game draws both with the material of the tools.
 import unreal
 
 mel, assets, tools = unreal.MaterialEditingLibrary, unreal.EditorAssetLibrary, unreal.AssetToolsHelpers.get_asset_tools()
-FOLDER, P = "/Game/Village", unreal.MaterialProperty
+FOLDER = "/Game/Village"
+P = unreal.MaterialProperty
 
 # Where a place lies in the picture, and how fast that changes, from the place in its square before it repeats.
 WHERE = """
@@ -25,7 +26,10 @@ METAL = "float k = floor(Vc.a * 255.0 / 16.0); return (k == 1.0 ? 0.65 : k == 2.
 
 def picture():
     task = unreal.AssetImportTask()
-    path = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_plugins_dir()) + "Village/Art/golem_paint.png"
+    plugins = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_plugins_dir())
+    path = next((p for p in (f"{plugins}{name}/Art/golem_paint.png" for name in ("Village", "SliceKit")) if unreal.Paths.file_exists(p)), None)
+    if not path:
+        raise RuntimeError("there is no Art/golem_paint.png in the plugin")
     for k, v in dict(filename=path, destination_path=FOLDER, destination_name="T_GolemPaint", automated=True, replace_existing=True, save=True).items():
         task.set_editor_property(k, v)
     tools.import_asset_tasks([task])

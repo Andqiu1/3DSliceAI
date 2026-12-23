@@ -20,7 +20,7 @@
 
 class UVillageMeshComponent;
 
-UCLASS()
+UCLASS(NotPlaceable)
 class VILLAGE_API AVillageGolem : public ACharacter
 {
 	GENERATED_BODY()
@@ -110,7 +110,7 @@ private:
 	mutable int32 NextKnown = 0;
 };
 
-UCLASS()
+UCLASS(NotPlaceable)
 class VILLAGE_API AVillageGolemKeeper : public AActor
 {
 	GENERATED_BODY()
