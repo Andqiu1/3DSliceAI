@@ -694,7 +694,7 @@ namespace village
 		for (int k = 0; k <= 12; ++k)
 			for (const V2 p : { corner + right * (W * k / 12) - in * 150, corner + right * (W * k / 12) + in * (D + 150), corner + in * (D * k / 12) - right * 150, corner + in * (D * k / 12) + right * (W + 150) })
 				low = std::min(low, groundAt(p));
-		const double deep = b.floor - low + 40, F = std::max(T + 10, 26.0);
+		const double deep = b.floor - low + 40, F = std::max(T + 10, 26.0), rim = F - 6;      // rim: how far they reach into the house
 		const auto footing = [&](V3 o, V3 u, V3 n, double width)
 		{
 			Panel p; p.kind = Kind::Wall; p.building = index; p.origin = o; p.U = u; p.V = Up; p.N = n;
@@ -703,17 +703,18 @@ namespace village
 		};
 		footing(at(-6, -6, -deep), R, I * -1, W + 12);
 		footing(at(-6, D + 6, -deep), R, I, W + 12);
-		footing(at(-6, T, -deep), I, R * -1, D - 2 * T);
-		footing(at(W + 6, T, -deep), I, R, D - 2 * T);
+		// All tops lie at the height of the floor, so no two of them, and no floor, may lie over each other: that flickers.
+		footing(at(-6, rim, -deep), I, R * -1, D - 2 * rim);
+		footing(at(W + 6, rim, -deep), I, R, D - 2 * rim);
 		{
-			Panel p; p.kind = Kind::Floor; p.building = index; p.origin = at(T, T, 0); p.U = R; p.V = I; p.N = Up;
-			p.width = W - 2 * T; p.height = D - 2 * T; p.thick = 12; p.grounded = true;
+			Panel p; p.kind = Kind::Floor; p.building = index; p.origin = at(rim, rim, 0); p.U = R; p.V = I; p.N = Up;
+			p.width = W - 2 * rim; p.height = D - 2 * rim; p.thick = 12; p.grounded = true;
 			p.front = timber ? Soil : b.type == BuildingType::Hall ? Ashlar : r.chance(0.7) ? FloorPlanks : Cobble; p.back = p.core = p.front;
 			p.fixed = p.front == Soil;
 			add(p);
 			if (!p.fixed)
 			{                                                                 // the bare earth it is laid on
-				p.origin = at(T, T, -12); p.thick = 10; p.fixed = true; p.front = p.back = p.core = Soil;
+				p.origin = at(rim, rim, -12); p.thick = 10; p.fixed = true; p.front = p.back = p.core = Soil;
 				add(p);
 			}
 		}
@@ -825,13 +826,13 @@ namespace village
 				p.width = two ? wide / 2 - 2 : wide - 4; p.height = tall - (w.door ? 4 : 2); p.thick = w.door ? 6 : 4;
 				const bool left = side == 0;
 				// A door opens inwards, shutters open outwards; some stand ajar, some were left shut.
-				const double open = (w.door ? (r.chance(0.14) ? 0 : r.range(72, 112)) : (r.chance(0.12) ? 0 : r.range(120, 176))) * Pi / 180;
-				const V3 hinge = o + along * (left ? w.at.u0 + 2 : w.at.u1 - 2) + Up * (w.at.v0 + 2) - out * (w.door ? 6 : 1);
+				const double open = (w.door ? (r.chance(0.14) ? 0 : 72 + 0.9 * (r.range(72, 112) - 72)) : (r.chance(0.12) ? 0 : 120 + 0.875 * (r.range(120, 176) - 120))) * Pi / 180;
+				// A door hangs at the inner face of the wall and a shutter before the outer one, clear of the stones that stand out of it
+				// (Slab::raise, up to 4.2 cm): neither reaches into the wall when it is open.
+				const V3 hinge = o + along * (left ? w.at.u0 + 2 : w.at.u1 - 2) + Up * (w.at.v0 + 2) + out * (w.door ? -T - 1 : 4.5);
 				const V3 way = along * (left ? 1 : -1), swing = w.door ? out * -1 : out;
 				p.origin = hinge;
-				p.U = way * std::cos(open) + swing * std::sin(open);
-				p.N = (swing * -1) * std::cos(open) + way * std::sin(open);
-				p.shut = way; p.swing = swing; p.open = open;
+				p.shut = way; p.swing = swing; p.openTo(open);
 				add(p);
 			}
 		}
@@ -852,7 +853,7 @@ namespace village
 			for (int s = 0; s < 2; ++s)
 			{
 				if (r.chance(ruin ? 0.55 : 0.12 * decay)) continue;
-				const double a = T + 8 + (W - 2 * T - 16) * k / (rafters - 1.0) - 5;
+				const double a = T + 8 + (W - 2 * T - 16) * k / (rafters - 1.0) - 5 + s;      // a pair crosses at the ridge: not in one plane
 				const V3 up = (s == 0 ? I : I * -1) * cosP + Up * sinP, n = Up * cosP - (s == 0 ? I : I * -1) * sinP;
 				Panel p; p.kind = Kind::Beam; p.building = index; p.front = p.back = p.core = beam;
 				// under the slope: from the wall's top to the ridge
@@ -866,8 +867,8 @@ namespace village
 				const V3 slope = s == 0 ? I : I * -1;
 				Panel p; p.kind = Kind::Roof; p.building = index; p.U = R; p.V = slope * cosP + Up * sinP; p.N = Up * cosP - slope * sinP;
 				p.front = roof; p.back = p.core = roof == RottenWood ? RottenWood : FloorPlanks;      // tiles, nailed to boards
-				p.thick = thick; p.width = W + 2 * verge; p.height = (D / 2 + eave) / cosP + thick * std::min(tanP, 1.0) * 0.9;
-				p.origin = at(-verge, s == 0 ? -eave : D + eave, H - eave * tanP) + p.N * thick;
+				p.thick = thick; p.width = W + 2 * verge; p.height = (D / 2 + eave) / cosP + thick * std::min(tanP, 1.0) * 0.8;
+				p.origin = at(-verge + s, s == 0 ? -eave : D + eave, H - eave * tanP) + p.N * thick;      // 1 cm along, so that their ends are not in one plane
 				p.grainAlongU = roof == RottenWood ? 0 : 1;                      // the boards lie across the rafters
 				decayed(p, clamp(0.15 + 0.85 * decay, 0, 0.9), 34, 60 + 110 * decay, 3);
 				if (decay > 0.45 && r.chance(0.5)) p.raggedTop = r.range(10, 70) * decay;
@@ -938,7 +939,7 @@ namespace village
 					missing = !missing && k < (int)steps && r.chance(0.16 * decay);
 					if (missing) continue;
 					Panel q; q.kind = Kind::Step; q.building = index; q.front = q.back = q.core = tread; q.U = I; q.V = R * way; q.N = Up; q.grainAlongU = 1;
-					q.origin = at(a0 + way * (k - 1) * run, D - T - rail + 3, k * riseEach); q.width = rail - 8; q.height = run + 5; q.thick = 5;
+					q.origin = at(a0 + way * (k - 1) * run, D - T - rail + 3, k * riseEach); q.width = rail - 8; q.height = k < (int)steps ? run + 5 : run - 2; q.thick = 5;      // the last one ends at the floor
 					add(q);
 				}
 			}
@@ -974,7 +975,7 @@ namespace village
 		{
 			const double wide = 84, out = 44, tall = ridge + r.range(60, 110);
 			Panel p; p.kind = Kind::Chimney; p.building = index; p.U = I; p.V = Up; p.N = chimneySide == 2 ? R * -1 : R;
-			p.origin = at(chimneySide == 2 ? -out : W + out, D / 2 - wide / 2, -deep); p.width = wide; p.height = tall + deep; p.thick = out;
+			p.origin = at(chimneySide == 2 ? -out : W + out, D / 2 - wide / 2, 4 - deep); p.width = wide; p.height = tall + deep - 4; p.thick = out;
 			p.front = p.back = p.core = wall == Ashlar || r.chance(0.4) ? Ashlar : plaster ? OldBrick : wall; p.grounded = true;
 			if (ruin || r.chance(decay * 0.7)) p.raggedTop = r.range(20, 160) * (ruin ? 1.8 : 1);
 			add(p);
@@ -1548,8 +1549,32 @@ namespace village
 				b.low = { std::min(b.low.x, box[k].low.x), std::min(b.low.y, box[k].low.y), std::min(b.low.z, box[k].low.z) };
 				b.high = { std::max(b.high.x, box[k].high.x), std::max(b.high.y, box[k].high.y), std::max(b.high.z, box[k].high.z) };
 			}
+			// Doors and shutters hang on two hinges in the wall beside their opening, and on nothing else they may touch.
+			std::vector<char> hinged(b.numPanels, 0);
 			for (int k = 0; k < b.numPanels; ++k)
 			{
+				const Panel& p = panels[b.firstPanel + k];
+				if (p.kind != Kind::Door || p.swing.length() < 0.5) continue;
+				for (int m = 0; m < b.numPanels; ++m)
+				{
+					const Panel& q = panels[b.firstPanel + m];
+					if (q.kind != Kind::Wall || q.fixed || std::fabs(q.N.dot(p.swing)) < 0.9) continue;
+					for (const double share : { 0.15, 0.85 })
+					{
+						const V3 d = p.at(0, share * p.height) - p.shut * 6 - q.origin;
+						const double u = d.dot(q.U), v = d.dot(q.V), t = -d.dot(q.N);
+						if (u < 0 || v < 0 || t < -12 || u > q.width || t > q.thick + 12 || v > q.topAt(u)) continue;
+						bool gap = false;
+						for (const Rect& o : q.openings) if (u > o.u0 && u < o.u1 && v > o.v0 && v < o.v1) gap = true;
+						if (gap) continue;
+						contacts.push_back({ b.firstPanel + k, b.firstPanel + m, { 2, share * p.height }, { u, v } });
+						hinged[k] = 1;
+					}
+				}
+			}
+			for (int k = 0; k < b.numPanels; ++k)
+			{
+				if (hinged[k]) continue;
 				const Panel& p = panels[b.firstPanel + k];
 				// Places along the edges, a little outside, in the middle of the thickness and near both faces.
 				struct Place { double u, v, ou, ov; };
@@ -1569,7 +1594,7 @@ namespace village
 				}
 				for (int m = 0; m < b.numPanels; ++m)
 				{
-					if (m == k) continue;
+					if (m == k || hinged[m]) continue;
 					const Panel& q = panels[b.firstPanel + m];
 					const Extent &A = box[k], &B = box[m];
 					if (A.low.x > B.high.x + 10 || B.low.x > A.high.x + 10 || A.low.y > B.high.y + 10 || B.low.y > A.high.y + 10 || A.low.z > B.high.z + 10 || B.low.z > A.high.z + 10) continue;

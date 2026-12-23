@@ -165,6 +165,7 @@ int main(int argc, char** argv)
 					{
 						if (touch) break;
 						const Panel& q = plan.panels[m];
+						if (!within(q, p.at(u, v, 0.5 * p.thick), 3 * (0.5 * p.thick + 5))) continue;      // far from it: only to save time
 						for (const double w : { -1.0, 0.25 * p.thick, 0.5 * p.thick, 0.75 * p.thick, p.thick + 1 })
 							for (const V2 side : { V2{ 0, 0 }, V2{ -3, 0 }, V2{ 3, 0 }, V2{ 0, -3 }, V2{ 0, 3 } })
 							{

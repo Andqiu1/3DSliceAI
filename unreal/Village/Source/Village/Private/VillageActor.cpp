@@ -331,7 +331,7 @@ struct FVillageWorld
 		N.Origin = Vec(Origin);
 		Q.slab->mesh(Origin, false, M);
 		N.Mesh = FVillageMeshData::From(M);
-		N.Boxes = BoxesOf(*Q.slab, Origin, 5, 0.6);
+		N.Boxes = BoxesOf(*Q.slab, Origin, 16, 0.6);      // with fewer, ragged pieces reach out of their boxes and into each other
 		N.Volume = Q.slab->volume() * (Leaf ? 0.5 : 1.0);
 		return N;
 	}
@@ -603,7 +603,7 @@ void AVillageActor::Clear()
 	Felt = FVillageGrip();
 	Pieces.Reset(); Crumbs.Reset(); Puffs.Reset(); Waiting.Reset();
 	Ahead.Reset(); bAimed = false; StruckAt = 0.0;
-	NumLoose = 0; Held = INDEX_NONE;
+	NumLoose = 0; Held = Underfoot = INDEX_NONE;
 }
 
 void AVillageActor::Build(int64 NewSeed)
@@ -1022,10 +1022,7 @@ void AVillageActor::Begin(FWork&& Work)
 	if (RunningWork.Door != INDEX_NONE && RunningWork.bHome)
 	{
 		Panel& P = World3->ThePlan.panels[RunningWork.Door];
-		const double A = RunningWork.Angle;
-		P.open = A;
-		P.U = P.shut * std::cos(A) + P.swing * std::sin(A);
-		P.N = P.swing * -std::cos(A) + P.shut * std::sin(A);
+		P.openTo(RunningWork.Angle);
 	}
 	for (const int32 Face : RunningWork.Stones) World3->Shown[Face / 2] |= 1 << (Face & 1);
 	Running = UE::Tasks::Launch(UE_SOURCE_LOCATION, [W = World3, Net = Net, J = RunningWork]() mutable
@@ -1249,7 +1246,9 @@ int32 AVillageActor::AddPiece(const FVillageNewPiece& New, const FTransform& Fro
 	C->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	// Small ones never stop a walker; one that lies still is walked over.
 	if (New.Volume < 9000.0) C->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-	if (New.bThrough) C->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Ignore);
+	const bool bThrough = New.bThrough && New.Panel >= 0;      // a part of a loose piece has no wall to leave
+	if (bThrough) C->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Ignore);
+	C->BodyInstance.bUseCCD = true;                            // thin and fast: else it is through a wall, or another piece, between two frames
 	C->CastShadow = New.Volume > 2500.0;
 	C->BodyInstance.SetMassOverride(KgOf(New));
 	C->BodyInstance.LinearDamping = New.Tree ? 0.03f : 0.08f;
@@ -1281,7 +1280,7 @@ int32 AVillageActor::AddPiece(const FVillageNewPiece& New, const FTransform& Fro
 	Q.Origin = New.Origin;
 	Q.Volume = New.Volume;
 	Q.Born = GetWorld()->GetTimeSeconds();
-	Q.bThrough = New.bThrough;
+	Q.bThrough = bThrough;
 	Loose[I] = C;
 	C->Debris = I;
 	++NumLoose;
@@ -1299,6 +1298,7 @@ void AVillageActor::RemovePiece(int32 I)
 	Loose[I] = nullptr;
 	--NumLoose;
 	if (Held == I) Held = INDEX_NONE;
+	if (Underfoot == I) Underfoot = INDEX_NONE;
 }
 
 void AVillageActor::WakeOn(const FBox& Was)
@@ -1576,6 +1576,55 @@ bool AVillageActor::MeetsBody(const FVector& At, float Radius, float HalfHeight,
 	return const_cast<UPrimitiveComponent*>(Part)->OverlapComponent(At, FQuat::Identity, FCollisionShape::MakeCapsule(Radius, HalfHeight));
 }
 
+/** A piece that was knocked out of a wall passes through that wall, but through no other: whether it has left it, or meets another. */
+bool AVillageActor::IsClearOfWall(const FPiece& Q, float DeltaTime) const
+{
+	const UVillageMeshComponent* C = Q.Part.Get();
+	if (!C || !Q.Slab) return true;
+	const Panel& P = *Q.Slab->panel;
+	const FVector At = C->Bounds.Origin, Half = C->Bounds.BoxExtent, N = Vec(P.N);
+	const double Deep = -(Plain(At) - P.origin).dot(P.N), Reach = FMath::Abs(N.X) * Half.X + FMath::Abs(N.Y) * Half.Y + FMath::Abs(N.Z) * Half.Z;
+	if (Deep < -Reach || Deep > P.thick + Reach) return true;
+	const FVector Speed = C->GetPhysicsLinearVelocity(), Way = Speed.GetSafeNormal();
+	if (Way.IsNearlyZero()) return false;
+	TArray<FHitResult> On;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(VillageThrough), false);
+	Params.AddIgnoredComponent(C);
+	const FVector Until = At + Speed * (2.0 * FMath::Max(DeltaTime, 1.0f / 60.0f)) + Way * (FMath::Abs(Way.X) * Half.X + FMath::Abs(Way.Y) * Half.Y + FMath::Abs(Way.Z) * Half.Z);
+	GetWorld()->SweepMultiByObjectType(On, At, Until, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldDynamic), FCollisionShape::MakeSphere(FMath::Max(2.0, 0.7 * Half.GetMin())), Params);
+	for (const FHitResult& H : On)
+	{
+		const UVillageBody* B = Cast<UVillageBody>(H.GetComponent());
+		if (!H.bStartPenetrating && !(B && B->Panel != INDEX_NONE && &World3->ThePlan.panels[B->Panel] == &P)) return true;
+	}
+	return false;
+}
+
+void AVillageActor::TickFooting(float DeltaTime)
+{
+	const APlayerController* Who = GetWorld()->GetFirstPlayerController();
+	const ACharacter* Me = Who ? Who->GetCharacter() : nullptr;
+	const UVillageMeshComponent* On = Me ? Cast<UVillageMeshComponent>(Me->GetMovementBaseObject()) : nullptr;
+	const int32 Now = On && On->GetOwner() == this && Pieces.IsValidIndex(On->Debris) && On->Debris != Held ? On->Debris : INDEX_NONE;
+	if (Now != Underfoot) { Underfoot = Now; Steady = 0.0; }
+	if (Underfoot == INDEX_NONE) return;
+	FPiece& Q = Pieces[Underfoot];
+	UVillageMeshComponent* C = Q.Part.Get();
+	if (!C) return;
+	if (!Q.bUnderfoot) { Q.bUnderfoot = true; C->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Ignore); }
+	if (Q.bFrozen) return;
+	// It may still fall, but it neither slides, spins nor jumps.
+	const double Keep = FMath::Exp(-12.0 * DeltaTime);
+	FVector Speed = C->GetPhysicsLinearVelocity();
+	const FVector Spin = C->GetPhysicsAngularVelocityInRadians();
+	Steady = Speed.Size() < 40.0 && Spin.Size() < 0.6 ? Steady + DeltaTime : 0.0;
+	if (Steady > 0.2) { Freeze(Underfoot, true); return; }
+	Speed.X *= Keep; Speed.Y *= Keep;
+	if (Speed.Z > 0.0) Speed.Z *= Keep;
+	C->SetPhysicsLinearVelocity(Speed);
+	C->SetPhysicsAngularVelocityInRadians(Spin * Keep);
+}
+
 /** A piece the person is caught in: it gives way to them, and is pushed off. */
 void AVillageActor::LetThrough(int32 I, const FVector& Away)
 {
@@ -1605,7 +1654,7 @@ bool AVillageActor::MakeRoom(const FVector& At, float Radius, float HalfHeight, 
 		if (!C || !O.bBlockingHit) continue;
 		if (const UVillageMeshComponent* M = Cast<UVillageMeshComponent>(C); M && M->Debris != INDEX_NONE)
 		{
-			if (Out) LetThrough(M->Debris, (M->Bounds.Origin - At).GetSafeNormal2D());
+			if (Out && M->Debris != Underfoot) LetThrough(M->Debris, (M->Bounds.Origin - At).GetSafeNormal2D());
 			continue;
 		}
 		if (const UVillageBody* B = Cast<UVillageBody>(C); B && B->Rest != INDEX_NONE)
@@ -1625,10 +1674,13 @@ bool AVillageActor::MakeRoom(const FVector& At, float Radius, float HalfHeight, 
 
 void AVillageActor::LetThroughNear(const FVector& At, float Radius, float HalfHeight)
 {
+	// Never what they stand on.
+	const APlayerController* Who = GetWorld()->GetFirstPlayerController();
+	const UPrimitiveComponent* On = Who && Who->GetCharacter() ? Cast<UPrimitiveComponent>(Who->GetCharacter()->GetMovementBaseObject()) : nullptr;
 	for (int32 I = 0; I < RestBodies.Num(); ++I)
-		if (const UVillageBody* B = RestBodies[I]; B && World3->Rests[I].Piece.Volume >= 9000.0 && MeetsBody(At, Radius, HalfHeight, B)) WakeRest(I);
+		if (const UVillageBody* B = RestBodies[I]; B && B != On && World3->Rests[I].Piece.Volume >= 9000.0 && MeetsBody(At, Radius, HalfHeight, B)) WakeRest(I);
 	for (int32 I = 0; I < Pieces.Num(); ++I)
-		if (const UVillageMeshComponent* C = Pieces[I].Part.Get(); C && !Pieces[I].bPassing && Pieces[I].Volume >= 9000.0 && MeetsBody(At, Radius, HalfHeight, C))
+		if (const UVillageMeshComponent* C = Pieces[I].Part.Get(); C && C != On && !Pieces[I].bPassing && Pieces[I].Volume >= 9000.0 && MeetsBody(At, Radius, HalfHeight, C))
 			LetThrough(I, (C->Bounds.Origin - At).GetSafeNormal2D());
 }
 
@@ -1843,7 +1895,7 @@ void AVillageActor::Tick(float DeltaTime)
 	}
 	const double Now = GetWorld()->GetTimeSeconds();
 	for (FPiece& Q : Pieces)
-		if (Q.bThrough && Now - Q.Born > 0.35)
+		if (Q.bThrough && (Now - Q.Born > 0.35 || IsClearOfWall(Q, DeltaTime)))
 		{
 			Q.bThrough = false;
 			if (UVillageMeshComponent* C = Q.Part.Get()) C->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
@@ -1876,6 +1928,7 @@ void AVillageActor::Tick(float DeltaTime)
 		else { StartAhead(); TickStones(Now); }
 	}
 	TickSwings(DeltaTime);
+	TickFooting(DeltaTime);
 	if (WarmUp > 0 && --WarmUp == 0)
 		if (const APlayerController* C = GetWorld()->GetFirstPlayerController())
 		{
@@ -1903,6 +1956,11 @@ void AVillageActor::Tick(float DeltaTime)
 			FPiece& Q = Pieces[I];
 			UVillageMeshComponent* C = Q.Part.Get();
 			if (!C || I == Held) continue;
+			if (Q.bUnderfoot && I != Underfoot && !(bPerson && MeetsBody(Body, Radius + 4.0f, Half + 2.0f, C)))
+			{
+				Q.bUnderfoot = false;
+				if (!Q.bPassing) C->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Block);
+			}
 			// Clear of the person again, it is as solid to them as before.
 			if (Q.bPassing && GetWorld()->GetTimeSeconds() - HeldAt > 0.5 && !(bPerson && MeetsBody(Body, Radius + 4.0f, Half + 2.0f, C)))
 			{
@@ -2191,6 +2249,70 @@ bool AVillageActor::DropOn(const FVector& At, double Side)
 		return News.Pieces.Num() > 0;
 	}
 	return false;
+}
+
+bool AVillageActor::FindShutter(int32 House, int32 Skip, double Distance, FTransform& View) const
+{
+	if (!World3.IsValid() || House < 0 || House >= NumBuildings()) return false;
+	const Building& B = World3->ThePlan.buildings[House];
+	for (int32 K = B.firstPanel; K < B.firstPanel + B.numPanels; ++K)
+	{
+		const Panel& P = World3->ThePlan.panels[K];
+		if (P.kind != Kind::Door || P.open < 2.0 || P.height > 175.0 || !World3->Parts.slabs[K].solids || --Skip >= 0) continue;
+		const FVector Spot = Vec(P.at(0.5 * P.width, 0.5 * P.height)), Eye = Spot + (Vec(P.swing) - 0.6 * Vec(P.shut)).GetSafeNormal() * Distance;
+		View = FTransform((Spot - Eye).Rotation(), Eye);
+		return true;
+	}
+	return false;
+}
+
+void AVillageActor::CountClipping(int32& Each, int32& Built) const
+{
+	Each = Built = -1;
+	if (!World3.IsValid() || Running.IsValid()) return;
+	Each = Built = 0;
+	/** Whether a place in the world, given as it lay when the slab was whole, is inside it, more than just at its skin. */
+	const auto Inside = [](const Slab& S, const V3& At)
+	{
+		const Panel& P = *S.panel;
+		const V3 D = At - P.origin;
+		const int I = (int)std::floor(D.dot(P.U) / Cell) - S.oi, J = (int)std::floor(D.dot(P.V) / Cell) - S.oj;
+		if (!S.solid(I, J)) return false;
+		const uint8_t C = S.cell[(size_t)J * S.w + I];
+		const double T0 = C & Slab::HalfFront ? 0.5 * P.thick : 0.0, T1 = C & Slab::HalfBack ? 0.5 * P.thick : P.thick, W = -D.dot(P.N), Skin = FMath::Min(2.0, 0.3 * (T1 - T0));
+		return W > T0 + Skin && W < T1 - Skin;
+	};
+	for (int32 A = 0; A < Pieces.Num(); ++A)
+	{
+		const UVillageMeshComponent* C = Pieces[A].Part.Get();
+		if (!C || !Pieces[A].Slab || A == Held) continue;
+		const Slab& S = *Pieces[A].Slab;
+		const Panel& P = *S.panel;
+		const FTransform Place = C->GetComponentTransform();
+		const FBox Box = C->Bounds.GetBox();
+		TArray<FVector> Spots;
+		for (int J = 0; J < S.h; ++J) for (int I = 0; I < S.w; ++I)
+			if (S.solid(I, J))
+			{
+				const uint8_t F = S.cell[(size_t)J * S.w + I];
+				const double T0 = F & Slab::HalfFront ? 0.5 * P.thick : 0.0, T1 = F & Slab::HalfBack ? 0.5 * P.thick : P.thick;
+				for (const double W : { 0.2, 0.5, 0.8 }) Spots.Add(Place.TransformPosition(Vec(P.at((I + S.oi + 0.5) * Cell, (J + S.oj + 0.5) * Cell, FMath::Lerp(T0, T1, W))) - Pieces[A].Origin));
+			}
+		bool bEach = false, bBuilt = false;
+		for (int32 K = 0; K < Pieces.Num() && !bEach; ++K)
+		{
+			const UVillageMeshComponent* O = Pieces[K].Part.Get();
+			if (K == A || !O || !Pieces[K].Slab || !O->Bounds.GetBox().Intersect(Box)) continue;
+			const FTransform There = O->GetComponentTransform();
+			for (const FVector& X : Spots) if (Inside(*Pieces[K].Slab, Plain(There.InverseTransformPosition(X) + Pieces[K].Origin))) { bEach = true; break; }
+		}
+		for (int32 K = 0; K < Bodies.Num() && !bBuilt; ++K)
+		{
+			if (!Bodies[K] || !Bodies[K]->Bounds.GetBox().Intersect(Box)) continue;
+			for (const FVector& X : Spots) if (Inside(World3->Parts.slabs[K], Plain(X))) { bBuilt = true; break; }
+		}
+		Each += bEach; Built += bBuilt;
+	}
 }
 
 bool AVillageActor::FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View) const

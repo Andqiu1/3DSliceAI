@@ -137,7 +137,10 @@ AVillageWalker::AVillageWalker()
 	Move->MaxWalkSpeedCrouched = 130.0f;
 	Move->bPushForceScaledToMass = true;
 	Move->PushForceFactor = 90000.0f;
-	Move->StandingDownwardForceScale = 0.2f;
+	// A loose piece underfoot neither turns nor throws whoever stands on it, and is not set rocking by their weight.
+	Move->StandingDownwardForceScale = 0.0f;
+	Move->bIgnoreBaseRotation = true;
+	Move->bImpartBaseVelocityX = Move->bImpartBaseVelocityY = Move->bImpartBaseVelocityZ = Move->bImpartBaseAngularVelocity = false;
 }
 
 void AVillageWalker::Tick(float DeltaTime)
@@ -1219,9 +1222,9 @@ void AVillageController::FeetTick(double Now)
 void AVillageController::DeedsTick(double Now)
 {
 	using namespace village;
-	enum EDeed { Tree, Bush, Fence, GroundFloor, Fallen, Door, Pull, Push, Walls, Falling, End };
-	static const TCHAR* Names[] = { TEXT("tree"), TEXT("bush"), TEXT("fence"), TEXT("ground_floor"), TEXT("fallen"), TEXT("door"), TEXT("pull"), TEXT("push"), TEXT("walls"), TEXT("falling") };
-	static const int32 Rounds[] = { 3, 2, 2, 3, 6, 2, 3, 2, 12, 4 };
+	enum EDeed { Tree, Bush, Fence, GroundFloor, Fallen, Door, Pull, Push, Walls, Falling, Clip, Footing, Shutter, End };
+	static const TCHAR* Names[] = { TEXT("tree"), TEXT("bush"), TEXT("fence"), TEXT("ground_floor"), TEXT("fallen"), TEXT("door"), TEXT("pull"), TEXT("push"), TEXT("walls"), TEXT("falling"), TEXT("clip"), TEXT("footing"), TEXT("shutter") };
+	static const int32 Rounds[] = { 3, 2, 2, 3, 6, 2, 3, 2, 12, 4, 5, 4, 6 };
 	static int32 Deed = 0, Round = 0, Phase = 0, Was = 0, Bad = 0;
 	static FRotator Look;
 	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
@@ -1422,6 +1425,73 @@ void AVillageController::DeedsTick(double Now)
 			return;
 		}
 		++Phase;
+		return;
+	case Clip:                                                           // walls are broken: does what comes off end up inside other things?
+		if (Phase == 0)
+		{
+			static const int32 What[] = { (int32)Kind::Wall, (int32)Kind::Wall, (int32)Kind::Garden, (int32)Kind::Roof, (int32)Kind::Wall };
+			static const int32 Fronts[] = { -1, PaintedPlanks, -1, -1, GreyPlaster };
+			if (!Village->FindPart(What[Round], Fronts[Round], 150.0, At) && !Village->FindPart((int32)Kind::Wall, -1, 150.0, At)) { Say(TEXT("none found")); Next(); return; }
+			SetTool(Round == 1 ? EVillageTool::Axe : EVillageTool::Pickaxe);
+			Stand(At, true);
+			Was = Village->NumPieces();
+			Tour.Next = Now + 0.6;
+		}
+		else if (Phase <= 12) { SetControlRotation(Look + FRotator(7.0 * (Phase % 3 - 1), 8.0 * (Phase % 4 - 1.5), 0.0)); Reach = 300.0; Swing(true); Tour.Next = Now + 1.2; }
+		else if (Phase == 13) { SetControlRotation(Look); Tour.Next = Now + 2.5; }
+		else
+		{
+			int32 Each, Built;
+			Village->CountClipping(Each, Built);
+			if (Each < 0) return;                                        // still at work
+			Shot(Name);
+			Say(FString::Printf(TEXT("%s; %d reach into each other, %d into the village"), *Pieces(), Each, Built));
+			Next();
+			return;
+		}
+		++Phase;
+		return;
+	case Footing:                                                        // on a piece that lies about, and another falls beside it: it should be like standing on a stone
+	{
+		static FVector Began, Most;
+		static double Yaw, Turned, Until;
+		const FVector Spot = Village->GetStart().GetLocation() + FVector(260.0, 260.0 * Round - 390.0, 0.0);
+		const double Ground = Village->GroundAt(Spot);
+		if (Phase == 0)
+		{
+			static const double Sides[] = { 40.0, 56.0, 70.0, 90.0 };
+			if (!Village->DropOn(FVector(Spot.X, Spot.Y, Ground + 0.6 * Sides[Round]), Sides[Round])) { if (Tour.Blow++ < 60) return; Tour.Blow = 0; Say(TEXT("nothing to drop")); Next(); return; }
+			Tour.Blow = 0;
+			SetTool(EVillageTool::Hands);
+			Stand(FTransform(FRotator::ZeroRotator, FVector(Spot.X, Spot.Y, Ground + 0.8 * Sides[Round] + 190.0)), false);
+			Tour.Next = Now + 1.3;
+			++Phase;
+			return;
+		}
+		const FVector Here = Me->GetActorLocation();
+		if (Phase == 1) { Began = Here; Most = FVector::ZeroVector; Turned = 0.0; Yaw = GetControlRotation().Yaw; Until = Now + 4.0; ++Phase; Village->DropOn(Here + FVector(75.0, 20.0, 60.0), 44.0); return; }
+		Most.X = FMath::Max(Most.X, FVector::Dist2D(Here, Began));
+		Most.Y = FMath::Max(Most.Y, Here.Z - Began.Z);
+		Most.Z = FMath::Max(Most.Z, Me->GetVelocity().Size());
+		Turned = FMath::Max(Turned, FMath::Abs(FRotator::NormalizeAxis(GetControlRotation().Yaw - Yaw)));
+		if (Now < Until) return;
+		Shot(Name);
+		const UPrimitiveComponent* On = Cast<UPrimitiveComponent>(Me->GetMovementBaseObject());
+		Say(FString::Printf(TEXT("moved %.0f cm, lifted %.0f cm, at most %.0f cm/s, turned %.1f degrees; stands on %s"), Most.X, Most.Y, Most.Z, Turned, On ? *Village->Describe(On) : TEXT("nothing")));
+		Next();
+		return;
+	}
+	case Shutter:                                                        // open shutters from near and from across the lane: do they flicker?
+		if (Phase == 0)
+		{
+			if (!Village->FindShutter(9, Round / 2, Round % 2 ? 1100.0 : 190.0, At)) { Say(TEXT("none found")); Next(); return; }
+			Stand(At, true);
+			Tour.Next = Now + 1.5;
+			++Phase;
+			return;
+		}
+		Shot(Name);
+		Next();
 		return;
 	default:
 		UE_LOG(LogVillage, Log, TEXT("[Deeds] all done, %d of them badly."), Bad);

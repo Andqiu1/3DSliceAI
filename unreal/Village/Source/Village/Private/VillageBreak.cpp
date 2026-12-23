@@ -2034,6 +2034,61 @@ namespace village
 				const V3 at = slabs[p].panel->at(l.here.x, l.here.y), middle = slabs[p].panel->at(q.u, q.v);
 				holds[a].push_back({ b, l.here, at.z <= middle.z + 5 });
 			}
+		// Where a sill, a lintel or a board really lies against what holds it, cell by cell.  Only asked for what is broken or lies on
+		// something broken: the few touching points of the plan say too little there.
+		struct Touch { int by; double u, v; };
+		std::vector<std::vector<Touch>> touches(parts.size());
+		std::vector<uint8_t> asked(parts.size(), 0);                          // 1: the plan's touching points are enough, 2: `touches` counts
+		const auto ask = [&](size_t k)
+		{
+			const Part& q = parts[k];
+			const Slab& s = slabs[q.panel];
+			const Panel& P = *s.panel;
+			std::vector<int> on;
+			bool broken = s.touched;
+			for (const Link& l : links[q.panel])
+				if (l.rests && std::find(on.begin(), on.end(), l.other) == on.end()) { on.push_back(l.other); broken |= slabs[l.other].touched; }
+			asked[k] = broken ? 2 : 1;
+			if (!broken) return;
+			for (int c = 0; c < s.w * s.h; ++c)
+			{
+				if (!(s.cell[c] & Slab::Solid) || (s.touched && labels[slot[q.panel]][c] != q.label)) continue;
+				const double u = (c % s.w + 0.5) * Cell, v = (c / s.w + 0.5) * Cell;
+				for (const int o : on)
+				{
+					const Slab& t = slabs[o];
+					const Panel& Q = *t.panel;
+					if (!t.solids || slot[o] < 0) continue;
+					const auto partOf = [&](double a, double b, double w)
+					{
+						const V3 d = P.at(a, b, w) - Q.origin;
+						const double deep = -d.dot(Q.N);
+						if (deep < -1 || deep > Q.thick + 1) return -1;
+						const int i = (int)std::floor(d.dot(Q.U) / Cell), j = (int)std::floor(d.dot(Q.V) / Cell);
+						return t.solid(i, j) ? first[o] + (t.touched ? labels[slot[o]][(size_t)j * t.w + i] : 0) : -1;
+					};
+					const V3 d = P.at(u, v, 0.5 * P.thick) - Q.origin;
+					const double far = 0.9 * P.thick + 6, x = d.dot(Q.U), y = d.dot(Q.V), z = -d.dot(Q.N);
+					if (x < -far || y < -far || z < -far || x > Q.width + far || y > t.h * Cell + far || z > Q.thick + far) continue;
+					int by = -1;
+					for (const double w : { -1.0, 0.25 * P.thick, 0.5 * P.thick, 0.75 * P.thick, P.thick + 1 })
+						for (const V2 side : { V2{ 0, 0 }, V2{ -3, 0 }, V2{ 3, 0 }, V2{ 0, -3 }, V2{ 0, 3 } })
+							if (by < 0) by = partOf(u + side.x, v + side.y, w);
+					if (by >= 0) touches[k].push_back({ by, u, v });
+				}
+			}
+		};
+		/** Whether what it lies against holds it: on both sides of its middle, or with about half of its length built in. */
+		const auto gripped = [&](size_t k)
+		{
+			const Part& q = parts[k];
+			double u0 = 1e18, u1 = -1e18, v0 = 1e18, v1 = -1e18; int n = 0;
+			for (const Touch& t : touches[k])
+				if (parts[t.by].stands) { ++n; u0 = std::min(u0, t.u); u1 = std::max(u1, t.u); v0 = std::min(v0, t.v); v1 = std::max(v1, t.v); }
+			if (!n || q.u < u0 - 3 || q.u > u1 + 3) return false;
+			const double mv = 0.1 * (q.v1 - q.v0) + 3;
+			return slabs[q.panel].panel->N.z < 0.9 || (q.v > v0 - mv && q.v < v1 + mv);
+		};
 		const auto stands = [&](size_t k)
 		{
 			const Part& q = parts[k];
@@ -2049,6 +2104,11 @@ namespace village
 				u0 = std::min(u0, h.at.x); u1 = std::max(u1, h.at.x); v0 = std::min(v0, h.at.y); v1 = std::max(v1, h.at.y);
 			}
 			if (P.kind == Kind::Floor && P.grounded) return true;                // it lies on the earth
+			if (P.kind == Kind::Trim || (P.kind == Kind::Prop && !q.ground))
+			{
+				if (!asked[k]) ask(k);
+				if (asked[k] == 2) return gripped(k);
+			}
 			switch (P.kind)
 			{
 			case Kind::Wall: case Kind::Chimney: case Kind::Garden: return load * 0.6 + q.ground * 0.5 >= area;

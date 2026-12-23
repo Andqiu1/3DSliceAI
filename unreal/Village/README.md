@@ -69,7 +69,9 @@ The test walks each map on foot, as a person 56 cm wide who can climb a step of 
 
 ## How things break
 
-A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or boards. A blow asks a small network where cracks run. The network learned that from a simulation on the graphics card (`texsynth/panel.py`): a thin panel of points and beams that bends, cracks and throws pieces out. `VillageBreak.cpp` then cuts along those cracks. Afterwards every part that lost its support comes down too. Masonry reaches only a short way over nothing: 36 cm without mortar and 56 to 68 cm with it when one side holds it, and at most 0.9 m and 2.5 to 2.8 m between two sides that both stand, as an arch would (`overhang` in `VillageBreak.cpp`). What breaks off is a solid body that falls, lands with a sound and a puff of dust, and stays where it lies.
+A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or boards. A blow asks a small network where cracks run. The network learned that from a simulation on the graphics card (`texsynth/panel.py`): a thin panel of points and beams that bends, cracks and throws pieces out. `VillageBreak.cpp` then cuts along those cracks. Afterwards every part that lost its support comes down too. Masonry reaches only a short way over nothing: 36 cm without mortar and 56 to 68 cm with it when one side holds it, and at most 0.9 m and 2.5 to 2.8 m between two sides that both stand, as an arch would (`overhang` in `VillageBreak.cpp`). What breaks off is a solid body that falls, lands with a sound and a puff of dust, and stays where it lies. A piece passes through the wall it was knocked out of until it has left it, but through nothing else (`IsClearOfWall` in `VillageActor.cpp`).
+
+A lintel, a sill or a shelf stays up only while solid cells touch it on both sides of its middle (`gripped` in `VillageBreak.cpp`), so a stub that sticks out of a wall by more than half falls.
 
 Everything breaks, except the earth itself. Fences stand on posts, so a rail comes down when a post it is nailed to is gone. Ground floors lie on the earth, and what is struck out of them jumps up.
 
@@ -81,7 +83,7 @@ Everything breaks, except the earth itself. Fences stand on posts, so a rail com
 | Planks, beams | split along the grain with long splinters; an axe works best |
 | Rotten wood | crumbles into blocks; brown rot cracks wood across the grain as well as along it |
 | Trees | see below |
-| Doors, shutters | split like planks; when a third is gone, or after a few hard blows, the hinges give and the rest falls. About one door in seven was left shut |
+| Doors, shutters | split like planks; when a third is gone, or after a few hard blows, the hinges give and the rest falls, and also when the wall at both hinges is gone. About one door in seven was left shut |
 
 What a break lays open is not the weathered outside again. A brick is baked clay with grit and small stones in it, with a paler skin of mortar where a neighbour sat. Cut stone shows grey, sandy or dark rock. Both come from the rock texture, coloured in the material.
 
@@ -91,7 +93,7 @@ What a break lays open is not the weathered outside again. A brick is baked clay
 
 **Rubble from long ago** is as real as what you break yourself. What fell while the village decayed is drawn house by house, since most of it is never touched, but each piece has its weight and its shape. The first time you take, push, kick or strike one it becomes a loose piece like any other (`WakeRest` in `VillageActor.cpp`).
 
-**The player** has a body. Falling pieces bounce off it, which is felt and heard, and small rubble is pushed aside by the feet. If a wall or a door comes to stand where the player is, the game moves them out by the shortest way, or back to the last place with room (`KeepFree` in `VillageGame.cpp`).
+**The player** has a body. Falling pieces bounce off it, which is felt and heard, and small rubble is pushed aside by the feet. If a wall or a door comes to stand where the player is, the game moves them out by the shortest way, or back to the last place with room (`KeepFree` in `VillageGame.cpp`). A loose piece under the player's feet is brought to rest (`TickFooting` in `VillageActor.cpp`), so that it does not carry, turn or throw them.
 
 **The mouse** is held in the middle of the window while one plays (`VillageMouse.cpp`). The game reads how far the mouse moves, not where its cursor is, so the hidden cursor can stay in a square of two pixels and never reaches the taskbar or another window. Unreal alone opens that hold to the whole window at every click, and Windows can drop it too, so the game looks in every frame and takes it again. The menu, Alt+Tab and the title bar give the mouse back. This is for Windows; on a Mac the system itself holds a hidden cursor still.
 
@@ -173,9 +175,11 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public tree_test.cpp  ..\Source\Vill
 
 `structure_test.cpp`, compiled like `break_test.cpp`, checks what the SDK builds with this code: single walls, houses on their own and things put together from parts.
 
+`glitch_test.cpp`, compiled like `break_test.cpp`, counts what looks wrong: faces of two parts in one plane, which flicker, open shutters inside their wall, and broken pieces that stay in the air. `glitch_test 1 8` tests villages 1 to 8 and ends with `good` or `BAD`; `glitch_test 3 3 list` names every case in village 3.
+
 `plan_test 100 201` tests villages 201 to 300, and `break_test seed 3` and `tree_test seed 3` test village 3, so several can run side by side. `break_test` also takes the posts of every fence away and strikes every ground floor; `tree_test` fells every tree.
 
-With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` opens the menu while the first village loads, then asks for another village after 8 seconds, while the first one's textures are still being made. The loading screen is saved as `loading.png`. `-VillageRounds=5` tours five villages in a row and logs the memory in use. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
+With `-VillageTour` the game plays itself: it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` opens the menu while the first village loads, then asks for another village after 8 seconds, while the first one's textures are still being made. The loading screen is saved as `loading.png`. `-VillageRounds=5` tours five villages in a row and logs the memory in use. `-VillageDeeds` tries out what one can do; two of its deeds, `-VillageDeed=clip+footing -VillageOnlyDeeds`, count loose pieces that reach into something and measure how steadily one stands on them. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
 
 With `-VillageTour -VillageFaces` it stands before one wall, roof and floor of each kind without striking and takes pictures head-on and aslant, in about a minute.
 

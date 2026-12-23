@@ -146,6 +146,10 @@ public:
 	int32 NumRests() const;
 	/** For tests: lets a heavy piece of a wall fall on a place. */
 	bool DropOn(const FVector& At, double Side);
+	/** A view of an open shutter of a house, from before its wall. */
+	bool FindShutter(int32 House, int32 Skip, double Distance, FTransform& View) const;
+	/** How many loose pieces reach into another one, and how many into a part of the village; -1 while something is being worked out. */
+	void CountClipping(int32& Each, int32& Built) const;
 
 	virtual void Tick(float DeltaTime) override;
 
@@ -167,6 +171,7 @@ private:
 		double Volume = 0.0, Still = 0.0, Born = 0.0, Knock = 0.0;
 		FVector Speed = FVector::ZeroVector;       // a frame ago: a sudden change is a knock against something
 		bool bFrozen = false, bThrough = false;
+		bool bUnderfoot = false;                   // the person stands on it, or did until a moment ago: their shell does not push it
 		bool bPassing = false;                     // the person may pass through it until they are clear of it
 	};
 	/** A door on its way, in a part of its own.  At rest it belongs to its house. */
@@ -248,6 +253,11 @@ private:
 	bool BodyOfPerson(FVector& At, float& Radius, float& HalfHeight) const;
 	mutable FVillageGrip Felt;
 	double HeldAt = 0.0;
+	/** The loose piece the person stands on is brought to rest, so that it does not carry, turn or throw them. */
+	void TickFooting(float DeltaTime);
+	int32 Underfoot = INDEX_NONE;
+	double Steady = 0.0;                        // how long it has hardly moved
+	bool IsClearOfWall(const FPiece& Q, float DeltaTime) const;
 	void Hold(int32 Index);
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> CrumbPart;
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> DustPart;

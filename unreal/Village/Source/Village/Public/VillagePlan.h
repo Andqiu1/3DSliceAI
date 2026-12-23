@@ -101,6 +101,9 @@ namespace village
 
 		V3 at(double u, double v, double w = 0) const { return origin + U * u + V * v - N * w; }
 		VILLAGE_API double topAt(double u) const;
+		/** A door or shutter stands open by `a`.  Its hinge line runs along the face that looks at the wall when it is open, so that it
+		 *  never reaches into the wall it swings against. */
+		void openTo(double a) { open = a; U = shut * std::cos(a) + swing * std::sin(a); N = swing * std::cos(a) - shut * std::sin(a); }
 	};
 
 	/** Panel `held` rests on panel `by` at a place given in both panels' (u, v). */
