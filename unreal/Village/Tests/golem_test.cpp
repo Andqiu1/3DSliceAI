@@ -99,7 +99,10 @@ static int bodies()
 		check(kinds.size() == 20, "two are alike", k, (double)kinds.size());
 		std::printf("%-12s %.0f to %.0f cm, up to %zu triangles (%zu from far off), made in %.1f ms at most\n", nameOf((Stock)k), low, high, most, plain, ms);
 	}
-	for (int m = 0; m < NumMaterials; ++m) check((stockOf((Material)m) == Stock::Count) == (stuffOf((Material)m).family == Family::Earth), "a material without an account", m);
+	// Earth is worth nothing, and so is what only lies on something: asphalt, carpet, linoleum, leather.  In the other kinds of places
+	// metal and glass have no account either, for the golems' networks know the village's eleven.
+	const auto worthless = [](Material m) { return stuffOf(m).family == Family::Earth || m == SheetMetal || m == CorrugatedIron || m == RustyMetal || m == Glass; };
+	for (int m = 0; m < NumMaterials; ++m) check((stockOf((Material)m) == Stock::Count) == worthless((Material)m), "a material in the wrong account, or one without", m);
 	return problems;
 }
 

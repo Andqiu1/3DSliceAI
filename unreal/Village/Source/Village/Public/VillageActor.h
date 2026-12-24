@@ -20,6 +20,40 @@ class UTexture2DArray;
 UENUM(BlueprintType)
 enum class EVillageTool : uint8 { Hammer, Pickaxe, Axe, Hands };
 
+/** What kind of place a seed is made into: the kinds of village::Place, in their order. */
+UENUM(BlueprintType)
+enum class EVillagePlace : uint8 { Village, Offices };
+
+/** A world: the kind of place, and the number it is made from.  It goes wherever a world is named: built, gone back to, kept under. */
+struct FVillageKey
+{
+	EVillagePlace Place = EVillagePlace::Village;
+	int64 Seed = 1;
+	bool operator==(const FVillageKey& Other) const { return Place == Other.Place && Seed == Other.Seed; }
+	bool operator!=(const FVillageKey& Other) const { return !(*this == Other); }
+	/** For the names of what is kept.  A village's is its seed alone, as it was before there were other places ("12"); the others
+	 *  put their kind before it ("offices_12"). */
+	FString Name() const { return Place == EVillagePlace::Village ? FString::Printf(TEXT("%lld"), Seed) : FString::Printf(TEXT("%hs_%lld"), village::nameOf((village::Place)Place), Seed); }
+};
+
+/** The words of a kind of place, for every text a player reads about it. */
+struct FVillageWords
+{
+	const TCHAR* Noun;                 // "village": this village, the free village
+	const TCHAR* A;                    // "A village": the button that chooses it
+	const TCHAR* Called;               // "Village": before its number
+	const TCHAR* Abandoned;            // "Abandoned village": its title while it has no name yet
+	const TCHAR* Houses;               // "houses": what is built in it
+	const TCHAR* Wall;                 // "garden wall": a wall that stands by itself, as a job of the wrecking day
+	const TCHAR* Loose;                // "loose bricks": what hands pull out of its walls
+	const TCHAR* Stuffs;               // "stones, bricks and boards": what its textures are of
+	const TCHAR* InOne;                // "" in a village, " in an office park": after "Your first day", as the best days are kept kind by kind
+	const TCHAR* Anywhere;             // "anywhere", "in any office park": where the best day of all places of the kind was
+};
+VILLAGE_API const FVillageWords& VillageWords(EVillagePlace Kind);
+/** A stuff as a text begins with it: "Sheet metal". */
+VILLAGE_API FString VillageStuffName(uint8 Stuff);
+
 struct FVillageWorld;
 struct FVillageNews;
 
@@ -44,6 +78,10 @@ public:
 
 	/** The number the whole village comes from: its land, lanes, houses, decay and textures. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") int64 Seed = 1;
+	/** What kind of place the seed is made into: a village, unless somebody says otherwise. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") EVillagePlace PlaceKind = EVillagePlace::Village;
+	/** Both together: the world that stands here or is being made. */
+	FVillageKey GetKey() const { return { PlaceKind, Seed }; }
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> Material;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> GroundMaterial;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Village") TObjectPtr<UMaterialInterface> CrumbMaterial;
@@ -66,6 +104,8 @@ public:
 
 	/** Makes the village of a seed, in place of the one that is there. */
 	UFUNCTION(BlueprintCallable, Category = "Village") void Build(int64 NewSeed);
+	/** The same for a kind of place, which is the actor's from then on.  Build(seed) alone keeps the kind it has. */
+	UFUNCTION(BlueprintCallable, Category = "Village") void BuildPlace(EVillagePlace NewPlace, int64 NewSeed);
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsReady() const { return bReady; }
 	/** The village stands and all of its textures are there: until then one looks at a loading screen. */
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsLoading() const;
@@ -150,8 +190,9 @@ public:
 	bool IsGiven(int32 Piece) const { return Pieces.IsValidIndex(Piece) && Pieces[Piece].bGiven; }
 	double GetBrokenKg() const { return BrokenKg; }
 	double StandingKg(const TArray<int32>& Panels) const;
-	/** Its houses and garden walls. */
-	struct FSite { FString Name; FVector Middle = FVector::ZeroVector, Door = FVector::ZeroVector; TArray<int32> Panels; double Kg = 0.0; uint8 Stock = 0; bool bHouse = false; };
+	/** Its houses and garden walls.  Where a building stands on a frame, the columns that stand on the ground: one of them cut brings down what it carried. */
+	struct FColumn { int32 Panel = INDEX_NONE; FVector At = FVector::ZeroVector; double Kg = 0.0; };
+	struct FSite { FString Name; FVector Middle = FVector::ZeroVector, Door = FVector::ZeroVector; TArray<int32> Panels; TArray<FColumn> Columns; double Kg = 0.0; uint8 Stock = 0; bool bHouse = false; };
 	void GetSites(TArray<FSite>& Out) const;
 	FVector GetSquare() const;
 	/** So many kilograms of a stuff fall in pieces from here: a golem that was smashed. */
@@ -168,8 +209,12 @@ public:
 	void MoveTaken(int32 Piece, const FTransform& Middle);
 	void PutDown(int32 Piece, const FVector& Speed);
 	void FindFalling(TArray<FVector>& Out) const;
-	/** Takes a loose thing out of the world, the one in the hands if there is one.  What it weighed, and what it was of. */
-	double Remove(const FVillageGrip& Grip, uint8& Of);
+	/** Takes a loose thing out of the world, the one in the hands if there is one.  What it weighed, and what it was of.
+	 *  `bCleared` tells that it was of a stuff of another kind of place that no account takes: it is gone all the same, so that it
+	 *  does not lie about for ever, and nothing is to be credited for it.  A village's earth and straw stay where they lie, for 0 kg. */
+	double Remove(const FVillageGrip& Grip, uint8& Of, bool& bCleared);
+	/** Whether Remove would only clear that thing away, for nothing: so that nobody is promised the bank for it. */
+	bool IsWorthNothing(const FVillageGrip& Grip) const;
 
 	/** Whether a body fits in somewhere.  Given `Out`, loose pieces in its way are told to let it through, and `Out` gets the way out of the walls it is in. */
 	bool MakeRoom(const FVector& At, float Radius, float HalfHeight, FVector* Out, FString* What = nullptr);
@@ -188,8 +233,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Village") double GetPlaceMs() const { return PlaceMs; }
 	/** For tests and pictures: a place in front of the middle of a wall of a building, and the way to look at it. */
 	UFUNCTION(BlueprintCallable, Category = "Village") FTransform GetViewOf(int32 Building, int32 Wall, double Distance) const;
-	/** A place to stand before some part of a kind and a front material (any if below 0); and one inside a house. */
-	bool FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View) const;
+	/** A place to stand before some part of a kind and a front material (any if below 0), with `MostAbove` one where the eyes are
+	    at most so far above the ground; and one inside a house. */
+	bool FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View, double MostAbove = 0.0) const;
 	/** How finely the height maps are followed (the materials' "Steps"), and a number of the walls' material for tests. */
 	void SetDepthSteps(int32 Steps);
 	/** Ways a player should be able to walk, for testing: in at every door, up every stair, along every lane.  Points on the ground. */
@@ -258,6 +304,9 @@ private:
 		double Bump = -9.0;
 		FVector Origin = FVector::ZeroVector;      // where its zero lay when it was still in the wall
 		double Volume = 0.0, Still = 0.0, Born = 0.0, Knock = 0.0;
+		FVector RestAt = FVector::ZeroVector;      // where it was when it last left its place or turned,
+		FQuat RestTurn = FQuat::Identity;          // how it lay then,
+		double Rested = 0.0;                       // and for how long it has stayed so: see TickActor on pieces that tremble
 		FVector Speed = FVector::ZeroVector;       // a frame ago: a sudden change is a knock against something
 		bool bFrozen = false, bThrough = false;
 		bool bUnderfoot = false;                   // the person stands on it, or did until a moment ago: their shell does not push it
@@ -392,6 +441,8 @@ private:
 	TSharedPtr<FTextureWork, ESPMode::ThreadSafe> TextureWork;
 	TArray<UE::Tasks::FTask> Stopping;          // threads of the seed before, which finish the part they are at
 	int32 TexturesDone = 0, TexturesDue = 0;    // both 0 without networks
+	uint64 TexturesToMake = 0;                  // a bit for every slice that is due and that no thread has been given yet
+	bool bPlanTextures = false;                 // the plan has been asked what the place is made of beside the village's materials
 	void StartTextures();
 	void MakeTextures();
 	void TickTextures();
@@ -404,6 +455,7 @@ private:
 	void RemovePiece(int32 Index);
 	void Freeze(int32 Index, bool bOn);
 	bool PushApart(int32 I);
+	bool PushOut(int32 I);
 	void WakeOn(const FBox& Was);                 // what lay on something that has gone or changed moves again
 	void TickCrumbs(float DeltaTime);
 	void TickDust(float DeltaTime);

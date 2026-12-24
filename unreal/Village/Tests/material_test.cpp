@@ -20,7 +20,10 @@
 using namespace village;
 
 static const char* Names[NumMaterials] = { "OldBrick", "RedBrick", "Ashlar", "ClayPlaster", "GreyPlaster", "ClayTile", "SlateTile", "Cobble", "FloorPlanks", "PaintedPlanks", "Pine",
-	"RottenWood", "Trail", "Soil", "DryGrass", "Rock", "MossyStone", "MossyAshlar", "FieldStone", "GreyStone", "MossyBrick", "WhiteBrick" };
+	"RottenWood", "Trail", "Soil", "DryGrass", "Rock", "MossyStone", "MossyAshlar", "FieldStone", "GreyStone", "MossyBrick", "WhiteBrick",
+	// the stuffs of the other kinds of places
+	"Concrete", "StainedConcrete", "PaintedConcrete", "Asphalt", "Paving", "WarmPlaster", "Carpet", "Linoleum", "Terrazzo", "FloorTile", "Laminate",
+	"Veneer", "GreyVeneer", "Leather", "SheetMetal", "CorrugatedIron", "RustyMetal", "Glass" };
 static const char* Families[] = { "brick", "stone", "plaster", "tile", "wood", "rotten", "earth" };
 static const char* Tools[] = { "hammer", "pickaxe", "axe" };
 
@@ -45,6 +48,7 @@ static void check(bool ok, const char* what, double a = 0, double b = 0)
 struct Build { const char* name; std::vector<Panel> panels; int at; };
 
 static bool woody(Family f) { return f == Family::Wood || f == Family::Rotten; }
+static bool metal(Material m) { return m == SheetMetal || m == CorrugatedIron || m == RustyMetal; }
 static Panel upright(double x, double y, double width, double height, double thick, Material of)
 {
 	Panel p; p.origin = { x, y, 0 }; p.U = { 1, 0, 0 }; p.V = { 0, 0, 1 }; p.N = { 0, -1, 0 };
@@ -55,6 +59,11 @@ static std::vector<Build> buildsOf(Material m)
 {
 	const Family f = stuffOf(m).family;
 	std::vector<Build> out;
+	if (metal(m))
+	{                                                                // a sheet, and the side of a cabinet: nothing is plastered with it
+		out.push_back({ "sheet", { upright(0, 0, 400, 280, 8, m) }, 0 });
+		return out;
+	}
 	Panel wall = upright(0, 0, 400, 280, woody(f) ? 8 : f == Family::Plaster ? 32 : 36, m);
 	wall.grainAlongU = 0;
 	if (f == Family::Plaster) { wall.back = GreyPlaster; wall.core = OldBrick; }
@@ -106,13 +115,13 @@ static int settle(Standing& t, std::vector<Piece>* pieces = nullptr)
 	return gone;
 }
 
-/** What a break through the middle of it shows: a material, or 30 for the inside of sandstone, 31 for that of brick and 32 for that of
- *  the oldest stones (SKIN in unreal/setup_village.py). */
+/** What a break through the middle of it shows: a material, or the inside of sandstone, that of brick or that of the oldest stones,
+ *  which have numbers of their own (ShownSandstone and the two after it; SKIN in unreal/setup_village.py). */
 static int insideOf(const Panel& p)
 {
 	const Material m = p.core;
-	if (m == Rock) return p.front == Ashlar || p.front == MossyAshlar ? 30 : m;
-	return m == RedBrick || m == WhiteBrick || m == MossyBrick ? 31 : m == OldBrick || m == MossyStone || m == GreyStone || m == FieldStone ? 32 : m;
+	if (m == Rock) return p.front == Ashlar || p.front == MossyAshlar ? ShownSandstone : m;
+	return m == RedBrick || m == WhiteBrick || m == MossyBrick ? ShownClay : m == OldBrick || m == MossyStone || m == GreyStone || m == FieldStone ? ShownGreyStone : m;
 }
 
 /** The surface of a slab: whole, of the right stuff, and its texture as large as the material's. */
@@ -171,11 +180,51 @@ int main(int argc, char** argv)
 		};
 	}
 	constexpr int Places = 4;
+	const auto verdict = [&]
+	{
+		const auto first = said.lower_bound(Names[current]);
+		return first == said.end() || first->compare(0, strlen(Names[current]), Names[current]) ? "good" : "FAILED";
+	};
 	for (current = 0; current < NumMaterials; ++current)
 	{
 		const Material m = (Material)current;
 		const Stuff& stuff = stuffOf(m);
 		std::string line;
+		if (m == Glass)
+		{
+			// A pane does not chip: a tap leaves it whole, any firm blow takes all of it, in shards.
+			const Build b{ "pane", { upright(0, 0, 160, 120, 4, Glass) }, 0 };
+			{
+				auto t = stand(b, 11);
+				check(settle(*t) == 0, "it falls before anybody strikes it");
+				checkMesh(t->s.slabs[0], false);
+			}
+			int shards = 0;
+			for (int tool = 0; tool < 3; ++tool)
+			{
+				auto t = stand(b, 100 + tool);
+				Slab& s = t->s.slabs[0];
+				const int before = s.solids;
+				Outcome tap, blow;
+				t->s.strike(0, 60, 70, false, (Tool)tool, 0.4, 0.15, 900, net, tap);
+				check(s.solids == before && tap.pieces.empty(), "a light tap breaks a pane", before - s.solids);
+				t->s.strike(0, 60, 70, tool == 1, (Tool)tool, 0.4, 1.0, 901, net, blow);
+				check(s.solids == 0, "a firm blow leaves glass in its frame", s.solids);
+				check(blow.gone == before, "cells that left it and cells counted", before, blow.gone);
+				check(blow.pieces.size() >= 3 && blow.pieces.size() <= 14, "a pane does not break into a handful of shards", (double)blow.pieces.size());
+				int cells = 0;
+				for (const Piece& q : blow.pieces) { cells += q.slab->solids; checkMesh(*q.slab, true); check(q.speed > 0, "a shard that is not thrown"); }
+				check(cells > 0.8 * before && cells <= before, "shards that are not the pane", cells, before);
+				shards += (int)blow.pieces.size();
+			}
+			{
+				uint64_t prints[2];
+				for (uint64_t& h : prints) { auto t = stand(b, 5); Outcome o; t->s.strike(0, 80, 60, false, Tool::Hammer, 0.4, 1.8, 3, net, o); h = hashOf(printOf(t->s), o.pieces.size(), o.pieces.empty() ? 0 : (uint64_t)o.pieces[0].slab->solids); }
+				check(prints[0] == prints[1], "the same blow does something else the second time");
+			}
+			say("%s %s (%s); pane: a tap leaves it whole, a firm blow takes all of it, in %.0f shards", verdict(), Names[current], Families[(int)stuff.family], shards / 3.0);
+			continue;
+		}
 		for (const Build& b : buildsOf(m))
 		{
 			const Panel& P = b.panels[b.at];
@@ -292,7 +341,7 @@ int main(int argc, char** argv)
 			if (units) { snprintf(part, sizeof part, ", %.0f%% of its breaks in joints (%.0f%% by chance)", 100 * share, 100 * chance); line += part; }
 			if (inner.family == Family::Wood || inner.family == Family::Rotten) { snprintf(part, sizeof part, ", pieces %.1f times as long as wide", grain); line += part; }
 		}
-		say("%s %s (%s)%s", said.empty() || said.lower_bound(Names[current]) == said.end() || said.lower_bound(Names[current])->compare(0, strlen(Names[current]), Names[current]) ? "good" : "FAILED", Names[current], Families[(int)stuff.family], line.c_str());
+		say("%s %s (%s)%s", verdict(), Names[current], Families[(int)stuff.family], line.c_str());
 	}
 	say("END %d problems", failures);
 	return failures != 0;

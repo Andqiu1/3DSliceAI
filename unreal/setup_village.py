@@ -5,7 +5,8 @@ It makes, in /Game/Village:
   M_Village        walls, roofs, floors and everything broken off them, read from two texture arrays.  The vertex colour
                    says which texture (red), how much sky a place sees (green), whether it is a fresh break (blue) and
                    whether it is a crack (alpha)
-  M_VillageGround  the land: cobbles, trail, dry grass and bare rock by the vertex colour, soil where none of them lies
+  M_VillageGround  the land: cobbles, trail, dry grass and bare rock by the vertex colour, soil where none of them lies.  In
+                   another kind of place other stuffs lie in their stead, which the parameters Covers and Rules say
   M_VillagePlant   grass and leaves on cards, cut out by the picture T_VillagePlants, coloured by the vertices
   M_VillageTool, M_VillageCrumb   colours straight from the vertices, no textures
   M_VillageDust    soft puffs of dust that a blow throws up
@@ -134,25 +135,37 @@ def to_surface(mat, x, y, e, out=""):
 
 # ---- the height map as real depth ------------------------------------------------------------------------------------
 
+SLICES = 40                            # village::NumMaterials: the texture arrays have a slice for each of them, made or not
+
+
 def depths():
-    """For every material number, how deep its height map reaches, in textures, and how its stones are laid: from VillageData/textures.json."""
+    """For every material number, how deep its height map reaches, in textures, and how its stones are laid: from VillageData/textures.json,
+    and for the stuffs of the other kinds of places from town.json beside it, where there is one (scripts/export_unreal_village.py writes
+    both).  A material that neither of them has is flat and has no joints."""
     path = found("VillageData/textures.json", "Plugins/SliceKit/Data/VillageData/textures.json")
     made = json.load(open(path))["materials"]
-    deep = [m["relief"] / 1024.0 for m in made]
-    rock = deep[15]
-    units = [m["units"] for m in made] + [[0, 0, 0, 0]] * 32
-    vary = [m.get("vary", 0) for m in made] + [0] * 32
-    photo = [1 if m.get("photo") else 0 for m in made] + [0] * 32
-    return len(deep), ", ".join(f"{d:.4f}" for d in (deep + [rock] * 32)[:32]), ", ".join("float4(%g, %g, %.6f, %g)" % tuple(u) for u in units[:32]), \
-        ", ".join("float2(%g, %g)" % (v, p) for v, p in zip(vary[:32], photo[:32]))
+    town = os.path.join(os.path.dirname(path), "town.json")
+    if os.path.exists(town):
+        for m in json.load(open(town))["materials"]:
+            at = m.get("slice", len(made))             # its number among the materials: they follow the village's
+            made += [{}] * (at + 1 - len(made))
+            made[at] = m
+    if len(made) > SLICES:
+        raise RuntimeError(f"textures.json and town.json reach material {len(made) - 1}, and the materials made here have room for {SLICES}")
+    # One place more than there are materials: what a break shows has numbers of its own, far above, and is laid like nothing.
+    made += [{}] * (SLICES + 1 - len(made))
+    # A pattern printed on one sheet or woven into it has a lattice, on which the network drew it, but no units: none has a tone of its own.
+    units = [[0, 0, 0, 0] if m.get("print") else m.get("units", [0, 0, 0, 0]) for m in made]
+    return ", ".join("%.4f" % (m.get("relief", 0) / 1024.0) for m in made[:SLICES]), ", ".join("float4(%g, %g, %.6f, %g)" % tuple(u) for u in units), \
+        ", ".join("float2(%g, %g)" % (m.get("vary", 0), 1 if m.get("photo") else 0) for m in made)
 
 
-SLICES, DEPTHS, UNITS, LAID = depths()
+DEPTHS, UNITS, LAID = depths()
 # The line of sight is followed into the height map until it meets the surface (parallax occlusion mapping), then a second
 # line from there towards the sun tells whether a stone beside it throws its shadow there.  It gives the place in the
 # texture that is seen (x, y), its height (z) and how much sun it gets (w).  Far off it fades into the plain normal map.
 DEPTH = """
-static const float Deeps[32] = { %s };
+static const float Deeps[40] = { %s };
 float2 dx = ddx(Uv), dy = ddy(Uv);
 float mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy)) * 1048576.0 + 1e-9));
 float slice = %s, deep = Deeps[(int)slice] * Much * saturate((1700.0 - Far) / 700.0) * (%s);
@@ -212,7 +225,7 @@ def depth_node(m, x, y, slice_code, share, colors, uv, inputs):
 MOSS = """
 float id = round(Vc.r * 255.0), damp = Vc.a < 0.9 ? Vc.a / 0.8 : 0.0;
 float twin = id == 0.0 || id == 19.0 ? 16.0 : id == 2.0 ? 17.0 : id == 1.0 ? 20.0 : -1.0;
-if (damp <= 0.0 || Vc.b > 0.6) return 0.0;
+if (damp <= 0.0 || Vc.b > 0.6 || id == 28.0 || id == 29.0 || (id >= 32.0 && id <= 39.0)) return 0.0;      // nothing grows on carpet, linoleum, laminate, veneer, leather, metal or glass, however damp the plan says a part is
 if (id == 3.0 || id == 4.0) return float2(-1.0, 0.6 * smoothstep(0.4, 1.25, damp + 1.2 * (Big - 0.5) + 0.35 * (0.5 - At.z)));
 if (twin < 0.0 || twin >= %d.0) return float2(-1.0, saturate((1.5 * damp - (id == 5.0 ? 0.95 : 0.8) + 2.2 * (Big - 0.5) + 0.9 * (0.55 - At.z)) * 2.6));      // no double: it creeps out of the joints
 return float2(twin, saturate((1.75 * damp - (id == 1.0 ? 1.02 : id == 2.0 ? 0.70 : 0.42) + 1.9 * (Big - 0.5) + 0.35 * (0.5 - At.z)) * 3.5));
@@ -227,8 +240,8 @@ return c;
 # No two stones, tiles or boards are alike: x how light one is, y how warm, z and w how it leans.  It fades out towards its
 # joints, whose lines the network draws only about where the lattice has them, and where it gets smaller than a few pixels.
 CELL = """
-static const float4 Units[32] = { %s };
-static const float2 Laid[32] = { %s };                                     // how much the stones differ in length; 1 where they come from a photograph
+static const float4 Units[41] = { %s };
+static const float2 Laid[41] = { %s };                                     // how much the stones differ in length; 1 where they come from a photograph
 struct FJoint
 {
     // jointShift in VillageBreak.h
@@ -241,11 +254,11 @@ struct FJoint
     }
 } Joint;
 float id = round(Vc.r * 255.0);
-float4 u = Units[(int)min(id, 31.0)];
+float4 u = Units[(int)min(id, 40.0)];
 float2 at = u.w > 0.5 ? At.yx : At.xy;
 float2 cell = float2(0.5, u.y > 0.0 ? at.y * u.y + 0.61 : 0.5);
-float vary = Laid[(int)min(id, 31.0)].x;
-bool photo = Laid[(int)min(id, 31.0)].y > 0.5;
+float vary = Laid[(int)min(id, 40.0)].x;
+bool photo = Laid[(int)min(id, 40.0)].y > 0.5;
 float row = u.y > 0.0 ? floor(cell.y) : 0.0;
 if (vary > 0.0)
 {
@@ -279,6 +292,7 @@ return h * smoothstep(0.0, 0.10, min(edge.x, edge.y)) * saturate(1.6 - 3.0 * max
 DETAIL = CELL + """
 float near = saturate((1500.0 - Far) / 1000.0) * step(Vc.a, 0.9) * (photo && Vc.b < 0.9 ? 0.45 : 1.0);
 if (id >= 8.0 && id <= 11.0) near = 0.0;                                   // wood has its own grain
+if (id == 28.0 || id == 29.0 || (id >= 32.0 && id <= 39.0)) near = 0.0;     // and there is no stone in carpet, linoleum, laminate, veneer, leather, metal or glass
 float2 dx = ddx(Uv), dy = ddy(Uv);
 [branch] if (near <= 0.0) return float4(0.0, 0.0, 0.0, 0.0);
 float3 spot = float3(float2(-At.y, At.x) * 3.7 + frac(sin(float2(dot(float2(one, row), float2(45.164, 27.619)), dot(float2(one, row), float2(17.317, 63.121)))) * 24634.6345) * step(Vc.b, 0.6), 15.0);
@@ -290,7 +304,7 @@ SKIN = """
 static const float Colourful[23] = { 0.80, 0.62, 0.55, 0.78, 0.90, 0.74, 0.45, 0.70, 1.0, 0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.85, 0.85, 0.80, 0.75, 0.75, 0.60, 0.60 };
 float id = round(Vc.r * 255.0);
 float real = id <= 2.0 || id == 6.0 || (id >= 16.0 && id <= 21.0) ? 1.0 : 0.0;      // from a photograph
-if (id == 30.0) id = 16.0; else if (id == 31.0) id = 24.0; else if (id == 32.0) id = 25.0; else if (id >= 16.0) id += 1.0;      // below, 16 is the inside of sandstone, 24 that of brick, 25 that of old walls
+if (id == 253.0) id = 16.0; else if (id == 254.0) id = 24.0; else if (id == 255.0) id = 25.0; else if (id >= 22.0) id += 4.0; else if (id >= 16.0) id += 1.0;      // below, 16 is the inside of sandstone, 24 that of brick, 25 that of old walls, and the stuffs of the other kinds of places begin at 26
 float3 c = Tex.rgb;
 float h = At.z, big = saturate(1.6 * Big - 0.3);
 if (id == 3.0 || id == 4.0) c = lerp(id == 3.0 ? float3(0.375, 0.300, 0.228) : float3(0.295, 0.277, 0.238), c, 0.35);
@@ -330,7 +344,7 @@ else if (Moss.x < 0.0 && (id < 8.0 || id > 16.0)) c = lerp(c, lerp(float3(0.034,
 // Weather takes the colour out, and leaves each stone its own: some lighter, some warmer, with stains of rust and ochre.
 bool wood = id >= 8.0 && id <= 11.0, plaster = id == 3.0 || id == 4.0;
 float g = dot(c, float3(0.3, 0.55, 0.15));
-c = lerp(g.xxx, c, lerp(lerp(Colourful[(int)min(id, 22.0)], 1.0, 0.5 * fresh), 1.0, real));
+c = lerp(g.xxx, c, lerp(lerp(id >= 26.0 ? 1.0 : Colourful[(int)min(id, 22.0)], 1.0, 0.5 * fresh), 1.0, real));      // the stuffs of the other kinds of places keep their colours
 if (id == 5.0) c *= float3(1.0, 0.86, 0.66);                                // fired clay is orange: with less colour alone it turned pink
 if (id >= 24.0) real = 1.0;
 c *= 1.0 + (wood ? 0.18 : lerp(0.27, 0.12, real)) * Stone.x;
@@ -354,6 +368,17 @@ float filled = (id <= 2.0 || id == 17.0 || id == 18.0 || id == 20.0 || id == 22.
 c = lerp(c, float3(0.30, 0.272, 0.228) * (1.0 + 0.4 * Fine.x), 0.7 * hollow * filled);
 c *= (1.0 - lerp(0.40, 0.10, filled) * hollow) * (1.0 + 0.10 * ridge) * lerp(1.0, 0.52, (1.0 - At.w) * lerp(0.6, 1.0, deep) * (1.0 - 0.6 * filled));
 if (wood) c *= float3(1.0, 1.0, 0.90);
+// Glass is too dusty to see through, and it mirrors: the sky where one looks up along it, the dark far side of the street where one
+// looks level, and more of either the flatter one looks.  A face that looks into a room has no sky in it (the vertex's green says which:
+// Slab::lights in VillageBreak.cpp has to give such a face of a pane little), nor has an edge where it broke.
+if (id == 43.0)
+{
+    float3 front = normalize(Front), back = reflect(-Eye, front);
+    float glance = 1.0 - saturate(dot(Eye, front));
+    float3 sky = lerp(float3(0.80, 0.84, 0.88), float3(0.17, 0.30, 0.56), sqrt(max(back.z, 0.0)));      // the colours of SKY, with less light in them
+    sky = lerp(float3(0.16, 0.15, 0.13), 0.8 * sky, smoothstep(-0.05, 0.30, back.z));
+    c = lerp(c, sky, lerp(0.40, 0.85, glance * glance * sqrt(glance)) * smoothstep(0.45, 0.9, Vc.g) * (1.0 - fresh));
+}
 float crack = step(0.9, Vc.a);
 c *= 1.0 - 0.88 * crack;
 return float4(saturate(c), Vc.g * (1.0 - lerp(0.62, 0.35, filled) * hollow) * (1.0 - 0.7 * crack));
@@ -383,6 +408,37 @@ float b = saturate(0.5 + 0.5 * dot(N, B));
 return Rgb * float3(1.0, 0.80, 0.58) * (0.30 * b * b * Ao * Ao);
 """
 
+# How the stuffs of the other kinds of places take the light, from concrete (22) on in the order of village::Material: how rough each is
+# in the hollows of its height map (its heads are smoother, as in the village), and how bright its sheen, which is 0.28 on all that a
+# village is made of.  Nothing gets smoother than 0.42: below 0.4 Lumen follows a ray of its own for every pixel, and a front of windows
+# is many pixels.  Glass and bare sheet metal have the brightest sheen there is instead.
+TOWN = (
+    (0.88, 0.28),                      # concrete
+    (0.88, 0.28),                      # stained concrete
+    (0.76, 0.34),                      # painted concrete
+    (0.92, 0.24),                      # asphalt
+    (0.84, 0.28),                      # paving
+    (0.88, 0.28),                      # warm plaster
+    (1.00, 0.08),                      # carpet
+    (0.66, 0.42),                      # linoleum
+    (0.62, 0.50),                      # terrazzo
+    (0.62, 0.50),                      # floor tile
+    (0.64, 0.45),                      # laminate
+    (0.68, 0.40),                      # veneer
+    (0.68, 0.40),                      # grey veneer
+    (0.92, 0.16),                      # leather
+    (0.50, 1.00),                      # sheet metal
+    (0.62, 0.75),                      # corrugated iron
+    (0.84, 0.40),                      # rusty metal
+    (0.50, 1.00),                      # glass
+)
+GLOSS = """
+static const float2 Gloss[%d] = { %s };
+float id = round(Vc.r * 255.0);
+bool town = id >= 22.0 && id < %d.0;
+float2 own = Gloss[(int)clamp(id - 22.0, 0.0, %d.0)];
+""" % (len(TOWN), ", ".join("float2(%g, %g)" % t for t in TOWN), SLICES, len(TOWN) - 1)
+
 
 def make_skin(colors, normals):
     m = new_material("M_Village")
@@ -391,13 +447,15 @@ def make_skin(colors, normals):
     big = sample(m, -950, 550, "Colors", colors, True, far)
     col, bumps = texture_object(m, -1900, 0, "Colors", colors, True), texture_object(m, -1900, 300, "Normals", normals, False)
     # A fresh break is a small face: its own shape is modelled, so the texture on it is not as deep.
-    at = depth_node(m, -1100, -500, f"(round(Vc.r * 255.0) < {SLICES}.0 ? round(Vc.r * 255.0) : 15.0)", "step(Vc.a, 0.9) * (1.0 - (Vc.r > 0.118 ? 0.25 : 0.6) * Vc.b) * (abs(Vc.r * 255.0 - 3.5) < 0.7 ? 0.3 : 1.0)", col, uv, dict(Vc=(vc, "")))
+    at = depth_node(m, -1100, -500, f"(round(Vc.r * 255.0) < {SLICES}.0 ? round(Vc.r * 255.0) : 15.0)", "step(Vc.a, 0.9) * (1.0 - (Vc.r > 0.994 ? 0.25 : 0.6) * Vc.b) * (abs(Vc.r * 255.0 - 3.5) < 0.7 ? 0.3 : 1.0)", col, uv, dict(Vc=(vc, "")))
     moss = custom(m, "Moss", -900, 850, 2, MOSS % SLICES, Vc=(vc, ""), Big=(big, "A"), At=(at, ""))
     tex, nor = (custom(m, "Read" + n, -800, y, 4, READ % SLICES, Tex=(t, ""), Uv=(uv, ""), At=(at, ""), Vc=(vc, ""), Moss=(moss, "")) for n, t, y in (("Colour", col, 0), ("Normal", bumps, 300)))
     around = custom(m, "Around", -800, 150, 1, ROUND % SLICES, Col=(col, ""), Uv=(uv, ""), At=(at, ""), Vc=(vc, ""))
     stone = custom(m, "Stones", -900, 1000, 4, STONES, Vc=(vc, ""), At=(at, ""), Uv=(uv, ""))
     fine = custom(m, "Fine", -900, 1150, 4, DETAIL, Vc=(vc, ""), At=(at, ""), Uv=(uv, ""), Col=(col, ""), Nor=(bumps, ""), Far=(node(m, "PixelDepth", -1100, 1150), ""))
-    skin = custom(m, "Skin", -550, 0, 4, SKIN, Stone=(stone, ""), Fine=(fine, ""), Tex=(tex, ""), Big=(big, "A"), Vc=(vc, ""), Uv=(uv, ""), At=(at, ""), Round=(around, ""), Moss=(moss, ""))
+    # For glass: where a place is seen from and which way it faces, in the world.
+    skin = custom(m, "Skin", -550, 0, 4, SKIN, Stone=(stone, ""), Fine=(fine, ""), Tex=(tex, ""), Big=(big, "A"), Vc=(vc, ""), Uv=(uv, ""), At=(at, ""), Round=(around, ""), Moss=(moss, ""),
+                  Eye=(node(m, "CameraVectorWS", -800, 1450), ""), Front=(node(m, "VertexNormalWS", -800, 1550), ""))
     rgb, ao = node(m, "ComponentMask", -300, 0, r=True, g=True, b=True, a=False), node(m, "ComponentMask", -300, 150, r=False, g=False, b=False, a=True)
     connect(skin, "", rgb, "", "Input")
     connect(skin, "", ao, "", "Input")
@@ -409,19 +467,21 @@ def make_skin(colors, normals):
     side = math.hypot(towards[0], towards[1])
     back = to_surface(m, -800, 1300, node(m, "Constant3Vector", -1050, 1300, constant=unreal.LinearColor(-0.86 * towards[0] / side, -0.86 * towards[1] / side, -0.51, 0.0)))
     mel.connect_material_property(custom(m, "Bounce", -300, 900, 3, BOUNCE, N=(n, ""), B=(back, ""), Rgb=(rgb, ""), Ao=(ao, "")), "", P.MP_EMISSIVE_COLOR)
-    rough = custom(m, "Roughness", -550, 600, 1, "float id = round(Vc.r * 255.0); return (id == 6.0 ? 0.62 : id == 7.0 || id == 2.0 || id >= 15.0 ? 0.78 : 0.88) - 0.16 * At.z + 0.1 * Moss.y;", Vc=(vc, ""), At=(at, ""), Moss=(moss, ""))
+    rough = custom(m, "Roughness", -550, 600, 1, GLOSS + "return (town ? max(0.42, own.x - 0.16 * At.z) : (id == 6.0 ? 0.62 : id == 7.0 || id == 2.0 || id >= 15.0 ? 0.78 : 0.88) - 0.16 * At.z) + 0.1 * Moss.y;",
+                   Vc=(vc, ""), At=(at, ""), Moss=(moss, ""))
     mel.connect_material_property(rough, "", P.MP_ROUGHNESS)
-    mel.connect_material_property(node(m, "Constant", -300, 700, r=0.28), "", P.MP_SPECULAR)
+    mel.connect_material_property(custom(m, "Sheen", -300, 700, 1, GLOSS + "return town ? own.y : 0.28;", Vc=(vc, "")), "", P.MP_SPECULAR)
     finish(m)
     return m
 
 
 # ---- the land --------------------------------------------------------------------------------------------------------
 
-# The two covers that weigh most at a place, and how they share it: x and y their slices, z the second one's share.
+# The two covers that weigh most at a place, and how they share it: x and y their slices, z the second one's share.  Covers: the
+# slices the four of the vertex colour are drawn with, which are not the same stuffs in every kind of place; the fifth is soil.
 COVER = """
 float w[5] = { Vc.r, Vc.g, Vc.b * 0.95, Vc.a, saturate(1.0 - Vc.r - Vc.g - Vc.b - Vc.a) + 0.02 };
-float id[5] = { 7.0, 12.0, 14.0, 15.0, 13.0 };
+float id[5] = { Covers.x, Covers.y, Covers.z, Covers.w, 13.0 };
 int a = 0, b = 1;
 if (w[1] > w[0]) { a = 1; b = 0; }
 for (int i = 2; i < 5; ++i)
@@ -431,23 +491,26 @@ for (int i = 2; i < 5; ++i)
 }
 return float3(id[a], id[b], w[b] / max(1e-3, w[a] + w[b]));
 """
-# Whatever stands higher shows first: grass between the cobbles, soil in the hollows of a trail.
+# Whatever stands higher shows first: grass between the cobbles, soil in the hollows of a trail.  Three of the covers have rules of
+# their own, which go by a cover's place among the four and not by the number of a slice: the first has joints that fill with dirt,
+# the third is dry grass, the fourth bare rock.  Rules says which of the three hold (x, y, z), for in another kind of place
+# something else may lie there: asphalt has no joints.
 LAND = """
 float lead = (1.0 - Mix.z) * (0.35 + A.a), next = Mix.z * (0.35 + B.a), top = max(lead, next) - 0.09;
 float s = max(0.0, next - top) / max(1e-4, max(0.0, lead - top) + max(0.0, next - top));
 float big = saturate(1.6 * Big - 0.3);
 float3 ca = A.rgb, cb = B.rgb;
 float3 stone = lerp(float3(0.30, 0.29, 0.27), float3(0.42, 0.27, 0.13), smoothstep(0.35, 0.8, big));
-if (Mix.x == 15.0) ca = stone * (0.35 + 6.0 * dot(ca, float3(0.3, 0.55, 0.15)));
-if (Mix.y == 15.0) cb = stone * (0.35 + 6.0 * dot(cb, float3(0.3, 0.55, 0.15)));
+if (Mix.x == Covers.w && Rules.z > 0.5) ca = stone * (0.35 + 6.0 * dot(ca, float3(0.3, 0.55, 0.15)));
+if (Mix.y == Covers.w && Rules.z > 0.5) cb = stone * (0.35 + 6.0 * dot(cb, float3(0.3, 0.55, 0.15)));
 float3 straw = lerp(float3(0.30, 0.42, 0.13), float3(0.62, 0.62, 0.32), saturate(1.1 * big - 0.05));      // greener where it is damp
-if (Mix.x == 14.0) ca *= straw;
-if (Mix.y == 14.0) cb *= straw;
+if (Mix.x == Covers.z && Rules.y > 0.5) ca *= straw;
+if (Mix.y == Covers.z && Rules.y > 0.5) cb *= straw;
 float3 c = lerp(ca, cb, s) * lerp(0.70, 1.18, big);
 c = lerp(dot(c, float3(0.3, 0.55, 0.15)).xxx * float3(1.06, 1.0, 0.89), c, 0.6);               // sun and rain have bleached it
 float h = lerp(A.a, B.a, s);
 // Nobody has swept here for years: dirt fills the joints of the cobbles, in places up to their heads, and moss and weeds grow in it.
-float paved = Mix.x == 7.0 ? 1.0 - s : Mix.y == 7.0 ? s : 0.0;
+float paved = Rules.x < 0.5 ? 0.0 : Mix.x == Covers.x ? 1.0 - s : Mix.y == Covers.x ? s : 0.0;
 [branch] if (paved > 0.01)
 {
     float lies = smoothstep(0.32, 0.72, Big), fill = lerp(0.36, 0.74, lies), cover = paved * smoothstep(fill + 0.07, fill - 0.07, h);
@@ -463,11 +526,16 @@ return float4(saturate(c * (1.0 - 0.45 * hollow) * (1.0 + 0.14 * ridge) * lerp(0
 def make_ground(colors, normals):
     m = new_material("M_VillageGround")
     vc, uv = vertex_color(m, -1900, 300), node(m, "TextureCoordinate", -1900, 0)
-    mix = custom(m, "Cover", -1650, 300, 3, COVER, Vc=(vc, ""))
+    # The village's covers unless VillageActor says others for its kind of place: cobbles, trail, dry grass and rock, with all three rules.
+    slices, covers = node(m, "VectorParameter", -2400, 250, parameter_name="Covers", default_value=unreal.LinearColor(7.0, 12.0, 14.0, 15.0)), node(m, "AppendVector", -2150, 250)
+    connect(slices, "", covers, "A")
+    connect(slices, "A", covers, "B")
+    rules = node(m, "VectorParameter", -2400, 450, parameter_name="Rules", default_value=unreal.LinearColor(1.0, 1.0, 1.0, 0.0))
+    mix = custom(m, "Cover", -1650, 300, 3, COVER, Vc=(vc, ""), Covers=(covers, ""))
     col, bumps = texture_object(m, -2100, 600, "Colors", colors, True), texture_object(m, -2100, 800, "Normals", normals, False)
     small = custom(m, "Small", -1700, 0, 2, "return Uv / 2.6;", Uv=(uv, ""))
-    # The cover that weighs most gives the depth, which runs out where the next one takes over.
-    at = depth_node(m, -1450, -600, "Mix.x", "saturate(4.0 * (0.5 - Mix.z)) * (Mix.x == 14.0 ? 0.4 : 1.0)", col, small, dict(Mix=(mix, "")))
+    # The cover that weighs most gives the depth, which runs out where the next one takes over.  Grass is not as deep.
+    at = depth_node(m, -1450, -600, "Mix.x", "saturate(4.0 * (0.5 - Mix.z)) * (Mix.x == Covers.z && Rules.y > 0.5 ? 0.4 : 1.0)", col, small, dict(Mix=(mix, ""), Covers=(covers, ""), Rules=(rules, "")))
     far = custom(m, "Wide", -1350, 450, 3, "return float3(float2(Uv.x * 0.8 + Uv.y * 0.6, Uv.y * 0.8 - Uv.x * 0.6) / 23.0, 13.0);", Uv=(uv, ""))
     ta, tb, na, nb = (custom(m, n, -1050, y, 4, f"return Tex.SampleGrad(TexSampler, float3(At.xy, Mix.{k}), ddx(Uv), ddy(Uv));", Tex=(t, ""), At=(at, ""), Uv=(small, ""), Mix=(mix, ""))
                       for n, y, t, k in (("First", 0, col, "x"), ("Second", 250, col, "y"), ("FirstNormal", 500, bumps, "x"), ("SecondNormal", 750, bumps, "y")))
@@ -475,7 +543,7 @@ def make_ground(colors, normals):
                     " return lerp(Col.SampleLevel(ColSampler, float3(At.xy, Mix.x), max(mip + 1.0, 5.0)).a, Col.SampleLevel(ColSampler, float3(At.xy, Mix.y), max(mip + 1.0, 5.0)).a, Mix.z);",
                     Col=(col, ""), Uv=(small, ""), At=(at, ""), Mix=(mix, ""))
     big = sample(m, -1050, 1000, "Colors", colors, True, far)
-    land = custom(m, "Land", -650, 0, 4, LAND, A=(ta, ""), B=(tb, ""), Mix=(mix, ""), Big=(big, "A"), At=(at, ""), Round=(around, ""))
+    land = custom(m, "Land", -650, 0, 4, LAND, A=(ta, ""), B=(tb, ""), Mix=(mix, ""), Big=(big, "A"), At=(at, ""), Round=(around, ""), Covers=(covers, ""), Rules=(rules, ""))
     rgb, share = node(m, "ComponentMask", -400, 0, r=True, g=True, b=True, a=False), node(m, "ComponentMask", -400, 200, r=False, g=False, b=False, a=True)
     connect(land, "", rgb, "", "Input")
     connect(land, "", share, "", "Input")

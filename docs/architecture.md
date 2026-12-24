@@ -62,6 +62,7 @@ A blow on something thin, a wall, a roof or a floor, uses a third: `panelnet.py`
 | `models/fracture_net` | `train_fracture.py` | block demos (page and Unreal) |
 | `models/crack_net` | `train_cracks.py` | block demos |
 | `models/village/textures.pt` | `train_village.py` | village, SDK, "Real or game?" page |
+| `models/village/town.pt` | `train_village.py --names town` | the office park's 17 materials |
 | `models/village/panel.pt` | `train_panel.py` | village, SDK |
 | `models/village/golembody.bin`, then `golems.bin` | `train_golem_body.py`, then `train_golems.py` | village |
 
@@ -114,6 +115,8 @@ flowchart TB
 
 **The plan.** `Plan::make(seed)` lists everything that stands as a flat `Panel`: a wall, a roof, a floor, a door, a fence. The order of random draws decides the village, so one draw more or less changes every village after it.
 
+**Kinds of places.** A world is a kind of place and a seed (`FVillageKey`). `Settings::place` chooses the plan: `Place::Village`, or `Place::Offices`, for which `Plan::makeOffices` lays streets and raises blocks on concrete frames. Everything after the plan is the same code: cells, breaking, meshes, golems, the wrecking day. What differs is in tables: the words on the screen (`VillageWords`), the numbers of a wrecking day (`FVillageRush::NumbersOf`), the ground's four covers (`Covers` in the ground's material), the names of saved files. An office park has 18 materials of its own after the village's 22; their textures come from a second network, which a village never runs and whose slices a village's texture arrays do not have. Where that network is missing (`town.onnx`), the game does not offer the office park. A new kind of place is a new plan, a row in each table and, if it needs them, materials at the end of the list.
+
 **The cells.** `Structure` lays a grid of 4 cm cells over every panel (`Slab`). A cell is there or gone. Breaking, meshes, collision and weight all come from the cells.
 
 **The jobs.** All of that is worked out on another thread, one job at a time, because only one may change the village. The game thread gives a job (`Begin`) and takes the result (`Apply`).
@@ -130,7 +133,7 @@ flowchart TB
 1. A click starts the swing. While the tool is on its way, the blow is **already worked out** on a copy of the wall (`Aim`).
 2. The job asks the network where the wall breaks (`Structure::strike`), takes out what has come loose, and makes the meshes of the wall and of the pieces.
 3. The tool lands: if the result fits where the player looks now, it is shown in the same frame. If not, a new job starts.
-4. Pieces fly off as bodies of Unreal's physics. A piece that has come to rest is frozen until something near it changes. At most 140 lie about; then the oldest small ones go.
+4. Pieces fly off as bodies of Unreal's physics. A piece that has come to rest is frozen until something near it changes: one that is slow for more than a second, or one that trembles where it lies (on a slope, against a wall) without leaving its place or turning for three seconds, unless a golem is near. One that comes to rest inside a part that stands is set before that part's face first. At most 140 lie about; then the oldest small ones go.
 5. A moment later another job finds what nothing holds up any more (`Structure::settle`), until nothing falls.
 
 Loose pieces break further with `Structure::split`. Parts that the player built stand by themselves and use `Structure::chip`: a hole, and the rest stands as long as it has a foot.
@@ -150,8 +153,9 @@ The free village is the game without `VillageRush`. On a wrecking day the contro
 | File in `Saved/Village` | What |
 |---|---|
 | `golems.json` | the bank and the golems; they come along into every village |
-| `built_<seed>.json` | what the player built in that village |
+| `built_<seed>.json` | what the player built in that village; `built_offices_<seed>.json` in an office park |
 | `textures_*.bin` | textures of villages that were visited |
+| `town_*.bin` | the office materials of office parks that were visited |
 
 Broken walls are not saved: a village is whole again at the next visit.
 

@@ -333,7 +333,7 @@ void ASliceKitCheck::Tick(float DeltaTime)
 	{
 		bLooked = true;
 		const TArray<TPair<bool, FString>> All = Looks.Get();
-		Say(All.Num() == (int32)village::NumMaterials, FString::Printf(TEXT("%d of %d materials have textures"), All.Num(), (int32)village::NumMaterials));
+		Say(All.Num() == (int32)village::NumVillageMaterials, FString::Printf(TEXT("%d of %d materials have textures"), All.Num(), (int32)village::NumVillageMaterials));
 		for (const TPair<bool, FString>& L : All) Say(L.Key, L.Value);
 	}
 	if ((TexturesIn < 2 || !bLooked) && Now < 300.0) return;

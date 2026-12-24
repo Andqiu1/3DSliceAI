@@ -27,7 +27,11 @@ namespace village
 	constexpr double Cell = 4.0;          // cm
 	constexpr int Patch = 64;             // cells a side the network reads
 	constexpr int Channels = 7;           // numbers per cell it reads
+	constexpr int MostFall = 90;          // pieces from one step of an office block's fall: the smaller ones are left out
 	constexpr bool WindingOut = true;     // which way round a triangle is seen from the front, as Unreal draws them
+	/** A vertex's material is a Material, or one of these: what a break shows where it is not what the weathered face shows
+	 *  (SKIN in unreal/setup_village.py): rock in the colour of sandstone, baked clay full of grit, the grey stone of the oldest walls. */
+	constexpr uint8_t ShownSandstone = 253, ShownClay = 254, ShownGreyStone = 255;
 
 	enum class Family : uint8_t { Brick, Stone, Plaster, Tile, Wood, Rotten, Earth };
 	enum class Tool : uint8_t { Hammer, Pickaxe, Axe };
@@ -133,6 +137,7 @@ namespace village
 		Material under() const { return panel->kind == Kind::Roof ? panel->back : panel->core; }   // what a fallen front layer shows
 		bool layered(bool back) const;
 		bool leaves() const;                             // a masonry wall thick enough to lose one half first
+		bool cast() const;                               // concrete cast thick, with steel in it: a column, a wall, a beam of a frame
 		int level(uint8_t state, bool back) const;       // 0 whole, 1 its layer is gone, 2 its leaf is
 		double depth(int level) const;                   // how far behind the face a level lies
 		Frame frame(Material m, bool back) const;
@@ -154,7 +159,7 @@ namespace village
 		/** Upright boxes over its solid cells, for collision. */
 		void boxes(std::vector<BoxShape>& out, int most) const;
 		/** Splits a set of cells into about n parts along weak borders.  label: -1 outside the set. */
-		void partition(std::vector<int>& label, int n, Random& r) const;
+		void partition(std::vector<int>& label, int n, Random& r, bool quick = false) const;
 		V2 middle() const;                               // of its solid cells
 		double volume() const { return solids * Cell * Cell * panel->thick; }   // cubic cm
 	private:

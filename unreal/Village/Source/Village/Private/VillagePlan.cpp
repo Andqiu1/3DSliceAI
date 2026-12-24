@@ -18,6 +18,8 @@ namespace village
 		constexpr int LaneCells = 128;                      // the lane search grid: 2 m cells
 		constexpr double LaneCell = 200.0;
 		const V3 Up{ 0, 0, 1 };
+		// An office block: columns in a grid of bays, a beam between every two of them at each floor, and storeys of one height.
+		constexpr double Bay = 480, Column = 48, Storey = 340, BeamDeep = 40, SlabThick = 16;
 
 		double clamp(double v, double a, double b) { return v < a ? a : v > b ? b : v; }
 		double lerp(double a, double b, double t) { return a + (b - a) * t; }
@@ -105,6 +107,26 @@ namespace village
 		return sum / total;
 	}
 
+	const char* nameOf(Material material)
+	{
+		static const char* const Names[] = { "old brick", "red brick", "sandstone", "clay plaster", "grey plaster", "clay tile", "slate", "cobble",
+			"floor planks", "painted planks", "pine", "rotten wood", "trail", "soil", "dry grass", "rock",
+			"mossy stone", "mossy sandstone", "field stone", "grey stone", "mossy brick", "white brick",
+			"concrete", "stained concrete", "painted concrete", "asphalt", "paving", "warm plaster", "carpet", "linoleum", "terrazzo", "floor tile",
+			"laminate", "oak veneer", "grey veneer", "leather", "sheet metal", "corrugated iron", "rusty metal", "glass" };
+		static_assert(sizeof(Names) / sizeof(Names[0]) == NumMaterials, "a name for every material");
+		return material < NumMaterials ? Names[material] : "";
+	}
+
+	const char* nameOf(Place place)
+	{
+		switch (place)
+		{
+		case Place::Offices: return "offices";
+		default: return "village";
+		}
+	}
+
 	double Panel::topAt(double u) const
 	{
 		if (top.empty()) return height;
@@ -136,7 +158,7 @@ namespace village
 		const V2 way{ std::cos(shape.turn), std::sin(shape.turn) };
 		double z = shape.slope * p.dot(way);
 		z += shape.hills * fractal(seed + 11, p.x / 13000, p.y / 13000, 3);
-		z += 90 * noise(seed + 12, p.x / 2400, p.y / 2400) + 14 * noise(seed + 13, p.x / 620, p.y / 620);
+		z += shape.rough * (90 * noise(seed + 12, p.x / 2400, p.y / 2400) + 14 * noise(seed + 13, p.x / 620, p.y / 620));
 		z += shape.bowl * smoothstep(9000, 26000, r) * (0.8 + 0.6 * noise(seed + 14, p.x / 9000, p.y / 9000));
 		return z;
 	}
@@ -202,6 +224,10 @@ namespace village
 		shape.turn = r.range(0, 2 * Pi);
 		shape.hills = r.range(550, 1250);
 		shape.bowl = r.range(1500, 3200);
+		layLand();
+	}
+	void Plan::layLand()
+	{
 		height.assign((size_t)Nodes * Nodes, 0.0f);
 		lock.assign((size_t)Nodes * Nodes, 0.0f);
 		for (int j = 0; j < Nodes; ++j)
@@ -226,14 +252,14 @@ namespace village
 				if (d <= inner) lock[n] = 1.0f;
 			}
 	}
-	void Plan::placeSquare()
+	void Plan::placeSquare(double reach, double least, double most)
 	{
 		Random r(hashOf(seed, 2));
-		squareRadius = r.range(880, 1250);
+		squareRadius = r.range(least, most);
 		double best = 1e18;
 		for (int t = 0; t < 80; ++t)
 		{
-			const double a = r.range(0, 2 * Pi), d = 3000 * std::sqrt(r.unit());
+			const double a = r.range(0, 2 * Pi), d = reach * std::sqrt(r.unit());
 			const V2 p{ d * std::cos(a), d * std::sin(a) };
 			double low = 1e18, high = -1e18;
 			for (int k = 0; k < 16; ++k)
@@ -520,6 +546,9 @@ namespace village
 		case BuildingType::Barn: size(900, 1200, 640, 760, 1); break;
 		case BuildingType::Hall: size(1280, 1580, 760, 900, 2); break;
 		case BuildingType::Shed: size(320, 440, 280, 340, 1); break;
+		case BuildingType::Office:
+			b.width = (3 + r.pick(3)) * Bay + Column; b.depth = (2 + r.pick(2)) * Bay + Column; b.storeys = 2 + r.pick(3); b.storey = Storey;
+			break;
 		}
 	}
 	void Plan::makeHouse(uint64_t s, BuildingType type, double decay)
@@ -650,6 +679,7 @@ namespace village
 
 	void Plan::raise(int index)
 	{
+		if (buildings[index].type == BuildingType::Office) { raiseOffice(index); return; }
 		Random r(hashOf(seed, 50, (uint64_t)index));
 		// The village has a taste of its own: one wall and one roof that most of its houses share.
 		Random taste(hashOf(seed, 51));
@@ -1507,6 +1537,20 @@ namespace village
 			default: return 4;
 			}
 		};
+		// A frame carries itself, and nothing that fills it carries the frame: a column stands on the column under it, a beam lies on
+		// its columns, and a slab on the beams that cross its span (its U).  So a slab falls with either beam, and a cut column takes
+		// what it carried, however many walls stand beside it.
+		const auto carries = [](const Panel& held, const Panel& by)
+		{
+			if (!held.frame) return true;
+			if (!by.frame) return false;
+			switch (held.kind)
+			{
+			case Kind::Wall: return by.kind == Kind::Wall && by.origin.z < held.origin.z - 1;
+			case Kind::Beam: return by.kind == Kind::Wall;
+			default: return by.kind == Kind::Beam && std::fabs(by.U.dot(held.U)) < 0.5;
+			}
+		};
 		struct Extent { V3 low, high; };
 		const auto extent = [](const Panel& p)
 		{
@@ -1618,8 +1662,12 @@ namespace village
 						const int ip = b.firstPanel + k, iq = b.firstPanel + m;
 						// Steps, sills and doors do not carry each other; the boards of a table do.
 						const bool both = rq == 4 && rp == 4 && !(p.kind == Kind::Prop && q.kind == Kind::Prop);
-						if (rq <= rp && !both) contacts.push_back({ ip, iq, here, on });
-						if (rp <= rq && !both) contacts.push_back({ iq, ip, on, here });
+						if (rq <= rp && !both && carries(p, q)) contacts.push_back({ ip, iq, here, on });
+						if (rp <= rq && !both && carries(q, p)) contacts.push_back({ iq, ip, on, here });
+						// What fills a frame stands on the floor at its foot: a slab of the frame, or on the ground the floor that lies on
+						// the earth.  So a panel goes with the slab under it, and what a blow leaves of one stays while that floor lies
+						// there (see `stands` in Structure::settle).  A village's walls carry its floors, and never the other way.
+						if (b.type == BuildingType::Office && e.ov < 0 && p.kind == Kind::Wall && !p.frame && (q.kind == Kind::Floor || q.kind == Kind::Roof)) contacts.push_back({ ip, iq, here, on });
 					}
 				}
 			}
@@ -1640,10 +1688,870 @@ namespace village
 		}
 	}
 
+	// ---- An office park ---------------------------------------------------------------------------------------------
+
+	namespace
+	{
+		/** How an office block is massed: bays along its front and into its depth, how many storeys the bays at each place along
+		 *  the front have (a lower wing at one end), where the way in is and where the stairs go up. */
+		struct Massing
+		{
+			int along = 3, deep = 2;
+			std::vector<int> tall;
+			int doorBay = 0, stairBay = 1, way = 1;        // the stairs rise along the front, this way, in the last row of bays
+			int at(int i) const { return i < 0 || i >= along ? 0 : tall[i]; }
+		};
+		Massing massingOf(uint64_t seed, int index, const Building& b)
+		{
+			Random r(hashOf(seed, 53, (uint64_t)index));
+			Massing m;
+			m.along = std::max(3, (int)std::lround((b.width - Column) / Bay));
+			m.deep = std::max(2, (int)std::lround((b.depth - Column) / Bay));
+			m.tall.assign(m.along, std::max(1, b.storeys));
+			int first = 0, last = m.along - 1;             // the bays of full height
+			if (m.along >= 4 && b.storeys >= 2 && r.chance(0.45))
+			{
+				const int n = m.along >= 5 && r.chance(0.4) ? 2 : 1, low = std::max(1, b.storeys - 1 - r.pick(2));
+				const bool left = r.chance(0.5);
+				for (int k = 0; k < n; ++k) m.tall[left ? k : m.along - 1 - k] = low;
+				if (left) first = n; else last = m.along - 1 - n;
+			}
+			// The stairs stand inside the tall part: the hut over them on the roof then has roof on either side.
+			m.stairBay = first + 1 + r.pick(last - first - 1);
+			m.way = r.chance(0.5) ? 1 : -1;
+			m.doorBay = first + r.pick(last - first + 1);
+			return m;
+		}
+	}
+
+	void Plan::makeOffices()
+	{
+		{
+			Random r(hashOf(seed, 3));
+			static const char* First[] = { "Ash", "Brook", "Crown", "East", "Fair", "Grey", "High", "King", "Lake", "Mill", "North", "Oak", "Queens", "River", "South", "Stone", "West", "Wood" };
+			static const char* Second[] = { "field", "gate", "mead", "side", "bridge", "way", "court", "cross", "ford", "hurst", "lands", "view" };
+			static const char* Last[] = { " Business Park", " Office Park", " Exchange", " Court", " Centre", " Trading Estate" };
+			name = std::string(First[r.pick(18)]) + Second[r.pick(12)] + Last[r.pick(6)];
+		}
+		{
+			// Land that was levelled once: a faint slope and low swells, with the hills of the village only around it.
+			Random r(hashOf(seed, 1));
+			shape.slope = r.range(0.004, 0.02);
+			shape.turn = r.range(0, 2 * Pi);
+			shape.hills = r.range(60, 170);
+			shape.bowl = r.range(1500, 3200);
+			shape.rough = 0.3;
+			layLand();
+		}
+		placeSquare(1100, 1500, 1800);                                        // a plaza wider than the streets that open into it
+
+		// Streets: two that cross at the plaza and run out of the map, and one around it.
+		Random r(hashOf(seed, 4));
+		const double turn = r.range(0, 0.5 * Pi);
+		const V2 ways[4] = { { std::cos(turn), std::sin(turn) }, { -std::sin(turn), std::cos(turn) }, { -std::cos(turn), -std::sin(turn) }, { std::sin(turn), -std::cos(turn) } };
+		const double ring = 100 * std::round(r.range(56, 62)), wide = cells(r.range(340, 400)), narrow = cells(r.range(280, 330));
+		const auto rim = [&](V2 from, V2 way)
+		{
+			double t = 1e18;
+			for (int k = 0; k < 2; ++k)
+			{
+				const double w = k ? way.y : way.x, p = k ? from.y : from.x;
+				if (std::fabs(w) > 1e-9) t = std::min(t, ((w > 0 ? 12650 : -12650) - p) / w);
+			}
+			return from + way * t;
+		};
+		for (int k = 0; k < 4; ++k) layLane({ square + ways[k] * (squareRadius - 80), rim(square, ways[k]) }, true, wide);
+		for (int k = 0; k < 4; ++k) layLane({ square + (ways[k] + ways[(k + 1) % 4]) * ring, square + (ways[(k + 1) % 4] + ways[(k + 2) % 4]) * ring }, true, narrow);
+
+		// A car park: a court off the street around the plaza, on its far side.  Laid before the blocks, which keep clear of it.
+		{
+			Random c(hashOf(seed, 45));
+			const int k = c.pick(4);
+			const V2 out = ways[(k + 1) % 4];                                   // of side k of that street, which runs along ways[k]
+			const V2 from = square + out * ring + ways[k] * (ring * c.range(0.35, 0.7) * (c.chance(0.5) ? 1 : -1));
+			const double length = cells(c.range(1300, 1700));
+			if (std::max(std::fabs((from + out * (length + 700)).x), std::fabs((from + out * (length + 700)).y)) < 11000)
+			{
+				court = (int)lanes.size();
+				layLane({ from + out * narrow, from + out * length }, true, 600);
+			}
+		}
+		// Blocks along the streets, their fronts to them: the tall ones look for the plaza, the low ones are content anywhere.
+		const int count = 7 + r.pick(4);
+		for (int k = 0; k < count; ++k)
+		{
+			Random q(hashOf(seed, 40, (uint64_t)k));
+			Building b;
+			b.type = BuildingType::Office;
+			b.storey = Storey;
+			b.storeys = k == 0 ? 5 : k < 3 ? 3 + q.pick(2) : k + 2 < count ? 2 + q.pick(2) : 1 + q.pick(2);
+			b.width = ((k == 0 ? 4 : 3) + q.pick(k < 3 ? 2 : 3)) * Bay + Column;
+			b.depth = (q.chance(k < 3 ? 0.6 : 0.3) ? 3 : 2) * Bay + Column;
+			Building best;
+			double bestScore = -1e18, bestGap = 0;
+			V2 bestFace;
+			for (int t = 0; t < 260; ++t)
+			{
+				const Lane& l = lanes[q.pick((int)lanes.size())];
+				if (l.points.size() < 12) continue;
+				const size_t i = 4 + q.pick((int)l.points.size() - 8);
+				const V2 along = (l.points[i + 2].p - l.points[i - 2].p).unit();
+				const V2 face = q.chance(0.5) ? along.side() : along.side() * -1;      // from the block to its street
+				const double gap = cells(q.range(360, 760));
+				b.middle = l.points[i].p - face * (l.points[i].half + gap + b.depth / 2);
+				b.right = face.side();
+				if ((b.middle - square).length() > 9300 || !fits(b, 320)) continue;
+				const Box box = boxOf(b, 0);
+				bool bad = false;
+				for (int c = 0; c < 4 && !bad; ++c) bad = (b.middle + b.right * (b.width / 2 * (c & 1 ? 1 : -1)) + face * (b.depth / 2 * (c & 2 ? 1 : -1))).length() > 10800;
+				for (const Lane& o : lanes)                                        // room for a pavement and a strip of grass on every side
+					for (size_t n = 0; n < o.points.size() && !bad; n += 2) bad = distanceToBox(box, o.points[n].p) < o.points[n].half + 240;
+				b.door = b.middle + face * (b.depth / 2 + 130);
+				for (const Building& o : buildings) bad |= distanceToBox(boxOf(o, 0), b.door) < 420 || distanceToBox(box, o.door) < 420;
+				if (bad) continue;
+				const double score = q.unit() - (k < 3 ? 2.5 : 0.6) * (b.middle - square).length() / 9000;
+				if (score > bestScore) { bestScore = score; best = b; bestGap = gap; bestFace = face; }
+			}
+			if (bestScore < -1e17) continue;
+			best.decay = clamp(0.42 + 0.42 * noise(seed + 31, best.middle.x / 2600, best.middle.y / 2600) + q.range(-0.28, 0.34), 0.05, 1);
+			seat(best);
+			buildings.push_back(best);
+			for (int j = 0; j < LaneCells; ++j)
+				for (int i = 0; i < LaneCells; ++i)
+					if (distanceToBox(boxOf(best, 0), { (i + 0.5) * LaneCell - Half, (j + 0.5) * LaneCell - Half }) < 95) blocked[(size_t)j * LaneCells + i] = 1;
+			// A paved way from its door to the street.
+			const Massing m = massingOf(seed, (int)buildings.size() - 1, best);
+			const V2 door = best.middle - best.right * (best.width / 2) + best.right * (m.doorBay * Bay + Column + (Bay - Column) / 2) + bestFace * (best.depth / 2 + 130);
+			layLane({ door, door + bestFace * (bestGap - 70) }, false, 120);
+		}
+		underFloors();
+		for (int k = 0; k < (int)buildings.size(); ++k) raise(k);
+		easeLanes();
+		growMoss();
+		// Moss needs rain.  Under a roof that still keeps it out nothing is green: not partitions, floors, stairs or what was left behind.
+		// And a block of concrete and glass dries sooner than a house of stone: moss sits at its foot and on its roof, little between.
+		for (Panel& p : panels)
+		{
+			if (p.building < 0) continue;
+			if (p.inner || p.kind == Kind::Floor || p.kind == Kind::Prop || p.kind == Kind::Door || (p.kind == Kind::Step && !p.grounded)) p.moss = 0;
+			else p.moss *= p.kind == Kind::Roof ? 0.6 : clamp(0.42 - 0.15 * (p.origin.z - buildings[p.building].floor) / buildings[p.building].storey, 0.08, 0.42);
+		}
+		addPlants();
+		addStreetThings();
+		paintTown();
+		findContacts();
+		chooseStart();
+	}
+
+	/** An office block: a frame of concrete.  Columns stand on columns from the ground to the roof; under every floor beams lie from
+	 *  column to column, and a slab lies across each bay on the two beams at its ends.  So what carries what is plain to see and to
+	 *  break: a slab comes down with either of its two beams, and with a column all that it carries (see findContacts).
+	 *  The outer walls and the partitions fill the frame, a panel to a bay and storey.  Each hangs between its two columns (a wall may
+	 *  rest only on walls), so it has to be light enough for that, which is why none of them is blind; and it carries nothing. */
+	void Plan::raiseOffice(int index)
+	{
+		Random r(hashOf(seed, 50, (uint64_t)index));
+		// The place has a taste of its own: what most of its blocks are faced with.
+		Random taste(hashOf(seed, 51));
+		static const Material Skins[] = { PaintedConcrete, RedBrick, WhiteBrick, Concrete, OldBrick, PaintedConcrete };
+		const Material usual = Skins[taste.pick(6)];
+
+		buildings[index].firstPanel = (int)panels.size();
+		buildings[index].storey = Storey;
+		const Building b = buildings[index];
+		const Massing m = massingOf(seed, index, b);
+		const int nx = m.along, ny = m.deep, top = m.tall[m.stairBay];
+		const V2 right = b.right, in = b.right.side();
+		const V2 corner = b.middle - right * (b.width / 2) - in * (b.depth / 2);
+		const auto at = [&](double a, double d, double z) { const V2 p = corner + right * a + in * d; return V3{ p.x, p.y, b.floor + z }; };
+		const V3 R = flat(right), I = flat(in);
+		const double W = b.width, D = b.depth, decay = b.decay, span = Bay - Column, half = Column / 2;
+		const double clear = Storey - SlabThick - BeamDeep;                  // from a floor up to the beams
+
+		const Material frame = decay > 0.55 || r.chance(0.3) ? StainedConcrete : Concrete;
+		const Material skin = r.chance(0.6) ? usual : Skins[r.pick(6)];
+		const Material skinCore = skin == PaintedConcrete || skin == Concrete ? Concrete : skin;
+		const Material lining = r.chance(0.75) ? WarmPlaster : GreyPlaster;      // the inner face of the outer walls
+		const Material ceiling = r.chance(0.5) ? WarmPlaster : Concrete;
+		const Material roofing = Asphalt, steel = decay > 0.6 ? RustyMetal : SheetMetal;
+		static const Material Floors[] = { Carpet, Carpet, Linoleum, Laminate, Carpet, Linoleum };
+		const Material lobby = r.chance(0.5) ? Terrazzo : FloorTile;
+		std::vector<Material> finish((size_t)top + 1, lobby);
+		for (int s = 1; s <= top; ++s) finish[s] = Floors[r.pick(6)];
+		const int windows = r.pick(3);                                       // to a bay: one long window, two, or three
+
+		const auto decayed = [&](Panel& p, double chance, double least, double most, int tries)
+		{
+			for (int k = 0; k < tries; ++k)
+				if (r.chance(chance)) p.holes.push_back({ r.range(0, p.width), r.range(0, p.height), r.range(least, most) });
+		};
+
+		// Foundations, as under a house: from the floor down into the lowest ground around it, the earth packed behind them.
+		double base = 1e18;
+		for (int k = 0; k <= 24; ++k)
+			for (const V2 p : { corner + right * (W * k / 24), corner + right * (W * k / 24) + in * D, corner + in * (D * k / 24), corner + in * (D * k / 24) + right * W })
+				base = std::min(base, groundAt(p));
+		buildings[index].base = base;
+		double low = base;
+		for (int k = 0; k <= 12; ++k)
+			for (const V2 p : { corner + right * (W * k / 12) - in * 150, corner + right * (W * k / 12) + in * (D + 150), corner + in * (D * k / 12) - right * 150, corner + in * (D * k / 12) + right * (W + 150) })
+				low = std::min(low, groundAt(p));
+		const double deep = b.floor - low + 40, F = 42, rim = F - 6;
+		const auto footing = [&](V3 o, V3 u, V3 n, double width)
+		{
+			Panel p; p.kind = Kind::Wall; p.building = index; p.origin = o; p.U = u; p.V = Up; p.N = n;
+			p.width = width; p.height = deep; p.thick = F; p.front = p.back = p.core = Concrete; p.fixed = p.grounded = true;
+			add(p);
+		};
+		footing(at(-6, -6, -deep), R, I * -1, W + 12);
+		footing(at(-6, D + 6, -deep), R, I, W + 12);
+		footing(at(-6, rim, -deep), I, R * -1, D - 2 * rim);
+		footing(at(W + 6, rim, -deep), I, R, D - 2 * rim);
+		// The ground floor lies on the earth, a piece to each bay.
+		{
+			std::vector<double> xs{ rim }, ys{ rim };
+			for (int i = 1; i < nx; ++i) xs.push_back(i * Bay + half);
+			for (int j = 1; j < ny; ++j) ys.push_back(j * Bay + half);
+			xs.push_back(W - rim); ys.push_back(D - rim);
+			for (size_t j = 0; j + 1 < ys.size(); ++j)
+				for (size_t i = 0; i + 1 < xs.size(); ++i)
+				{
+					Panel p; p.kind = Kind::Floor; p.building = index; p.origin = at(xs[i], ys[j], 0); p.U = R; p.V = I; p.N = Up;
+					p.width = xs[i + 1] - xs[i]; p.height = ys[j + 1] - ys[j]; p.thick = 12; p.grounded = true; p.front = lobby; p.back = p.core = Concrete;
+					add(p);
+					p.origin = at(xs[i], ys[j], -12); p.thick = 10; p.fixed = true; p.front = p.back = p.core = Soil;
+					add(p);
+				}
+		}
+
+		// The frame.  Each part turns its front out of the block where it stands at an edge, so that the light falls on it rightly;
+		// `left`, `right`, `before`, `behind`: whether the block goes on to that side of it there.
+		const auto column = [&](int i, int j, double z, double tall, bool left, bool right)
+		{
+			Panel p; p.kind = Kind::Wall; p.building = index; p.V = Up; p.width = p.thick = Column; p.height = tall;
+			p.front = p.back = p.core = frame; p.frame = true; p.grounded = z < 1;
+			if (j == 0) { p.origin = at(i * Bay, 0, z); p.U = R; p.N = I * -1; }
+			else if (j == ny) { p.origin = at(i * Bay, j * Bay + Column, z); p.U = R; p.N = I; }
+			else if (!left) { p.origin = at(i * Bay, j * Bay, z); p.U = I; p.N = R * -1; }
+			else if (!right) { p.origin = at(i * Bay + Column, j * Bay, z); p.U = I; p.N = R; }
+			else { p.origin = at(i * Bay, j * Bay, z); p.U = R; p.N = I * -1; p.inner = true; }
+			add(p);
+		};
+		const auto beamAlong = [&](int i, int j, double z, bool before, bool behind)      // from column (i, j) to (i + 1, j), its top at z
+		{
+			Panel p; p.kind = Kind::Beam; p.building = index; p.U = R; p.V = Up; p.width = span; p.height = BeamDeep; p.thick = Column;
+			p.front = p.back = p.core = frame; p.frame = true; p.inner = before && behind;
+			if (before && !behind) { p.origin = at(i * Bay + Column, j * Bay + Column, z - BeamDeep); p.N = I; }
+			else { p.origin = at(i * Bay + Column, j * Bay, z - BeamDeep); p.N = I * -1; }
+			add(p);
+		};
+		const auto beamInto = [&](int i, int j, double z, bool left, bool right)          // from (i, j) to (i, j + 1): these carry the slabs
+		{
+			Panel p; p.kind = Kind::Beam; p.building = index; p.U = I; p.V = Up; p.width = span; p.height = BeamDeep; p.thick = Column;
+			p.front = p.back = p.core = frame; p.frame = true; p.inner = left && right;
+			if (left && !right) { p.origin = at(i * Bay + Column, j * Bay + Column, z - BeamDeep); p.N = R; }
+			else { p.origin = at(i * Bay, j * Bay + Column, z - BeamDeep); p.N = R * -1; }
+			add(p);
+		};
+		// A slab over bay (i, j), its top at z.  Where another lies beside it they share the beam between them, else it covers that
+		// beam; the columns go through its corners.
+		const auto slab = [&](int i, int j, double z, bool left, bool right, bool before, bool behind, bool roof, Material face, const Rect* well)
+		{
+			const double a0 = i * Bay + (left ? half : 0), a1 = (i + 1) * Bay + (right ? half : Column);
+			const double d0 = j * Bay + (before ? half : 0), d1 = (j + 1) * Bay + (behind ? half : Column);
+			Panel p; p.kind = roof ? Kind::Roof : Kind::Floor; p.building = index; p.origin = at(a0, d0, z); p.U = R; p.V = I; p.N = Up;
+			p.width = a1 - a0; p.height = d1 - d0; p.thick = SlabThick; p.frame = true;
+			p.front = face; p.back = roof ? Concrete : ceiling; p.core = Concrete;       // what lies under the roofing is the back of a roof
+			for (int c = 0; c < 4; ++c)
+			{
+				const double ca = (i + (c & 1)) * Bay - a0, cd = (j + (c >> 1)) * Bay - d0;
+				p.openings.push_back({ std::max(0.0, ca), std::max(0.0, cd), std::min(p.width, ca + Column), std::min(p.height, cd + Column) });
+			}
+			if (well) p.openings.push_back({ well->u0 - a0, well->v0 - d0, well->u1 - a0, well->v1 - d0 });
+			else decayed(p, 0.12 * decay, 26, 60, 1);
+			add(p);
+		};
+
+		for (int i = 0; i <= nx; ++i)
+			for (int j = 0; j <= ny; ++j)
+				for (int s = 0; s < std::max(m.at(i - 1), m.at(i)); ++s) column(i, j, s * Storey, Storey, m.at(i - 1) > s, m.at(i) > s);
+		for (int L = 1; L <= top; ++L)
+		{
+			const double z = L * Storey - SlabThick;
+			for (int i = 0; i < nx; ++i) if (m.tall[i] >= L) for (int j = 0; j <= ny; ++j) beamAlong(i, j, z, j > 0, j < ny);
+			for (int i = 0; i <= nx; ++i) if (std::max(m.at(i - 1), m.at(i)) >= L) for (int j = 0; j < ny; ++j) beamInto(i, j, z, m.at(i - 1) >= L, m.at(i) >= L);
+		}
+
+		// The stairs: in the last row of bays, one flight over the other, each from one beam across the block up to the next.
+		const int si = m.stairBay, sj = ny - 1, steps = 17;
+		const double riseEach = Storey / steps, run = span / steps, stairWide = 116;
+		const double stairA = si * Bay + Column, stairD = D - Column - 4 - stairWide;      // the near left corner of the strip they take
+		const double foot = m.way > 0 ? stairA : stairA + span;
+		const double well = cells(std::min(span - 16, 212 / riseEach * run + 40));        // the head of someone climbing stays clear of the floor above
+		const Rect wellAt = m.way > 0 ? Rect{ stairA + span - well, cells(stairD - 8), stairA + span, D - Column } : Rect{ stairA, cells(stairD - 8), stairA + well, D - Column };
+
+		// The floors.  The top one of each part is its roof.
+		for (int i = 0; i < nx; ++i)
+			for (int j = 0; j < ny; ++j)
+				for (int L = 1; L <= m.tall[i]; ++L)
+					slab(i, j, L * Storey, m.at(i - 1) >= L, m.at(i + 1) >= L, j > 0, j < ny - 1, L == m.tall[i], L == m.tall[i] ? roofing : finish[L], i == si && j == sj ? &wellAt : nullptr);
+
+		// The outer walls, a little behind the face of the frame, and glass in their windows.
+		const double wall = 20, back = 8;
+		const auto pane = [&](V3 o, V3 U, V3 N, const Rect& w)
+		{
+			if (r.chance(0.10 + 0.55 * decay)) return;                         // gone long ago
+			Panel p; p.kind = Kind::Trim; p.building = index; p.origin = o + U * w.u0 + Up * w.v0 - N * 8; p.U = U; p.V = Up; p.N = N;
+			p.width = w.u1 - w.u0; p.height = w.v1 - w.v0; p.thick = 4; p.front = p.back = p.core = Glass;
+			if (r.chance(0.35 * decay)) p.holes.push_back({ r.range(0.2, 0.8) * p.width, r.range(0.2, 0.8) * p.height, r.range(24, 64) });
+			add(p);
+		};
+		// `o`: its left foot on the floor.  `gaps`: its openings, of which the first `doors` are ways through and have no glass.
+		const auto wallOf = [&](V3 o, V3 U, V3 N, double tall, const std::vector<Rect>& gaps, int doors)
+		{
+			Panel p; p.kind = Kind::Wall; p.building = index; p.origin = o; p.U = U; p.V = Up; p.N = N; p.width = span; p.height = tall; p.thick = wall;
+			p.front = skin; p.back = lining; p.core = skinCore; p.openings = gaps;
+			if (tall >= clear) decayed(p, 0.22 * decay * decay, 24, 64, 2);       // not the hut's: little would be left of them
+			add(p);
+			if (p.holes.empty()) for (size_t k = (size_t)doors; k < gaps.size(); ++k) pane(o, U, N, gaps[k]);      // no glass is left in a wall that is broken
+		};
+		static const std::vector<Rect> Windows[] = { { { 40, 92, 392, 260 } }, { { 36, 92, 196, 260 }, { 236, 92, 396, 260 } },
+			{ { 28, 92, 132, 260 }, { 164, 92, 268, 260 }, { 300, 92, 404, 260 } } };
+		const std::vector<Rect>& lights = Windows[windows];
+		const double doorWide = 184, doorTall = 220, doorAt = m.doorBay * Bay + Column + span / 2;
+		for (int i = 0; i < nx; ++i)
+			for (int s = 0; s < m.tall[i]; ++s)
+				for (int side = 0; side < 2; ++side)                           // front and back
+				{
+					const bool door = side == 0 && s == 0 && i == m.doorBay;
+					const std::vector<Rect> way{ { span / 2 - doorWide / 2, 0, span / 2 + doorWide / 2, doorTall } };
+					wallOf(side == 0 ? at(i * Bay + Column, back, s * Storey) : at(i * Bay + Column, D - back, s * Storey), R, side == 0 ? I * -1 : I, clear, door ? way : lights, door ? 1 : 0);
+				}
+		for (int i = 0; i <= nx; ++i)                                         // the two ends, and the side of the tall part over a lower wing
+			for (int s = 0; s < std::max(m.at(i - 1), m.at(i)); ++s)
+			{
+				const bool onLeft = m.at(i - 1) > s, onRight = m.at(i) > s;      // which bays beside this line have the storey
+				if (onLeft == onRight) continue;
+				for (int j = 0; j < ny; ++j)
+					wallOf(onRight ? at(i * Bay + back, j * Bay + Column, s * Storey) : at(i * Bay + Column - back, j * Bay + Column, s * Storey), I, onRight ? R * -1 : R, clear, lights, 0);
+			}
+		// The way in: two doors of glass.
+		for (int side = 0; side < 2; ++side)
+		{
+			if (r.chance(0.15 + 0.4 * decay)) continue;
+			const bool left = side == 0;
+			Panel p; p.kind = Kind::Door; p.building = index; p.V = Up; p.front = p.back = p.core = Glass;
+			p.width = doorWide / 2 - 2; p.height = doorTall - 4; p.thick = 4;
+			p.origin = at(doorAt + (left ? 2 - doorWide / 2 : doorWide / 2 - 2), back + wall + 1, 2);
+			p.shut = R * (left ? 1 : -1); p.swing = I; p.openTo((r.chance(0.2) ? 0 : r.range(60, 115)) * Pi / 180);
+			add(p);
+		}
+
+		// A low wall around every roof, on the edge of its slab.
+		const double parapet = 88, cope = wall + back;
+		const auto upstand = [&](V3 origin, V3 U, V3 N, double length)
+		{
+			Panel p; p.kind = Kind::Trim; p.building = index; p.origin = origin; p.U = U; p.V = Up; p.N = N; p.width = length; p.height = parapet; p.thick = cope;
+			p.front = p.back = p.core = frame;
+			decayed(p, 0.2 * decay, 20, 44, 1);
+			add(p);
+		};
+		const auto roofOf = [&](int i, bool atBack) { return i < 0 || i >= nx ? 0 : m.tall[i] + (atBack && i == si ? 1 : 0); };      // the hut stands at the back
+		for (int i = 0; i < nx; ++i)
+		{
+			const int L = m.tall[i];
+			for (int side = 0; side < 2; ++side)
+			{
+				if (side == 1 && i == si) continue;
+				const int before = roofOf(i - 1, side == 1), after = roofOf(i + 1, side == 1);
+				const double a0 = i * Bay + (before > L ? Column : before == L ? half : 0), a1 = (i + 1) * Bay + (after > L ? 0 : after == L ? half : Column);
+				upstand(side == 0 ? at(a0, 0, L * Storey) : at(a0, D, L * Storey), R, side == 0 ? I * -1 : I, a1 - a0);
+			}
+			for (int end = 0; end < 2; ++end)
+			{
+				if (m.at(end == 0 ? i - 1 : i + 1) >= L) continue;
+				for (int j = 0; j < ny; ++j)
+				{
+					const double d0 = j == 0 ? cope : j * Bay + half, d1 = j == ny - 1 ? D - cope : (j + 1) * Bay + half;
+					upstand(end == 0 ? at(i * Bay, d0, L * Storey) : at((i + 1) * Bay + Column, d0, L * Storey), I, end == 0 ? R * -1 : R, d1 - d0);
+				}
+			}
+		}
+
+		// A hut over the stairs on the roof, glazed all round, with a door out where the flight arrives.
+		{
+			const double hut = 300, z = top * Storey, tall = hut - SlabThick - BeamDeep;
+			for (int k = 0; k < 2; ++k) { column(si + k, sj, z, hut, k == 1, k == 0); column(si + k, ny, z, hut, k == 1, k == 0); }
+			beamAlong(si, sj, z + hut - SlabThick, false, true); beamAlong(si, ny, z + hut - SlabThick, true, false);
+			beamInto(si, sj, z + hut - SlabThick, false, true); beamInto(si + 1, sj, z + hut - SlabThick, true, false);
+			slab(si, sj, z + hut, false, false, false, false, true, roofing, nullptr);
+			const std::vector<Rect> light{ { 40, 80, 392, 196 } }, out{ { 320, 0, 416, 208 }, { 40, 80, 280, 196 } };
+			wallOf(at(stairA, sj * Bay + back, z), R, I * -1, tall, light, 0);
+			wallOf(at(stairA, D - back, z), R, I, tall, light, 0);
+			const V3 leftAt = at(si * Bay + back, sj * Bay + Column, z), rightAt = at((si + 1) * Bay + Column - back, sj * Bay + Column, z);
+			wallOf(leftAt, I, R * -1, tall, m.way < 0 ? out : light, m.way < 0 ? 1 : 0);
+			wallOf(rightAt, I, R, tall, m.way > 0 ? out : light, m.way > 0 ? 1 : 0);
+			if (!r.chance(0.2 + 0.4 * decay))
+			{
+				const V3 N = m.way > 0 ? R : R * -1;
+				Panel q; q.kind = Kind::Door; q.building = index; q.V = Up; q.front = q.back = q.core = steel;
+				q.width = 92; q.height = 204; q.thick = 5;
+				q.origin = (m.way > 0 ? rightAt : leftAt) + I * 414 + Up * 2 + N * 4.5;
+				q.shut = I * -1; q.swing = N; q.openTo((r.chance(0.2) ? 0 : r.range(70, 120)) * Pi / 180);
+				add(q);
+			}
+		}
+
+		// The flights: two strings of steel from beam to beam, and treads of concrete between them.
+		for (int s = 0; s < top; ++s)
+		{
+			const double z = s * Storey;
+			const V3 up = (R * (m.way * run) + Up * riseEach).unit(), n = (Up * run - R * (m.way * riseEach)).unit();
+			for (int side = 0; side < 2; ++side)
+			{
+				Panel q; q.kind = Kind::Beam; q.building = index; q.front = q.back = q.core = steel; q.grounded = s == 0;
+				// Under the treads, and begun a little inside the beam it starts from: so its ends reach the beams under the two floors.
+				q.U = up; q.V = n; q.N = side == 0 ? I * -1 : I; q.width = std::sqrt(span * span + Storey * Storey) + 8; q.height = 28; q.thick = 8;
+				q.origin = at(foot, side == 0 ? stairD : stairD + stairWide, z) - n * 28 - up * 8;
+				add(q);
+			}
+			bool missing = false;                                             // never two in a row: it can still be climbed
+			for (int k = 1; k <= steps; ++k)
+			{
+				missing = !missing && k < steps && r.chance(0.08 * decay);
+				if (missing) continue;
+				Panel q; q.kind = Kind::Step; q.building = index; q.front = q.back = q.core = Concrete; q.U = I; q.V = R * m.way; q.N = Up;
+				q.origin = at(foot + m.way * (k - 1) * run, stairD + 6, z + k * riseEach); q.width = stairWide - 12; q.height = k < steps ? run + 5 : run - 2; q.thick = 6;
+				add(q);
+			}
+			// A rail along the well in the floor above.
+			Panel q; q.kind = Kind::Prop; q.building = index; q.front = q.back = q.core = steel; q.U = R; q.V = Up; q.N = I * -1;
+			const double from = m.way > 0 ? wellAt.u0 : stairA + 32, to = m.way > 0 ? stairA + span - 32 : wellAt.u1;
+			q.origin = at(from, stairD - 12, z + Storey); q.width = to - from; q.height = 96; q.thick = 4;
+			add(q);
+		}
+
+		// Rooms.  The bays along the front, and in a deep block those along the back, are offices or open floor; the row with the
+		// stairs, or the row in the middle, is the way past them and stays clear.  A partition fills the frame as an outer wall
+		// does, under a beam, with a door or a glazed panel in it: a blind one would be too heavy to hang there.
+		Random f(hashOf(seed, 54, (uint64_t)index));
+		const Material joinery = f.chance(0.5) ? Veneer : GreyVeneer, tops = f.chance(0.5) ? Laminate : joinery;
+		const std::vector<Rect> glazed{ { 76, 96, 356, 244 } }, entry{ { 40, 0, 136, 208 }, { 180, 96, 400, 244 } };
+		const auto partition = [&](V3 o, V3 U, V3 N, bool withDoor)
+		{
+			Panel p; p.kind = Kind::Wall; p.building = index; p.origin = o; p.U = U; p.V = Up; p.N = N; p.width = span; p.height = clear; p.thick = 12;
+			p.front = p.back = p.core = lining; p.inner = true; p.openings = withDoor ? entry : glazed;
+			decayed(p, 0.3 * decay * decay, 20, 56, 2);
+			add(p);
+			const Rect& w = p.openings.back();
+			if (f.chance(0.75 - 0.5 * decay) && p.holes.empty())
+			{
+				Panel g; g.kind = Kind::Trim; g.building = index; g.origin = o + U * w.u0 + Up * w.v0 - N * 4; g.U = U; g.V = Up; g.N = N;
+				g.width = w.u1 - w.u0; g.height = w.v1 - w.v0; g.thick = 4; g.front = g.back = g.core = Glass; g.inner = true;
+				add(g);
+			}
+			if (withDoor && !f.chance(0.2 + 0.4 * decay))
+			{
+				Panel q; q.kind = Kind::Door; q.building = index; q.V = Up; q.front = q.back = q.core = joinery; q.grainAlongU = 0;
+				q.width = 92; q.height = 204; q.thick = 5;
+				q.origin = o + U * 42 + Up * 2 + N * 4.5;
+				q.shut = U; q.swing = N; q.openTo((f.chance(0.25) ? 0 : f.range(50, 110)) * Pi / 180);
+				add(q);
+			}
+		};
+		// What was left behind: boards and boxes that break like the rest, and stand on the floor under them.
+		struct Spot { V3 o, X, Y; bool low; };                               // a thing's near left corner, and the ways it is wide and deep
+		const auto part = [&](V3 origin, V3 U, V3 V, V3 N, double width, double height, double thick, Material stuff, double along, bool onGround)
+		{
+			Panel p; p.kind = Kind::Prop; p.building = index; p.origin = origin; p.U = U; p.V = V; p.N = N;
+			p.width = width; p.height = height; p.thick = thick; p.front = p.back = p.core = stuff; p.grainAlongU = along; p.grounded = onGround;
+			add(p);
+		};
+		const auto from = [&](const Spot& q, double x, double y, double z) { return q.o + q.X * x + q.Y * y + Up * z; };
+		const auto board = [&](const Spot& q, double x, double y, double topZ, double wide, double deep, double thick, Material stuff) { part(from(q, x, y, topZ), q.X, q.Y, Up, wide, deep, thick, stuff, 1, false); };
+		const auto side = [&](const Spot& q, double x, double y, double deep, double tall, double thick, Material stuff) { part(from(q, x, y, 0), q.Y, Up, q.X * -1, deep, tall, thick, stuff, 0, q.low); };
+		const auto box = [&](const Spot& q, double x, double y, double z, double wide, double tall, double deep, Material stuff) { part(from(q, x, y, z), q.X, Up, q.Y * -1, wide, tall, deep, stuff, 0, q.low && z < 1); };
+		const auto gone = [&](double k = 1) { return f.chance(k * (0.08 + 0.4 * decay * decay)); };
+		// Whether the floor is whole under a thing that is `wide` and `deep` from its spot.  Where it has crumbled away nothing was
+		// left standing: a desk with one foot over a hole would lie in the storey below before anybody came.
+		const auto firm = [&](const Spot& q, double wide, double deep)
+		{
+			if (q.low) return true;
+			for (size_t k = (size_t)buildings[index].firstPanel; k < panels.size(); ++k)
+			{
+				const Panel& p = panels[k];
+				if ((p.kind != Kind::Floor && p.kind != Kind::Roof) || p.holes.empty() || std::fabs(p.origin.z - q.o.z) > 2) continue;
+				for (const Hole& h : p.holes)
+				{
+					const V3 c = p.at(h.u, h.v, 0) - q.o;
+					const double x = c.dot(q.X), y = c.dot(q.Y);
+					const double dx = std::max({ 0.0, -x, x - wide }), dy = std::max({ 0.0, -y, y - deep });
+					if (std::hypot(dx, dy) < 1.3 * h.r + 8) return false;
+				}
+			}
+			return true;
+		};
+		const auto desk = [&](const Spot& q)
+		{
+			if (gone() || !firm(q, 160, 76)) return;
+			side(q, 4, 2, 72, 70, 4, tops); side(q, 152, 2, 72, 70, 4, tops);
+			if (!gone(0.4)) board(q, 0, 0, 74, 160, 76, 4, tops);
+			if (!gone(2)) box(q, 8, 70, 28, 144, 40, 3, tops);
+		};
+		/** Its back is at the far side of its spot; `turned`: at the near side, for one who sits facing into the block. */
+		const auto chair = [&](Spot q, bool turned = false)
+		{
+			if (turned) q = { from(q, 46, 46, 0), q.X * -1, q.Y * -1, q.low };
+			if (gone(2.5) || !firm(q, 46, 46)) return;
+			box(q, 17, 17, 0, 12, 38, 12, steel);
+			board(q, 0, 0, 44, 46, 46, 6, Leather);
+			if (!gone()) box(q, 2, 41, 44, 42, 40, 5, Leather);
+		};
+		const auto cabinet = [&](const Spot& q, bool tall) { if (!gone() && firm(q, 48, 60)) box(q, 0, 0, 0, 48, tall ? 132 : 72, 60, steel); };
+		const auto cupboard = [&](const Spot& q) { if (!gone() && firm(q, 96, 44)) box(q, 0, 0, 0, 96, 184, 44, joinery); };
+		const auto sofa = [&](const Spot& q) { if (gone()) return; box(q, 0, 0, 0, 180, 42, 80, Leather); box(q, 0, 0, 42, 180, 40, 20, Leather); };
+		for (int s = 0; s < top; ++s)
+		{
+			const double z = s * Storey;
+			const bool cellular = f.chance(0.5);                              // a floor of rooms, or an open one
+			std::vector<char> room((size_t)nx * ny, 0);
+			for (int i = 0; i < nx; ++i)
+			{
+				if (m.tall[i] <= s) continue;
+				if (!(s == 0 && i == m.doorBay)) room[i] = f.chance(cellular ? 0.75 : 0.2);
+				if (ny >= 3 && std::abs(i - si) > 1) room[(size_t)(ny - 1) * nx + i] = f.chance(cellular ? 0.75 : 0.2);
+			}
+			for (const int j : { 0, ny - 1 })
+			{
+				const bool atBack = j > 0;
+				if (atBack && ny < 3) break;
+				const auto is = [&](int i) { return i >= 0 && i < nx && m.tall[i] > s && room[(size_t)j * nx + i]; };
+				for (int i = 0; i < nx; ++i)
+				{
+					if (m.tall[i] <= s) continue;
+					// Between two bays of the row, where one of them is a room.
+					if (i > 0 && m.tall[i - 1] > s && (is(i - 1) || is(i))) partition(at(i * Bay + half - 6, j * Bay + Column, z), I, R * -1, false);
+					if (!is(i)) continue;
+					if (atBack) partition(at(i * Bay + Column, j * Bay + half + 6, z), R, I, true);
+					else partition(at(i * Bay + Column, Bay + half - 6, z), R, I * -1, true);
+				}
+			}
+			// Each bay along an outer wall, seen from that wall: x along it, y into the block.
+			for (int i = 0; i < nx; ++i)
+			{
+				if (m.tall[i] <= s) continue;
+				for (const int j : { 0, ny - 1 })
+				{
+					const bool atBack = j > 0;
+					const Spot q = atBack ? Spot{ at(i * Bay + Column, D - back - wall, z), R, I * -1, s == 0 } : Spot{ at(i * Bay + Column, back + wall, z), R, I, s == 0 };
+					const Spot turned{ from(q, span - 4, 0, 0), q.Y, R * -1, s == 0 };       // against the right side of the bay: x into the block, y to the left
+					if (atBack && ny < 3)
+					{
+						// The way past the rooms: a cupboard or two against the wall, away from the stairs.
+						if (std::abs(i - si) > 1 && f.chance(0.6)) { if (f.chance(0.5)) cupboard({ from(q, 168, 2, 0), q.X, q.Y, q.low }); else { cabinet({ from(q, 150, 2, 0), q.X, q.Y, q.low }, true); cabinet({ from(q, 204, 2, 0), q.X, q.Y, q.low }, true); } }
+						continue;
+					}
+					if (atBack && std::abs(i - si) <= 1) continue;               // the stairs and where they land
+					if (s == 0 && j == 0 && i == m.doorBay)
+					{
+						// The lobby: a counter to the left of the way in, a sofa along the right.
+						if (!gone()) box(q, 16, 300, 0, 200, 108, 56, joinery);
+						sofa({ from(turned, 150, 0, 0), turned.X, turned.Y, turned.low });
+						continue;
+					}
+					if (room[(size_t)j * nx + i])
+					{
+						desk({ from(q, 232, 96, 0), q.X, q.Y, q.low });
+						chair({ from(q, 289, 40, 0), q.X, q.Y, q.low }, true);
+						if (f.chance(0.5)) cupboard({ from(turned, 250, 0, 0), turned.X, turned.Y, turned.low }); else cabinet({ from(turned, 290, 0, 0), turned.X, turned.Y, turned.low }, true);
+						if (f.chance(0.5)) cabinet({ from(q, 10, 20, 0), q.X, q.Y, q.low }, false);
+					}
+					else
+					{
+						for (const double x : { 36.0, 236.0 })
+						{
+							if (f.chance(0.25)) continue;
+							desk({ from(q, x, 96, 0), q.X, q.Y, q.low });
+							chair({ from(q, x + 57, 40, 0), q.X, q.Y, q.low }, true);
+						}
+					}
+				}
+			}
+		}
+
+		// In a deep block the row in the middle is the way past the rooms.  On some floors a long table stands in one of its bays,
+		// away from the stairs and from the way in, with room to walk around it.
+		if (ny >= 3)
+			for (int s = 0; s < top; ++s)
+			{
+				if (!f.chance(0.6)) continue;
+				const int i = f.pick(nx);
+				if (m.tall[i] <= s || std::abs(i - si) <= 1 || (s == 0 && std::abs(i - m.doorBay) <= 1)) continue;
+				const Spot q{ at(i * Bay + Column + 96, Bay + Column + 150, s * Storey), R, I, s == 0 };
+				if (gone() || !firm(q, 240, 108)) continue;
+				side(q, 30, 12, 84, 70, 4, tops); side(q, 206, 12, 84, 70, 4, tops);
+				if (!gone(0.4)) board(q, 0, 0, 74, 240, 108, 4, tops);
+				for (const double x : { 14.0, 97.0, 180.0 })
+				{
+					chair({ from(q, x, -54, 0), q.X, q.Y, q.low }, true);
+					chair({ from(q, x, 116, 0), q.X, q.Y, q.low });
+				}
+			}
+
+		buildings[index].door = corner + right * doorAt - in * 130;
+		// Steps up to the door where the ground lies lower.
+		const double ground = groundAt(corner + right * doorAt - in * 60), rise = b.floor - ground;
+		if (rise > 24)
+		{
+			const int n = (int)std::ceil(rise / 18.0);
+			for (int k = 0; k < n; ++k)
+			{
+				Panel p; p.kind = Kind::Step; p.building = index; p.U = R; p.V = I * -1; p.N = Up; p.grounded = true;
+				p.origin = at(doorAt - doorWide / 2 - 16, -7 - k * 30, -rise * k / n - (k ? 0 : 2)); p.width = doorWide + 32; p.height = 32; p.thick = std::max(20.0, rise - rise * k / n + 16);
+				p.front = p.back = p.core = Concrete;
+				add(p);
+			}
+		}
+	}
+
+	/** What stands out of doors in a place with streets: a basin on the plaza with bollards around it and benches, lamps along the
+	 *  streets, a shelter where the bus stopped, the roof and the wall of the car park, and low walls before the doors.  Small things
+	 *  that a few blows bring down.  Out of doors a part that does not stand in the ground is a rail, and hangs on the posts under
+	 *  its middle line (see findContacts). */
+	void Plan::addStreetThings()
+	{
+		Random r(hashOf(seed, 85));
+		const size_t first = panels.size();
+		const auto worn = [&](V2 p) { return clamp(0.42 + 0.42 * noise(seed + 31, p.x / 2600, p.y / 2600) + 0.2 * noise(seed + 32, p.x / 300, p.y / 300), 0.05, 1); };
+		const auto steelAt = [&](V2 p) { return worn(p) > 0.55 ? RustyMetal : SheetMetal; };
+		/** Off every street and way by `room`, off the blocks, and off the plaza unless it belongs there. */
+		const auto clear = [&](V2 p, double room, bool onPlaza = false)
+		{
+			if (!onPlaza && (p - square).length() < squareRadius + room) return false;
+			for (const Lane& l : lanes) for (const LanePoint& q : l.points) if ((q.p - p).length() < q.half + room) return false;
+			return !insideBuilding(p, room + 30) && std::max(std::fabs(p.x), std::fabs(p.y)) < 11600;
+		};
+		/** A post in the ground around `p`, its top at `top`. */
+		const auto post = [&](V2 p, V2 way, double wide, double deep, double top, Material stuff, Kind kind)
+		{
+			Panel q; q.kind = kind; q.U = flat(way); q.V = Up; q.N = flat(way.side()) * -1; q.grounded = true; q.grainAlongU = 0;
+			q.front = q.back = q.core = stuff; q.width = wide; q.thick = deep; q.height = cells(top - groundAt(p) + 20);
+			q.origin = up3(p - way * (wide / 2) - way.side() * (deep / 2), top - q.height);
+			return add(q);
+		};
+		/** A board that lies flat, `deep` across `way`, from `from` on its middle line: it rests on the posts under that line. */
+		const auto shelf = [&](V2 from, V2 way, double length, double deep, double top, double thick, Material stuff)
+		{
+			Panel q; q.kind = Kind::Fence; q.U = flat(way); q.V = flat(way.side()); q.N = Up; q.grainAlongU = 1;
+			q.front = q.back = q.core = stuff; q.width = length; q.height = deep; q.thick = thick;
+			q.origin = up3(from - way.side() * (deep / 2), top);
+			return add(q);
+		};
+		/** A wall, a kerb or a pane that stands in the ground from `from` along `way`, as thick as `thick` to its left. */
+		const auto wall = [&](V2 from, V2 way, double length, double tall, double thick, Material stuff, double ragged = 0)
+		{
+			const double low = std::min(groundAt(from), groundAt(from + way * length));
+			Panel q; q.kind = Kind::Garden; q.U = flat(way); q.V = Up; q.N = flat(way.side()) * -1; q.grounded = true;
+			q.front = q.back = q.core = stuff; q.width = length; q.thick = thick; q.height = cells(groundAt(from + way * (length / 2)) - low + 20 + tall);
+			q.origin = up3(from, low - 20);
+			q.raggedTop = ragged;
+			return add(q);
+		};
+		const auto bench = [&](V2 c, V2 way, bool onPlaza = false)
+		{
+			if (!clear(c, 70, onPlaza) || r.chance(0.15)) return;
+			const double top = groundAt(c) + 40;
+			for (const double a : { -64.0, 64.0 }) post(c + way * a, way, 12, 40, top, Concrete, Kind::Fence);
+			if (!r.chance(0.25 * worn(c))) shelf(c - way * 88, way, 176, 44, top + 6, 6, r.chance(0.5) ? Pine : FloorPlanks);
+		};
+		const auto lamp = [&](V2 p, V2 way)
+		{
+			const double top = groundAt(p) + 400;
+			post(p, way, 12, 12, top, steelAt(p), Kind::Fence);
+			if (r.chance(0.2 + 0.5 * worn(p))) return;                         // its lantern is long gone
+			Panel q; q.kind = Kind::Fence; q.U = flat(way); q.V = Up; q.N = flat(way.side()) * -1; q.front = q.back = q.core = Glass;
+			q.width = 28; q.height = 36; q.thick = 28; q.origin = up3(p - way * 14 - way.side() * 14, top - 4);
+			add(q);
+		};
+
+		// The plaza: a dry basin with a plinth in it, four beds with a tree each, benches that look at them, and bollards around.
+		std::vector<V2> beds;
+		{
+			Random s(hashOf(seed, 4));
+			const double turn = s.range(0, 0.5 * Pi);                           // of the streets, as in makeOffices
+			const Material stone = r.chance(0.5) ? StainedConcrete : PaintedConcrete;
+			const double inner = 180, thick = 24, side = 2 * (inner + thick) * std::tan(Pi / 8), z = squareHeight;
+			for (int k = 0; k < 8; ++k)
+			{
+				const V2 n{ std::cos(k * Pi / 4), std::sin(k * Pi / 4) }, t = n.side();
+				Panel p; p.kind = Kind::Garden; p.U = flat(t); p.V = Up; p.N = flat(n); p.grounded = true; p.front = p.back = p.core = stone;
+				p.origin = up3(square + n * (inner + thick) - t * (side / 2), z - 24); p.width = side; p.height = 76; p.thick = thick;
+				if (r.chance(0.3)) p.raggedTop = r.range(6, 22);
+				add(p);
+			}
+			post(square, { 1, 0 }, 64, 64, z + 148, stone, Kind::Garden);
+			const Material brick = r.chance(0.5) ? RedBrick : WhiteBrick;
+			for (int k = 0; k < 4; ++k)
+			{
+				const double a = turn + (k + 0.5) * 0.5 * Pi;                       // between two streets
+				const V2 n{ std::cos(a), std::sin(a) }, t = n.side(), c = square + n * (0.42 * squareRadius);
+				beds.push_back(c);
+				for (int e = 0; e < 4; ++e)
+				{
+					const V2 way = e & 1 ? (e & 2 ? n * -1 : n) : (e & 2 ? t * -1 : t);
+					wall(c - way * 112 + way.side() * 112, way, 224, 44, 24, brick, r.chance(0.3) ? r.range(6, 20) : 0);      // around the bed, their faces outward
+				}
+				for (const double off : { -0.2, 0.2 })
+				{
+					const V2 m{ std::cos(a + off), std::sin(a + off) };
+					bench(square + m * (squareRadius - 190), m.side(), true);
+				}
+			}
+			const int count = (int)(2 * Pi * (squareRadius + 30) / 300);
+			for (int k = 0; k < count; ++k)
+			{
+				const double a = 2 * Pi * k / count;
+				const V2 p = square + V2{ std::cos(a), std::sin(a) } * (squareRadius + 30);
+				if (clear(p, 50, true) && !r.chance(0.12)) post(p, { 1, 0 }, 20, 20, groundAt(p) + 72, Concrete, Kind::Garden);
+			}
+		}
+
+		// Along the streets: a lamp every seventeen metres or so, now left and now right; and once or twice a shelter.
+		int shelters = 0;
+		for (int k = 0; k < (int)lanes.size(); ++k)
+		{
+			const Lane& l = lanes[k];
+			if (!l.mainLane || k == court || l.points.size() < 40) continue;
+			double gone = r.range(300, 1200); bool left = r.chance(0.5);
+			for (size_t i = 2; i + 2 < l.points.size(); ++i)
+			{
+				gone += (l.points[i].p - l.points[i - 1].p).length();
+				if (gone < 1700) continue;
+				const V2 t = (l.points[i + 2].p - l.points[i - 2].p).unit(), out = left ? t.side() : t.side() * -1;
+				const V2 p = l.points[i].p + out * (l.points[i].half + 56);
+				if ((p - square).length() < squareRadius + 160 || !clear(p, 30)) continue;
+				gone = 0; left = !left;
+				// Where the bus stopped: a roof on three posts, panes behind and beside the bench under it.
+				const V2 along{ out.y, -out.x };                                  // so that `out` is to its left
+				const V2 c = l.points[i].p + out * (l.points[i].half + 40);
+				bool room = shelters < 2 && (c - square).length() > squareRadius + 900 && (c - square).length() < 5200 && r.chance(0.3);
+				for (const double a : { -190.0, 0.0, 190.0 }) for (const double d : { 0.0, 100.0, 200.0 }) room = room && clear(c + along * a + out * d, 20);
+				if (room)
+				{
+					++shelters;
+					const Material steel = steelAt(c);
+					const double top = groundAt(c + out * 70) + 232, lost = 0.15 + 0.5 * worn(c);
+					for (const double a : { -150.0, 0.0, 150.0 }) post(c + along * a + out * 70, along, 8, 8, top, steel, Kind::Fence);
+					shelf(c + out * 70 - along * 164, along, 328, 148, top + 4, 4, steel);
+					for (const double a : { -150.0, -48.0, 54.0 }) if (!r.chance(lost)) wall(c + along * a + out * 136, along, 96, 196, 4, Glass);
+					for (const double a : { -160.0, 160.0 }) if (!r.chance(lost)) wall(c + along * a + out * 76, out, 60, 196, 4, Glass);
+					bench(c + out * 106, along);
+					continue;
+				}
+				lamp(p, t);
+			}
+		}
+
+		// The car park: a roof of corrugated iron on a row of posts along one side, kerbs along the other, a brick wall at its end.
+		if (court >= 0 && lanes[court].points.size() > 8)
+		{
+			const Lane& l = lanes[court];
+			const V2 a = l.points.front().p, way = (l.points.back().p - a).unit(), s = way.side();
+			const double length = (l.points.back().p - a).length(), half = l.points.front().half;
+			const Material steel = steelAt(a + way * (length / 2)), brick = r.chance(0.5) ? RedBrick : WhiteBrick;
+			const int bays = std::max(1, (int)((length - 160) / 480));
+			const double top = groundAt(a + way * (length / 2) + s * (half - 230)) + 240;
+			for (int k = 0; k <= bays; ++k) post(a + way * (100 + k * 480.0) + s * (half - 230), way, 12, 12, top, steel, Kind::Fence);
+			for (int k = 0; k < bays; ++k) if (!r.chance(0.3 * worn(a))) shelf(a + way * (100 + k * 480.0) + s * (half - 230), way, 480, 440, top + 4, 4, CorrugatedIron);
+			for (double d = 130; d + 190 < length; d += 260) if (!r.chance(0.2)) wall(a + way * d - s * (half - 70), way, 180, 12, 16, Concrete);
+			for (int k = 0; k < 4; ++k)
+			{
+				if (r.chance(0.2)) continue;
+				const double w = (2 * half - 40) / 4;
+				wall(a + way * (length + 20) - s * (half - 20) + s * (k * w), s, w - 8, cells(r.range(96, 124)), 24, brick, r.chance(0.5) ? r.range(8, 40) : 0);
+			}
+		}
+
+		// Before each block, low walls along its front at both sides of the way to its door.
+		for (const Building& b : buildings)
+		{
+			const V2 out = b.right.side() * -1, foot = b.door + out * 60;      // the door lies 1.3 m before the front
+			const Material brick = r.chance(0.5) ? RedBrick : r.chance(0.5) ? WhiteBrick : StainedConcrete;
+			for (const double sign : { -1.0, 1.0 })
+			{
+				const V2 from = foot + b.right * (sign * 160) + (sign < 0 ? b.right * -280 : V2{});
+				if (r.chance(0.2 + 0.3 * b.decay) || !clear(from, 20) || !clear(from + b.right * 280, 20) || !clear(from + b.right * 140, 20)) continue;
+				wall(from, b.right, 280, 56, 24, brick, r.chance(0.4 + 0.4 * b.decay) ? r.range(6, 30) : 0);
+			}
+		}
+
+		// Nothing grows through these, nor out of the plaza's paving.
+		const auto taken = [&](const Plant& q)
+		{
+			const V2 p{ q.at.x, q.at.y };
+			if ((p - square).length() < squareRadius + 80) return true;
+			for (size_t k = first; k < panels.size(); ++k)
+			{
+				const Panel& o = panels[k];
+				const V3 d = up3(p, o.origin.z) - o.origin;
+				const double u = d.dot(o.U), v = d.dot(o.V), w = -d.dot(o.N), reach = q.type == PlantType::Bush ? 70 : 130;
+				const bool lies = std::fabs(o.N.z) > 0.9;
+				if (u > -reach && u < o.width + reach && (lies ? v > -reach && v < o.height + reach : w > -reach && w < o.thick + reach)) return true;
+			}
+			return false;
+		};
+		plants.erase(std::remove_if(plants.begin(), plants.end(), taken), plants.end());
+		for (const V2 c : beds) plants.push_back({ r.chance(0.35) ? PlantType::DeadTree : PlantType::Tree, up3(c, groundAt(c) + 20), r.range(520, 760), (uint32_t)(r.next() >> 32) });
+	}
+
+	/** The ground of a place with streets: asphalt where one drives, paving beside it, on the plaza, on the ways to the doors and in a
+	 *  strip around every block, grass elsewhere.  Out of the place the street is lost under it before the map ends. */
+	void Plan::paintTown()
+	{
+		cover.assign((size_t)Nodes * Nodes, { 0, 0, 0, 0 });
+		std::vector<float> away((size_t)Nodes * Nodes, 1e9f), mainAway = away;
+		for (const Lane& l : lanes)
+			for (const LanePoint& q : l.points)
+			{
+				const double reach = q.half + 500;
+				const int i0 = std::max(0, (int)((q.p.x - reach + Half) / Spacing)), i1 = std::min(Nodes - 1, (int)((q.p.x + reach + Half) / Spacing) + 1);
+				const int j0 = std::max(0, (int)((q.p.y - reach + Half) / Spacing)), j1 = std::min(Nodes - 1, (int)((q.p.y + reach + Half) / Spacing) + 1);
+				for (int j = j0; j <= j1; ++j)
+					for (int i = i0; i <= i1; ++i)
+					{
+						const float d = (float)((V2{ i * Spacing - Half, j * Spacing - Half } - q.p).length() - q.half);
+						float& a = (l.mainLane ? mainAway : away)[(size_t)j * Nodes + i];
+						a = std::min(a, d);
+					}
+			}
+		for (int j = 0; j < Nodes; ++j)
+			for (int i = 0; i < Nodes; ++i)
+			{
+				const V2 p{ i * Spacing - Half, j * Spacing - Half };
+				const size_t c = (size_t)j * Nodes + i;
+				const double plaza = 1 - smoothstep(-60, 40, (p - square).length() - squareRadius);
+				const double kept = 1 - smoothstep(Half - 3000, Half - 700, std::max(std::fabs(p.x), std::fabs(p.y)) + 500 * noise(seed + 64, p.x / 500, p.y / 500));
+				const double asphalt = kept * (1 - smoothstep(-190, -130, mainAway[c])) * (1 - plaza);
+				double yard = 1e9;
+				for (const Building& b : buildings)
+					if ((b.middle - p).length() < 2400) yard = std::min(yard, distanceToBox(boxOf(b, 0), p));
+				const double walk = std::max(std::max(plaza, kept * (1 - smoothstep(-30, 40, mainAway[c]))), std::max(1 - smoothstep(-30, 40, away[c]), 1 - smoothstep(110, 190, yard)));
+				const double paving = walk * (1 - asphalt);
+				const double grass = clamp((1 - asphalt) * (1 - paving) * lerp(0.72, 1.0, wildGrass(p)), 0, 1);
+				const int i0 = std::max(i - 1, 0), i1 = std::min(i + 1, Nodes - 1), j0 = std::max(j - 1, 0), j1 = std::min(j + 1, Nodes - 1);
+				const double sx = (height[(size_t)j * Nodes + i1] - height[(size_t)j * Nodes + i0]) / ((i1 - i0) * Spacing), sy = (height[(size_t)j1 * Nodes + i] - height[(size_t)j0 * Nodes + i]) / ((j1 - j0) * Spacing);
+				const double rock = bareRock(std::sqrt(sx * sx + sy * sy)) * (1 - asphalt) * (1 - paving);
+				const auto byte = [](double v) { return (uint8_t)std::lround(clamp(v, 0, 1) * 255); };
+				cover[c] = { byte(asphalt), byte(paving * (1 - rock)), byte(grass * (1 - rock)), byte(rock) };
+			}
+	}
+
 	void Plan::make(uint64_t inSeed, const Settings& settings)
 	{
 		*this = Plan();
 		seed = inSeed;
+		place = settings.place;
+		if (place == Place::Offices) { makeOffices(); return; }
 		{
 			Random r(hashOf(seed, 3));
 			static const char* First[] = { "Ash", "Bram", "Cold", "Dun", "Elder", "Fen", "Grey", "Holl", "Kest", "Lang", "Mor", "Nether", "Old", "Raven", "Stan", "Thorn", "Wick", "Yar" };
@@ -1670,7 +2578,22 @@ namespace village
 			placeBuilding(type, k);
 		}
 		addShortcuts();
-		// A lane laid after a house may have lifted the ground beside it: none of it comes up through the floor.
+		underFloors();
+		for (int k = 0; k < (int)buildings.size(); ++k) raise(k);
+		easeLanes();
+		addStairs();
+		addGardens();
+		addWell();
+		addFields();
+		growMoss();
+		addPlants();
+		paintGround();
+		findContacts();
+		chooseStart();
+	}
+	/** A lane laid after a house may have lifted the ground beside it: none of it comes up through the floor. */
+	void Plan::underFloors()
+	{
 		for (const Building& b : buildings)
 		{
 			const Box box = boxOf(b, 72);
@@ -1682,18 +2605,10 @@ namespace village
 					if (distanceToBox(box, { i * Spacing - Half, j * Spacing - Half }) <= 0) z = std::min(z, (float)(b.floor - 15));
 				}
 		}
-		for (int k = 0; k < (int)buildings.size(); ++k) raise(k);
-		easeLanes();
-		addStairs();
-		addGardens();
-		addWell();
-		addFields();
-		growMoss();
-		addPlants();
-		paintGround();
-		findContacts();
-
-		// The player comes in along the first main lane and sees the square ahead.
+	}
+	/** The player comes in along the first main lane and sees the square ahead. */
+	void Plan::chooseStart()
+	{
 		start = square + V2{ squareRadius * 0.6, 0 };
 		for (const Lane& l : lanes)
 			if (l.mainLane)

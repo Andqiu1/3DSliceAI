@@ -30,7 +30,13 @@ UNITS = {
     "wooden_floor_01": (4, 28, 0.0, 0), "distressed_painted_planks": (14, 0, 0.0, 0), "pine": (0, 4, 0.0, 0),
     "mossy_stone": (7, 14, 0.5, 0), "mossy_ashlar": (4, 8, 0.5, 0), "field_stone": (9, 10, 0.5, 0), "grey_stone": (7, 14, 0.5, 0),
     "mossy_slate": (12, 24, 11 / 24, 0), "white_brick": (9, 28, 0.5, 0),
+    # The stuffs of the other kinds of places (TOWN in scripts/train_village.py, models/village/town.pt).
+    "floor_pavement": (20, 20, 0.0, 0), "dirty_carpet": (4, 4, 0.0, 0), "old_linoleum_flooring_01": (12, 12, 0.0, 0),
+    "terrazzo_tiles": (8, 8, 0.0, 0), "floor_tiles_08": (5, 5, 0.0, 0), "laminate_floor_02": (0, 8, 0.0, 0), "corrugated_iron_02": (6, 0, 0.0, 0),
 }
+# Of these, the ones whose units are a pattern printed on one sheet, woven into it or pressed into it.  The network needs the
+# lattice to draw the pattern, but no unit is a thing of its own: none has a tone of its own on the wall, and nothing breaks along them.
+PRINTS = {"dirty_carpet", "old_linoleum_flooring_01", "corrugated_iron_02"}
 
 
 def _hash(seed, level, *keys):

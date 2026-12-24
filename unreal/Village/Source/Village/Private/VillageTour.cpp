@@ -61,7 +61,7 @@ void AVillageController::FeetTick(double Now)
 	{
 		if (++Way >= Ways.Num())
 		{
-			UE_LOG(LogVillage, Log, TEXT("[Feet] %d ways in village %lld: %d stopped, %d by stepping aside, %d by breaking a shut door."), Ways.Num(), Village->Seed, Stopped, Helped, Broken);
+			UE_LOG(LogVillage, Log, TEXT("[Feet] %d ways in %hs %lld: %d stopped, %d by stepping aside, %d by breaking a shut door."), Ways.Num(), village::nameOf((village::Place)Village->PlaceKind), Village->Seed, Stopped, Helped, Broken);
 			Way = -1; Stopped = Helped = Broken = 0;
 			Ways.Reset();
 			Tour.Step = 6;
@@ -91,7 +91,8 @@ void AVillageController::FeetTick(double Now)
 	if (At >= Points.Num()) { Next(); return; }
 	const FVector Feet = Me->GetActorLocation() - FVector(0, 0, Half), To = Points[At] - Feet;
 	const double Left = To.Size2D();
-	if (Left < 28.0)
+	// A lane may end at a wall, as a car park does: whoever stands a step before its last point has walked it.
+	if (Left < (At == Points.Num() - 1 && Ways[Way].Name.StartsWith(TEXT("lane")) ? 60.0 : 28.0))
 	{
 		if (++At < Points.Num()) { Best = 1e9; Since = Now; return; }
 		if (FMath::Abs(To.Z) > 45.0) { ++Stopped; UE_LOG(LogVillage, Warning, TEXT("[Feet] %s: came out %.0f cm off in height."), *Ways[Way].Name, -To.Z); Picture(); return; }
@@ -161,7 +162,7 @@ void AVillageController::DeedsTick(double Now)
 	enum EDeed { Tree, Bush, Fence, GroundFloor, Fallen, Door, Pull, Push, Walls, Falling, Clip, Footing, Rubble, Shutter, Bank, Golems, Work, Smash, Raise, Day, Pace, Boom, Play, Film, End };
 	static const TCHAR* Names[] = { TEXT("tree"), TEXT("bush"), TEXT("fence"), TEXT("ground_floor"), TEXT("fallen"), TEXT("door"), TEXT("pull"), TEXT("push"), TEXT("walls"), TEXT("falling"), TEXT("clip"), TEXT("footing"), TEXT("rubble"), TEXT("shutter"), TEXT("bank"), TEXT("golems"), TEXT("work"), TEXT("smash"), TEXT("raise"), TEXT("day"), TEXT("pace"), TEXT("boom"), TEXT("play"), TEXT("film") };
 	static const int32 Rounds[] = { 3, 2, 2, 3, 6, 2, 3, 2, 12, 4, 5, 4, 6, 6, 1, 1, 3, 1, 1, 1, 1, 1, 1, 3 };
-	static int32 Deed = 0, Round = 0, Phase = 0, Was = 0, Bad = 0;
+	static int32 Deed = 0, Round = 0, Phase = 0, Was = 0, Bad = 0, Skipped = 0;
 	static FRotator Look;
 	AVillageWalker* Me = Cast<AVillageWalker>(GetCharacter());
 	UCharacterMovementComponent* Move = Me->GetCharacterMovement();
@@ -171,6 +172,10 @@ void AVillageController::DeedsTick(double Now)
 	static const int32 Heaps = [] { int32 N = 0; FParse::Value(FCommandLine::Get(), TEXT("VillageHeaps="), N); return N; }();
 	const auto Next = [&] { Phase = 0; Tour.Next = Now + 0.4; if (Village->IsCarrying()) Village->LetGo(FVector::ZeroVector); if (++Round >= (Deed == Rubble && Heaps ? Heaps : Rounds[Deed])) { Round = 0; ++Deed; } };
 	const auto Say = [&](const FString& Text) { UE_LOG(LogVillage, Log, TEXT("[Deeds] %s %d: %s"), Names[Deed], Round, *Text); };
+	// What a deed looks for may be a thing of villages that another kind of place has not.  That is said with its reason and counted by
+	// itself: it has neither gone badly nor been tried.
+	const bool bVillage = Village->PlaceKind == EVillagePlace::Village;
+	const auto Skip = [&](const FString& Why) { UE_LOG(LogVillage, Log, TEXT("[Deeds] %s %d: SKIPPED: %s"), Names[Deed], Round, *Why); ++Skipped; Next(); };
 	const auto Stand = [&](FTransform At, bool bFly)
 	{
 		Move->StopMovementImmediately();
@@ -183,6 +188,31 @@ void AVillageController::DeedsTick(double Now)
 	// The start says where the middle of a person goes, `Stand` wants their eyes.
 	const auto Eyed = [&](FTransform At) { At.AddToTranslation(FVector(0, 0, Me->Eyes->GetRelativeLocation().Z)); return At; };
 	const auto Pieces = [&] { return FString::Printf(TEXT("%d pieces, %d of them moving"), Village->NumPieces(), Village->NumMoving()); };
+	// What will not lie still, for a deed that waited for it.
+	const auto WhatMoves = [&]
+	{
+		FString Out;
+		TInlineComponentArray<UPrimitiveComponent*> Parts;
+		Village->GetComponents(Parts);
+		for (const UPrimitiveComponent* C : Parts)
+			if (C->IsSimulatingPhysics()) Out += FString::Printf(TEXT("[%s at %s, %.1f cm/s, turning %.0f degrees a second] "), *Village->Describe(C), *C->Bounds.Origin.ToCompactString(), C->GetPhysicsLinearVelocity().Size(), C->GetPhysicsAngularVelocityInDegrees().Size());
+		return Out.IsEmpty() ? FString(TEXT("nothing that is simulated")) : Out;
+	};
+	// A deed that counts what lies about begins on a swept place: beyond the most pieces that may lie about the oldest go, and its sums
+	// would not agree; and what is built by the deed itself is not asked whether rubble is in its way, as a person's building is.
+	const auto Sweep = [&]
+	{
+		TArray<AVillageActor::FLight> Loose;
+		Village->FindLight(Me->GetActorLocation(), 1.0e6, 0.0, 1.0e9, Loose, true);
+		for (const AVillageActor::FLight& L : Loose)
+		{
+			FVillageGrip G;
+			G.What = EVillageGrip::PickUp; G.Piece = L.Piece;
+			uint8 Of = 0;
+			bool bCleared = false;
+			Village->Remove(G, Of, bCleared);
+		}
+	};
 	if (SwingAt >= 0.0 && Now < SwingAt + SwingTook) return;
 	// -VillageDeed=tree+fence: only these.
 	static const FString Only = [] { FString S; FParse::Value(FCommandLine::Get(), TEXT("VillageDeed="), S); return S; }();
@@ -247,6 +277,7 @@ void AVillageController::DeedsTick(double Now)
 		{
 			static const int32 Fronts[] = { Cobble, Ashlar, FloorPlanks };
 			const bool bFound = Deed == Fence ? Village->FindPart((int32)Kind::Fence, -1, Round ? 230.0 : 190.0, At) : Village->FindPart((int32)Kind::Floor, Fronts[Round], 165.0, At);
+			if (!bFound && !bVillage) { Skip(Deed == Fence ? TEXT("this kind of place has no fences") : TEXT("this kind of place has no ground floor of cobble, cut stone or planks")); return; }
 			if (!bFound) { Say(TEXT("none found")); ++Bad; Next(); return; }
 			SetTool(Deed == Fence ? EVillageTool::Axe : EVillageTool::Pickaxe);
 			Stand(At, true);
@@ -264,7 +295,12 @@ void AVillageController::DeedsTick(double Now)
 		Reach = 240.0;
 		if (Phase == 0)
 		{
-			if (!Village->FindGrip(Deed == Door ? EVillageGrip::Open : EVillageGrip::PullOut, Round * 2, At)) { Say(TEXT("none found")); Next(); return; }
+			if (!Village->FindGrip(Deed == Door ? EVillageGrip::Open : EVillageGrip::PullOut, Round * 2, At))
+			{
+				if (bVillage) { Say(TEXT("none found")); Next(); }
+				else Skip(Deed == Door ? TEXT("no door to open was found in this kind of place") : TEXT("nothing to pull out of a wall was found in this kind of place"));
+				return;
+			}
 			Stand(At, true);
 			Tour.Next = Now + 1.0;
 		}
@@ -290,7 +326,12 @@ void AVillageController::DeedsTick(double Now)
 		Reach = 240.0;
 		if (Phase == 0)
 		{
-			if (!Village->FindFallen(Round % 2 == 0, Round * 3, At)) { Say(TEXT("none found")); Bad += Round % 2 == 0; Next(); return; }
+			if (!Village->FindFallen(Round % 2 == 0, Round * 3, At))
+			{
+				// A village has dozens of things that fell long ago; another kind of place may have a handful.
+				if (!bVillage && Round % 2 == 0 && Round > 0) { Skip(TEXT("this kind of place has no more things that fell long ago")); return; }
+				Say(TEXT("none found")); Bad += Round % 2 == 0; Next(); return;
+			}
 			Stand(At, true);
 			Was = Village->NumRests();
 			Tour.Next = Now + 0.8;
@@ -314,7 +355,11 @@ void AVillageController::DeedsTick(double Now)
 		return;
 	case Push:
 		SetTool(EVillageTool::Hands);
-		if (Phase == 0) { if (!Village->FindGrip(EVillageGrip::Open, 5 + Round, At)) { Next(); return; } Stand(At, true); Tour.Next = Now + 0.8; }
+		if (Phase == 0)
+		{
+			if (!Village->FindGrip(EVillageGrip::Open, 5 + Round, At)) { if (bVillage) Next(); else Skip(TEXT("no door to push open was found in this kind of place")); return; }
+			Stand(At, true); Tour.Next = Now + 0.8;
+		}
 		else if (Phase == 1) { PushOrThrow(Eyes, Way); Tour.Next = Now + 0.2; }
 		else if (Phase == 2) { Shot(Name); Tour.Next = Now + 1.0; }
 		else { Shot(Name + TEXT("_after")); Next(); return; }
@@ -324,9 +369,10 @@ void AVillageController::DeedsTick(double Now)
 	{
 		float Radius, Half;
 		Me->GetCapsuleComponent()->GetScaledCapsuleSize(Radius, Half);
+		const int32 House = Round % FMath::Max(1, Village->NumBuildings());       // a place may have fewer buildings than there are rounds
 		if (Phase == 0)
 		{
-			At = Village->GetViewOf(Round, Round % 4, Round % 3 * 9.0 - 9.0);
+			At = Village->GetViewOf(House, Round % 4, Round % 3 * 9.0 - 9.0);
 			Was = TimesStuck;
 			Stand(At, false);
 			Tour.Next = Now + 1.6;
@@ -336,7 +382,7 @@ void AVillageController::DeedsTick(double Now)
 		FString What;
 		const bool bFree = Village->MakeRoom(Me->GetActorLocation(), Radius - 3.0f, Half - 3.0f, nullptr, &What);
 		Bad += !bFree;
-		Say(FString::Printf(TEXT("%s, noticed %d times, now %.0f cm away from where it was put"), bFree ? TEXT("free") : *(TEXT("STILL INSIDE ") + What), TimesStuck - Was, FVector::Dist2D(Me->GetActorLocation(), Village->GetViewOf(Round, Round % 4, Round % 3 * 9.0 - 9.0).GetLocation())));
+		Say(FString::Printf(TEXT("%s, noticed %d times, now %.0f cm away from where it was put"), bFree ? TEXT("free") : *(TEXT("STILL INSIDE ") + What), TimesStuck - Was, FVector::Dist2D(Me->GetActorLocation(), Village->GetViewOf(House, Round % 4, Round % 3 * 9.0 - 9.0).GetLocation())));
 		Next();
 		return;
 	}
@@ -491,7 +537,11 @@ void AVillageController::DeedsTick(double Now)
 	case Shutter:                                                        // open shutters from near and from across the lane: do they flicker?
 		if (Phase == 0)
 		{
-			if (!Village->FindShutter(9, Round / 2, Round % 2 ? 1100.0 : 190.0, At)) { Say(TEXT("none found")); Next(); return; }
+			if (!Village->FindShutter(FMath::Min(9, Village->NumBuildings() - 1), Round / 2, Round % 2 ? 1100.0 : 190.0, At))
+			{
+				if (bVillage) { Say(TEXT("none found")); Next(); } else Skip(TEXT("no open shutter was found in this kind of place"));
+				return;
+			}
 			Stand(At, true);
 			Tour.Next = Now + 1.5;
 			++Phase;
@@ -523,7 +573,9 @@ void AVillageController::DeedsTick(double Now)
 			G.What = EVillageGrip::PickUp;
 			G.Piece = Loose[0].Piece;
 			Stock Of = Stock::Count;
-			const double Got = Keeper->Salvage(G, Of);
+			village::Material Gone = village::NumMaterials;
+			const double Got = Keeper->Salvage(G, Of, Gone);
+			if (Gone != village::NumMaterials) return;                    // worth nothing and cleared away: it has no part in the sums
 			if (FMath::Abs(Got - Salvaged * Loose[0].Kg) > 0.01) { ++Bad; Say(FString::Printf(TEXT("BAD: %.2f kg gave %.2f"), Loose[0].Kg, Got)); }
 			Taken += Loose[0].Kg; ++Number;
 			BankedAt = Now;
@@ -675,11 +727,22 @@ void AVillageController::DeedsTick(double Now)
 		static int32 Kind0 = 0, Blows0 = 0, Stuck = 0, Longest = 0, Now0 = 0;
 		static double Began = 0.0, Mined0 = 0.0, BlowAt = 0.0, Sampled = 0.0;
 		static TArray<FVector> Trail0;
+		static bool bTried = false;                                      // a round of this deed has had a wall
 		if (Phase == 0)
 		{
-			if (Round == 0) Kind0 = 0;
-			while (Kind0 < (int32)UE_ARRAY_COUNT(Fronts) && !Village->FindPart((int32)Kind::Wall, Fronts[Kind0], 170.0, At)) ++Kind0;
-			if (Kind0 >= (int32)UE_ARRAY_COUNT(Fronts)) { Say(TEXT("no more kinds of wall here")); Next(); return; }
+			if (Round == 0) { Kind0 = 0; bTried = false; }
+			// A wall that one stands before on the ground: a worker does not climb to a parapet (a block of offices has walls of
+			// brick on its roof, and the worker of that round was bought on the ground under one).
+			while (Kind0 < (int32)UE_ARRAY_COUNT(Fronts) && !Village->FindPart((int32)Kind::Wall, Fronts[Kind0], 170.0, At, 260.0)) ++Kind0;
+			if (Kind0 >= (int32)UE_ARRAY_COUNT(Fronts))
+			{
+				// Once a round has had a wall this means that the rounds before had every kind there is.  In another kind of place
+				// there may be none of them at all: then every round is one that was not tried.
+				if (bVillage || bTried) { Say(TEXT("no more kinds of wall here")); Next(); }
+				else Skip(TEXT("this place has no wall of the eight stuffs that workers are tried on"));
+				return;
+			}
+			bTried = true;
 			while (Keeper->NumGolems()) Keeper->Reclaim(0);
 			SetTool(EVillageTool::Hammer);
 			Stand(At, true);
@@ -728,7 +791,7 @@ void AVillageController::DeedsTick(double Now)
 		const FTransform S0 = Village->GetStart();
 		const auto Around = [&](double& Kg) { Kg = Village->LooseKg(); return Village->NumPieces(); };
 		static double Before = 0.0;
-		if (Phase == 0) { Kind0 = 0; while (Keeper->NumGolems()) Keeper->Reclaim(0); SetTool(EVillageTool::Hammer); Stand(Eyed(S0), false); Tour.Next = Now + 0.6; Phase = 1; return; }
+		if (Phase == 0) { Kind0 = 0; while (Keeper->NumGolems()) Keeper->Reclaim(0); Sweep(); SetTool(EVillageTool::Hammer); Stand(Eyed(S0), false); Tour.Next = Now + 0.6; Phase = 1; return; }
 		if (Phase == 1)
 		{
 			if (Kind0 > (int32)UE_ARRAY_COUNT(Kinds)) { Next(); return; }
@@ -789,6 +852,22 @@ void AVillageController::DeedsTick(double Now)
 		if (Phase == 0)
 		{
 			while (Keeper->NumGolems()) Keeper->Reclaim(0);
+			// What the deed before left in the air comes to rest first: the sweep takes only what lies, and this house is not asked
+			// whether rubble is in its way.
+			// A piece may slide down a slope for a while: after 15 s it is named, so that the log shows whether it goes anywhere, and
+			// only one that is still not at rest after 30 s is something wrong.
+			static double Since = 0.0;
+			static bool bTold = false;
+			if (Since == 0.0) { Since = Now; bTold = false; }
+			if (Village->NumMoving() && Now - Since < 30.0)
+			{
+				if (!bTold && Now - Since > 15.0) { bTold = true; Say(FString::Printf(TEXT("after 15 s %d still move: %s"), Village->NumMoving(), *WhatMoves())); }
+				Tour.Next = Now + 0.5;
+				return;
+			}
+			if (Village->NumMoving()) { ++Bad; Say(FString::Printf(TEXT("BAD: after 30 s %d still move: %s"), Village->NumMoving(), *WhatMoves())); }
+			Since = 0.0;
+			Sweep();
 			Paid = Weight = 0.0;
 			const FVector P = S0.GetLocation() + Ahead * 480.0;
 			double Most = -1.0e9;
@@ -813,7 +892,7 @@ void AVillageController::DeedsTick(double Now)
 		else if (Phase == 3)
 		{
 			// Nothing falls by itself.
-			if (Village->NumBuilt() != Before || Village->NumMoving()) { ++Bad; Say(FString::Printf(TEXT("BAD: %d of %d still stand, %d move"), Village->NumBuilt(), Before, Village->NumMoving())); }
+			if (Village->NumBuilt() != Before || Village->NumMoving()) { ++Bad; Say(FString::Printf(TEXT("BAD: %d of %d still stand, %d move: %s"), Village->NumBuilt(), Before, Village->NumMoving(), *WhatMoves())); }
 			// The way a person builds: looked at, placed, paid for, taken back.
 			Stand(FTransform(FRotator(-30.0, Ahead.Rotation().Yaw + 180.0, 0.0), Site.TransformPosition(FVector(0, -330, 165))), true);
 			Keeper->Credit(Stock::RedBrick, 5000.0);
@@ -889,6 +968,8 @@ void AVillageController::DeedsTick(double Now)
 		const auto Fail = [&](const FString& Why) { ++Bad; Say(TEXT("BAD: ") + Why); };
 		const auto See = [&](const FVector& P, double Off, double High) { const FVector Out = (Village->GetSquare() - P).GetSafeNormal2D(); const FVector From = P + Out * Off + FVector(0, 0, High); Stand(FTransform((P - From).Rotation(), From), true); };
 		static int32 From[2] = {};
+		// The heaviest houses, each for a blast of its own; a place with fewer of them than blasts gives its lightest again.
+		const auto Site = [&](int32 I) -> const AVillageActor::FSite& { return Sites[FMath::Min(I, Sites.Num() - 1)]; };
 		if (Phase == 0)
 		{
 			while (Keeper->NumGolems()) Keeper->Reclaim(0);
@@ -898,6 +979,7 @@ void AVillageController::DeedsTick(double Now)
 			Sites.Reset(); Village->GetSites(Sites);
 			Sites.RemoveAll([](const AVillageActor::FSite& Q) { return !Q.bHouse; });
 			Sites.Sort([](const AVillageActor::FSite& A, const AVillageActor::FSite& B) { return A.Kg > B.Kg; });
+			if (!Sites.Num()) { Rush.Reset(); Skip(TEXT("no building stands in this place")); return; }
 			Size = 0; Kind0 = 0;
 			Tour.Next = Now + 14.0; Phase = 1;
 			return;
@@ -916,7 +998,7 @@ void AVillageController::DeedsTick(double Now)
 		if (Phase == 2)                                                  // four sizes, each at a house of its own
 		{
 			if (Size >= 4) { Phase = 5; return; }
-			const AVillageActor::FSite& Q = Sites[Size];
+			const AVillageActor::FSite& Q = Site(Size);
 			See(Q.Door + FVector(0, 0, 150), 900.0, 260.0);
 			Phase = 3; Tour.Next = Now + 0.8;
 			return;
@@ -926,7 +1008,7 @@ void AVillageController::DeedsTick(double Now)
 			Kg0 = Village->GetBrokenKg(); Worst = 0.0;
 			From[0] = Tour.Frames.Num(); From[1] = Tour.Busy.Num();
 			Was = Village->NumPieces();
-			const AVillageActor::FSite& Q = Sites[Size];
+			const AVillageActor::FSite& Q = Site(Size);
 			if (Size == 3) { Rush->Level = 5; if (!Rush->CallBoulder(Eyes, Look.Vector())) Fail(TEXT("no boulder")); }
 			else { const FVector In = (Q.Middle - Q.Door).GetSafeNormal2D(), P = Q.Door + In * 100.0 + FVector(-In.Y, In.X, 0) * 150.0 + FVector(0, 0, 70); Village->Blast(P, Radii[Size]); OnBoom(P, Radii[Size]); Rush->Flashes.Add({ P, 0.0, Radii[Size] / 120.0 }); }
 			Phase = 4; Tour.Blow = 0; Tour.Next = Now + (Size == 3 ? 1.5 : 0.15);
@@ -941,7 +1023,7 @@ void AVillageController::DeedsTick(double Now)
 			for (int32 K = From[0]; K < Tour.Frames.Num(); ++K) Worst = FMath::Max(Worst, (double)Tour.Frames[K]);
 			for (int32 K = From[1]; K < Tour.Busy.Num(); ++K) Worst = FMath::Max(Worst, (double)Tour.Busy[K]);
 			if (Kg < 100.0) Fail(TEXT("a blast broke nothing"));
-			Say(FString::Printf(TEXT("a blast of %.0f cm: %.0f kg came off the %s of %.0f, %d loose pieces, the longest frame %.0f ms"), Radii[Size], Kg, *Sites[Size].Name, Sites[Size].Kg, Village->NumPieces(), Worst));
+			Say(FString::Printf(TEXT("a blast of %.0f cm: %.0f kg came off the %s of %.0f, %d loose pieces, the longest frame %.0f ms"), Radii[Size], Kg, *Site(Size).Name, Site(Size).Kg, Village->NumPieces(), Worst));
 			++Size; Phase = 2;
 			return;
 		}
@@ -956,7 +1038,7 @@ void AVillageController::DeedsTick(double Now)
 		if (Phase == 6)
 		{
 			for (int32 K = 0; K < 6 && Rush->GetGifts().Num(); ++K) Rush->Choose(K % 3);
-			See(Sites[4].Door + FVector(0, 0, 130), 600.0, 60.0);
+			See(Site(4).Door + FVector(0, 0, 130), 600.0, 60.0);
 			Kg0 = Village->GetBrokenKg();
 			Phase = 7; Tour.Next = Now + 0.6;
 			return;
@@ -975,7 +1057,8 @@ void AVillageController::DeedsTick(double Now)
 		{
 			if (Kind0 == (int32)EJob::Count) { Phase = 13; return; }
 			Stand(FTransform(Village->GetStart().GetRotation(), Village->GetStart().GetLocation() + FVector(0, 0, 70)), true);
-			Keeper->Credit(Stock::OldBrick, 3000.0);
+			// Brick to build with, for the job that asks for building only: an order is never for a stuff that the bank is full of.
+			if ((EJob)Kind0 == EJob::Raise) Keeper->Credit(Stock::OldBrick, 3000.0);
 			Rush->Left = 500.0;
 			Phase = 11; Tour.Blow = 0; Tour.Next = Now + 0.3;
 			return;
@@ -1013,7 +1096,15 @@ void AVillageController::DeedsTick(double Now)
 			return;
 		}
 		if (Phase == 18) { OpenFace(EFace::Modes); Phase = 19; Tour.Next = Now + 0.4; return; }
-		if (Phase == 19) { Shot(TEXT("deed_day_modes")); Phase = 20; Tour.Next = Now + 0.6; return; }
+		if (Phase == 19) { Shot(TEXT("deed_day_modes")); Phase = 21; Tour.Next = Now + 0.6; return; }
+		// The sheet that asks for the kind of place, which a tour is never shown by itself: a button for each kind there is.
+		if (Phase == 21) { Wanted = { Village->Seed, true }; PlacesOffered = 0; OpenFace(EFace::Places); Phase = 22; Tour.Next = Now + 0.4; return; }
+		if (Phase == 22)
+		{
+			if (!Menu.IsValid() || Face != EFace::Places || PlacesOffered != (int32)village::Place::Count) Fail(FString::Printf(TEXT("the sheet that asks for the kind of place offers %d kinds of %d"), PlacesOffered, (int32)village::Place::Count));
+			Shot(TEXT("deed_day_places")); Phase = 20; Tour.Next = Now + 0.6;
+			return;
+		}
 		if (Phase == 20)
 		{
 			SetMenuOpen(false);
@@ -1051,6 +1142,7 @@ void AVillageController::DeedsTick(double Now)
 			Rush = MakeShared<FVillageRush>(this, Village.Get(), Keeper.Get());
 			Village->GetSites(Sites);
 			Sites.RemoveAll([](const AVillageActor::FSite& Q) { return Q.bHouse; });
+			if (!Sites.Num() && !bVillage) { Rush.Reset(); Skip(TEXT("this kind of place has no walls that stand by themselves, which this deed strikes")); return; }
 			SetTool(EVillageTool::Hammer);
 			At0 = 0; Was0 = 1; Since = Now; Phase = 1; Tour.Blow = 0;
 			return;
@@ -1082,6 +1174,7 @@ void AVillageController::DeedsTick(double Now)
 			Sites.Sort([](const AVillageActor::FSite& A, const AVillageActor::FSite& B) { return A.Kg > B.Kg; });
 			At0 = 1; Phase = 1;
 		}
+		if (!Sites.Num()) { Skip(TEXT("no building stands in this place")); return; }
 		const AVillageActor::FSite& Q = Sites[FMath::Min(At0, Sites.Num() - 1)];
 		const FVector Out = (Q.Door - Q.Middle).GetSafeNormal2D(), P = Q.Door - Out * 100.0 + FVector(0, 0, 90);
 		if (Phase == 1)
@@ -1111,17 +1204,27 @@ void AVillageController::DeedsTick(double Now)
 		using EJob = FVillageRush::EJob;
 		static TArray<AVillageActor::FSite> Sites;
 		static TArray<FVector> GivenUp;
-		static FVector JobAt, Near, Far, Aim;
+		static FVector JobAt, Near, Far, Aim, Charge;                    // Aim: where the tools strike; Charge: where the powder goes
 		static FString JobWhat;
 		static double Arrive = 0.0, Seen = 0.0, SeenAt = 0.0, NextShot = 0.0, NextThrow = 0.0, Since = 0.0;
 		static int32 Level0 = 1, Blows = 0;
 		static bool bThere = false;
+		// It strikes the part of the job that it sees most of, and where four blows gave nothing it looks for another place.
+		static TArray<FVector> Dull;
+		static int32 AimBlows = 0, Stands = 0;
+		static const bool bTell = FParse::Param(FCommandLine::Get(), TEXT("VillagePlayTells"));      // every part it chooses and leaves, in the log
+		static double AimSeen = 0.0, NextLook = 0.0, AimPanelKg = 0.0;
+		static int32 AimPanel = INDEX_NONE, SiteOf = INDEX_NONE, ChargeAt = INDEX_NONE;
+		static TMap<int32, int32> Thrown;                                 // the charges each column has had
+		static bool bAimed = false;
 		if (Phase == 0) { JobWhat.Reset(); GivenUp.Reset(); Level0 = 1; Blows = 0; Phase = 1; Tour.Next = Now + 1.0; PlayRush(Village->Seed); return; }
 		if (Phase == 1)
 		{
 			if (!Rush) { Tour.Next = Now + 0.5; return; }
 			Village->GetSites(Sites);
 			Since = Now; NextShot = Now + 20.0; Phase = 2;
+			// -VillagePlayLevel=3: the day begins on that level, to see the later ones without the wait.  Such a day says nothing of the pace.
+			if (int32 From = 0; FParse::Value(FCommandLine::Get(), TEXT("VillagePlayLevel="), From)) { Rush->Level = FMath::Clamp(From, 1, FVillageRush::MostLevel); if (Rush->Level >= 3) Rush->Crates = FMath::Max(Rush->Crates, 2); }
 			return;
 		}
 		if (Phase == 3) { SetMenuOpen(false); PlayFree(); Phase = 4; Tour.Next = Now + 1.0; return; }
@@ -1145,54 +1248,172 @@ void AVillageController::DeedsTick(double Now)
 		const FVillageRush::FJob* J = JobWhat.IsEmpty() ? nullptr : Rush->GetJobs().FindByPredicate([&](const FVillageRush::FJob& Q) { return Q.IsOpen() && Q.What == JobWhat && Q.At.Equals(JobAt, 400.0); });
 		if (!J)
 		{
+			if (bTell && !JobWhat.IsEmpty()) Say(FString::Printf(TEXT("   that job is over: %d done, %d missed so far"), Rush->Won, Rush->Missed));
 			JobWhat.Reset();
 			double Best = 0.0;
 			for (const FVillageRush::FJob& Q : Rush->GetJobs())
 			{
 				if (!Q.IsOpen() || Q.Kind == EJob::Order || Q.Kind == EJob::Raise || GivenUp.ContainsByPredicate([&](const FVector& P) { return P.Equals(Q.At, 50.0); })) continue;
-				const double Walk = FVector::Dist2D(Q.At, Here) / 420.0, Work = Q.Kind == EJob::Wreck ? (Q.Need - Q.Done) / (Rush->Level >= 3 ? 400.0 : 40.0) : 0.0;
+				// What it thinks it breaks in a second: so much in a village, and elsewhere as much more as that place asks for.
+				const double Fair = FVillageRush::NumbersOf(Village->PlaceKind).WreckRate[Rush->Level - 1] / FVillageRush::NumbersOf(EVillagePlace::Village).WreckRate[Rush->Level - 1];
+				const double Walk = FVector::Dist2D(Q.At, Here) / 420.0, Work = Q.Kind == EJob::Wreck ? (Q.Need - Q.Done) / ((Rush->Level >= 3 ? 400.0 : 40.0) * Fair) : 0.0;
 				if (Walk + Work > Q.Left) continue;
 				if (const double Worth = Q.Points / (5.0 + Walk + Work); Worth > Best) { Best = Worth; J = &Q; Arrive = Now + Walk; }
 			}
 			if (!J) return;
 			JobWhat = J->What; JobAt = J->At; bThere = false; Seen = J->Done;
 			Near = Far = Aim = J->At + FVector(0, 0, 40);
+			Dull.Reset(); bAimed = false; NextLook = 0.0; Stands = 0;
+			Thrown.Reset(); ChargeAt = INDEX_NONE;
+			SiteOf = J->Kind == EJob::Wreck ? Sites.IndexOfByPredicate([&](const AVillageActor::FSite& Q) { return Q.Panels.Num() && Q.Panels[0] == J->Panels[0]; }) : INDEX_NONE;
 			if (J->Kind == EJob::Wreck)
-				if (const AVillageActor::FSite* S = Sites.FindByPredicate([&](const AVillageActor::FSite& Q) { return Q.Panels.Num() && Q.Panels[0] == J->Panels[0]; }))
+				if (const AVillageActor::FSite* S = Sites.IsValidIndex(SiteOf) ? &Sites[SiteOf] : nullptr)
 				{
 					const FVector In = (S->Middle - S->Door).GetSafeNormal2D();
 					Near = S->Door + FVector(0, 0, 100);
 					Far = S->Door - In * 420.0;
-					Far.Z = Village->GroundAt(Far) + 100.0;
 					Aim = S->bHouse ? S->Door + In * 140.0 + FVector(-In.Y, In.X, 0) * 130.0 + FVector(0, 0, 120) : S->Middle;
+					// Where the job points at a column, the powder goes there.
+					if (S->Columns.ContainsByPredicate([&](const AVillageActor::FColumn& C) { return C.At.Equals(J->At, 1.0); })) { Aim = J->At; Far = J->At - In * 420.0; }
+					Far.Z = Village->GroundAt(Far) + 100.0;
 				}
+			Charge = Aim;
 			Say(FString::Printf(TEXT("%.0f s: goes for \"%s\" (%d points, %.0f s left, %.0f s away)"), Now - Since, *J->What, J->Points, J->Left, Arrive - Now));
 			return;
 		}
 		if (Now < Arrive) return;                                        // on its way
 		const bool bPowder = J->Kind == EJob::Wreck && Rush->Level >= 3 && (Rush->Crates > 0 || Now < NextThrow);
+		if (bPowder && Now >= NextThrow && Sites.IsValidIndex(SiteOf) && Sites[SiteOf].Columns.Num())
+		{
+			// A building on a frame comes down column by column: the next charge is for the whole column nearest to the last one
+			// that it can stand before and see, as a person goes along a block.  Two charges that leave a column standing are enough.
+			const AVillageActor::FSite& S = Sites[SiteOf];
+			const UCapsuleComponent* Body = Me->GetCapsuleComponent();
+			const FCollisionShape Shape = FCollisionShape::MakeCapsule(Body->GetScaledCapsuleRadius(), Body->GetScaledCapsuleHalfHeight());
+			const FVector Down(0, 0, Me->Eyes->GetRelativeLocation().Z);
+			FCollisionQueryParams Not(SCENE_QUERY_STAT(VillagePlayCharge), false, Me);
+			const auto Whole = [&](const AVillageActor::FColumn& C) { return Village->StandingKg({ C.Panel }) > 0.9 * C.Kg && Thrown.FindRef(C.Panel) < 2; };
+			if (!S.Columns.IsValidIndex(ChargeAt) || !Whole(S.Columns[ChargeAt]))
+			{
+				TArray<int32> Order;
+				for (int32 K = 0; K < S.Columns.Num(); ++K) if (Whole(S.Columns[K])) Order.Add(K);
+				Order.Sort([&](int32 A, int32 B) { return FVector::DistSquared2D(S.Columns[A].At, Charge) < FVector::DistSquared2D(S.Columns[B].At, Charge); });
+				ChargeAt = INDEX_NONE;
+				for (const int32 K : Order)
+				{
+					const FVector At = S.Columns[K].At, Out = (At - S.Middle).GetSafeNormal2D();
+					for (const FVector& Way : { Out, FVector(-Out.Y, Out.X, 0.0), FVector(Out.Y, -Out.X, 0.0), -Out })
+					{
+						FHitResult Floor, Seen;
+						const FVector From = At + Way * 420.0;
+						if (!GetWorld()->LineTraceSingleByChannel(Floor, From + FVector(0, 0, 150), From - FVector(0, 0, 400), ECC_Visibility, Not)) continue;
+						const FVector Middle = Floor.ImpactPoint + FVector(0, 0, Shape.GetCapsuleHalfHeight() + 3.0);
+						if (GetWorld()->OverlapBlockingTestByChannel(Middle, FQuat::Identity, ECC_Pawn, Shape, Not)) continue;
+						if (GetWorld()->LineTraceSingleByChannel(Seen, Middle + Down, At, ECC_Visibility, Not) && FVector::Dist(Seen.ImpactPoint, At) > 70.0) continue;
+						ChargeAt = K; Charge = At; Far = Middle + Down;
+						break;
+					}
+					if (ChargeAt != INDEX_NONE) break;
+				}
+				if (ChargeAt != INDEX_NONE)
+				{
+					if (bTell) Say(FString::Printf(TEXT("   a charge for the column %d, %.0f t, %.0f cm from where it stands"), S.Columns[ChargeAt].Panel, S.Columns[ChargeAt].Kg / 1000.0, FVector::Dist2D(Here, Far)));
+					if (bThere) Arrive = Now + FVector::Dist2D(Here, Far) / 420.0;      // the way to the building is counted already
+					bThere = false;
+					return;
+				}
+			}
+		}
 		const FVector Post = bPowder ? Far : Near;
 		if (!bThere || FVector::Dist2D(Here, Post) > 130.0)
 		{
-			Stand(FTransform((Aim - Post).Rotation(), Post), true);
+			// Where the game does not let a person stand, it has moved them out: after the third time that place is given up.
+			if (bAimed && ++Stands > 3) { Dull.Add(Aim); bAimed = false; Stands = 0; Near = Here + FVector(0, 0, Me->Eyes->GetRelativeLocation().Z); return; }
+			Stand(FTransform(((bPowder ? Charge : Aim) - Post).Rotation(), Post), true);
 			if (!bThere) SeenAt = Now;
 			bThere = true;
 			Tour.Next = Now + 0.5;
 			return;
 		}
+		Stands = 0;
 		if (J->Kind != EJob::Wreck) { if (Now - SeenAt > 4.0) { GivenUp.Add(J->At); JobWhat.Reset(); } return; }
 		if (J->Done > Seen + 1.0) { Seen = J->Done; SeenAt = Now; }
 		if (Now - SeenAt > 16.0) { Say(TEXT("gives it up: nothing more comes off")); GivenUp.Add(J->At); JobWhat.Reset(); return; }
-		const FRotator To = (Aim - Eyes).Rotation();
+		if (!bPowder)
+		{
+			// Where a blow or two have taken nothing there is a hole, or something that does not give: it looks for another place, as a
+			// person does who sees it.  (A swing is counted when it begins, so the one before it has landed.)
+			if (bAimed && AimBlows >= 2)
+			{
+				if (J->Done < AimSeen + 4.0) { if (bTell) Say(FString::Printf(TEXT("   leaves it: the last blows took %.0f kg (the job: %.0f of %.0f kg, of %.0f the building has %.0f; the part %d had %.0f kg and has %.0f; %.0f kg broken in all)"), J->Done - AimSeen, J->Done, J->Need, J->First, Village->StandingKg(J->Panels), AimPanel, AimPanelKg, Village->StandingKg({ AimPanel }), Village->GetBrokenKg())); Dull.Add(Aim); bAimed = false; }
+				else { AimBlows = 0; AimSeen = J->Done; }
+			}
+			if (!bAimed && Now >= NextLook)
+			{
+				// All round, from the feet to a little above the eyes: the upright part of the job of which the most is seen, rather a
+				// near and a heavy one, and on it the nearest place that has not been tried and has room to stand before it.  A column
+				// is narrow, so it comes late; a pane of glass weighs nothing, so it comes last.
+				struct FSeen { int32 Rays = 0; bool bAny = false; FHitResult Nearest; FVector From = FVector::ZeroVector; };
+				const UCapsuleComponent* Body = Me->GetCapsuleComponent();
+				const FCollisionShape Shape = FCollisionShape::MakeCapsule(Body->GetScaledCapsuleRadius(), Body->GetScaledCapsuleHalfHeight());
+				const FVector Down(0, 0, Me->Eyes->GetRelativeLocation().Z);
+				TMap<int32, FSeen> Parts;
+				FCollisionQueryParams Not(SCENE_QUERY_STAT(VillagePlay), false, Me);
+				static const double Pitches[] = { -40.0, -28.0, -12.0, 0.0, 6.0 };      // the steepest sees a low wall from where it stands to strike it
+				for (int32 K = 0; K < 48 * (int32)UE_ARRAY_COUNT(Pitches); ++K)
+				{
+					FHitResult Hit;
+					if (!GetWorld()->LineTraceSingleByChannel(Hit, Eyes, Eyes + FRotator(Pitches[K % UE_ARRAY_COUNT(Pitches)], 7.5 * (K / (int32)UE_ARRAY_COUNT(Pitches)), 0.0).Vector() * 1500.0, ECC_Visibility, Not)) continue;
+					const UVillageBody* B = Cast<UVillageBody>(Hit.GetComponent());
+					if (!B || B->Panel == INDEX_NONE || FMath::Abs(Hit.ImpactNormal.Z) > 0.5 || !J->Panels.Contains(B->Panel)) continue;
+					FSeen& P = Parts.FindOrAdd(B->Panel);
+					++P.Rays;
+					if (Dull.ContainsByPredicate([&](const FVector& D) { return FVector::DistSquared(D, Hit.ImpactPoint) < FMath::Square(60.0); })) continue;
+					if (P.bAny && Hit.Distance >= P.Nearest.Distance) continue;
+					for (const double Far0 : { 150.0, 115.0, 190.0 })
+					{
+						// On its feet before the place, on whatever floor is there.
+						const FVector From = Hit.ImpactPoint + Hit.ImpactNormal.GetSafeNormal2D() * Far0;
+						FHitResult Floor;
+						if (!GetWorld()->LineTraceSingleByChannel(Floor, From + FVector(0, 0, 60), From - FVector(0, 0, 400), ECC_Visibility, Not)) continue;
+						const FVector Middle = Floor.ImpactPoint + FVector(0, 0, Shape.GetCapsuleHalfHeight() + 3.0);
+						if (FVector::Dist(Middle + Down, Hit.ImpactPoint) > Reach - 15.0 || GetWorld()->OverlapBlockingTestByChannel(Middle, FQuat::Identity, ECC_Pawn, Shape, Not)) continue;
+						P.Nearest = Hit; P.From = Middle + Down; P.bAny = true;
+						break;
+					}
+				}
+				double Most = 0.0;
+				const FSeen* Pick = nullptr;
+				for (const TPair<int32, FSeen>& P : Parts)
+					if (const double Good = P.Value.Rays * FMath::Sqrt(FMath::Clamp(Village->StandingKg({ P.Key }), 1.0, 3000.0)) / (200.0 + P.Value.Nearest.Distance); P.Value.bAny && Good > Most) { Most = Good; Pick = &P.Value; }
+				NextLook = Now + 2.0;
+				if (Pick)
+				{
+					Aim = Pick->Nearest.ImpactPoint;
+					Near = Pick->From;
+					if (bTell) Say(FString::Printf(TEXT("   strikes %s, of which it sees %d rays, %.0f cm away"), *Village->Describe(Pick->Nearest.GetComponent()), Pick->Rays, Pick->Nearest.Distance));
+					if (const UVillageBody* Its = Cast<UVillageBody>(Pick->Nearest.GetComponent())) { AimPanel = Its->Panel; AimPanelKg = Village->StandingKg({ AimPanel }); }
+					bAimed = true; AimBlows = 0; AimSeen = J->Done; SeenAt = Now;
+					Arrive = Now + FVector::Dist2D(Here, Near) / 420.0;
+					return;
+				}
+			}
+		}
+		const FRotator To = ((bPowder ? Charge : Aim) - Eyes).Rotation();
 		if (bPowder)
 		{
 			if (Now < NextThrow) return;
 			SetControlRotation(To + FRotator(7.0, 0.0, 0.0));
-			if (Rush->Throw(Eyes, (To + FRotator(7.0, FMath::FRandRange(-6.0, 6.0), 0.0)).Vector())) NextThrow = Now + 3.2;
+			if (Rush->Throw(Eyes, (To + FRotator(7.0, FMath::FRandRange(-6.0, 6.0), 0.0)).Vector()))
+			{
+				NextThrow = Now + 3.2;
+				if (Sites.IsValidIndex(SiteOf) && Sites[SiteOf].Columns.IsValidIndex(ChargeAt)) ++Thrown.FindOrAdd(Sites[SiteOf].Columns[ChargeAt].Panel);
+			}
 			return;
 		}
-		SetControlRotation(To + FRotator(FMath::FRandRange(-9.0, 6.0), FMath::FRandRange(-12.0, 12.0), 0.0));
-		if (Swing(true)) ++Blows;
+		const double Wide = bAimed ? 0.5 : 1.0;                           // at a place it chose it aims; else it strikes about
+		SetControlRotation(To + FRotator(Wide * FMath::FRandRange(-9.0, 6.0), Wide * FMath::FRandRange(-12.0, 12.0), 0.0));
+		if (Swing(true)) { ++Blows; ++AimBlows; }
 		return;
 	}
 	case Film:                                                           // only if asked for: every kind near by, workers at work, and company; -VillageFilm keeps every other frame
@@ -1315,8 +1536,8 @@ void AVillageController::DeedsTick(double Now)
 		return;
 	}
 	default:
-		UE_LOG(LogVillage, Log, TEXT("[Deeds] all done, %d of them badly."), Bad);
-		Deed = Bad = 0;
+		UE_LOG(LogVillage, Log, TEXT("[Deeds] all done, %d of them badly, %d skipped."), Bad, Skipped);
+		Deed = Bad = Skipped = 0;
 		Reach = 240.0;
 		SetTool(EVillageTool::Hammer);
 		static const bool bOnly = FParse::Param(FCommandLine::Get(), TEXT("VillageOnlyDeeds"));
@@ -1326,27 +1547,43 @@ void AVillageController::DeedsTick(double Now)
 	}
 }
 
+// -VillageNext=offices_3: the tour asks once for another place.  A number alone stays with the kind of place that is there; "offices_3"
+// names the kind as well, as the names of kept files do.
+static bool bNextAsked = false;
+
+bool AVillageController::TourNext()
+{
+	FString Next;
+	if (bNextAsked || !FParse::Value(FCommandLine::Get(), TEXT("VillageNext="), Next)) return false;
+	bNextAsked = true;
+	FVillageKey To = Village->GetKey();
+	FString Named, Number;
+	if (Next.Split(TEXT("_"), &Named, &Number) && ReadPlace(Named, To.Place)) To.Seed = FCString::Atoi64(*Number); else To.Seed = FCString::Atoi64(*Next);
+	UE_LOG(LogVillage, Log, TEXT("[Tour] asks for %hs %lld from %s."), village::nameOf((village::Place)To.Place), To.Seed, Village->IsLoading() ? TEXT("a place that is being made") : TEXT("a place that stands"));
+	NewPlace(To.Place, To.Seed);
+	return true;
+}
+
 void AVillageController::TourLoading()
 {
 	const double Now = GetWorld()->GetTimeSeconds();
 	static FString Next;
-	// The menu, as E would open it.  After the picture: with a menu over this screen, taking one never comes back.
-	if (static bool bMenu = false; !bMenu && Now > 6.0)
-	{
-		bMenu = true;
-		if (FParse::Value(FCommandLine::Get(), TEXT("VillageNext="), Next)) { UE_LOG(LogVillage, Log, TEXT("[Tour] opens the menu while loading.")); SetMenuOpen(true); }
-	}
-	if (static bool bAsked = false; !bAsked && Now > 8.0)                      // another village while this one's textures are being made
-	{
-		bAsked = true;
-		if (FParse::Value(FCommandLine::Get(), TEXT("VillageNext="), Next)) { UE_LOG(LogVillage, Log, TEXT("[Tour] asks for village %s."), *Next); NewVillage(FCString::Atoi64(*Next)); return; }
-	}
-	if (static bool bShown = FParse::Param(FCommandLine::Get(), TEXT("VillageNoPictures")); !bShown && Now > 5.0)
+	static bool bShown = FParse::Param(FCommandLine::Get(), TEXT("VillageNoPictures"));
+	if (!bShown && Now > 5.0)
 	{
 		bShown = true;
 		Tour.Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("VillageTour"));
 		FScreenshotRequest::RequestScreenshot(Tour.Folder / TEXT("loading.png"), true, false);
+		return;
 	}
+	// The menu, as E would open it.  After the picture, also where both are due at once (a second place, asked for late): with a
+	// menu over this screen, taking one never comes back.
+	if (static bool bMenu = false; !bMenu && Now > 6.0 && !FScreenshotRequest::IsScreenshotRequested())
+	{
+		bMenu = true;
+		if (FParse::Value(FCommandLine::Get(), TEXT("VillageNext="), Next)) { UE_LOG(LogVillage, Log, TEXT("[Tour] opens the menu while loading.")); SetMenuOpen(true); }
+	}
+	if (!bNextAsked && Now > 8.0 && TourNext()) return;                        // another place while this one's textures are being made
 }
 
 void AVillageController::TourTick(float DeltaTime)
@@ -1392,12 +1629,23 @@ void AVillageController::TourTick(float DeltaTime)
 	if (Tour.Step == 0)
 	{
 		if (Loading.IsValid()) return;
+		// A place whose textures were kept stands before the tour could ask for another while it was made.  Then it asks from the
+		// place that stands, with rubble lying in it, as somebody does from the menu.
+		if (static FString Next; !bNextAsked && FParse::Value(FCommandLine::Get(), TEXT("VillageNext="), Next))
+		{
+			static double Since = 0.0;
+			if (Since == 0.0) { Since = Now; Village->Blast(Village->GetStart().GetLocation() + Village->GetStart().GetRotation().GetForwardVector() * 500.0, 230.0); }
+			if (Now - Since > 4.0) TourNext();
+			return;
+		}
 		Tour.Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("VillageTour"));
 		Tour.Step = 1;
 		Tour.Began = Now;
 		Tour.Next = Now + 6.0;
 		UE_LOG(LogVillage, Log, TEXT("[Tour] begins in %s, graphics %s."), *Village->GetPlaceName(), bFastGraphics ? TEXT("fast") : TEXT("full"));
 	}
+	// The menu that -VillageNext opened while the place was made stays for the first picture, which shows its title; then it is in the way.
+	if (static bool bShut = false; !bShut && bNextAsked && Tour.Step > 1) { bShut = true; if (Menu.IsValid()) SetMenuOpen(false); }
 	// Taking a picture stops the game for a moment, which is not the game's doing.
 	if (Now - Tour.Began > 3.0 && Now - Tour.ShotAt > 0.8)
 	{
@@ -1479,7 +1727,8 @@ void AVillageController::TourTick(float DeltaTime)
 	if (Tour.Step == 3)                                  // one part of every kind, with the tool one would take
 	{
 		using namespace village;
-		static const struct { const TCHAR* Name; Kind What; int32 Front; EVillageTool With; double Far; } Parts[] = {
+		struct FPart { const TCHAR* Name; Kind What; int32 Front; EVillageTool With; double Far; };
+		static const FPart OfVillage[] = {
 			{ TEXT("old_brick"), Kind::Wall, OldBrick, EVillageTool::Hammer, 260 }, { TEXT("red_brick"), Kind::Wall, RedBrick, EVillageTool::Hammer, 260 },
 			{ TEXT("grey_stone"), Kind::Wall, GreyStone, EVillageTool::Pickaxe, 260 }, { TEXT("field_stone"), Kind::Wall, FieldStone, EVillageTool::Pickaxe, 260 },
 			{ TEXT("white_brick"), Kind::Wall, WhiteBrick, EVillageTool::Hammer, 260 },
@@ -1489,9 +1738,24 @@ void AVillageController::TourTick(float DeltaTime)
 			{ TEXT("slate"), Kind::Roof, SlateTile, EVillageTool::Pickaxe, 280 }, { TEXT("floor"), Kind::Floor, FloorPlanks, EVillageTool::Axe, 170 },
 			{ TEXT("door"), Kind::Door, -1, EVillageTool::Axe, 200 }, { TEXT("chimney"), Kind::Chimney, -1, EVillageTool::Hammer, 250 }, { TEXT("garden_wall"), Kind::Garden, -1, EVillageTool::Hammer, 260 },
 			{ TEXT("field_wall"), Kind::Garden, FieldStone, EVillageTool::Hammer, 260 } };
+		// Among offices: the frame, what fills it, what lies on the floors, what was left in the rooms and what stands out of doors.
+		static const FPart OfOffices[] = {
+			{ TEXT("concrete"), Kind::Wall, Concrete, EVillageTool::Pickaxe, 260 }, { TEXT("stained_concrete"), Kind::Wall, StainedConcrete, EVillageTool::Pickaxe, 260 },
+			{ TEXT("painted_concrete"), Kind::Wall, PaintedConcrete, EVillageTool::Hammer, 260 }, { TEXT("red_brick"), Kind::Wall, RedBrick, EVillageTool::Hammer, 300 },
+			{ TEXT("white_brick"), Kind::Wall, WhiteBrick, EVillageTool::Hammer, 300 }, { TEXT("grey_plaster"), Kind::Wall, GreyPlaster, EVillageTool::Hammer, 300 },
+			{ TEXT("warm_plaster"), Kind::Wall, WarmPlaster, EVillageTool::Hammer, 240 }, { TEXT("glass"), Kind::Trim, Glass, EVillageTool::Hammer, 220 },
+			{ TEXT("carpet"), Kind::Floor, Carpet, EVillageTool::Pickaxe, 170 }, { TEXT("linoleum"), Kind::Floor, Linoleum, EVillageTool::Pickaxe, 170 },
+			{ TEXT("terrazzo"), Kind::Floor, Terrazzo, EVillageTool::Pickaxe, 170 }, { TEXT("floor_tile"), Kind::Floor, FloorTile, EVillageTool::Pickaxe, 170 },
+			{ TEXT("roof"), Kind::Roof, -1, EVillageTool::Pickaxe, 170 }, { TEXT("door"), Kind::Door, -1, EVillageTool::Axe, 200 },
+			{ TEXT("laminate"), Kind::Prop, Laminate, EVillageTool::Axe, 180 }, { TEXT("veneer"), Kind::Prop, Veneer, EVillageTool::Axe, 180 },
+			{ TEXT("grey_veneer"), Kind::Prop, GreyVeneer, EVillageTool::Axe, 180 }, { TEXT("leather"), Kind::Prop, Leather, EVillageTool::Axe, 160 },
+			{ TEXT("sheet_metal"), Kind::Prop, SheetMetal, EVillageTool::Hammer, 180 }, { TEXT("iron_roof"), Kind::Fence, CorrugatedIron, EVillageTool::Hammer, 260 },
+			{ TEXT("rusty_metal"), Kind::Fence, RustyMetal, EVillageTool::Hammer, 220 }, { TEXT("yard_wall"), Kind::Garden, -1, EVillageTool::Hammer, 260 } };
+		const bool bOffices = Village->PlaceKind == EVillagePlace::Offices;
+		const TArrayView<const FPart> Parts = bOffices ? TArrayView<const FPart>(OfOffices) : TArrayView<const FPart>(OfVillage);
 		constexpr int32 Blows = 7;
 		if (Now < Tour.Next || (!FParse::Param(FCommandLine::Get(), TEXT("VillageShine")) && SwingAt >= 0.0 && Now < SwingAt + SwingTook)) return;
-		if (Tour.House >= (int32)UE_ARRAY_COUNT(Parts)) { Tour.Step = 4; Tour.Blow = 0; Tour.Next = Now + 1.0; return; }
+		if (Tour.House >= Parts.Num()) { Tour.Step = 4; Tour.Blow = 0; Tour.Next = Now + 1.0; return; }
 		static const bool bShine = FParse::Param(FCommandLine::Get(), TEXT("VillageShine"));      // three swings in slow motion, picture by picture
 		if (bShine)
 		{
@@ -1524,12 +1788,12 @@ void AVillageController::TourTick(float DeltaTime)
 			else { UGameplayStatics::SetGlobalTimeDilation(this, 1.0f); Tour.Blow = 0; ++Tour.House; Tour.Next = Now + 1.0; }
 			return;
 		}
-		const auto& Part = Parts[Tour.House];
+		const FPart& Part = Parts[Tour.House];
 		static const bool bFaces = FParse::Param(FCommandLine::Get(), TEXT("VillageFaces"));      // every surface close by, from the front and aslant
 		if (bFaces)
 		{
 			static FTransform Face;
-			if (Tour.Blow == 0 && !Village->FindPart((int32)Part.What, Part.Front, 210.0, Face)) { ++Tour.House; return; }
+			if (Tour.Blow == 0 && !Village->FindPart((int32)Part.What, Part.Front, 210.0, Face)) { UE_LOG(LogVillage, Log, TEXT("[Tour] no %s in this place: left out."), Part.Name); ++Tour.House; return; }
 			if (Tour.Blow % 2 == 1) Shot(FString(Part.Name) + (Tour.Blow == 1 ? TEXT("_front") : TEXT("_aslant")));
 			else if (Tour.Blow < 4)
 			{
@@ -1546,9 +1810,16 @@ void AVillageController::TourTick(float DeltaTime)
 		if (Tour.Blow == 0)
 		{
 			FTransform At;
-			if (!Village->FindPart((int32)Part.What, Part.Front, Part.Far, At)) { ++Tour.House; return; }
+			if (!Village->FindPart((int32)Part.What, Part.Front, Part.Far, At)) { UE_LOG(LogVillage, Log, TEXT("[Tour] no %s in this place: left out."), Part.Name); ++Tour.House; return; }
 			SetTool(Part.With);
 			Move->SetMovementMode(MOVE_Flying);
+			// Which part it is: the log names it, so that a blow that leaves no mark can be looked up.
+			FHitResult Seen;
+			FCollisionQueryParams Q;
+			Q.AddIgnoredActor(Me);
+			const FVector Eyes = At.GetLocation();
+			const bool bSeen = GetWorld()->LineTraceSingleByChannel(Seen, Eyes, Eyes + At.GetRotation().GetForwardVector() * (Part.Far + 60.0), ECC_Visibility, Q);
+			UE_LOG(LogVillage, Log, TEXT("[Tour] %s: stands before %s."), Part.Name, bSeen ? *Village->Describe(Seen.GetComponent()) : TEXT("nothing"));
 			At.AddToTranslation(FVector(0, 0, -Cast<AVillageWalker>(Me)->Eyes->GetRelativeLocation().Z));     // the eyes there, not the middle of the body
 			Stand(At);
 			Tour.Look = GetControlRotation();
@@ -1556,7 +1827,8 @@ void AVillageController::TourTick(float DeltaTime)
 		}
 		else if (Tour.Blow <= Blows)
 		{
-			const FRotator Look = Tour.Look + FRotator(4.0 * ((Tour.Blow % 3) - 1), 5.0 * ((Tour.Blow % 2) * 2 - 1), 0.0);
+			// Among offices the blows lie closer together: a wall there is often a pier of 40 cm between a window and a door.
+			const FRotator Look = Tour.Look + FRotator(4.0 * ((Tour.Blow % 3) - 1), (bOffices ? 2.0 : 5.0) * ((Tour.Blow % 2) * 2 - 1), 0.0);
 			if (Tour.Blow == 3) Shot(FString(Part.Name) + TEXT("_two_blows"));
 			SetControlRotation(Look);
 			Reach = 420.0;
@@ -1581,7 +1853,7 @@ void AVillageController::TourTick(float DeltaTime)
 			if (Tour.Blow % 2 == 0)
 			{
 				Move->SetMovementMode(MOVE_Flying);
-				Stand(Village->GetInside(Rooms[Tour.Blow / 2][0], Rooms[Tour.Blow / 2][1]));
+				Stand(Village->GetInside(Rooms[Tour.Blow / 2][0] % FMath::Max(1, Village->NumBuildings()), Rooms[Tour.Blow / 2][1]));       // a place may have fewer buildings than the rooms name
 			}
 			else Shot(TEXT("inside"));
 			++Tour.Blow;

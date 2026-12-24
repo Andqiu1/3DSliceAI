@@ -37,6 +37,7 @@ MAC = platform.system() == "Darwin"
 SYSTEM = "Mac" if MAC else "Win64"             # what Unreal calls it
 STEPS = ["project", "data", "build", "setup", "package", "finish"]
 MARK = "made by make_village_game.txt"         # only a folder with this file in it is ever written over
+TOWN = REPO / "models/village/town.pt"         # the network for the stuffs of office parks, which a copy of the repository may lack
 
 TARGET = """using UnrealBuildTool;
 
@@ -155,7 +156,8 @@ W A S D walk, mouse look, Space jump, Shift run, Ctrl or C crouch
 Left click strikes, right click strikes hard
 With the hands: left click picks a piece up or puts it down, opens and shuts doors, and pulls loose bricks out of a wall;
 right click pushes, or throws what you hold
-F salvages the loose piece you look at or carry: four fifths of its weight go into your bank (hold F to take one after another)
+F salvages the loose piece you look at or carry: four fifths of its weight go into your bank (hold F to take one after another).
+Glass, carpet and sheet metal are worth nothing: F clears them away
 B opens the bank: 100 kg of one stuff make a golem of it, 500 kg a worker, which fetches more of its own stuff
 Golems follow you; G tells them to stay, and again to come.  With empty hands, left click picks one up, right click throws or
 pushes it, and F while you hold one turns it back into all that it cost.  At most 20 golems, 5 of them workers.
@@ -164,12 +166,15 @@ A golem that is struck with a tool cracks, and after about three blows it falls 
 click takes one back at its full weight, the wheel turns it, R changes the part (block, walls, door, window, pillar, floor,
 steps) and T the stuff.  What you build stays in its village, and breaks like everything else
 
+Two kinds of places: a village, or an office park of concrete frames, glass and car parks.  The game asks which whenever a
+new place is made.  In a block, the columns carry everything: without one, what stood on it comes down, floor by floor.
+
 Two ways to play.  Free village: no aim and no clock.  Wrecking day: ten minutes, a whole village and an empty bank of its own.
 What you break lifts your level: light hands, big hammer, powder (Q throws a crate), thunder, mountain (X calls a boulder).
 Three or four jobs are open at once, each with its own clock, and you cannot do them all.  H hands over an order from the
 bank; 7, 8 and 9 choose the gift of a new level.  Your bank and golems of the free village wait and are not touched
 
-E opens the menu: the way to play, another village by number or at random, mouse speed, graphics
+E opens the menu: the way to play, another place by number or at random, mouse speed, graphics
 {leave} closes the game
 
 Each village makes its textures the first time, behind a loading screen that says how long it will take, about a minute or
@@ -269,8 +274,28 @@ def project(a):
 def data(a):
     out = a.project / "VillageData"
     env = dict(os.environ, PYTHONPATH=str(REPO / "src"), PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-    run([sys.executable, REPO / "scripts/export_unreal_village.py", "--textures", REPO / "models/village/textures.pt", "--panel", REPO / "models/village/panel.pt", "--out", out], a.work / "networks.log", cwd=REPO, env=env)
+    town = ["--town", TOWN] if TOWN.exists() else []
+    run([sys.executable, REPO / "scripts/export_unreal_village.py", "--textures", REPO / "models/village/textures.pt", *town, "--panel", REPO / "models/village/panel.pt", "--out", out], a.work / "networks.log", cwd=REPO, env=env)
     run([sys.executable, REPO / "scripts/export_village_photos.py", "--out", out], a.work / "photos.log", cwd=REPO, env=env)
+    if town:
+        check_town(out)
+    else:
+        earlier = all((out / n).exists() for n in ("town.onnx", "town.json"))
+        print(f"  There is no {TOWN}, so no network for the stuffs of office parks was written.  " +
+              ("The one written earlier stays in use." if earlier else "Without it the game makes villages only, and does not ask for the kind of place.") +
+              "\n  scripts/train_village.py --names town trains it.")
+
+
+def check_town(out):
+    """The game takes town.json only if it goes with textures.json: both networks built alike, its slices right after the village's."""
+    village, town = (json.loads((out / n).read_text(encoding="utf-8")) for n in ("textures.json", "town.json"))
+    first = len(village["materials"])
+    alike = all(town.get(k) == v for k, v in village.items() if k not in ("format", "materials"))
+    if town.get("format") != "VillageTown/1" or not alike or [m.get("slice") for m in town["materials"]] != list(range(first, first + len(town["materials"]))):
+        stop(f"{out / 'town.json'} does not go with textures.json beside it, so the game would leave the stuffs of office parks plain.\n"
+             f"Train {TOWN} like models/village/textures.pt (scripts/train_village.py --names town) and run the step data again.")
+    if not (out / "town.onnx").exists():
+        stop(f"there is no town.onnx in {out}.  Run the step data again.")
 
 
 def build(a):
@@ -322,9 +347,12 @@ def finish(a):
     inside = start / "Contents/UE" / NAME if MAC else a.game / NAME
     if not start.exists():
         stop(f"there is no {start}.  Run the step package first.")
-    missing = [n for n in ("panel.onnx", "textures.onnx", "textures.json", "photos.bin", "hands.bin", "golems.bin", "golembody.bin") if not (inside / "VillageData" / n).exists()]
+    wanted = ["panel.onnx", "textures.onnx", "textures.json", "photos.bin", "hands.bin", "golems.bin", "golembody.bin"] + (["town.onnx", "town.json"] if TOWN.exists() else [])
+    missing = [n for n in wanted if not (inside / "VillageData" / n).exists()]
     if missing:
         stop(f"the game lacks {', '.join(missing)} in {inside / 'VillageData'}.  Run the steps data, package and finish again.")
+    if not (inside / "VillageData/town.onnx").exists():
+        print("  This game has no network for the stuffs of office parks (town.onnx): it makes villages only, and does not ask for the kind of place.")
     if MAC:
         text = HOW.format(start=f"{NAME}.app", leave="Cmd+Q", again=f"Village 2:  in a terminal in this folder   open {NAME}.app --args -VillageSeed=2\n\n"
                           "A Mac that did not make this game itself refuses to open it at first, since it is not signed by a known developer.\n"

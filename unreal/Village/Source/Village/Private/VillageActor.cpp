@@ -41,6 +41,14 @@ namespace
 {
 	FVector Vec(const V3& P) { return FVector(P.x, P.y, P.z); }
 	V3 Plain(const FVector& P) { return { P.X, P.Y, P.Z }; }
+
+	/** Which face of a part a blow is for: the one it comes at.  A blow on the side of a column or a beam of a frame comes at
+	 *  neither: it is for the face nearer to where it landed.  (Only there: a wall of a village is struck as it always was.) */
+	bool FromBehind(const Panel& P, const FVector& Way, const FHitResult& Hit)
+	{
+		if (P.frame && P.thick >= 24.0 && FMath::Abs(Plain(Hit.ImpactNormal).dot(P.N)) < 0.5) return (P.origin - Plain(Hit.ImpactPoint)).dot(P.N) > 0.5 * P.thick;
+		return Plain(Way).dot(P.N) > 0.0;
+	}
 	double Ms(double Since) { return 1000.0 * (FPlatformTime::Seconds() - Since); }
 	Family FamilyOf(const Panel& P) { return stuffOf(P.core == Rock ? P.front : P.core).family; }
 }
@@ -433,7 +441,9 @@ namespace
 {
 	using FNewsPtr = TSharedPtr<FVillageNews, ESPMode::ThreadSafe>;
 
-	FNewsPtr MakeVillage(uint64 Seed, const TFunction<void(Plan&)>& Planner)
+	static_assert((int32)EVillagePlace::Village == (int32)village::Place::Village && (int32)EVillagePlace::Offices == (int32)village::Place::Offices && (int32)village::Place::Count == 2, "EVillagePlace names every village::Place, in its order");
+
+	FNewsPtr MakeVillage(uint64 Seed, village::Place Which, const TFunction<void(Plan&)>& Planner)
 	{
 		const double Began = FPlatformTime::Seconds();
 		FNewsPtr News = MakeShared<FVillageNews, ESPMode::ThreadSafe>();
@@ -441,7 +451,7 @@ namespace
 		TSharedPtr<FVillageWorld, ESPMode::ThreadSafe> W = MakeShared<FVillageWorld, ESPMode::ThreadSafe>();
 		News->World = W;
 		if (Planner) Planner(W->ThePlan);
-		else W->ThePlan.make(Seed);
+		else { village::Settings How; How.place = Which; W->ThePlan.make(Seed, How); }
 		const double Planned = Ms(Began);
 		Plan& P = W->ThePlan;
 		W->Parts.make(P, [](int N, const std::function<void(int)>& Do) { ParallelFor(N, Do); });
@@ -539,9 +549,12 @@ struct AVillageActor::FTextureWork
 	int32 AllParts = 1;
 	uint64 Seed = 1;
 	FCriticalSection Lock;
+	TArray<int32> Due;                            // the slices to make, in the order in which they are begun: the village's first
 	TArray<FVillageSlice> Slices;
 	TArray<int32> Fresh;                          // finished, not yet shown
-	int32 Finished = 0;
+	TArray<int32> Failed;                         // those that could not be made
+	int32 Left = 0, LeftAfter = 0;                // still to be made or given up: of the village's slices, and of those after them
+	bool bAfterMade = false;                      // one of those after the village's was made, so their file is to be written
 	double Began = 0.0;
 	TArray<UE::Tasks::FTask> Threads;
 };
@@ -683,7 +696,13 @@ void AVillageActor::Build(int64 NewSeed)
 	Running = {};
 	Clear();
 	StartTextures();
-	Running = UE::Tasks::Launch(UE_SOURCE_LOCATION, [S = (uint64)NewSeed, Planner = GetPlanner()] { return MakeVillage(S, Planner); }, UE::Tasks::ETaskPriority::High);
+	Running = UE::Tasks::Launch(UE_SOURCE_LOCATION, [S = (uint64)NewSeed, Which = (village::Place)PlaceKind, Planner = GetPlanner()] { return MakeVillage(S, Which, Planner); }, UE::Tasks::ETaskPriority::High);
+}
+
+void AVillageActor::BuildPlace(EVillagePlace NewPlace, int64 NewSeed)
+{
+	PlaceKind = NewPlace;
+	Build(NewSeed);
 }
 
 UVillageMeshComponent* AVillageActor::NewPart(UMaterialInterface* With)
@@ -790,6 +809,14 @@ void AVillageActor::PlaceVillage(FVillageNews& News)
 		Bodies.Add(Edge);
 		EdgePart = Edge;
 	}
+	// The land's four covers are other stuffs in another kind of place: which slices of the textures they are drawn with, and which of
+	// the ground's three rules hold for what lies there (COVER and LAND in unreal/setup_village.py).  Asphalt has no joints for dirt to fill.
+	if (GroundSkin)
+	{
+		const bool bStreets = P.place == village::Place::Offices;
+		GroundSkin->SetVectorParameterValue(TEXT("Covers"), FLinearColor(bStreets ? (float)village::Asphalt : (float)village::Cobble, bStreets ? (float)village::Paving : (float)village::Trail, (float)village::DryGrass, (float)village::Rock));
+		GroundSkin->SetVectorParameterValue(TEXT("Rules"), FLinearColor(bStreets ? 0.0f : 1.0f, 1.0f, 1.0f, 0.0f));
+	}
 	bReady = true;
 	WarmUp = 4;
 	bSkyDue = bLand;
@@ -820,6 +847,8 @@ void AVillageActor::StartTextures()
 		TextureWork.Reset();
 	}
 	TexturesDone = TexturesDue = 0;
+	TexturesToMake = 0;
+	bPlanTextures = false;
 	Lender.Reset();
 	if (!Textures.IsValid()) return;
 	if (AVillageActor* Other = FindLender(true))
@@ -836,14 +865,18 @@ void AVillageActor::StartTextures()
 		return;
 	}
 	if (!bLand) Colors = Normals = nullptr;               // others may still show those of the seed before
-	TexturesDue = FMath::Min(Textures->NumMaterials(), FVillageTextures::NumSlices);
+	// The village's own, which every place has.  What else this one is made of is known when it is planned (MakeTextures).
+	TexturesDue = FMath::Min(Textures->NumMaterials(), FVillageTextures::NumVillageSlices);
 	TArray<FVillageSlice> Slices;
 	const bool bKept = Textures->ReadKept((uint64)Seed, Slices);
 	if (bKept) TexturesDone = TexturesDue;
-	if (bKept || !Colors)
+	else TexturesToMake = (1ull << TexturesDue) - 1;
+	// A village and a structure by itself have the village's slices, as ever; another kind of place has those of its own stuffs after them.
+	const int32 Count = bLand && PlaceKind != EVillagePlace::Village ? FVillageTextures::NumSlices : FVillageTextures::NumVillageSlices;
+	if (bKept || !Colors || Colors->GetArraySize() != Count)
 	{
-		Colors = FVillageTextures::MakeArray(this, Slices, false);
-		Normals = FVillageTextures::MakeArray(this, Slices, true);
+		Colors = FVillageTextures::MakeArray(this, Slices, false, Count);
+		Normals = FVillageTextures::MakeArray(this, Slices, true, Count);
 		for (UMaterialInstanceDynamic* M : { Skin.Get(), GroundSkin.Get() })
 			if (M)
 			{
@@ -855,30 +888,99 @@ void AVillageActor::StartTextures()
 
 void AVillageActor::MakeTextures()
 {
-	if (!Textures.IsValid() || TextureWork.IsValid() || TexturesDone >= TexturesDue || TextureThreads <= 0) return;
+	if (!Textures.IsValid() || TextureWork.IsValid()) return;
+	TArray<FVillageSlice> Slices;
+	TArray<int32> Kept;
+	if (bReady && !bPlanTextures && World3.IsValid())
+	{
+		// Now it is known what else the place is made of.  A village is made of nothing else, so it reads and makes what it always did.
+		bPlanTextures = true;
+		const Plan& P = World3->ThePlan;
+		uint64 Wanted = 0;
+		for (const Panel& Q : P.panels)
+			for (const village::Material M : { Q.front, Q.back, Q.core })
+				if (M >= FVillageTextures::NumVillageSlices && M < FVillageTextures::NumSlices) Wanted |= 1ull << M;
+		// Among offices the ground is of asphalt and paving, and windows have panes, which are no panels.
+		if (P.place == village::Place::Offices) Wanted |= (1ull << village::Asphalt) | (1ull << village::Paving) | (1ull << village::Glass);
+		if (Wanted && (!Colors || Colors->GetArraySize() < FVillageTextures::NumSlices))
+		{
+			// A village and a structure by itself have the village's slices only (StartTextures).  One that is given a stuff of another
+			// kind of place has no slice for it: none is made or kept, and it is drawn with the last slice there is.
+			UE_LOG(LogVillage, Warning, TEXT("%s holds stuffs of another kind of place, for which it has no textures: they are drawn like white brick."), *GetName());
+			Wanted = 0;
+		}
+		if (Wanted)
+		{
+			Textures->ReadKeptTown((uint64)Seed, Slices);
+			FString Plain;
+			for (int32 K = FVillageTextures::NumVillageSlices; K < FVillageTextures::NumSlices; ++K)
+			{
+				if (!((Wanted >> K) & 1)) continue;
+				if (Slices[K].IsValid()) Kept.Add(K);
+				else if (Textures->CanMake(K)) TexturesToMake |= 1ull << K;
+				else
+				{
+					Plain += FString::Printf(TEXT("%s%hs"), Plain.IsEmpty() ? TEXT("") : TEXT(", "), village::nameOf((village::Material)K));
+					continue;
+				}
+				++TexturesDue;
+			}
+			if (!Plain.IsEmpty()) UE_LOG(LogVillage, Warning, TEXT("Nothing here makes the textures of %s, which village %lld has: they stay plain.  scripts/export_unreal_village.py --town writes town.onnx and town.json into %s."), *Plain, Seed, *FVillageTextures::DataFolder());
+		}
+	}
+	const bool bMake = TexturesToMake && TextureThreads > 0;
+	if (!bMake && !Kept.Num()) return;
 	TextureWork = MakeShared<FTextureWork, ESPMode::ThreadSafe>();
-	TextureWork->Seed = (uint64)Seed;
-	TextureWork->Slices.SetNum(FVillageTextures::NumSlices);
-	TextureWork->Began = FPlatformTime::Seconds();
-	const int32 Total = TexturesDue;
-	TextureWork->AllParts = Total * Textures->PartsOfSlice();
+	FTextureWork& Work = *TextureWork;
+	Work.Seed = (uint64)Seed;
+	Work.Slices = MoveTemp(Slices);                     // with all that was kept of the slices after the village's: their file is written whole
+	Work.Slices.SetNum(FVillageTextures::NumSlices);
+	Work.Fresh = MoveTemp(Kept);                        // these only wait to be put into the arrays, one a frame like the others
+	Work.Began = FPlatformTime::Seconds();
+	if (bMake)
+	{
+		for (int32 K = 0; K < FVillageTextures::NumSlices; ++K)
+			if ((TexturesToMake >> K) & 1)
+			{
+				Work.Due.Add(K);
+				++(K < FVillageTextures::NumVillageSlices ? Work.Left : Work.LeftAfter);
+			}
+		TexturesToMake = 0;
+	}
+	Work.AllParts = FMath::Max(1, Work.Due.Num() * Textures->PartsOfSlice());
+	if (!Work.Due.Num())
+	{
+		Work.Parts = Work.AllParts;                     // nothing is left to make
+		return;
+	}
 	// Nobody plays meanwhile, so they may have the whole processor.  Each works in about half a gigabyte.
 	const int32 Room = (int32)(FPlatformMemory::GetStats().AvailablePhysical / (700ull << 20)), Threads = Textures->IsOnCard() ? 2 : FMath::Clamp(FMath::Min(TextureThreads, FPlatformMisc::NumberOfCores()), 1, FMath::Max(1, Room));      // one prepares while the card works for the other
 	for (int32 T = 0; T < Threads; ++T)
-		TextureWork->Threads.Add(UE::Tasks::Launch(UE_SOURCE_LOCATION, [W = TextureWork, Make = Textures, Total]
+		TextureWork->Threads.Add(UE::Tasks::Launch(UE_SOURCE_LOCATION, [W = TextureWork, Make = Textures]
 		{
-			for (int32 I; !W->bStop && (I = W->Next++) < Total;)
+			for (int32 At; !W->bStop && (At = W->Next++) < W->Due.Num();)
 			{
+				const int32 I = W->Due[At];
+				const bool bAfter = I >= FVillageTextures::NumVillageSlices;
 				FVillageSlice S;
-				if (!Make->Make(I, W->Seed, S, &W->bStop, &W->Parts)) return;
-				bool bLast = false;
+				const bool bMade = Make->Make(I, W->Seed, S, &W->bStop, &W->Parts);
+				if (!bMade && W->bStop) return;                          // another seed is wanted
+				bool bKeep = false, bKeepAfter = false;
 				{
 					FScopeLock Hold(&W->Lock);
-					W->Slices[I] = MoveTemp(S);
-					W->Fresh.Add(I);
-					bLast = ++W->Finished == Total;
+					if (bMade)
+					{
+						W->Slices[I] = MoveTemp(S);
+						W->Fresh.Add(I);
+						W->bAfterMade |= bAfter;
+					}
+					else W->Failed.Add(I);                               // the others are made all the same
+					if (bAfter) bKeepAfter = --W->LeftAfter == 0 && W->bAfterMade;
+					else bKeep = --W->Left == 0;
 				}
-				if (bLast) Make->Keep(W->Seed, W->Slices);               // outside the lock: the game must not wait for the disk
+				// Outside the lock: the game must not wait for the disk.  Each file is written when the last slice of its own is there.
+				if (bKeep) Make->Keep(W->Seed, W->Slices);
+				if (bKeepAfter) Make->KeepTown(W->Seed, W->Slices);
 			}
 		}, Stopping, UE::Tasks::ETaskPriority::BackgroundLow));
 	Stopping.Reset();
@@ -902,18 +1004,21 @@ void AVillageActor::TickTextures()
 	if (I == INDEX_NONE)
 	{
 		if (!bOver) return;
-		if (TexturesDone < TexturesDue)                  // the village opens all the same
+		if (const int32 Lost = TextureWork->Failed.Num())      // the village opens all the same
 		{
-			UE_LOG(LogVillage, Error, TEXT("%d textures of village %lld could not be made; their walls stay plain."), TexturesDue - TexturesDone, Seed);
-			TexturesDone = TexturesDue;
+			FString Which;
+			for (const int32 F : TextureWork->Failed) Which += FString::Printf(TEXT("%s%hs"), Which.IsEmpty() ? TEXT("") : TEXT(", "), village::nameOf((village::Material)F));
+			UE_LOG(LogVillage, Error, TEXT("%d textures of village %lld could not be made (%s); their walls stay plain."), Lost, Seed, *Which);
+			TexturesDone += Lost;
 		}
 		TextureWork.Reset();
 		Textures->Rest();
+		MakeTextures();                                  // should the place have been planned meanwhile: what else it is made of
 		return;
 	}
 	FVillageTextures::Replace(Colors, I, S, false);
 	FVillageTextures::Replace(Normals, I, S, true);
-	if (++TexturesDone == TexturesDue)
+	if (++TexturesDone == TexturesDue && TextureWork->Threads.Num())
 	{
 		UE_LOG(LogVillage, Log, TEXT("The textures of village %lld took %.0f s on %d threads."), Seed, FPlatformTime::Seconds() - TextureWork->Began, TextureWork->Threads.Num());
 	}
@@ -956,7 +1061,7 @@ bool AVillageActor::ReadBlow(const FVector& Eyes, const FVector& Way, const FVec
 	W.Panel = B->Panel;
 	W.U = FMath::Clamp(In.dot(P.U), 1.0, P.width - 1.0);
 	W.V = FMath::Clamp(In.dot(P.V), 1.0, P.height - 1.0);
-	W.bBack = Plain(Way).dot(P.N) > 0.0;
+	W.bBack = FromBehind(P, Way, Hit);
 	// An axe's edge runs up and down as it is held, a little aslant from the swing.
 	const FVector Edge = Up.RotateAngleAxis(32.0, Way);
 	W.Angle = FMath::Atan2(Plain(Edge).dot(P.V), Plain(Edge).dot(P.U));
@@ -1492,7 +1597,7 @@ void AVillageActor::Freeze(int32 I, bool bOn)
 	UVillageMeshComponent* C = Q.Part.Get();
 	if (!C || Q.bFrozen == bOn || Q.bTaken) return;
 	Q.bFrozen = bOn;
-	Q.Still = 0.0;
+	Q.Still = Q.Rested = 0.0;
 	C->SetSimulatePhysics(!bOn);
 	// It has come to rest somewhere else, or lies on its side: it is no building any more.
 	if (bOn && Q.Built != INDEX_NONE)
@@ -1536,7 +1641,7 @@ FVillageGrip AVillageActor::Feel(const FVector& Eyes, const FVector& Way, double
 	const V3 In = Plain(Hit.ImpactPoint + Way * 1.0) - P.origin;
 	G.U = FMath::Clamp(In.dot(P.U), 1.0, P.width - 1.0);
 	G.V = FMath::Clamp(In.dot(P.V), 1.0, P.height - 1.0);
-	G.bBack = Plain(Way).dot(P.N) > 0.0;
+	G.bBack = FromBehind(P, Way, Hit);
 	// The walls belong to the work that is going on, if there is any: what was felt last still holds for a moment.
 	if (Running.IsValid()) { if (Felt.Panel == G.Panel) { G.What = Felt.What; G.Kg = Felt.Kg; } return G; }
 	G.Kg = World3->Parts.pull(G.Panel, G.U, G.V, G.bBack, MostPull, 0, nullptr);
@@ -2217,17 +2322,34 @@ double AVillageActor::PanelKg(int32 I) const
 double AVillageActor::StandingKg(const TArray<int32>& Panels) const { double Kg = 0.0; for (const int32 P : Panels) if (Standing3.IsValidIndex(P)) Kg += Standing3[P]; return Kg; }
 FVector AVillageActor::GetSquare() const { return World3.IsValid() ? FVector(World3->ThePlan.square.x, World3->ThePlan.square.y, World3->ThePlan.squareHeight) : FVector::ZeroVector; }
 
+const FVillageWords& VillageWords(EVillagePlace Of)
+{
+	static const FVillageWords Words[] = {
+		{ TEXT("village"), TEXT("A village"), TEXT("Village"), TEXT("Abandoned village"), TEXT("houses"), TEXT("garden wall"), TEXT("loose bricks"), TEXT("stones, bricks and boards"), TEXT(""), TEXT("anywhere") },
+		{ TEXT("office park"), TEXT("An office park"), TEXT("Office park"), TEXT("Abandoned office park"), TEXT("office blocks"), TEXT("yard wall"), TEXT("loose bricks"), TEXT("concrete, carpets and sheet metal"), TEXT(" in an office park"), TEXT("in any office park") } };
+	static_assert((int32)UE_ARRAY_COUNT(Words) == (int32)village::Place::Count, "words for every kind of place");
+	return Words[(int32)Of < (int32)UE_ARRAY_COUNT(Words) ? (int32)Of : 0];
+}
+
+FString VillageStuffName(uint8 Stuff)
+{
+	FString Name(nameOf((village::Material)Stuff));
+	if (!Name.IsEmpty()) Name[0] = FChar::ToUpper(Name[0]);
+	return Name;
+}
+
 void AVillageActor::GetSites(TArray<FSite>& Out) const
 {
 	Out.Reset();
 	if (!World3.IsValid()) return;
 	const Plan& P = World3->ThePlan;
-	static const TCHAR* Names[] = { TEXT("cottage"), TEXT("house"), TEXT("long house"), TEXT("barn"), TEXT("hall"), TEXT("shed") };
+	static const TCHAR* Names[] = { TEXT("cottage"), TEXT("house"), TEXT("long house"), TEXT("barn"), TEXT("hall"), TEXT("shed"), TEXT("office block") };
+	static_assert((int32)UE_ARRAY_COUNT(Names) == (int32)BuildingType::Office + 1, "a name for every type of building");
 	for (const Building& B : P.buildings)
 	{
 		FSite& S = Out.AddDefaulted_GetRef();
 		S.bHouse = true;
-		S.Name = Names[(int32)B.type];
+		S.Name = (int32)B.type < (int32)UE_ARRAY_COUNT(Names) ? Names[(int32)B.type] : TEXT("building");      // a type newer than the table
 		S.Middle = FVector(B.middle.x, B.middle.y, B.floor + 120.0);
 		S.Door = FVector(B.door.x, B.door.y, P.groundAt(B.door));
 		double Of[NumStocks] = {};
@@ -2237,6 +2359,7 @@ void AVillageActor::GetSites(TArray<FSite>& Out) const
 			if (Q.fixed || Q.kind == Kind::Prop) continue;
 			S.Panels.Add(K);
 			S.Kg += Standing3[K];
+			if (Q.frame && Q.kind == Kind::Wall && Q.grounded) S.Columns.Add({ K, Vec(Q.at(0.5 * Q.width, FMath::Min(120.0, 0.5 * Q.height), 0.5 * Q.thick)), Standing3[K] });
 			if (const Stock Its = stockOf(Q.core); Its < Stock::Count && Q.kind == Kind::Wall) Of[(int32)Its] += Standing3[K];
 		}
 		for (int32 K = 0; K < NumStocks; ++K) if (Of[K] > Of[S.Stock]) S.Stock = (uint8)K;
@@ -2246,7 +2369,7 @@ void AVillageActor::GetSites(TArray<FSite>& Out) const
 		const Panel& Q = P.panels[K];
 		if (Q.kind != Kind::Garden || Q.fixed || Standing3[K] < 350.0) continue;
 		FSite& S = Out.AddDefaulted_GetRef();
-		S.Name = TEXT("garden wall");
+		S.Name = VillageWords((EVillagePlace)P.place).Wall;
 		S.Middle = Vec(Q.at(0.5 * Q.width, FMath::Min(0.5 * Q.height, 70.0)));
 		S.Door = S.Middle + Vec(Q.N) * 120.0;
 		S.Door.Z = GroundAt(S.Door);
@@ -2847,18 +2970,38 @@ void AVillageActor::FindFalling(TArray<FVector>& Out) const
 			if (const FVector V = C->GetPhysicsLinearVelocity(); V.SizeSquared() > FMath::Square(170.0)) Out.Add(C->GetCenterOfMass() + V * 0.25);
 }
 
-double AVillageActor::Remove(const FVillageGrip& G, uint8& Of)
+double AVillageActor::Remove(const FVillageGrip& G, uint8& Of, bool& bCleared)
 {
+	bCleared = false;
 	int32 I = Held;
 	if (I == INDEX_NONE) I = G.Rest != INDEX_NONE ? WakeRest(G.Rest) : G.Piece;
 	if (!Pieces.IsValidIndex(I) || !Pieces[I].Part.IsValid() || Pieces[I].bTaken) return 0.0;
 	const double Kg = Pieces[I].Kg;
 	Of = (uint8)(Pieces[I].Tree ? Pine : Pieces[I].Slab ? mainStuff(*Pieces[I].Slab) : Soil);
-	if (stockOf((village::Material)Of) == Stock::Count) return 0.0;
+	if (stockOf((village::Material)Of) == Stock::Count)
+	{
+		// No account takes it.  Earth and straw, the only such stuff of a village, stay where they lie, as they always did.  Glass,
+		// carpet and metal would lie about in an office for ever, and count among the loose pieces: they go, for nothing.
+		if (Of < NumVillageMaterials) return 0.0;
+		bCleared = true;
+	}
 	const FVector At = Pieces[I].Part->Bounds.Origin;
 	RemovePiece(I);
 	AddDust(At, FVector::UpVector, Of, 0.25);
 	return Kg;
+}
+
+bool AVillageActor::IsWorthNothing(const FVillageGrip& G) const
+{
+	// The thing that Remove would take, which may still lie as it fell long ago, and Remove's rule for what is cleared away.
+	uint8 Of = Soil;
+	if (const int32 I = Held != INDEX_NONE ? Held : G.Piece; Pieces.IsValidIndex(I)) Of = (uint8)(Pieces[I].Tree ? Pine : Pieces[I].Slab ? mainStuff(*Pieces[I].Slab) : Soil);
+	else if (World3.IsValid() && G.Rest >= 0 && G.Rest < (int32)World3->Rests.size())
+	{
+		const FVillageNewPiece& Lies = World3->Rests[G.Rest].Piece;
+		Of = (uint8)(Lies.Tree ? Pine : Lies.Part ? mainStuff(*Lies.Part) : Soil);
+	}
+	return Of >= NumVillageMaterials && stockOf((village::Material)Of) == Stock::Count;
 }
 
 /** Crumbs and dust come and go all the time.  Were their part to have as many instances as there are just now, the engine would
@@ -3038,7 +3181,18 @@ void AVillageActor::Tick(float DeltaTime)
 			UVillageMeshComponent* C = Q.Part.Get();
 			if (!C || Q.bFrozen || I == Held) continue;
 			const double Speed = C->GetPhysicsLinearVelocity().Size(), Spin = C->GetPhysicsAngularVelocityInDegrees().Size();
-			Q.Still = Speed < 6.0 && Spin < 14.0 ? Q.Still + SleepClock : 0.0;
+			// A small piece on a slope or against a wall may tremble where it lies: its speeds never fall under the marks, yet it goes
+			// nowhere, and it would be moved for ever.  One that has neither left its place nor turned for three seconds is still too.
+			const FVector Lies = C->GetComponentLocation();
+			const FQuat Turned = C->GetComponentQuat();
+			if (FVector::DistSquared(Lies, Q.RestAt) > FMath::Square(1.5) || Turned.AngularDistance(Q.RestTurn) > FMath::DegreesToRadians(4.0)) { Q.RestAt = Lies; Q.RestTurn = Turned; Q.Rested = 0.0; }
+			else Q.Rested += SleepClock;
+			const bool bSlow = Speed < 6.0 && Spin < 14.0;
+			// Not near a golem: what they stir up as they walk and work lies as it always did, which is the world they learned in.
+			bool bTrembles = !bSlow && Q.Rested > 3.0;
+			if (bTrembles)
+				for (TActorIterator<AVillageGolem> G(GetWorld()); G && bTrembles; ++G) bTrembles = FVector::DistSquared2D(G->GetActorLocation(), Lies) > FMath::Square(300.0);
+			Q.Still = bSlow || bTrembles ? Q.Still + SleepClock : 0.0;
 			if (Q.Still > 0.35 && Q.Leaned < 14 && FMath::Abs(C->GetComponentTransform().TransformVectorNoScale(Q.Along).Z) > 0.5)
 			{
 				// A felled tree does not stay leaning on its stump or its neighbours: it slides on, foot and crown apart.
@@ -3055,7 +3209,12 @@ void AVillageActor::Tick(float DeltaTime)
 				const FBox Box = C->Bounds.GetBox().ExpandBy(3.0);
 				bool bOnSomeone = false;
 				for (TActorIterator<AVillageGolem> G(GetWorld()); G && !bOnSomeone; ++G) bOnSomeone = Box.Intersect(G->GetCapsuleComponent()->Bounds.GetBox());
-				if (bOnSomeone || AreWallsBusy()) Q.Still = 0.6; else if (!PushApart(I)) Freeze(I, true);
+				if (bOnSomeone || AreWallsBusy()) Q.Still = 0.6;
+				else if (!PushApart(I) && !PushOut(I))
+				{
+					if (!bSlow) UE_LOG(LogVillage, Log, TEXT("A piece of %.1f kg trembled where it lay, at %.1f cm/s and %.0f degrees a second: it is laid to rest."), Q.Kg, Speed, Spin);
+					Freeze(I, true);
+				}
 			}
 			else if (C->GetComponentLocation().Z < (bLand ? GroundAt(C->GetComponentLocation()) - 300.0 : GetWorld()->GetWorldSettings()->KillZ)) { UE_LOG(LogVillage, Warning, TEXT("A piece fell out of the world.")); RemovePiece(I); }
 		}
@@ -3067,6 +3226,7 @@ void AVillageActor::AddDust(const FVector& At, const FVector& Out, int32 Of, dou
 {
 	const Family Fam = stuffOf((village::Material)Of).family;
 	Much *= Fam == Family::Wood ? 0.3 : Fam == Family::Tile || Fam == Family::Rotten ? 0.6 : 1.0;
+	if (Of == SheetMetal || Of == CorrugatedIron || Of == RustyMetal || Of == Glass || Of == Leather) Much *= 0.25;      // these do not turn to dust
 	const FLinearColor Mean = Textures.IsValid() ? Textures->MeanColor(Of) : FLinearColor(0.2f, 0.17f, 0.14f);
 	// Broken stuff is paler than its face.  Indoors there is less light on it.
 	const float Light = World3.IsValid() && World3->ThePlan.insideBuilding({ At.X, At.Y }, -20.0) ? 0.55f : 1.7f;
@@ -3160,7 +3320,7 @@ void AVillageActor::Crash(FPiece& Q, const FVector& Was, double Hit)
 	W.Panel = Best->Panel;
 	W.U = FMath::Clamp(In.dot(P.U), 1.0, P.width - 1.0);
 	W.V = FMath::Clamp(In.dot(P.V), 1.0, P.height - 1.0);
-	W.bBack = Plain(Way).dot(P.N) > 0.0;
+	W.bBack = FromBehind(P, Way, Where);
 	W.Way = Way;
 	W.Hit = Where.ImpactPoint;
 	W.Power = FMath::Clamp(FMath::Sqrt(Mass / 150.0) * Hit / 480.0, 0.5, 2.6);
@@ -3404,6 +3564,52 @@ bool AVillageActor::PushApart(int32 I)
 	return bAny;
 }
 
+/** A piece that comes to rest inside a part that stands.  One that is knocked out of its wall is let through that wall for a moment,
+    and a slow one may still be in the wall's thickness when the moment is over: it lies in the wall then.  It is set before the nearer
+    face that is free and falls from there, a few times at most.  Whether it was. */
+bool AVillageActor::PushOut(int32 I)
+{
+	UVillageMeshComponent* C = Pieces[I].Part.Get();
+	if (!C || !Pieces[I].Slab || !World3.IsValid() || Pieces[I].Apart >= 6 || Pieces[I].bUnderfoot) return false;
+	const FBox Box = C->Bounds.GetBox();
+	TArray<FVector> Spots;
+	for (int32 K = 0; K < (int32)World3->Parts.slabs.size(); ++K)
+	{
+		if (!Bodies[K] || !Bodies[K]->Bounds.GetBox().Intersect(Box)) continue;
+		if (!Spots.Num()) SpotsOf(*Pieces[I].Slab, C->GetComponentTransform(), Pieces[I].Origin, Spots);
+		int32 In = 0;
+		for (const FVector& X : Spots) In += IsInside(World3->Parts.slabs[K], Plain(X));
+		if (2 * In < Spots.Num()) continue;                   // a corner that reaches in is the physics' business
+		const Panel& P = World3->ThePlan.panels[K];
+		const FVector N = Vec(P.N).GetSafeNormal(), Mid = Box.GetCenter(), Half = Box.GetExtent();
+		const double Deep = -(Plain(Mid) - P.origin).dot(P.N), Reach = FMath::Abs(N.X) * Half.X + FMath::Abs(N.Y) * Half.Y + FMath::Abs(N.Z) * Half.Z + 3.0;
+		// By the nearer face; out of a floor or a roof upwards.
+		FVector Ways[2] = { N * (Deep + Reach), N * -(P.thick - Deep + Reach) };
+		if (FMath::Abs(N.Z) > 0.7 ? Ways[0].Z < 0.0 : Deep > 0.5 * P.thick) Swap(Ways[0], Ways[1]);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(VillagePushOut), false);
+		Params.AddIgnoredComponent(C);
+		FCollisionObjectQueryParams Kinds;
+		Kinds.AddObjectTypesToQuery(ECC_WorldStatic);
+		Kinds.AddObjectTypesToQuery(ECC_WorldDynamic);
+		for (const FVector& Way : Ways)
+		{
+			// Free of what stands: rubble that lies there is pushed apart as rubble is.
+			TArray<FOverlapResult> There;
+			GetWorld()->OverlapMultiByObjectType(There, Mid + Way + FVector(0.0, 0.0, 4.0), FQuat::Identity, Kinds, FCollisionShape::MakeBox(Half * 0.8), Params);
+			if (There.ContainsByPredicate([](const FOverlapResult& O) { const UVillageBody* B = Cast<UVillageBody>(O.GetComponent()); return B && B->Panel != INDEX_NONE; })) continue;
+			UE_LOG(LogVillage, Log, TEXT("A piece of %.1f kg came to rest with %d of its %d places inside %s: it is set before it."), Pieces[I].Kg, In, Spots.Num(), *Describe(Bodies[K].Get()));
+			C->SetWorldLocation(C->GetComponentLocation() + Way + FVector(0.0, 0.0, 2.0), false, nullptr, ETeleportType::TeleportPhysics);
+			C->SetPhysicsLinearVelocity(Way.GetSafeNormal() * 30.0);
+			C->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+			++Pieces[I].Apart;
+			Pieces[I].Still = Pieces[I].Rested = 0.0;
+			return true;
+		}
+		return false;                                         // walled in on both sides: it stays
+	}
+	return false;
+}
+
 void AVillageActor::CountClipping(int32& Each, int32& Built) const
 {
 	Each = Built = -1;
@@ -3447,7 +3653,7 @@ void AVillageActor::CountClipping(int32& Each, int32& Built) const
 	}
 }
 
-bool AVillageActor::FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View) const
+bool AVillageActor::FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View, double MostAbove) const
 {
 	if (!World3.IsValid()) return false;
 	const Plan& P = World3->ThePlan;
@@ -3455,7 +3661,7 @@ bool AVillageActor::FindPart(int32 KindOf, int32 Front, double Distance, FTransf
 	for (size_t K = 0; K < P.panels.size(); ++K)
 	{
 		const Panel& Q = P.panels[K];
-		if ((int32)Q.kind != KindOf || Q.fixed || (Front >= 0 && Q.front != Front) || Q.width < 60.0) continue;
+		if ((int32)Q.kind != KindOf || Q.fixed || (Front >= 0 && Q.front != Front) || Q.width < (P.place == village::Place::Offices ? 40.0 : 60.0)) continue;      // a column is 48 cm wide
 		// A place with much of the part around it and nothing in front of it.
 		const Slab& S = World3->Parts.slabs[K];
 		for (const double F : { 0.5, 0.3, 0.7 })
@@ -3464,7 +3670,7 @@ bool AVillageActor::FindPart(int32 KindOf, int32 Front, double Distance, FTransf
 			int32 Around = S.solid((int32)(U / Cell), (int32)(V / Cell));          // a rail is three cells high
 			for (int32 J = -14; J <= 14; J += 4) for (int32 I = -14; I <= 14; I += 4) Around += S.solid((int32)(U / Cell) + I, (int32)(V / Cell) + J);
 			const FVector Spot = Vec(Q.at(U, V)), Out = Vec(Q.N), Eye = Spot + Out * Distance;
-			if (Around <= Best || Eye.Z < GroundAt(Eye) + 40.0) continue;
+			if (Around <= Best || Eye.Z < GroundAt(Eye) + 40.0 || (MostAbove > 0.0 && Eye.Z > GroundAt(Eye) + MostAbove)) continue;
 			FHitResult Hit;
 			if (!Trace(Eye, -Out, Distance + 40.0, Hit) || !Cast<UVillageBody>(Hit.GetComponent()) || Cast<UVillageBody>(Hit.GetComponent())->Panel != (int32)K) continue;
 			Best = Around;
@@ -3508,6 +3714,25 @@ TArray<AVillageActor::FWay> AVillageActor::GetWays() const
 			if (const Panel& Q = P.panels[B.firstPanel + K]; Q.kind == Kind::Step && Q.origin.z > B.floor + 5.0) Treads.Add(&Q);
 		if (Treads.Num() < 6) continue;
 		Treads.Sort([](const Panel& X, const Panel& Y) { return X.origin.z < Y.origin.z; });
+		if (B.type == BuildingType::Office)
+		{
+			// One flight over the other, each from its own floor straight up to the next: a way for each.
+			for (int32 From = 0; From < Treads.Num();)
+			{
+				const int32 Storey = (int32)((Treads[From]->origin.z - B.floor - 5.0) / B.storey);
+				int32 To = From;
+				while (To + 1 < Treads.Num() && (int32)((Treads[To + 1]->origin.z - B.floor - 5.0) / B.storey) == Storey) ++To;
+				if (To - From >= 5)
+				{
+					const V3 Low = Treads[From]->at(0.5 * Treads[From]->width, 0.5 * Treads[From]->height), High = Treads[To]->at(0.5 * Treads[To]->width, 0.5 * Treads[To]->height), Way = Treads[From]->V;
+					FWay& Flight = Out.AddDefaulted_GetRef();
+					Flight.Name = FString::Printf(TEXT("stair %d, storey %d"), I, Storey);
+					Flight.Points = { FVector(Low.x - 70.0 * Way.x, Low.y - 70.0 * Way.y, B.floor + Storey * B.storey), Vec(Low), Vec(High), Vec(High) + Vec(Way) * 90.0 };
+				}
+				From = To + 1;
+			}
+			continue;
+		}
 		const V3 Low = Treads[0]->at(0.5 * Treads[0]->width, 0.5 * Treads[0]->height), High = Treads.Last()->at(0.5 * Treads.Last()->width, 0.5 * Treads.Last()->height), Way = Treads[0]->V, Aside = Treads.Last()->U * -1;      // at the head of the stair one turns into the room
 		FWay& Stair = Out.AddDefaulted_GetRef();
 		Stair.Name = FString::Printf(TEXT("stair %d"), I);
@@ -3527,8 +3752,15 @@ FTransform AVillageActor::GetInside(int32 BuildingIndex, int32 Storey) const
 {
 	if (!World3.IsValid() || BuildingIndex < 0 || BuildingIndex >= NumBuildings()) return Start;
 	const Building& B = World3->ThePlan.buildings[BuildingIndex];
-	const V2 In = B.right.side(), At = B.middle - B.right * (0.32 * B.width) - In * (0.22 * B.depth), To = B.middle + B.right * (0.3 * B.width) + In * (0.4 * B.depth);
-	return FTransform(FRotator(-7.0, FMath::RadiansToDegrees(FMath::Atan2(To.y - At.y, To.x - At.x)), 0.0), FVector(At.x, At.y, B.floor + 95.0 + 268.0 * FMath::Clamp(Storey, 0, B.storeys - 1)));
+	const V2 In = B.right.side(), To = B.middle + B.right * (0.3 * B.width) + In * (0.4 * B.depth);
+	V2 At = B.middle - B.right * (0.32 * B.width) - In * (0.22 * B.depth);
+	if (B.type == BuildingType::Office)
+	{
+		// Between the columns of a frame, which stand every 4.8 m from the corner: the middle of the bay that the spot falls into.
+		const auto Bay = [](double Along) { return 24.0 + 480.0 * (FMath::FloorToDouble(FMath::Max(0.0, Along - 24.0) / 480.0) + 0.5); };
+		At = B.middle - B.right * (0.5 * B.width) - In * (0.5 * B.depth) + B.right * Bay(0.18 * B.width) + In * Bay(0.28 * B.depth);
+	}
+	return FTransform(FRotator(-7.0, FMath::RadiansToDegrees(FMath::Atan2(To.y - At.y, To.x - At.x)), 0.0), FVector(At.x, At.y, B.floor + 95.0 + B.storey * FMath::Clamp(Storey, 0, B.storeys - 1)));
 }
 
 FTransform AVillageActor::GetViewOf(int32 BuildingIndex, int32 Wall, double Distance) const

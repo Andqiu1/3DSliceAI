@@ -9,12 +9,56 @@
 
 using namespace village;
 
-double FVillageRush::LevelAt(int32 L) { static const double At[] = { 0, 0, 800, 2500, 30000, 110000 }; return At[FMath::Clamp(L, 1, MostLevel)]; }
+namespace
+{
+	/** The step in which a weight is written: a kilogram, from ten tonnes on a tenth of a tonne, from a hundred a whole one. */
+	double WeightStep(double Kg) { return Kg < 10000.0 ? 1.0 : Kg < 100000.0 ? 100.0 : 1000.0; }
+	/** A weight as it is read at a glance: kilograms, and tonnes from ten of them on (a block of offices weighs a thousand). */
+	FString Weight(double Kg)
+	{
+		if (Kg < 10000.0) return FString::Printf(TEXT("%.0f kg"), Kg);
+		return Kg < 100000.0 ? FString::Printf(TEXT("%.1f t"), Kg / 1000.0) : FString::Printf(TEXT("%.0f t"), Kg / 1000.0);
+	}
+	/** How far of how much, both in the unit of the whole.  What is done is never rounded up: it reads "200 of 200 t" only when it
+	    is so.  For that the whole has to be a number of its steps, as the levels are and as a job's weight is made to be. */
+	FString WeightOf(double Done, double Whole)
+	{
+		const double Step = WeightStep(Whole), Down = FMath::Clamp(Step * FMath::FloorToDouble(Done / Step + 1.0e-6), 0.0, Whole);
+		if (Whole < 10000.0) return FString::Printf(TEXT("%.0f of %.0f kg"), Down, Whole);
+		return Whole < 100000.0 ? FString::Printf(TEXT("%.1f of %.1f t"), Down / 1000.0, Whole / 1000.0) : FString::Printf(TEXT("%.0f of %.0f t"), Down / 1000.0, Whole / 1000.0);
+	}
+}
+
+const FVillageRush::FNumbers& FVillageRush::NumbersOf(EVillagePlace Of)
+{
+	// A block of concrete weighs 400 to 1800 tonnes, a park 7000 and more, and one column cut on the ground brings down 20 to
+	// 260 of them (a tenth of its block on average): among offices the levels and the jobs ask for more, and a tonne is worth
+	// less.  With light tools there is glass, furniture, brick and thin concrete to break there, about 15 kg a second for someone
+	// who keeps at it, as in a village: the first two levels ask what they ask there.  A column takes a pickaxe swung hard some
+	// forty times on the first level, which gives powder at once but not more: the fourth level is beyond what one column
+	// carries.  With powder a job asks for two or three columns, then four, then six or so, and a charge at a column brings
+	// down three to five tonnes a second for someone who goes from one to the next: the numbers were set so that the tour's
+	// player (the deed play) has as hard a day here as in a village.
+	static const FNumbers Table[] = {
+		{ { 0, 0, 800, 2500, 30000, 110000 }, { 150, 500, 6000, 13000, 28000 }, { 6, 13, 130, 250, 450 }, { 50, 90, 150, 240, 360 }, 0.010, { 1500, 3500, 6000, 9000 } },
+		{ { 0, 0, 800, 2500, 300000, 1500000 }, { 250, 900, 200000, 400000, 650000 }, { 8, 18, 4000, 5500, 7000 }, { 50, 90, 150, 240, 360 }, 0.0004, { 1500, 3500, 6000, 9000 } } };
+	static_assert((int32)UE_ARRAY_COUNT(Table) == (int32)village::Place::Count, "numbers for every kind of place");
+	return Table[(int32)Of < (int32)UE_ARRAY_COUNT(Table) ? (int32)Of : 0];
+}
+int32 FVillageRush::RankOf(EVillagePlace Of, double Points)
+{
+	const FNumbers& N = NumbersOf(Of);
+	int32 Rank = 0;
+	while (Rank < (int32)UE_ARRAY_COUNT(N.RankAt) && Points >= N.RankAt[Rank]) ++Rank;
+	return Rank;
+}
+double FVillageRush::LevelAt(int32 L) const { return Numbers.LevelKg[FMath::Clamp(L, 1, MostLevel)]; }
 const TCHAR* FVillageRush::LevelName(int32 L) { static const TCHAR* N[] = { TEXT("Light hands"), TEXT("Big hammer"), TEXT("Powder"), TEXT("Thunder"), TEXT("Mountain") }; return N[FMath::Clamp(L, 1, MostLevel) - 1]; }
 
-FVillageRush::FVillageRush(AVillageController* InPlayer, AVillageActor* InVillage, AVillageGolemKeeper* InKeeper) : Player(InPlayer), Village(InVillage), Keeper(InKeeper)
+FVillageRush::FVillageRush(AVillageController* InPlayer, AVillageActor* InVillage, AVillageGolemKeeper* InKeeper) : Player(InPlayer), Village(InVillage), Keeper(InKeeper), Numbers(NumbersOf(InVillage->PlaceKind))
 {
 	Village->GetSites(Sites);
+	bWalls = Sites.ContainsByPredicate([](const AVillageActor::FSite& Q) { return !Q.bHouse; });
 	BrokenKg = 0.0;
 }
 
@@ -180,9 +224,9 @@ bool FVillageRush::Offer(EJob Kind)
 	case EJob::Wreck:
 	{
 		// As much as this level can do in a minute or so.
-		static const double Kg[] = { 150, 500, 6000, 13000, 28000 }, Rate[] = { 6, 13, 130, 250, 450 };
-		double Need = Kg[Level - 1] * FMath::FRandRange(0.8, 1.25);
-		int32 S = Pick(Level > 1, Need / 0.6, 0.0, 7000.0);
+		// The first level begins with a wall that stands by itself; where a place has none, with a building.
+		double Need = Numbers.WreckKg[Level - 1] * FMath::FRandRange(0.8, 1.25);
+		int32 S = Pick(Level > 1 || !bWalls, Need / 0.6, 0.0, 7000.0);
 		if (S == INDEX_NONE) S = Pick(true, Need / 0.75, 0.0, 14000.0);
 		if (S == INDEX_NONE) S = Pick(true, 0.5 * Need, 0.0, 14000.0);
 		if (S == INDEX_NONE)
@@ -194,22 +238,34 @@ bool FVillageRush::Offer(EJob Kind)
 		}
 		if (S == INDEX_NONE) return false;
 		J.First = Village->StandingKg(Sites[S].Panels);
-		J.Need = 10.0 * FMath::RoundToDouble(0.1 * FMath::Min(Need, 0.7 * J.First));
+		// In whole steps of the weight as it is written, and in tens of kilograms where that is finer.
+		J.Need = FMath::Min(Need, 0.7 * J.First);
+		const double Step = FMath::Max(10.0, WeightStep(J.Need));
+		J.Need = Step * FMath::RoundToDouble(J.Need / Step);
 		J.Panels = Sites[S].Panels;
 		J.At = Sites[S].bHouse ? FMath::Lerp(Sites[S].Middle, Sites[S].Door + FVector(0, 0, 120), 0.6) : Sites[S].Middle;
 		J.What = J.Need > 0.4 * J.First ? FString::Printf(TEXT("Bring the %s down"), *Sites[S].Name) : FString::Printf(TEXT("Break into the %s"), *Sites[S].Name);
-		J.Doing = FString::Printf(TEXT("%.0f kg have to come off"), J.Need);
-		J.Whole = 25.0 + Walk() + J.Need / Rate[Level - 1];
-		J.Points = 10 * FMath::RoundToInt32(6.0 + 6.0 * Level + 0.35 * FMath::Sqrt(J.Need));
+		J.Doing = FString::Printf(TEXT("%s have to come off"), *Weight(J.Need));
+		// With powder, a building on a frame is brought down at a column: the job points at one by its door that still stands whole.
+		// (By its door: that is where a building is known to have a job, see IsTaken.)
+		if (Level >= 3)
+		{
+			double Best = FMath::Square(690.0);
+			for (const AVillageActor::FColumn& C : Sites[S].Columns)
+				if (const double D = FVector::DistSquared2D(C.At, Sites[S].Door); D < Best && Village->StandingKg({ C.Panel }) > 0.9 * C.Kg) { Best = D; J.At = C.At; }
+			if (Best < FMath::Square(690.0)) J.Doing += TEXT(": powder at a column");
+		}
+		J.Whole = 25.0 + Walk() + J.Need / Numbers.WreckRate[Level - 1];
+		// Worth what the job of this level is worth in a village, more or less by its size: not more for the weight of concrete.
+		J.Points = 10 * FMath::RoundToInt32(6.0 + 6.0 * Level + 0.35 * FMath::Sqrt(J.Need * NumbersOf(EVillagePlace::Village).WreckKg[Level - 1] / Numbers.WreckKg[Level - 1]));
 		break;
 	}
 	case EJob::Order:
 	{
-		static const double Kg[] = { 50, 90, 150, 240, 360 };
-		const int32 S = Pick(FMath::RandBool() || Level > 2, 1000.0, 0.0, 6000.0);
+		const int32 S = Pick(FMath::RandBool() || Level > 2 || !bWalls, 1000.0, 0.0, 6000.0);
 		if (S == INDEX_NONE || !Keeper.IsValid()) return false;
 		J.Stock = Sites[S].Stock;
-		J.Need = 10.0 * FMath::RoundToDouble(0.1 * Kg[Level - 1] * FMath::FRandRange(0.8, 1.3));
+		J.Need = 10.0 * FMath::RoundToDouble(0.1 * Numbers.OrderKg[Level - 1] * FMath::FRandRange(0.8, 1.3));
 		if (Keeper->Kg((Stock)J.Stock) > 0.6 * J.Need) return false;       // not one that is as good as filled: another stuff next time
 		J.At = Sites[S].bHouse ? Sites[S].Door + FVector(0, 0, 130) : Sites[S].Middle;
 		J.What = FString::Printf(TEXT("Deliver %.0f kg of %s"), J.Need, *FString(nameOf((Stock)J.Stock)).ToLower());
@@ -284,7 +340,7 @@ bool FVillageRush::Tick(double Seconds, const FVector& Eyes, const FVector& Way)
 
 	// What has come off the village counts, and lifts the level.
 	const double Now = Village->GetBrokenKg();
-	Points += 0.010 * (Now - BrokenKg);                              // the jobs are worth more
+	Points += Numbers.PointsPerKg * (Now - BrokenKg);                // the jobs are worth more
 	BrokenKg = Now;
 	while (Level < MostLevel && BrokenKg >= LevelAt(Level + 1))
 	{
@@ -426,7 +482,7 @@ void FVillageRush::Draw(AVillageHUD& On, float W, float H, float S) const
 	Middle(FString::Printf(TEXT("%.0f points"), FMath::FloorToDouble(Points)), 0.5f * W + 95 * S, 28 * S, 1.6f * S, Gold, Font);
 	const double From = LevelAt(Level), To = Level < MostLevel ? LevelAt(Level + 1) : BrokenKg;
 	Bar(0.5f * W - 212 * S, 70 * S, 424 * S, 9 * S, Level < MostLevel ? (BrokenKg - From) / (To - From) : 1.0, Gold);
-	Middle(Level < MostLevel ? FString::Printf(TEXT("Level %d, %s     %.0f of %.0f kg to %s"), Level, LevelName(Level), BrokenKg, To, LevelName(Level + 1)) : FString::Printf(TEXT("Level %d, %s     %.0f kg broken"), Level, LevelName(Level), BrokenKg), 0.5f * W, 86 * S, 1.15f * S, Ink, Font);
+	Middle(Level < MostLevel ? FString::Printf(TEXT("Level %d, %s     %s to %s"), Level, LevelName(Level), *WeightOf(BrokenKg, To), LevelName(Level + 1)) : FString::Printf(TEXT("Level %d, %s     %s broken"), Level, LevelName(Level), *Weight(BrokenKg)), 0.5f * W, 86 * S, 1.15f * S, Ink, Font);
 	if (Chain > 1 && ChainClock > 0.0) Middle(FString::Printf(TEXT("%d jobs in a row: the next within %.0f s is worth more"), Chain, FMath::CeilToDouble(ChainClock)), 0.5f * W, 124 * S, 1.2f * S, Gold, Font);
 
 	// The jobs.
@@ -443,7 +499,7 @@ void FVillageRush::Draw(AVillageHUD& On, float W, float H, float S) const
 		const FString Worth = J.IsOpen() ? FString::Printf(TEXT("%d"), J.Points) : FString(J.bWon ? TEXT("done") : J.Kind == EJob::Fuse ? TEXT("boom") : TEXT("missed"));
 		Text(Worth, X + Cw - 12 * S - Wide(Worth, 1.25f * S, Font), Y + 7 * S, 1.25f * S, FLinearColor(Gold.R, Gold.G, Gold.B, A), Font);
 		const bool bReady = J.IsOpen() && J.Kind == EJob::Order && J.Done >= J.Need;
-		Text(!J.IsOpen() ? FString() : bReady ? FString(TEXT("H: hand it over")) : J.Done > 0.0 ? FString::Printf(TEXT("%.0f of %.0f%s"), J.Done, J.Need, J.Kind == EJob::Raise ? TEXT("") : TEXT(" kg")) : J.Doing, X + 16 * S, Y + 31 * S, 1.0f * S, bReady ? FLinearColor(Green.R, Green.G, Green.B, A) : FLinearColor(Ink.R, Ink.G, Ink.B, 0.85f * A), Font);
+		Text(!J.IsOpen() ? FString() : bReady ? FString(TEXT("H: hand it over")) : J.Kind == EJob::Raise ? (J.Done > 0.0 ? FString::Printf(TEXT("%.0f of %.0f"), J.Done, J.Need) : J.Doing) : J.Done >= WeightStep(J.Need) ? WeightOf(J.Done, J.Need) : J.Doing, X + 16 * S, Y + 31 * S, 1.0f * S, bReady ? FLinearColor(Green.R, Green.G, Green.B, A) : FLinearColor(Ink.R, Ink.G, Ink.B, 0.85f * A), Font);
 		if (!J.IsOpen()) continue;
 		Bar(X + 16 * S, Y + 55 * S, Cw - 84 * S, 6 * S, J.Done / J.Need, C);
 		const bool bLate = J.Left < 10.0;

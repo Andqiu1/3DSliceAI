@@ -23,7 +23,7 @@ namespace village
 	constexpr double Salvaged = 0.8;                  // what is left of a thing's weight when it is taken into the bank
 
 	VILLAGE_API const char* nameOf(Stock s);
-	/** The account a material belongs to; Count for earth, which is worth nothing. */
+	/** The account a material belongs to; Count for what is worth nothing: earth, and in other kinds of places asphalt, floor coverings, metal and glass. */
 	VILLAGE_API Stock stockOf(Material m);
 	/** What a broken piece mostly is: the tiles of a roof while they lie on it, and else what is inside. */
 	VILLAGE_API Material mainStuff(const Slab& piece);

@@ -131,8 +131,10 @@ public:
 
 	double Kg(village::Stock S) const { return Bank[(int32)S]; }
 	double TotalKg() const;
-	/** Takes a loose thing into the bank for four fifths of its weight.  Gives what was credited, 0 if it cannot be taken. */
-	double Salvage(const FVillageGrip& Grip, village::Stock& Of);
+	/** Takes a loose thing into the bank for four fifths of its weight.  Gives what was credited, 0 if it cannot be taken.
+	 *  A thing of a stuff that no account takes may be cleared away for nothing (AVillageActor::Remove): `Cleared` is then that stuff,
+	 *  and NumMaterials in every other case. */
+	double Salvage(const FVillageGrip& Grip, village::Stock& Of, village::Material& Cleared);
 	void Credit(village::Stock S, double Much) { Bank[(int32)S] += Much; bDirty = true; }
 	/** Whether there is enough of a stuff, and room for another golem. */
 	bool CanMake(village::Stock S, bool bWorker, FString* Why = nullptr) const;

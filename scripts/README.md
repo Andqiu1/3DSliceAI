@@ -18,7 +18,7 @@ They stay in one folder because several import each other and the tests and Unre
 | `train_fracture.py` | Train the fracture network: a network that predicts how a slab of stone breaks |
 | `train_fracture_fast.py` | Train small, fast fracture networks that copy a big one: one for whole faces, one for quick previews |
 | `train_cracks.py` | Train the network that decides where the cracks of a hammer blow go |
-| `train_village.py` | Train the village's materials into one small generator (brick, stone, plaster, roof tiles, cobbles, wood, ground) |
+| `train_village.py` | Train the village's materials into one small generator (brick, stone, plaster, roof tiles, cobbles, wood, ground); with `--names town` the office park's (concrete, asphalt, carpet, sheet metal) into a second one |
 | `train_panel.py` | Train the network that breaks walls, roofs and floors (src/texsynth/panelnet.py) on simulated blows (panel.py) |
 | `train_golem_body.py` | Train the golems' body network (texsynth.golem_body): what a mind wants in, the posture of the whole body out |
 | `train_golems.py` | Train the golems' minds: 132 networks at once, in thousands of small yards (texsynth.golems), by proximal policy optimization |
@@ -69,7 +69,7 @@ They stay in one folder because several import each other and the tests and Unre
 | `export_unreal_sim.py` | Put the cutting and breaking sim into an Unreal Engine project |
 | `export_unreal_fast.py` | Give an Unreal project the fast versions of the networks |
 | `export_unreal_texture.py` | Put the endless texture generator into an Unreal Engine project (plugin unreal/InfiniteTexture) |
-| `export_unreal_village.py` | Write what the village (unreal/Village) reads at run time: its textures' generator and the network that breaks walls |
+| `export_unreal_village.py` | Write what the village (unreal/Village) reads at run time: its textures' generator and the network that breaks walls; with `--town` the office park's generator beside them |
 | `export_village_photos.py` | Pack the five real photographs of old walls and roofs for the village game (unreal/Village) |
 | `export_unreal.py` | Export what an Unreal Engine test project needs: networks as ONNX, ground pictures, blocks as volume slices |
 

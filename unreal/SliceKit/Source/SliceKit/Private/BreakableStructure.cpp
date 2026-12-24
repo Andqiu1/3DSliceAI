@@ -11,7 +11,7 @@
 
 using namespace village;
 
-static_assert((int32)EBreakMaterial::WhiteBrick + 1 == (int32)NumMaterials, "EBreakMaterial lists the village's materials in their order");
+static_assert((int32)EBreakMaterial::WhiteBrick + 1 == (int32)NumVillageMaterials, "EBreakMaterial lists the village's materials in their order");
 static_assert((int32)EBreakableHouse::Shed == (int32)BuildingType::Shed, "EBreakableHouse lists the village's houses in their order");
 
 namespace
@@ -176,7 +176,7 @@ void ABreakableStructure::PiecesCameOff(int32 Num, const FVector& At) { OnBroke.
 void ABreakableStructure::Heard(const FVector& At, int32 Of, double Power)
 {
 	// The village tells knocks of loose pieces from blows by their sign (AVillageActor::TickKnocks).
-	const EBreakMaterial What = (EBreakMaterial)FMath::Clamp(Of, 0, (int32)NumMaterials - 1);
+	const EBreakMaterial What = (EBreakMaterial)FMath::Clamp(Of, 0, (int32)NumVillageMaterials - 1);
 	if (Power >= 0.0) OnStruck.Broadcast(At, What, (float)Power);
 	else OnLanded.Broadcast(At, What, (float)FMath::Clamp(Power + 1.05, 0.0, 1.0));
 }

@@ -16,29 +16,33 @@ namespace village
 	const char* nameOf(Stock s)
 	{
 		static const char* Names[] = { "Old brick", "Red brick", "White brick", "Sandstone", "Field stone", "Grey stone", "Slate", "Clay tile", "Plaster", "Timber", "Rotten wood" };
+		static_assert((int)(sizeof(Names) / sizeof(Names[0])) == NumStocks, "a name for every account");
 		return s < Stock::Count ? Names[(int)s] : "Earth";
 	}
 	Stock stockOf(Material m)
 	{
-		switch (m)
-		{
-		case OldBrick: case MossyStone: return Stock::OldBrick;
-		case RedBrick: case MossyBrick: return Stock::RedBrick;
-		case WhiteBrick: return Stock::WhiteBrick;
-		case Ashlar: case MossyAshlar: return Stock::Sandstone;
-		case FieldStone: case Cobble: case Rock: return Stock::FieldStone;
-		case GreyStone: return Stock::GreyStone;
-		case SlateTile: return Stock::Slate;
-		case ClayTile: return Stock::ClayTile;
-		case ClayPlaster: case GreyPlaster: return Stock::Plaster;
-		case FloorPlanks: case PaintedPlanks: case Pine: return Stock::Timber;
-		case RottenWood: return Stock::RottenWood;
-		default: return Stock::Count;
-		}
+		// A row for every material, in their order.  The stuffs of the other kinds of places get no accounts of their own (the golems'
+		// networks know eleven): each goes to the account it is most like, or to none, and is then worth nothing.
+		constexpr Stock None = Stock::Count;
+		static const Stock Of[] = {
+			/* OldBrick, RedBrick, Ashlar, ClayPlaster          */ Stock::OldBrick, Stock::RedBrick, Stock::Sandstone, Stock::Plaster,
+			/* GreyPlaster, ClayTile, SlateTile, Cobble         */ Stock::Plaster, Stock::ClayTile, Stock::Slate, Stock::FieldStone,
+			/* FloorPlanks, PaintedPlanks, Pine, RottenWood     */ Stock::Timber, Stock::Timber, Stock::Timber, Stock::RottenWood,
+			/* Trail, Soil, DryGrass, Rock                      */ None, None, None, Stock::FieldStone,
+			/* MossyStone, MossyAshlar, FieldStone, GreyStone   */ Stock::OldBrick, Stock::Sandstone, Stock::FieldStone, Stock::GreyStone,
+			/* MossyBrick, WhiteBrick                           */ Stock::RedBrick, Stock::WhiteBrick,
+			/* Concrete, StainedConcrete, PaintedConcrete       */ Stock::GreyStone, Stock::GreyStone, Stock::GreyStone,
+			/* Asphalt, Paving, WarmPlaster                     */ None, Stock::GreyStone, Stock::Plaster,
+			/* Carpet, Linoleum, Terrazzo, FloorTile            */ None, None, Stock::GreyStone, Stock::GreyStone,
+			/* Laminate, Veneer, GreyVeneer, Leather            */ Stock::Timber, Stock::Timber, Stock::Timber, None,
+			/* SheetMetal, CorrugatedIron, RustyMetal, Glass    */ None, None, None, None };
+		static_assert((int)(sizeof(Of) / sizeof(Of[0])) == NumMaterials, "an account, or none, for every material");
+		return m < NumMaterials ? Of[m] : None;
 	}
 	Material skinOf(Stock s)
 	{
 		static const Material Skins[] = { OldBrick, RedBrick, WhiteBrick, Ashlar, FieldStone, GreyStone, SlateTile, ClayTile, ClayPlaster, Pine, RottenWood };
+		static_assert((int)(sizeof(Skins) / sizeof(Skins[0])) == NumStocks, "a look for every account");
 		return Skins[s < Stock::Count ? (int)s : 0];
 	}
 	Material mainStuff(const Slab& p)
@@ -46,6 +50,9 @@ namespace village
 		if (!p.panel) return Soil;
 		if (p.panel->kind == Kind::Roof)
 		{
+			// The roof of a frame is a slab with a skin of roofing on it: a piece of it is its concrete, as a piece of the floor under
+			// its carpet is, and not the asphalt, which no account takes.
+			if (p.panel->frame) return p.panel->core;
 			int tiled = 0;
 			for (const uint8_t c : p.cell) tiled += (c & Slab::Solid) && !(c & Slab::BareFront);
 			return 2 * tiled >= p.solids ? p.panel->front : p.panel->back;

@@ -62,7 +62,28 @@ namespace village
 			/* GreyStone     */ { Family::Stone, 235, 7, 14, 0.5, false, true, 1.4, 0.18, 1, 1, 0.12, 2.5, 0.24 },
 			/* MossyBrick    */ { Family::Brick, 300, 13, 36, 0.5, false, true, 0.9, 0.20, 1, 1, 0.12, 1.8, 0.05 },
 			/* WhiteBrick    */ { Family::Brick, 230, 9, 28, 0.5, false, true, 0.9, 0.20, 1, 1, 0.12, 1.8, 0.08 },
+			// The stuffs of the other kinds of places.  Concrete is stone without joints.  Carpet, linoleum, leather and asphalt are soft
+			// and only ever lie on something, as straw does.  What is made of sheet metal is hollow: it weighs what a box of it would.
+			/* Concrete        */ { Family::Stone, 300, 0, 0, 0, false, true, 1.8, 1, 1, 1, 0.15, 2.4 },
+			/* StainedConcrete */ { Family::Stone, 300, 0, 0, 0, false, true, 1.8, 1, 1, 1, 0.15, 2.4 },
+			/* PaintedConcrete */ { Family::Stone, 280, 0, 0, 0, false, true, 1.5, 1, 1, 1, 0.15, 2.3 },
+			/* Asphalt         */ { Family::Earth, 300, 0, 0, 0, false, true, 1, 1, 1, 1, 0.1, 2.2 },
+			/* Paving          */ { Family::Stone, 400, 20, 20, 0, false, true, 1.2, 0.15, 1, 1, 0.12, 2.3 },
+			/* WarmPlaster     */ { Family::Plaster, 240, 0, 0, 0, false, true, 0.55, 1, 1, 1, 0.15, 1.6 },
+			/* Carpet          */ { Family::Earth, 200, 0, 0, 0, false, true, 1, 1, 1, 1, 0.1, 0.3 },
+			/* Linoleum        */ { Family::Earth, 240, 0, 0, 0, false, true, 1, 1, 1, 1, 0.1, 1.2 },
+			/* Terrazzo        */ { Family::Stone, 240, 8, 8, 0, false, true, 1.2, 0.3, 1, 1, 0.12, 2.4 },
+			/* FloorTile       */ { Family::Stone, 200, 5, 5, 0, false, true, 1.0, 0.2, 1, 1, 0.12, 2.2 },
+			/* Laminate        */ { Family::Wood, 160, 0, 8, 0, false, true, 0.8, 0.3, 2.5, 0.45, 0.2, 0.8 },
+			/* Veneer          */ { Family::Wood, 200, 0, 0, 0, false, true, 0.9, 1, 3.0, 0.5, 0.2, 0.7 },
+			/* GreyVeneer      */ { Family::Wood, 200, 0, 0, 0, false, true, 0.9, 1, 3.0, 0.5, 0.2, 0.7 },
+			/* Leather         */ { Family::Earth, 120, 0, 0, 0, false, true, 1, 1, 1, 1, 0.1, 0.5 },
+			/* SheetMetal      */ { Family::Plaster, 200, 0, 0, 0, false, true, 1.5, 1, 1, 1, 0.1, 0.9 },
+			/* CorrugatedIron  */ { Family::Plaster, 200, 0, 0, 0, false, true, 1.0, 1, 1, 1, 0.1, 0.9 },
+			/* RustyMetal      */ { Family::Plaster, 200, 0, 0, 0, false, true, 1.1, 1, 1, 1, 0.2, 0.9 },
+			/* Glass           */ { Family::Tile, 200, 0, 0, 0, false, true, 0.15, 1, 1, 1, 0.3, 2.5 },
 		};
+		static_assert(sizeof(Table) / sizeof(Table[0]) == NumMaterials, "a row for every material");
 		return Table[m < NumMaterials ? m : 0];
 	}
 
@@ -128,6 +149,14 @@ namespace village
 	{
 		const Family f = family();
 		return panel->thick >= 24 && (panel->kind == Kind::Wall || panel->kind == Kind::Garden) && (f == Family::Brick || f == Family::Stone);
+	}
+	bool Slab::cast() const
+	{
+		// What carries a building.  A kerb or the rim of a basin is concrete as thick, and breaks like any wall of a yard: the first
+		// job of a day among offices is to break into one.
+		const Material m = bulkOf(*panel);
+		return panel->thick >= 24 && (m == Concrete || m == StainedConcrete || m == PaintedConcrete)
+			&& (panel->kind == Kind::Wall || (panel->kind == Kind::Beam && panel->frame));
 	}
 	int Slab::level(uint8_t c, bool back) const { return c & (back ? HalfBack : HalfFront) ? 2 : (c & (back ? BareBack : BareFront)) && layered(back) ? 1 : 0; }
 	double Slab::depth(int l) const { return l == 2 ? 0.5 * panel->thick : l == 1 ? (panel->kind == Kind::Roof ? std::min(3.2, 0.34 * panel->thick) : std::min(1.8, 0.25 * panel->thick)) : 0; }
@@ -803,12 +832,13 @@ namespace village
 		if (P.building >= 0 && inside)
 			switch (P.kind)
 			{
-			case Kind::Wall: back = 95; if (P.thick < 20 && P.front == GreyPlaster) front = 95; break;
+			case Kind::Wall: back = 95; if (P.inner || (P.thick < 20 && P.front == GreyPlaster)) front = 95; break;
 			case Kind::Roof: back = 80; break;
 			case Kind::Floor: front = 110; back = 80; break;
-			case Kind::Beam: case Kind::Prop: front = back = 100; break;
+			case Kind::Beam: case Kind::Prop: front = P.frame && !P.inner ? 255 : 100; back = 100; break;       // the beam at the edge of a frame looks out
 			case Kind::Step: if (P.front != Cobble && P.front != Ashlar) front = back = 110; break;
 			case Kind::Door: front = 200; back = 150; break;
+			case Kind::Trim: if (P.core == Glass) { back = 95; if (P.inner) front = 95; } break;      // a pane's back looks into the room
 			default: break;
 			}
 	}
@@ -823,13 +853,13 @@ namespace village
 		uint8_t frontLight, backLight;
 		lights(inside, frontLight, backLight);
 		const uint8_t sideLight = (uint8_t)((frontLight + backLight) / 2);
-		// What a break shows is not what the weathered face shows (SKIN in unreal/setup_village.py): 30 is rock in the colour of
-		// sandstone, 31 baked clay full of grit, 32 the grey stone of the oldest walls.
+		// What a break shows is not what the weathered face shows (SKIN in unreal/setup_village.py): rock in the colour of
+		// sandstone, baked clay full of grit, the grey stone of the oldest walls.
 		const auto shown = [&](Material m, uint8_t broken)
 		{
-			if (m == Rock) return (uint8_t)(P.front == Ashlar || P.front == MossyAshlar ? 30 : m);
+			if (m == Rock) return (uint8_t)(P.front == Ashlar || P.front == MossyAshlar ? ShownSandstone : m);
 			if (broken <= 200) return (uint8_t)m;                                // the next leaf of the wall is laid like the first one
-			return (uint8_t)(m == RedBrick || m == WhiteBrick || m == MossyBrick ? 31 : m == OldBrick || m == MossyStone || m == GreyStone || m == FieldStone ? 32 : m);
+			return (uint8_t)(m == RedBrick || m == WhiteBrick || m == MossyBrick ? ShownClay : m == OldBrick || m == MossyStone || m == GreyStone || m == FieldStone ? ShownGreyStone : m);
 		};
 		const bool mirrored = (P.U.cross(P.V).dot(P.N) < 0) != WindingOut;       // which way round the front's triangles go
 
@@ -879,7 +909,7 @@ namespace village
 			{
 				triangulate(g, points, tris);
 				const uint32_t first = (uint32_t)out.vertices.size();
-				for (const V2& p : points) put(p.x, p.y, t, n, a, b, f.at(p.x, p.y), m, back ? backLight : frontLight, broken, back && P.kind == Kind::Wall && P.building >= 0 ? (uint8_t)0 : damp(p.y));
+				for (const V2& p : points) put(p.x, p.y, t, n, a, b, f.at(p.x, p.y), m, back ? backLight : frontLight, broken, back && P.building >= 0 && (P.kind == Kind::Wall || P.frame) ? (uint8_t)0 : damp(p.y));
 				for (size_t k = 0; k + 2 < tris.size(); k += 3)
 				{
 					out.indices.push_back(first + tris[k]);
@@ -1041,8 +1071,9 @@ namespace village
 						if (level(cell[c], back) == 2) continue;      // a rough break hides them
 						const double in = depth(level(cell[c], back)) - 0.2, t = back ? T - in : in;
 						const V3 nn = back ? P.N * -1 : P.N;
-						// In plaster a crack only follows the joints behind it roughly, and some do not show at all.
-						const bool skin = level(cell[c], back) == 0 && layered(back) && stuffOf(layer(back)).family == Family::Plaster;
+						// In plaster a crack only follows the joints behind it roughly, and some do not show at all.  The same in what was cast
+						// or rolled out in one piece, concrete, asphalt or linoleum: there is no joint for a crack to follow, so it wanders.
+						const bool skin = (level(cell[c], back) == 0 && layered(back) && stuffOf(layer(back)).family == Family::Plaster) || (!whole && fam != Family::Wood && bulkOf(P) >= NumVillageMaterials);
 						if (skin && noise(salt + 57, i / 5.0, j / 5.0) > 0.1) continue;
 						const auto wander = [&](const V2& p) { return fam == Family::Rotten ? V2{ p.x + 1.5 * noise(salt + 58, p.x / 13, p.y / 13) + 0.5 * noise(salt + 59, p.x / 3, p.y / 3), p.y + 1.5 * noise(salt + 60, p.x / 13, p.y / 13) + 0.5 * noise(salt + 61, p.x / 3, p.y / 3) } : skin ? V2{ p.x + 2.6 * noise(salt + 58, p.x / 11, p.y / 11) + 0.9 * noise(salt + 59, p.x / 3, p.y / 3), p.y + 2.6 * noise(salt + 60, p.x / 11, p.y / 11) + 0.9 * noise(salt + 61, p.x / 3, p.y / 3) } : p; };
 						const double fine = skin ? 0.13 : fam == Family::Wood && (P.grainAlongU > 0.5) != up ? 0.09 : 0.24, wa = gape(ni, nj), wb = up ? gape(ni + 1, nj) : gape(ni, nj + 1), pieces = (double)line.size() - 1;
@@ -1266,7 +1297,10 @@ namespace village
 		}
 	}
 
-	void Slab::partition(std::vector<int>& label, int n, Random& r) const
+	/** Divides the cells that have a label into `n` parts that hang together, along weak lines.  `quick`: for great parts of which
+	 *  many fall at once; a border then keeps to the joints where there are any and wanders by chance where there are none, without
+	 *  asking for the strength of every cell. */
+	void Slab::partition(std::vector<int>& label, int n, Random& r, bool quick) const
 	{
 		std::vector<int> all;
 		for (int c = 0; c < w * h; ++c) if (label[c] >= 0) all.push_back(c);
@@ -1289,6 +1323,66 @@ namespace village
 			}
 			seeds.push_back(best);
 			if (cost[best] > 0) { cost[best] = 0; label[best] = k; open.push({ 0, best }); }
+		}
+		if (quick)
+		{
+			// Each cell goes to the nearest seed, as seen through a map that chance has bent a little; of a brick or a stone all goes
+			// where most of it does.  Then what does not hang together with its seed joins a neighbour.
+			constexpr int Grid = 12;
+			const int gw = w / Grid + 2, gh = h / Grid + 2;
+			const uint64_t chance = hashOf(salt, 61, (uint64_t)all.size());
+			std::vector<float> bend((size_t)gw * gh * 2);
+			for (size_t k = 0; k < bend.size(); ++k) bend[k] = (float)((double)(hashOf(chance, k) & 4095) / 4095 - 0.5) * 1.5f * Grid;
+			for (const int c : all)
+			{
+				const double x = (double)(c % w) / Grid, y = (double)(c / w) / Grid;
+				const int gx = (int)x, gy = (int)y;
+				const double fx = x - gx, fy = y - gy;
+				const auto at = [&](int k) { const size_t o = ((size_t)gy * gw + gx) * 2 + k; return (bend[o] * (1 - fx) + bend[o + 2] * fx) * (1 - fy) + (bend[o + 2 * gw] * (1 - fx) + bend[o + 2 * gw + 2] * fx) * fy; };
+				const double px = c % w + at(0), py = c / w + at(1);
+				double near = 1e18;
+				for (int k = 0; k < n; ++k)
+				{
+					const double dx = px - seeds[k] % w, dy = py - seeds[k] / w, d = dx * dx + dy * dy;
+					if (d < near) { near = d; label[c] = k; }
+				}
+			}
+			const Stuff& stuff = stuffOf(bulkOf(*panel));
+			if (stuff.across || stuff.down)
+			{
+				std::vector<std::pair<int64_t, int>> units;
+				units.reserve(all.size());
+				for (const int c : all) units.push_back({ unitOf(c % w, c / w), c });
+				std::sort(units.begin(), units.end());
+				for (size_t a = 0; a < units.size();)
+				{
+					size_t b = a; int votes[16] = {};
+					for (; b < units.size() && units[b].first == units[a].first; ++b) ++votes[label[units[b].second] & 15];
+					const int most = (int)(std::max_element(votes, votes + 16) - votes);
+					for (size_t k = a; k < b; ++k) label[units[k].second] = most;
+					a = b;
+				}
+			}
+			std::vector<uint8_t> joined(cell.size(), 0);
+			std::vector<int> rim;
+			for (int k = 0; k < n; ++k) if (label[seeds[k]] == k && !joined[seeds[k]]) { joined[seeds[k]] = 1; rim.push_back(seeds[k]); }
+			const auto grow = [&](bool same)
+			{
+				for (size_t next = 0; next < rim.size(); ++next)
+				{
+					const int c = rim[next], i = c % w, j = c / w;
+					for (int k = 0; k < 4; ++k)
+					{
+						const int a = i + (k == 0) - (k == 1), b = j + (k == 2) - (k == 3), o = b * w + a;
+						if (a < 0 || b < 0 || a >= w || b >= h || label[o] < 0 || joined[o] || (same && label[o] != label[c])) continue;
+						joined[o] = 1; label[o] = label[c]; rim.push_back(o);
+					}
+				}
+			};
+			grow(true);
+			grow(false);                                                         // islands, and parts whose seed a unit's vote took away
+			for (const int c : all) if (!joined[c]) label[c] = 0;                  // cut off by cracks from every seed: with the first
+			return;
 		}
 		while (!open.empty())
 		{
@@ -1336,6 +1430,7 @@ namespace village
 	{
 		const Slab& s = slabs[panel];
 		held.assign(s.cell.size(), 0);
+		const bool cast = s.cast();
 		const auto near = [](const Slab& q, V2 at, auto&& what)
 		{
 			const int ci = (int)std::floor(at.x / Cell), cj = (int)std::floor(at.y / Cell);
@@ -1348,6 +1443,7 @@ namespace village
 				const int i = (int)std::floor(l.here.x / Cell), j = (int)std::floor(l.here.y / Cell);
 				if (!l.rests || (s.panel->grounded && i > 3 && j > 3 && i < s.w - 4 && j < s.h - 4)) continue;
 			}
+			if (cast && !l.rests) continue;                                // nor does a slab hold the beam it lies on, or a beam its column
 			bool there = false;
 			near(slabs[l.other], l.there, [&](int) { there = true; });
 			if (there) near(s, l.here, [&](int c) { held[c] = 1; });
@@ -1504,6 +1600,18 @@ namespace village
 		};
 		if ((P.fixed && !s.leaves()) || !s.solids) { dust(4, P.front, 1.6); return; }
 		if (P.kind == Kind::Door) { s.shaken += power; if (!s.hung(s.solids)) out.changed.push_back(panel); }      // see settle
+		// Glass does not chip.  A tap leaves it whole; a blow takes all of the pane, in shards of which the small ones are lost.
+		if (mat == Glass)
+		{
+			if (force < 0.3) { dust(3, Glass, 1.2); return; }
+			std::vector<int> label(s.cell.size(), -1);
+			for (size_t c = 0; c < label.size(); ++c) if (s.cell[c] & Slab::Solid) label[c] = 0;
+			const int count = (int)clamp(s.solids / 90.0, 3, 14);
+			s.partition(label, count, r);
+			take(panel, label, count, std::vector<double>(count, 140.0 * std::min(force, 2.0)), out, true, r);
+			dust(16, Glass, 2.2);
+			return;
+		}
 
 		// The face first: plaster lets go of the wall, tiles slide off their boards.
 		const int hi = (int)std::floor(u / Cell), hj = (int)std::floor(v / Cell);
@@ -1617,6 +1725,20 @@ namespace village
 
 		// Masonry and tiles go mostly by whole units, which leaves the wall in steps.
 		const Stuff& stuff = stuffOf(mat);
+		// Concrete that was cast thick, a column, a beam or a kerb, has no joints for a crack to run along, and steel in it.  A blow
+		// knocks a bowl out of its face, a hand or two across and half as deep as the part is thick, and nothing beyond that: a column
+		// is cut by many blows, not by one.  How many, by the tool and the arm: a light hammer leaves dust, a pickaxe swung hard gets
+		// through in a few dozen (Tests/office_test.cpp counts them).
+		const bool cast = s.cast();
+		if (cast && !loose.empty())
+		{
+			const double bowl = 0.6 + 0.62 * std::min(force, 8.0);
+			std::vector<int> near;
+			for (const int c : loose)
+				if (std::hypot(c % s.w - hi, c / s.w - hj) < bowl * (1 + 0.3 * noise(s.salt + 57, (c % s.w) / 2.5, (c / s.w) / 2.5))) near.push_back(c);
+				else label[c] = -1;
+			loose.swap(near);
+		}
 		if (blocky(fam) && (stuff.across || stuff.down) && !loose.empty())
 		{
 			std::vector<std::pair<int64_t, int>> units;
@@ -1781,11 +1903,11 @@ namespace village
 				near[label[c]] = std::min(near[label[c]], d);
 			}
 			for (int k = 0; k < count; ++k) speed[k] = (120 + 230 * std::min(force, 2.5)) * std::exp(-near[k] / 38) * r.range(0.7, 1.2) + 25;
-			if (s.leaves())
+			if (s.leaves() || cast)
 			{
 				// Through the wall only right behind the blow; around it the near leaf comes off, which leaves a crater.
 				const uint8_t half = back ? Slab::HalfBack : Slab::HalfFront, any = Slab::HalfFront | Slab::HalfBack;
-				const double through = 12 * (force - 0.55) + (tool == Tool::Pickaxe ? 3 : 0);
+				const double through = cast ? 0 : 12 * (force - 0.55) + (tool == Tool::Pickaxe ? 3 : 0);       // cast concrete: only where its face is gone already
 				std::vector<uint8_t> goes(count, 0);
 				std::vector<int> open(count, 0), all(count, 0);
 				for (const int c : loose) { ++all[label[c]]; open[label[c]] += (s.cell[c] & any) != 0; }
@@ -2000,9 +2122,12 @@ namespace village
 						}
 					}
 			}
-			// Whole bricks and stones come, never half of one.
+			// Whole bricks and stones come, never half of one; what was cast in one piece has none, and crumbles where it sticks out.
+			// (Rock, the one stuff of a village without joints, goes on falling as it did: whole or not at all.)
+			const Stuff& bulk = stuffOf(bulkOf(*s.panel));
+			const bool laid = bulk.across || bulk.down || bulkOf(*s.panel) < NumVillageMaterials;
 			std::vector<std::pair<int64_t, int>> units;
-			for (int c = 0; c < s.w * s.h; ++c) if (label[c] == part && (s.cell[c] & Slab::Solid)) units.push_back({ s.unitOf(c % s.w, c / s.w), c });
+			for (int c = 0; c < s.w * s.h; ++c) if (label[c] == part && (s.cell[c] & Slab::Solid)) units.push_back({ laid ? s.unitOf(c % s.w, c / s.w) : (int64_t)c, c });
 			std::sort(units.begin(), units.end());
 			std::vector<int> falls;
 			for (size_t a = 0; a < units.size();)
@@ -2067,6 +2192,8 @@ namespace village
 
 	void Structure::settle(const std::vector<int>& panels, Outcome& out)
 	{
+		const size_t before = out.pieces.size();
+		bool blocks = false;                                                  // something of an office block falls
 		// Whole buildings: a beam may lose its last support two rooms away.
 		std::vector<int> todo;
 		for (const int p : panels)
@@ -2104,7 +2231,7 @@ namespace village
 				parts.push_back(q); counts[p] = 1;
 				continue;
 			}
-			const bool cracksCut = s.panel->kind != Kind::Wall && s.panel->kind != Kind::Chimney && s.panel->kind != Kind::Garden;
+			const bool cracksCut = s.panel->kind != Kind::Wall && s.panel->kind != Kind::Chimney && s.panel->kind != Kind::Garden && !s.cast();      // the steel in a cast beam holds across a crack
 			std::vector<int>& label = labels[t];
 			label.assign(s.cell.size(), -1);
 			std::vector<int> stack;
@@ -2218,10 +2345,12 @@ namespace village
 			const double area = q.cells * Cell * Cell / 10000;                 // square metres
 			double load = 0; int n = 0;
 			double u0 = 1e18, u1 = -1e18, v0 = 1e18, v1 = -1e18;
+			bool foot = false;                                                  // a floor lies under it, as the plan gives one to what fills a frame
 			for (const Hold& h : holds[k])
 			{
 				if (!parts[h.by].stands) continue;
 				load += h.below ? 1.6 : 0.45; ++n;
+				if (const Kind by = slabs[parts[h.by].panel].panel->kind; by == Kind::Floor || by == Kind::Roof) foot = true;
 				u0 = std::min(u0, h.at.x); u1 = std::max(u1, h.at.x); v0 = std::min(v0, h.at.y); v1 = std::max(v1, h.at.y);
 			}
 			if (P.kind == Kind::Floor && P.grounded) return true;                // it lies on the earth
@@ -2232,7 +2361,17 @@ namespace village
 			}
 			switch (P.kind)
 			{
-			case Kind::Wall: case Kind::Chimney: case Kind::Garden: return load * 0.6 + q.ground * 0.5 >= area;
+			case Kind::Wall: case Kind::Chimney: case Kind::Garden:
+				if (load * 0.6 + q.ground * 0.5 < area) return false;
+				// What fills a frame hangs between two columns or stands on the floor at its foot.  A column at one side alone does
+				// not carry a panel: with the column at its other side and the floor under it gone, it goes too.  Only what is no
+				// wider than masonry reaches over nothing clings to the one column (and `overhang`, below, trims that).
+				if (P.kind == Kind::Wall && !P.frame && !q.ground && !foot && P.building >= 0 && plan->buildings[P.building].type == BuildingType::Office)
+				{
+					const double reach = reachOf(P).one * Cell;
+					return n > 0 && q.u > u0 - reach && q.u < u1 + reach;
+				}
+				return true;
 			case Kind::Beam: case Kind::Floor: case Kind::Roof:
 			{
 				if (q.ground > 1 && P.kind == Kind::Beam) return true;
@@ -2257,6 +2396,17 @@ namespace village
 		{
 			more = false;
 			for (size_t k = 0; k < parts.size(); ++k) if (!parts[k].stands && stands(k)) parts[k].stands = more = true;
+		}
+		// A block of offices comes down in few large parts, for whole storeys fall at once there: the more falls, the less each
+		// part is divided, and of a great fall the many small things are only seen as dust, chairs and shards among slabs and beams.
+		const auto inBlock = [&](const Part& q) { const int b = plan->panels[q.panel].building; return b >= 0 && plan->buildings[b].type == BuildingType::Office; };
+		const auto volumeOf = [&](const Part& q) { return q.cells * plan->panels[q.panel].thick; };
+		int falling = 0; double least = 0;
+		{
+			std::vector<double> volumes;
+			for (const Part& q : parts) if (!q.stands && inBlock(q)) volumes.push_back(volumeOf(q));
+			falling = (int)volumes.size();
+			if (falling > MostFall) { std::nth_element(volumes.begin(), volumes.end() - MostFall, volumes.end()); least = volumes[volumes.size() - MostFall]; }
 		}
 		for (size_t k = 0; k < parts.size(); ++k)
 		{
@@ -2290,14 +2440,46 @@ namespace village
 			Random r(hashOf(s.salt, 15, (uint64_t)s.solids, (uint64_t)q.label));
 			const double area = cells * Cell * Cell / 10000;
 			int count = 1;
-			if (s.panel->kind == Kind::Wall || s.panel->kind == Kind::Chimney || s.panel->kind == Kind::Garden) count = (int)clamp(std::round(area / 0.35), 1, 9);
+			const bool block = inBlock(q);
+			if (block && !q.stands && volumeOf(q) < least)
+			{                                                                 // dust
+				Random d(hashOf(s.salt, 16, (uint64_t)s.solids, (uint64_t)q.label));
+				for (size_t c = 0; c < label.size(); ++c)
+				{
+					if (label[c] < 0) continue;
+					s.cell[c] &= ~Slab::Solid; --s.solids;
+					if (d.chance(4.0 / cells)) out.crumbs.push_back({ s.panel->at((c % s.w + 0.5) * Cell, (c / s.w + 0.5) * Cell, s.panel->thick * d.unit()), {}, (float)d.range(2.0, 5.0), (uint8_t)bulkOf(*s.panel) });
+				}
+				out.gone += cells; s.touched = true; out.changed.push_back(q.panel);
+				continue;
+			}
+			if (block)
+			{
+				blocks = true;
+				const int most = falling > MostFall / 2 ? 1 : falling > MostFall / 5 ? 2 : 4;
+				if (s.panel->kind == Kind::Wall) count = (int)clamp(std::round(area / 2.5), 1, std::min(3, most));
+				else if (s.panel->kind == Kind::Roof || s.panel->kind == Kind::Floor) count = (int)clamp(std::round(area / 6), 1, most);
+			}
+			else if (s.panel->kind == Kind::Wall || s.panel->kind == Kind::Chimney || s.panel->kind == Kind::Garden) count = (int)clamp(std::round(area / 0.35), 1, 9);
 			else if (s.panel->kind == Kind::Roof || s.panel->kind == Kind::Floor) count = (int)clamp(std::round(area / 1.1), 1, 10);
 			else if (std::max(q.u1 - q.u0, q.v1 - q.v0) > 260) count = 2;
-			s.partition(label, count, r);
+			s.partition(label, count, r, block);
 			const bool was = s.touched;
 			take(q.panel, label, count, {}, out, false, r);
 			if (!was && !s.solids) s.touched = true;
 			// Parts of one slab are told apart by the labels made above, so its other parts stay valid.
+		}
+		// The last word on how much one step may throw down.
+		if (blocks && out.pieces.size() > before + MostFall)
+		{
+			std::stable_sort(out.pieces.begin() + before, out.pieces.end(), [](const Piece& a, const Piece& b) { return a.slab->volume() > b.slab->volume(); });
+			while (out.pieces.size() > before + MostFall)
+			{
+				const Piece& q = out.pieces.back();
+				Random r(hashOf(q.slab->salt, 16, (uint64_t)q.slab->solids));
+				for (int k = 0; k < 3; ++k) out.crumbs.push_back({ q.slab->panel->at(q.middle.x, q.middle.y, q.slab->panel->thick * r.unit()), {}, (float)r.range(2.0, 5.0), (uint8_t)q.slab->panel->core });
+				out.pieces.pop_back();
+			}
 		}
 	}
 }

@@ -37,7 +37,7 @@ pip install torch numpy pillow onnx
 python unreal/make_village_game.py
 ```
 
-The bank, the golems, building and the wrecking day (December 23) have only been compiled on Windows so far. The Mac's compiler is stricter, so the `build` or `package` step may stop at a line it does not accept: send us those lines, see the end of this page.
+The bank, the golems, building, the wrecking day and the office park (December 23) have only been compiled on Windows so far. The Mac's compiler is stricter, so the `build` or `package` step may stop at a line it does not accept: send us those lines, see the end of this page.
 
 Keep the Mac plugged in and awake. The first run takes long, because Unreal prepares every shader. We don't know how long on a Mac. Later runs only do what has changed.
 
@@ -72,7 +72,7 @@ Open it and check these. Tell us which ones fail.
 - [ ] After a wrecking day, the free village still has its bank and its golems.
 - [ ] E opens the menu, and Cmd+Q closes the game.
 
-For a demo on this Mac, open the villages you want to show once beforehand, so their textures are ready.
+For a demo on this Mac, open the villages and office parks you want to show once beforehand, so their textures are ready.
 
 ## 4. Send it
 

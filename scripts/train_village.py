@@ -61,7 +61,29 @@ MATERIALS = {
     "grey_stone": ("mixed", (146.3, 73.14, 0.5, 0, 1.0, 1.0), False),
     "mossy_slate": ("mixed", None, False),
     "white_brick": ("mixed", None, False),
+    # The stuffs of the other kinds of places (offices, yards).  They have a generator of their own, models/village/town.pt,
+    # trained from the village's with --names of these alone, so the village's materials stay as they are.
+    "chipped_concrete": ("shared", None, True),
+    "concrete": ("shared", None, False),                 # stained by rain: what stands out of doors
+    "painted_concrete_02": ("photo", (0, 0, 0, 0, 0, 0), True),
+    "asphalt_02": ("shared", None, True),
+    "floor_pavement": ("shared", (51.2, 51.2, 0, 0, 1.0, 1.0), False),
+    "plastered_wall_03": ("photo", (0, 0, 0, 0, 0, 0), True),
+    "dirty_carpet": ("photo", (256.0, 256.0, 0, 0, 1.0, 1.0), False),
+    "old_linoleum_flooring_01": ("photo", (85.333, 85.333, 0, 0, 1.0, 1.0), False),
+    "terrazzo_tiles": ("photo", (128.0, 128.0, 0, 0, 0.5, 0.5), False),
+    "floor_tiles_08": ("photo", (204.8, 204.8, 0, 0, 1.0, 1.0), False),
+    "laminate_floor_02": ("photo", (0, 128.0, 0, 0, 0, 1.0), False),
+    "grey_oak_veneer_01": ("photo", (0, 0, 0, 0, 0, 0), False),
+    "grey_oak_veneer_02": ("photo", (0, 0, 0, 0, 0, 0), False),
+    "leather_white": ("photo", (0, 0, 0, 0, 0, 0), True),
+    "corrugated_iron": ("shared", None, False),          # flat grey sheet metal
+    "corrugated_iron_02": ("shared", (170.667, 0, 0, 0, 1.0, 0), False),
+    "rusty_metal_05": ("shared", None, False),
 }
+# The village's own, and those of the other kinds of places: two generators (--names picks).
+TOWN = list(MATERIALS)[22:]
+VILLAGE = list(MATERIALS)[:22]
 # name -> (codes and their shares for the colour, the same for the height or None for the colour's own, the material the
 # joints are taken from where MATERIALS gives none, the material whose code a further training starts from).
 # The noise is the same for both, so a height from another blend still lies under the same stones.
@@ -305,7 +327,7 @@ def sheet(model, ex, params, names, seed, device, size=320):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--names", default=",".join(MATERIALS))
+    ap.add_argument("--names", default=",".join(VILLAGE), help="'town' for the stuffs of the other kinds of places")
     ap.add_argument("--shared", default=os.path.join(ROOT, "models", "universal_height", "model.pt"))
     ap.add_argument("--init-from", default="", help="start from this shared model (its widths and codes are taken)")
     ap.add_argument("--widths", default="144,72,36")
@@ -328,7 +350,7 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True; torch.backends.cudnn.allow_tf32 = True
     torch.backends.cudnn.benchmark = True
     os.makedirs(a.out, exist_ok=True)
-    names = a.names.split(",")
+    names = TOWN if a.names == "town" else a.names.split(",")
     ex, params = load_examples(names, a.shared, dev)
     print(f"{len(names)} materials: " + ", ".join(f"{n} ({MATERIALS[n][0]})" for n in names), flush=True)
 

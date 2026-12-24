@@ -35,9 +35,11 @@ On the Mac both networks run on the processor, because Unreal's way to run them 
 In a C++ project with this folder copied to `Plugins/Village` and the engine plugin `NNERuntimeORT` turned on:
 
 ```
-python scripts/export_unreal_village.py --textures models/village/textures.pt --panel models/village/panel.pt --out <project>/VillageData
+python scripts/export_unreal_village.py --textures models/village/textures.pt --town models/village/town.pt --panel models/village/panel.pt --out <project>/VillageData
 python scripts/export_village_photos.py --out <project>/VillageData
 ```
+
+`--town` writes the second network, for the office park; without it the game makes villages only.
 
 Build the project, open it, run `unreal/setup_village.py` with File > Execute Python Script (with `materials` or `tool` behind its name it makes only those and leaves the level alone), open `/Game/Village/VillageMap` and press Play. `unreal/package_slice_demo.ps1` makes a Windows game of it, together with the block to break.
 
@@ -50,16 +52,16 @@ Build the project, open it, run `unreal/setup_village.py` with File > Execute Py
 | 1, 2, 3, 4 or the wheel | hammer, pickaxe, axe, hands |
 | Left button | a quick blow; with the hands: pick up or put down, open or shut a door or shutter, pull a loose brick out, take a board off |
 | Right button | a heavy blow; with the hands: push, or throw what you hold |
-| F | takes a loose piece, looked at or carried, into the bank, for four fifths of its weight; held: one after another |
+| F | takes a loose piece, looked at or carried, into the bank, for four fifths of its weight; held: one after another. What the bank has no use for (glass, carpet, sheet metal) is cleared away |
 | B | the bank: 100 kg of one stuff make a golem, 500 kg a worker that brings in more by itself |
 | 5 | build: left button builds, right button takes back, the wheel turns, R changes the part, T the stuff (with Shift the other way) |
 | G | the golems come along, or stay where you stand |
 | Q, X, H, 7 to 9 | only on a wrecking day: throw powder, call a boulder, hand an order over, choose a gift |
-| E, Esc or Tab | menu: free village or wrecking day, another seed, mouse speed, graphics, what the networks run on |
+| E, Esc or Tab | menu: free play or wrecking day, another place (a village or an office park, by number or at random), mouse speed, graphics, what the networks run on |
 
 ## Two ways to play
 
-The game asks at the start, and the menu can change it. The **free village** has no aim and no clock. A **wrecking day** lasts ten minutes: destruction starts with light tools and grows to powder and boulders, and several jobs are open at once, so one has to choose. It begins with a whole village and an empty bank, and leaves the bank and the golems of the free village alone. [docs/wrecking-day.md](../../docs/wrecking-day.md) has its rules.
+The game asks at the start, and the menu can change it. Whenever a new place is made, it also asks of which kind: a village or an office park. The **free village** has no aim and no clock. A **wrecking day** lasts ten minutes: destruction starts with light tools and grows to powder and boulders, and several jobs are open at once, so one has to choose. It begins with a whole village and an empty bank, and leaves the bank and the golems of the free village alone. [docs/wrecking-day.md](../../docs/wrecking-day.md) has its rules.
 
 ## The bank and the golems
 
@@ -84,9 +86,27 @@ Steps 2 and 3 follow Emilien et al., [Procedural Generation of Villages on Arbit
 
 The test walks each map on foot, as a person 56 cm wide who can climb a step of 42 cm. It checks that every house can be entered from the start, that the inner stairs reach every upper floor, that no lane runs through a house, and that no ground comes up through a floor.
 
+## Another kind of place: the office park
+
+A new world is a kind of place and a number. Beside the village there is an abandoned office park (`Place::Offices`, `Plan::makeOffices`), and the game asks which it shall be whenever a new world is made. `Tests/office_test.cpp` checks parks as `plan_test.cpp` checks villages, and `Tests/office_map.py` draws them.
+
+1. **Land and streets.** Ground that was levelled once, a paved plaza, two streets that cross at it and run out of the map, one street around it, and a car park off that one.
+2. **Blocks.** Seven to ten are drawn, of one to five storeys (one that finds no room is left out), each with its front to a street and a paved way to its door. The tall ones stand near the plaza.
+3. **The frame.** A block is a frame of concrete, 4.8 m from column to column. Columns stand on columns from the ground to the roof. Under every floor beams lie from column to column, and a slab lies across each bay on the two beams at its ends. Outer walls and partitions fill the frame, one panel to a bay and storey; they hang between their columns, stand on the slab at their foot and carry nothing.
+4. **Inside.** Stairs of concrete treads on steel, a lobby, rooms behind partitions with doors and glazed panels, open floors with rows of desks, cupboards, cabinets, here and there a long table. On the roof a hut over the stairs and a parapet.
+5. **Out of doors.** A dry basin on the plaza with beds, trees, benches and bollards around it, lamps along the streets, a shelter where the bus stopped, a roof of corrugated iron over the car park, low brick walls before the doors. These are the small things to begin with.
+
+Because the frame carries everything, it comes down the way one expects (`carries` in `Plan::findContacts`). Without a panel of the outer wall only its glass goes. Without a column the columns above it go, the beams that ended on it, the floors on those beams, and the panels of wall that stood on those floors beside it, storey by storey up to the roof; the rest of the block stands. A panel stays while it has the floor under it or a column at each side: one column alone does not carry it (`stands` in `Structure::settle`). What a blow leaves of a panel stands on that floor too, and of what hangs on one column only a short reach stays, as with any masonry. Without its columns on the ground nothing stays up. Such a fall is many parts at once, so in a block the falling parts are divided into few large pieces, and of a great fall the smallest are only seen as dust (`MostFall`).
+
+Glass does not chip: a tap leaves a pane whole, and a firm blow takes all of it, in shards. Concrete was cast in one piece, so it has no joints to break along and crumbles where it sticks out.
+
+What carries a block was cast thick, with steel in it (`Slab::cast`: a column, a wall of concrete from 24 cm, a beam of the frame). A blow takes a bowl out of the near half of such a part and no more, the bowl growing with the blow, and a crack does not part it. So a column takes a pickaxe some twenty hard blows and a hammer far more, a beam about ten, and a light blow hardly marks either; powder cuts either at once. The panels between the columns, the slabs, the partitions, a kerb and the rim of the basin are thin or carry nothing, and break like any wall.
+
+The park has 18 materials of its own after the village's 22: concrete in three states, asphalt, paving, plaster, carpet, linoleum, terrazzo, floor tiles, laminate, two veneers, leather, three kinds of sheet metal, and glass. A second texture network makes 17 of them (`models/village/town.pt`, trained by `scripts/train_village.py --names town`); the game draws the glass itself. A village never makes them, and its texture arrays have 22 slices as before; a park's have 40. Where `town.onnx` is not in `VillageData`, the game does not ask for the kind of place and makes villages.
+
 ## How things break
 
-A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or boards. A blow asks a small network where cracks run. The network learned that from a simulation on the graphics card (`texsynth/panel.py`): a thin panel of points and beams that bends, cracks and throws pieces out. `VillageBreak.cpp` then cuts along those cracks. Afterwards every part that lost its support comes down too. Masonry reaches only a short way over nothing: 36 cm without mortar and 56 to 68 cm with it when one side holds it, and at most 0.9 m and 2.5 to 2.8 m between two sides that both stand, as an arch would (`overhang` in `VillageBreak.cpp`). What breaks off is a solid body that falls, lands with a sound and a puff of dust, and stays where it lies. A piece passes through the wall it was knocked out of until it has left it, but through nothing else (`IsClearOfWall` in `VillageActor.cpp`).
+A wall is a grid of 4 cm cells with joints between its bricks, stones, tiles or boards. A blow asks a small network where cracks run. The network learned that from a simulation on the graphics card (`texsynth/panel.py`): a thin panel of points and beams that bends, cracks and throws pieces out. `VillageBreak.cpp` then cuts along those cracks. Afterwards every part that lost its support comes down too. Masonry reaches only a short way over nothing: 36 cm without mortar and 56 to 68 cm with it when one side holds it, and at most 0.9 m and 2.5 to 2.8 m between two sides that both stand, as an arch would (`overhang` in `VillageBreak.cpp`). What breaks off is a solid body that falls, lands with a sound and a puff of dust, and stays where it lies. A piece passes through the wall it was knocked out of until it has left it, but through nothing else (`IsClearOfWall` in `VillageActor.cpp`). A slow one that is still in the wall's thickness when that moment is over would come to rest inside the wall: it is set before the wall's nearer free face and falls from there (`PushOut`). And a piece that trembles where it lies, on a slope or against a wall, without leaving its place for three seconds is laid to rest like one that is slow, except near golems.
 
 A lintel, a sill or a shelf stays up only while solid cells touch it on both sides of its middle (`gripped` in `VillageBreak.cpp`), so a stub that sticks out of a wall by more than half falls.
 
@@ -122,7 +142,7 @@ The idea of cutting out only the part near the blow, and then looking for pieces
 
 ## Textures
 
-There are 22 materials in tiles of 1024 x 1024 px that repeat without a seam. One generator makes 12 of them (`texsynth/tile.py`): plaster, clay tiles, cobbles, wood, rock and the ground. All brick and stone walls and the slates, ten in all, are laid from photographs. All are made on the processor from the village's seed, behind a loading screen that says how long it will still take. Nobody plays meanwhile, so the village is not drawn and up to eight threads get the whole processor. The menu works there too, so one can go to another village without waiting. Should a texture fail, the log says so and the village opens all the same. Finished ones are kept in `Saved/Village`, so a seed is only computed once and opens at once the next time. `Village.SelfTest` in the console compares the game's result with PyTorch's.
+A village has 22 materials in tiles of 1024 x 1024 px that repeat without a seam (an office park has 18 more, see above). One generator makes 12 of them (`texsynth/tile.py`): plaster, clay tiles, cobbles, wood, rock and the ground. All brick and stone walls and the slates, ten in all, are laid from photographs. All are made on the processor from the village's seed, behind a loading screen that says how long it will still take. Nobody plays meanwhile, so the village is not drawn and up to eight threads get the whole processor. The menu works there too, so one can go to another village without waiting. Should a texture fail, the log says so and the village opens all the same. Finished ones are kept in `Saved/Village`, so a seed is only computed once and opens at once the next time. `Village.SelfTest` in the console compares the game's result with PyTorch's.
 
 ### Stones from photographs
 
@@ -198,9 +218,11 @@ cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public tree_test.cpp  ..\Source\Vill
 
 `glitch_test.cpp`, compiled like `break_test.cpp`, counts what looks wrong: faces of two parts in one plane, which flicker, open shutters inside their wall, and broken pieces that stay in the air. `glitch_test 1 8` tests villages 1 to 8 and ends with `good` or `BAD`; `glitch_test 3 3 list` names every case in village 3.
 
+`office_test.cpp`, compiled like `break_test.cpp`, tests office parks: every block at a street with its door, nothing whole falling by itself, the things out of doors on their posts, and what carries what (an outer wall panel, a column, a beam, all columns on the ground taken away in turn), that a column and a beam take many hard blows and give in the end, then walks every floor and roof. `office_test 8 1` tests parks 1 to 8. `office_test dump 2 park.txt` writes a park for `office_map.py`, which draws it from above or storey by storey.
+
 `plan_test 100 201` tests villages 201 to 300, and `break_test seed 3` and `tree_test seed 3` test village 3, so several can run side by side. `break_test` also takes the posts of every fence away and strikes every ground floor; `tree_test` fells every tree.
 
-With `-VillageTour` the game plays itself (`VillageTour.cpp`): it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village. `-VillageNoPictures` only measures. `-VillageNext=3` opens the menu while the first village loads, then asks for another village after 8 seconds, while the first one's textures are still being made. The loading screen is saved as `loading.png`. `-VillageRounds=5` tours five villages in a row and logs the memory in use. `-VillageDeeds` tries out what one can do; two of its deeds, `-VillageDeed=clip+footing -VillageOnlyDeeds`, count loose pieces that reach into something and measure how steadily one stands on them. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
+With `-VillageTour` the game plays itself (`VillageTour.cpp`): it walks, gives one part of each kind seven blows, looks into eight rooms, saves pictures in `Saved/VillageTour`, writes the frame times to the log and quits. `-VillageSeed=2` picks the village, and `-VillagePlace=offices` makes it an office park, with its own parts to strike. `-VillageNoPictures` only measures. `-VillageNext=3` opens the menu while the first village loads, then asks for another village after 8 seconds, while the first one's textures are still being made; `-VillageNext=offices_3` asks for an office park, the other kind of place. Where the first place's textures were kept and it stands at once, the tour blasts something and asks from the place that stands, as somebody does from the menu. The loading screen is saved as `loading.png`. `-VillageRounds=5` tours five villages in a row and logs the memory in use. `-VillageDeeds` tries out what one can do; two of its deeds, `-VillageDeed=clip+footing -VillageOnlyDeeds`, count loose pieces that reach into something and measure how steadily one stands on them. With `-VillageLook` it only walks and looks from above, about 20 seconds a village.
 
 With `-VillageTour -VillageFaces` it stands before one wall, roof and floor of each kind without striking and takes pictures head-on and aslant, in about a minute.
 

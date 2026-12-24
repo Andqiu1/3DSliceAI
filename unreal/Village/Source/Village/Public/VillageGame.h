@@ -91,6 +91,8 @@ public:
 	const TArray<FNote>& GetNotes() const { return Notes; }
 	double SinceBanked() const;
 	UFUNCTION(BlueprintCallable, Category = "Village") void NewVillage(int64 Seed);
+	/** The same for a kind of place.  NewVillage keeps the kind that is there. */
+	UFUNCTION(BlueprintCallable, Category = "Village") void NewPlace(EVillagePlace Kind, int64 Seed);
 	UFUNCTION(BlueprintCallable, Category = "Village") void SetFastGraphics(bool bFast);
 	UFUNCTION(BlueprintPure, Category = "Village") bool IsFastGraphics() const { return bFastGraphics; }
 	/** How many pixels are drawn: 0 all of them, 3 the fewest. */
@@ -106,6 +108,7 @@ public:
 	const FString& GetHint() const { return Hint; }
 	/** Two ways to play: the free village as ever, or a wrecking day in it, with jobs and a clock (VillageRush.h).  Either begins with a whole village. */
 	UFUNCTION(BlueprintCallable, Category = "Village") void PlayRush(int64 Seed);
+	UFUNCTION(BlueprintCallable, Category = "Village") void PlayRushIn(EVillagePlace Kind, int64 Seed);
 	UFUNCTION(BlueprintCallable, Category = "Village") void PlayFree();
 	const class FVillageRush* GetRush() const { return Rush.Get(); }
 	void Tell(const FString& Text, const FLinearColor& Color) { Note(Text, Color); }
@@ -118,6 +121,7 @@ public:
 	void KeepSettings() const;
 
 protected:
+	virtual void PostInitializeComponents() override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
@@ -136,15 +140,21 @@ private:
 	bool MakeGolem(village::Stock Of, bool bWorker);
 	// Building, with bare hands: what, of which stuff, how far turned, and where it would stand now.
 	// The wrecking day.  The menu shows one of four faces.
-	enum class EFace : uint8 { Menu, Modes, Over };
+	enum class EFace : uint8 { Menu, Modes, Over, Places };
 	EFace Face = EFace::Menu;
 	TSharedPtr<class FVillageRush> Rush;
 	bool bRushDue = false, bAsked = false, bRushHeld = false;
-	int64 FreeSeed = 0;                                         // the village to go back to
-	struct FOver { double Points = 0.0, Broken = 0.0, Best = 0.0, BestHere = 0.0; int32 Won = 0, Missed = 0, Level = 1, Blasts = 0; int64 Seed = 0; } Over;
+	bool bBeenIn = false;                                       // the person has stood in the world that is there: it may no longer be whole
+	FVillageKey FreeKey;                                        // the world to go back to
+	struct FOver { double Points = 0.0, Broken = 0.0, Best = 0.0, BestHere = 0.0; int32 Won = 0, Missed = 0, Level = 1, Blasts = 0; FVillageKey Key; } Over;
 	void OpenFace(EFace Which);
 	TSharedRef<SWidget> MakeModes();
 	TSharedRef<SWidget> MakeOver();
+	// A new world is to be made: the sheet asks of which kind, and what was wanted waits here for the answer.
+	struct FWanted { int64 Seed = 1; bool bRush = false; } Wanted;
+	void AskPlace(int64 Seed, bool bRush);
+	TSharedRef<SWidget> MakePlaces();
+	static bool ReadPlace(const FString& Text, EVillagePlace& Out);       // "village", "offices": as on the command line
 	void EndRush();
 	int32 BuildShape = 2, BuildStock = 0, BuildTurn = 0;
 	bool bBuilding = false, bBuildFits = false;
@@ -225,6 +235,8 @@ private:
 	bool bFilming = false;
 	void TourTick(float DeltaTime);
 	void TourLoading();
+	bool TourNext();
+	int32 PlacesOffered = 0;                  // how many kinds of place the sheet that asks for one had buttons for: the tour reads it
 	void FeetTick(double Now);
 	void DeedsTick(double Now);
 	void Shot(const FString& Name);

@@ -17,6 +17,7 @@
 #include "GlobalRenderResources.h"
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
+#include "Misc/App.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -202,6 +203,19 @@ AVillageController::AVillageController()
 	Fading->Attenuation.AttenuationShapeExtents = FVector(180.0);
 }
 
+/** The kind of place asked for on the command line is told to the village as soon as there is a controller, which is before anything
+ *  in the level begins.  The village's turn to begin comes before the controller's: told only then, it would have a whole village
+ *  planned and raised, and thrown away for the place that was wanted. */
+void AVillageController::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+	UWorld* World = GetWorld();
+	FString Asked;
+	EVillagePlace Kind = EVillagePlace::Village;
+	if (!World || !World->IsGameWorld() || !FParse::Value(FCommandLine::Get(), TEXT("VillagePlace="), Asked) || !ReadPlace(Asked, Kind)) return;
+	if (TActorIterator<AVillageActor> It(World); It && !It->HasActorBegunPlay()) It->PlaceKind = Kind;
+}
+
 void AVillageController::BeginPlay()
 {
 	Super::BeginPlay();
@@ -217,6 +231,19 @@ void AVillageController::BeginPlay()
 	Tour.bOn = FParse::Param(FCommandLine::Get(), TEXT("VillageTour"));
 	if (Tour.bOn) bCaptureMouse = false;
 	if (TActorIterator<AVillageActor> It(GetWorld()); It) Village = *It;
+	// The kind of place can be asked for beside the seed: -VillagePlace=offices.  Only the game reads it: a village in somebody else's
+	// level has its kind as a property.
+	if (FString Asked; Village.IsValid() && FParse::Value(FCommandLine::Get(), TEXT("VillagePlace="), Asked))
+	{
+		EVillagePlace Kind = Village->PlaceKind;
+		if (ReadPlace(Asked, Kind))
+		{
+			// As a rule it has been told already, before the world began (PostInitializeComponents).  One that was not there by then: if it
+			// has begun already, the village it started on is given up for the place asked for; if not, it begins with it.
+			if (Kind != Village->PlaceKind) { if (Village->HasActorBegunPlay()) Village->BuildPlace(Kind, Village->Seed); else Village->PlaceKind = Kind; }
+		}
+		else UE_LOG(LogVillage, Warning, TEXT("-VillagePlace=%s is no kind of place: village or offices."), *Asked);
+	}
 	ApplyGraphics();
 	if (Village.IsValid())
 	{
@@ -447,7 +474,16 @@ void AVillageController::OnStruck(const FVector& At, int32 Material, double Powe
 	BlowGlint.Turn = FMath::FRandRange(0.0f, 1.5f);
 }
 
-void AVillageController::NewVillage(int64 Seed)
+bool AVillageController::ReadPlace(const FString& Text, EVillagePlace& Out)
+{
+	for (int32 K = 0; K < (int32)village::Place::Count; ++K)
+		if (Text.Equals(UTF8_TO_TCHAR(village::nameOf((village::Place)K)), ESearchCase::IgnoreCase)) { Out = (EVillagePlace)K; return true; }
+	return false;
+}
+
+void AVillageController::NewVillage(int64 Seed) { if (Village.IsValid()) NewPlace(Village->PlaceKind, Seed); }
+
+void AVillageController::NewPlace(EVillagePlace Kind, int64 Seed)
 {
 	if (!Village.IsValid()) return;
 	bArrived = false;
@@ -455,22 +491,44 @@ void AVillageController::NewVillage(int64 Seed)
 	SetBuilding(false);
 	Rush.Reset();
 	if (Keeper) { Keeper->Leave(); Keeper->SetApart(bRushDue); }
-	Village->Build(Seed);
+	// A world that nobody has stood in yet is whole.  Asked for again while it is still being made (a wrecking day chosen over the
+	// loading screen), it is not begun anew: that would throw away the textures made so far, only to make the same ones again.
+	if (bBeenIn || Village->GetKey() != FVillageKey{ Kind, Seed }) Village->BuildPlace(Kind, Seed);
+	bBeenIn = false;
 	SetMenuOpen(false);
 }
 
-void AVillageController::PlayRush(int64 Seed)
+void AVillageController::PlayRush(int64 Seed) { PlayRushIn(Village.IsValid() ? Village->PlaceKind : EVillagePlace::Village, Seed); }
+
+void AVillageController::PlayRushIn(EVillagePlace Kind, int64 Seed)
 {
-	if (!bRushDue && Village.IsValid()) FreeSeed = Village->Seed;
+	if (!bRushDue && Village.IsValid()) FreeKey = Village->GetKey();
 	bRushDue = true;
-	NewVillage(Seed);
+	NewPlace(Kind, Seed);
 }
 
 void AVillageController::PlayFree()
 {
 	const bool bAgain = bRushDue;
 	bRushDue = false;
-	if (bAgain && Village.IsValid()) NewVillage(FreeSeed);           // the one the player came from: whole again, with what they built there
+	if (bAgain && Village.IsValid()) NewPlace(FreeKey.Place, FreeKey.Seed);       // the one the player came from: whole again, with what they built there
+}
+
+/** A new world is to be made: of which kind?  Nothing is built before the answer.  A tour, and a run that nobody watches, are not asked:
+ *  they stay with the kind of place they are in. */
+void AVillageController::AskPlace(int64 Seed, bool bRush)
+{
+	if (!Village.IsValid()) return;
+	// Nor is there a question where the stuffs of the other places cannot be made (a project set up without town.onnx): their walls
+	// would all be the same grey.
+	const FVillageTextures* Made = Village->GetTextures();
+	if (Tour.bOn || FApp::IsUnattended() || !Made || !Made->HasTown())
+	{
+		if (bRush) PlayRushIn(Village->PlaceKind, Seed); else NewPlace(Village->PlaceKind, Seed);
+		return;
+	}
+	Wanted = { Seed, bRush };
+	OpenFace(EFace::Places);
 }
 
 /** The day is over: how it went, and whether it was the best one. */
@@ -478,17 +536,19 @@ void AVillageController::EndRush()
 {
 	if (!Rush) return;
 	Rush->End();
-	Over = { FMath::FloorToDouble(Rush->Points), Rush->Broken(), 0.0, 0.0, Rush->Won, Rush->Missed, Rush->Level, Rush->Blasts, Village->Seed };
+	Over = { FMath::FloorToDouble(Rush->Points), Rush->Broken(), 0.0, 0.0, Rush->Won, Rush->Missed, Rush->Level, Rush->Blasts, Village->GetKey() };
 	if (GConfig)
 	{
-		// The best day anywhere, and in this village.
+		// The best day in any place of this kind, and in this one.  The villages' are kept under the names they always had ("Best",
+		// "Best_12"), those of the other kinds under names with the kind in them ("Best_offices", "Best_offices_12").
 		const TCHAR* Part = TEXT("Village.WreckingDay");
-		const FString Here = FString::Printf(TEXT("Best_%lld"), Over.Seed);
-		GConfig->GetDouble(Part, TEXT("Best"), Over.Best, GGameUserSettingsIni);
+		const FString Any = Over.Key.Place == EVillagePlace::Village ? FString(TEXT("Best")) : FString::Printf(TEXT("Best_%hs"), village::nameOf((village::Place)Over.Key.Place));
+		const FString Here = TEXT("Best_") + Over.Key.Name();
+		GConfig->GetDouble(Part, *Any, Over.Best, GGameUserSettingsIni);
 		GConfig->GetDouble(Part, *Here, Over.BestHere, GGameUserSettingsIni);
 		if (!Tour.bOn && Over.Points > FMath::Min(Over.Best, Over.BestHere))
 		{
-			if (Over.Points > Over.Best) GConfig->SetDouble(Part, TEXT("Best"), Over.Points, GGameUserSettingsIni);
+			if (Over.Points > Over.Best) GConfig->SetDouble(Part, *Any, Over.Points, GGameUserSettingsIni);
 			if (Over.Points > Over.BestHere) GConfig->SetDouble(Part, *Here, Over.Points, GGameUserSettingsIni);
 			GConfig->Flush(false, GGameUserSettingsIni);
 		}
@@ -519,7 +579,7 @@ void AVillageController::Arrive()
 	Me->TeleportTo(At.GetLocation(), At.Rotator(), false, true);
 	Me->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	SetControlRotation(FRotator(0.0, At.Rotator().Yaw, 0.0));
-	bArrived = true;
+	bArrived = bBeenIn = true;
 	if (Keeper && !Keeper->IsKeeping() && !Keeper->IsApart() && !Tour.bOn)
 		for (const TCHAR* Line : { TEXT("Another program holds the file with your bank and golems."), TEXT("They are safe, but nothing is kept this time: close it and start the game again.") }) Notes.Add({ Line, GetWorld()->GetTimeSeconds(), FLinearColor(1.0f, 0.75f, 0.45f), 12.0 });
 	Frees.Reset();
@@ -745,7 +805,9 @@ void AVillageController::FeelAhead(const FVector& Eyes, const FVector& Way)
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (Now < GripClock) return;
 	GripClock = Now + 0.1;
-	const auto Worth = [](double Kg) { return FString::Printf(TEXT("     F: into the bank (%.1f kg)"), Kg * village::Salvaged); };
+	// What F does with a loose thing: into the bank with it, or only out of the way, if it is of a stuff of another kind of place that no
+	// account takes (the one in the hands, if there is one, whatever the grip says).
+	const auto Worth = [this](const FVillageGrip& Thing, double Kg) { return Village->IsWorthNothing(Thing) ? FString(TEXT("F: clear it away")) : FString::Printf(TEXT("F: into the bank (%.1f kg)"), Kg * village::Salvaged); };
 	if (const AVillageGolem* G = Keeper && Keeper->IsCarrying() ? Keeper->Golem(Keeper->CarriedOne()) : nullptr)
 	{
 		Hint = FString::Printf(TEXT("%s     left click: put down     right click: throw     F: back into the bank (%.0f kg %s)"), *G->Called, AVillageGolemKeeper::Price(G->bWorker), *FString(village::nameOf(G->Stock)).ToLower());
@@ -768,13 +830,13 @@ void AVillageController::FeelAhead(const FVector& Eyes, const FVector& Way)
 		if (SwingAt >= 0.0 && Now < SwingAt + SwingTook) return;
 		if (Built != INDEX_NONE) { Hint = FString::Printf(TEXT("F: take it back into the bank (%.0f kg)"), Village->Weight(Built)); return; }
 		const FVillageGrip Loose = Village->Feel(Eyes, Way, Reach);
-		if (Loose.What == EVillageGrip::PickUp) Hint = FString::Printf(TEXT("F: into the bank (%.1f kg)"), Loose.Kg * village::Salvaged);
-		else if (Loose.What == EVillageGrip::TooHeavy && (Loose.Piece != INDEX_NONE || Loose.Rest != INDEX_NONE)) Hint = FString::Printf(TEXT("%.0f kg: too heavy for the bank, break it smaller"), Loose.Kg);
+		if (Loose.What == EVillageGrip::PickUp) Hint = Worth(Loose, Loose.Kg);
+		else if (Loose.What == EVillageGrip::TooHeavy && (Loose.Piece != INDEX_NONE || Loose.Rest != INDEX_NONE)) Hint = FString::Printf(TEXT("%.0f kg: too heavy %s, break it smaller"), Loose.Kg, Village->IsWorthNothing(Loose) ? TEXT("to clear away") : TEXT("for the bank"));
 		return;
 	}
 	if (Village->IsCarrying())
 	{
-		Hint = FString::Printf(TEXT("%.0f kg     left click: put it down     right click: throw it"), Village->CarriedKg()) + Worth(Village->CarriedKg());
+		Hint = FString::Printf(TEXT("%.0f kg     left click: put it down     right click: throw it     "), Village->CarriedKg()) + Worth(FVillageGrip(), Village->CarriedKg());
 		bCanGrip = true;
 		return;
 	}
@@ -783,7 +845,7 @@ void AVillageController::FeelAhead(const FVector& Eyes, const FVector& Way)
 	bCanGrip = G.What != EVillageGrip::Nothing && G.What != EVillageGrip::TooHeavy;
 	switch (G.What)
 	{
-	case EVillageGrip::PickUp: Hint = (G.Kg < 1.0 ? FString::Printf(TEXT("Pick up (%.1f kg)"), G.Kg) : FString::Printf(TEXT("Pick up (%.0f kg)"), G.Kg)) + Worth(G.Kg); break;
+	case EVillageGrip::PickUp: Hint = (G.Kg < 1.0 ? FString::Printf(TEXT("Pick up (%.1f kg)     "), G.Kg) : FString::Printf(TEXT("Pick up (%.0f kg)     "), G.Kg)) + Worth(G, G.Kg); break;
 	case EVillageGrip::TooHeavy: Hint = G.Piece != INDEX_NONE ? FString::Printf(TEXT("Too heavy to lift (%.0f kg)     right click: push"), G.Kg) : FString(TEXT("Too heavy to pull out")); break;
 	case EVillageGrip::Open: Hint = TEXT("Open"); break;
 	case EVillageGrip::Shut: Hint = TEXT("Shut"); break;
@@ -1216,7 +1278,18 @@ bool AVillageController::Salvage()
 		}
 	}
 	village::Stock Of = village::Stock::Count;
-	const double Had = Keeper->TotalKg(), Kg = Keeper->Salvage(G, Of);
+	village::Material Cleared = village::NumMaterials;
+	const double Had = Keeper->TotalKg(), Kg = Keeper->Salvage(G, Of, Cleared);
+	if (Cleared != village::NumMaterials)
+	{
+		// It was of a stuff that no account takes: it is out of the way, and the bank has nothing for it.  Said once for a run of such
+		// things, not for every one that F clears while it is held, and again once that line has begun to fade.
+		const double Now = GetWorld()->GetTimeSeconds();
+		TookAt = Now;
+		GripClock = 0.0;
+		if (const FString Says = VillageStuffName((uint8)Cleared) + TEXT(" is worth nothing"); !Notes.Num() || Notes.Last().Text != Says || Now - Notes.Last().At > 2.0 + Notes.Last().Stays) Note(Says, FLinearColor(1.0f, 0.75f, 0.55f));
+		return false;
+	}
 	if (Kg <= 0.0) { if (WasInputKeyJustPressed(EKeys::F)) Note(TEXT("Earth is worth nothing"), FLinearColor(1.0f, 0.75f, 0.55f)); return false; }
 	TookAt = BankedAt = GetWorld()->GetTimeSeconds();
 	GripClock = 0.0;
@@ -1412,7 +1485,7 @@ void AVillageController::SetMenuOpen(bool bOpen)
 	SetBankOpen(false);
 	if (bOpen)
 	{
-		Menu = Face == EFace::Modes ? MakeModes() : Face == EFace::Over ? MakeOver() : MakeMenu();
+		Menu = Face == EFace::Modes ? MakeModes() : Face == EFace::Over ? MakeOver() : Face == EFace::Places ? MakePlaces() : MakeMenu();
 		View->AddViewportWidgetContent(Menu.ToSharedRef(), 20);
 	}
 	else
@@ -1459,26 +1532,51 @@ static TSharedRef<SWidget> Sheet(const FString& Title, const TArray<FString>& Li
 TSharedRef<SWidget> AVillageController::MakeModes()
 {
 	TWeakObjectPtr<AVillageController> Me(this);
+	const FVillageWords& Words = VillageWords(Village.IsValid() ? Village->PlaceKind : EVillagePlace::Village);
+	const FString FreePlay = FString::Printf(TEXT("Free %s"), Words.Noun);
+	const bool bPlaces = Village.IsValid() && Village->GetTextures() && Village->GetTextures()->HasTown();
 	return Sheet(TEXT("How do you want to play?"),
-		{ TEXT("Free village: break, salvage, build and keep golems, with all the time in the world."),
-		  TEXT("Wrecking day: ten minutes. You begin with light tools, and what you break lets you go bigger, up to powder and boulders from the sky. Several jobs are open at once, each with its own clock: you cannot do them all, and need not. It has a bank of its own, so what you have in the free village is safe.") },
-		{ { TEXT("Free village"), [Me] { if (Me.IsValid()) Me->SetMenuOpen(false); } },
-		  { TEXT("Wrecking day"), [Me] { if (Me.IsValid() && Me->Village.IsValid()) Me->PlayRush(Me->Village->Seed); } } });
+		{ FreePlay + TEXT(": break, salvage, build and keep golems, with all the time in the world."),
+		  FString::Printf(TEXT("Wrecking day: ten minutes. You begin with light tools, and what you break lets you go bigger, up to powder and boulders from the sky. Several jobs are open at once, each with its own clock: you cannot do them all, and need not. It has a bank of its own, so what you have in the free %s is safe."), Words.Noun),
+		  bPlaces ? TEXT("A new place is made as a village or as an office park, whichever you choose. From the menu (Tab) you can go to another at any time.")
+		          : TEXT("From the menu (Tab) you can go to another place at any time.") },
+		{ { FreePlay, [Me] { if (Me.IsValid()) Me->SetMenuOpen(false); } },
+		  { TEXT("Wrecking day"), [Me] { if (Me.IsValid() && Me->Village.IsValid()) Me->AskPlace(Me->Village->Seed, true); } } });
+}
+
+/** Before a new world is made: of which kind it is to be, a button for each. */
+TSharedRef<SWidget> AVillageController::MakePlaces()
+{
+	TWeakObjectPtr<AVillageController> Me(this);
+	TArray<TPair<FString, TFunction<void()>>> Buttons;
+	for (int32 K = 0; K < (int32)village::Place::Count; ++K)
+	{
+		const EVillagePlace Kind = (EVillagePlace)K;
+		Buttons.Add(TPair<FString, TFunction<void()>>(FString(VillageWords(Kind).A), [Me, Kind]
+		{
+			if (!Me.IsValid()) return;
+			if (Me->Wanted.bRush) Me->PlayRushIn(Kind, Me->Wanted.Seed); else Me->NewPlace(Kind, Me->Wanted.Seed);
+		}));
+	}
+	PlacesOffered = Buttons.Num();
+	return Sheet(TEXT("What kind of place?"), {}, Buttons);
 }
 
 TSharedRef<SWidget> AVillageController::MakeOver()
 {
 	TWeakObjectPtr<AVillageController> Me(this);
 	static const TCHAR* Ranks[] = { TEXT("Apprentice"), TEXT("Wrecker"), TEXT("Foreman"), TEXT("Master wrecker"), TEXT("Earthquake") };
+	static_assert(UE_ARRAY_COUNT(Ranks) == sizeof(FVillageRush::FNumbers::RankAt) / sizeof(double) + 1, "a name for every rank");
 	const double P = Over.Points;
-	return Sheet(FString::Printf(TEXT("%.0f %s: %s"), P, P == 1.0 ? TEXT("point") : TEXT("points"), Ranks[P < 1500 ? 0 : P < 3500 ? 1 : P < 6000 ? 2 : P < 9000 ? 3 : 4]),
-		{ P > Over.Best ? (Over.Best > 0.0 ? FString::Printf(TEXT("Your best day so far. The one before had %.0f."), Over.Best) : FString(TEXT("Your first day."))) : P > Over.BestHere ? FString::Printf(TEXT("Your best day in this village. Your best anywhere has %.0f points."), Over.Best) : FString::Printf(TEXT("Your best day here has %.0f points, your best anywhere %.0f."), Over.BestHere, Over.Best),
+	const FVillageWords& Words = VillageWords(Over.Key.Place);
+	return Sheet(FString::Printf(TEXT("%.0f %s: %s"), P, P == 1.0 ? TEXT("point") : TEXT("points"), Ranks[FVillageRush::RankOf(Over.Key.Place, P)]),
+		{ P > Over.Best ? (Over.Best > 0.0 ? FString::Printf(TEXT("Your best day%s so far. The one before had %.0f."), Words.InOne, Over.Best) : FString::Printf(TEXT("Your first day%s."), Words.InOne)) : P > Over.BestHere ? FString::Printf(TEXT("Your best day in this %s. Your best %s has %.0f points."), Words.Noun, Words.Anywhere, Over.Best) : FString::Printf(TEXT("Your best day here has %.0f points, your best %s %.0f."), Over.BestHere, Words.Anywhere, Over.Best),
 		  FString::Printf(TEXT("%d %s done, %d left"), Over.Won, Over.Won == 1 ? TEXT("job") : TEXT("jobs"), Over.Missed),
 		  FString::Printf(TEXT("%.1f tonnes broken, %d %s, level %d of %d"), Over.Broken / 1000.0, Over.Blasts, Over.Blasts == 1 ? TEXT("blast") : TEXT("blasts"), Over.Level, FVillageRush::MostLevel) },
-		{ { TEXT("Another day here"), [Me] { if (Me.IsValid()) Me->PlayRush(Me->Over.Seed); } },
-		  { TEXT("Another day in another village"), [Me] { if (Me.IsValid()) Me->PlayRush((int64)(FMath::Rand32() % 1000000)); } },
+		{ { TEXT("Another day here"), [Me] { if (Me.IsValid()) Me->PlayRushIn(Me->Over.Key.Place, Me->Over.Key.Seed); } },
+		  { TEXT("Another day in another place"), [Me] { if (Me.IsValid()) Me->AskPlace((int64)(FMath::Rand32() % 1000000), true); } },
 		  { TEXT("Look around at what is left"), [Me] { if (Me.IsValid()) Me->SetMenuOpen(false); } },
-		  { TEXT("Back to the free village"), [Me] { if (Me.IsValid()) Me->PlayFree(); } } });
+		  { FString::Printf(TEXT("Back to the free %s"), VillageWords(FreeKey.Place).Noun), [Me] { if (Me.IsValid()) Me->PlayFree(); } } });
 }
 
 TSharedRef<SWidget> AVillageController::MakeMenu()
@@ -1508,9 +1606,10 @@ TSharedRef<SWidget> AVillageController::MakeMenu()
 		// Any words will do for a seed: a number is taken as it is, the rest by its hash.
 		const FString Text = Seed->GetText().ToString().TrimStartAndEnd();
 		const int64 Number = Text.IsNumeric() ? FCString::Atoi64(*Text) : (int64)(village::hashOf(FCrc::StrCrc32(*Text), 17) >> 16);
-		Me->NewVillage(Number);
+		Me->AskPlace(Number, false);
 	};
-	const auto Random = [Me] { if (Me.IsValid()) Me->NewVillage((int64)(FMath::Rand32() % 1000000)); };
+	const auto Random = [Me] { if (Me.IsValid()) Me->AskPlace((int64)(FMath::Rand32() % 1000000), false); };
+	const FVillageWords& Words = VillageWords(Village.IsValid() ? Village->PlaceKind : EVillagePlace::Village);
 	const FMargin Gap(0, 6);
 	return SNew(SOverlay)
 		+ SOverlay::Slot()[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0, 0, 0, 0.45f))]
@@ -1521,20 +1620,26 @@ TSharedRef<SWidget> AVillageController::MakeMenu()
 				SNew(SBox).WidthOverride(440)
 				[
 					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[SNew(STextBlock).Text(FText::FromString(Village.IsValid() ? Village->GetPlaceName() : FString(TEXT("Village")))).Font(Big).ColorAndOpacity(Ink)]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line(TEXT("The seed makes everything: the land, the houses and their textures. The same seed gives the same village."), Faint)]
+					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[SNew(STextBlock).Text_Lambda([V = Village]
+					{
+						// The name of the place that stands.  One that is being made has none yet, and the menu may be opened meanwhile:
+						// it must not go on showing the name of the place before.
+						const AVillageActor* A = V.Get();
+						return FText::FromString(!A ? FString(TEXT("Village")) : A->IsReady() ? A->GetPlaceName() : FString(VillageWords(A->PlaceKind).Abandoned));
+					}).Font(Big).ColorAndOpacity(Ink)]
+					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line(FString::Printf(TEXT("The seed makes everything: the land, the %s and their textures. The same seed gives the same %s."), Words.Houses, Words.Noun), Faint)]
 					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
 					[
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[Seed]
-						+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(8, 0, 0, 0))[Button(TEXT("Go to this village"), Go)]
+						+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(8, 0, 0, 0))[Button(TEXT("Go to this place"), Go)]
 					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Button(TEXT("Go to a random village"), Random)]
+					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Button(TEXT("Go to a random place"), Random)]
 					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
 					[
 						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[Line(bRushDue ? TEXT("Wrecking day: ten minutes, many jobs") : TEXT("Free village"), Ink)]
-						+ SHorizontalBox::Slot().AutoWidth()[Button(bRushDue ? TEXT("Back to the free village") : TEXT("Play a wrecking day"), [Me] { if (Me.IsValid() && Me->Village.IsValid()) { if (Me->bRushDue) Me->PlayFree(); else Me->PlayRush(Me->Village->Seed); } })]
+						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[Line(bRushDue ? FString(TEXT("Wrecking day: ten minutes, many jobs")) : FString::Printf(TEXT("Free %s"), Words.Noun), Ink)]
+						+ SHorizontalBox::Slot().AutoWidth()[Button(bRushDue ? FString::Printf(TEXT("Back to the free %s"), VillageWords(FreeKey.Place).Noun) : FString(TEXT("Play a wrecking day")), [Me] { if (Me.IsValid() && Me->Village.IsValid()) { if (Me->bRushDue) Me->PlayFree(); else Me->AskPlace(Me->Village->Seed, true); } })]
 					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 16, 0, 6))[Slider(TEXT("Mouse, left and right"), &AVillageController::MouseSpeedX)]
 					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Slider(TEXT("Mouse, up and down"), &AVillageController::MouseSpeedY)]
@@ -1552,7 +1657,7 @@ TSharedRef<SWidget> AVillageController::MakeMenu()
 							.Text_Lambda([Me] { return FText::FromString(Me.IsValid() && Me->Village.IsValid() ? FString::Printf(TEXT("Networks run on the %s"), Me->Village->AreNetworksOnCard() ? TEXT("graphics card") : TEXT("processor")) : FString()); })]
 						+ SHorizontalBox::Slot().AutoWidth()[Button(TEXT("Change"), [Me] { if (Me.IsValid() && Me->Village.IsValid()) Me->Village->SetNetworksOnCard(!Me->Village->AreNetworksOnCard()); })]
 					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 16, 0, 6))[Line(TEXT("W A S D walk, Space jumps, Shift runs, Ctrl crouches. Left click strikes, right click strikes hard. 1 hammer, 2 pickaxe, 3 axe, 4 hands. With the hands, left click picks things up and puts them down, opens doors and pulls loose bricks out; right click pushes or throws. F takes what is loose into the bank, B opens it, and G tells the golems to come along or to stay."), Faint)]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 16, 0, 6))[Line(FString::Printf(TEXT("W A S D walk, Space jumps, Shift runs, Ctrl crouches. Left click strikes, right click strikes hard. 1 hammer, 2 pickaxe, 3 axe, 4 hands. With the hands, left click picks things up and puts them down, opens doors and pulls %s out; right click pushes or throws. F takes what is loose into the bank, B opens it, and G tells the golems to come along or to stay."), Words.Loose), Faint)]
 					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
 					[
 						SNew(SHorizontalBox)
@@ -1622,7 +1727,7 @@ TSharedRef<SWidget> AVillageController::MakeLoading()
 	{
 		double Left = 0.0;
 		const double Share = V.GetTextureProgress(Left);
-		if (!V.IsReady()) return FString(TEXT("Building the houses"));
+		if (!V.IsReady()) return FString::Printf(TEXT("Building the %s"), VillageWords(V.PlaceKind).Houses);
 		if (V.GetTexturesDone() >= V.GetTexturesDue()) return FString(TEXT("Ready"));
 		FString Text = FString::Printf(TEXT("Making its textures: %.0f%%"), 100.0 * Share);
 		if (const int32 S = 5 * FMath::CeilToInt32(Left / 5.0); Left > 0.0) Text += S < 60 ? FString::Printf(TEXT(", about %d seconds left"), S) : FString::Printf(TEXT(", about %d min %d s left"), S / 60, S % 60);
@@ -1634,14 +1739,14 @@ TSharedRef<SWidget> AVillageController::MakeLoading()
 		SNew(SBox).WidthOverride(560)
 		[
 			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()[Line([](const AVillageActor& V) { return V.IsReady() ? V.GetPlaceName() : FString(TEXT("Abandoned village")); }, Big, Ink)]
-			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 0, 0, 22))[Line([](const AVillageActor& V) { return FString::Printf(TEXT("Village %lld"), V.Seed); }, Font, Faint)]
+			+ SVerticalBox::Slot().AutoHeight()[Line([](const AVillageActor& V) { return V.IsReady() ? V.GetPlaceName() : FString(VillageWords(V.PlaceKind).Abandoned); }, Big, Ink)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 0, 0, 22))[Line([](const AVillageActor& V) { return FString::Printf(TEXT("%s %lld"), VillageWords(V.PlaceKind).Called, V.Seed); }, Font, Faint)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
 			[
 				SNew(SBox).HeightOverride(8)[SNew(SShiningBar).Share(TAttribute<float>::CreateLambda(Done))]
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line(State, Font, Ink)]
-			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 26, 0, 7))[Line([](const AVillageActor&) { return FString(TEXT("The stones, bricks and boards of a new seed are made here, on this computer. They are kept, so the same seed opens at once next time.")); }, Font, Faint)]
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 26, 0, 7))[Line([](const AVillageActor& V) { return FString::Printf(TEXT("The %s of a new seed are made here, on this computer. They are kept, so the same seed opens at once next time."), VillageWords(V.PlaceKind).Stuffs); }, Font, Faint)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line([](const AVillageActor&) { return FString(TEXT("W A S D walk, Space jumps, left click strikes, right click strikes hard, 1 to 4 change tools, 5 builds, F salvages, B is the bank. E opens the menu, also from here.")); }, Font, Faint)]
 		]
 	];
@@ -1678,7 +1783,7 @@ void AVillageHUD::DrawHUD()
 	{
 		const float A = (float)FMath::Clamp(FMath::Min(Here / 0.8, (6.0 - Here) / 1.5), 0.0, 1.0);
 		Middle(V->GetPlaceName(), 0.20f * H, 3.0f * S, FLinearColor(Ink.R, Ink.G, Ink.B, A), Large);
-		Middle(FString::Printf(TEXT("Village %lld"), V->Seed), 0.20f * H + 62.0f * S, 1.4f * S, FLinearColor(Ink.R, Ink.G, Ink.B, 0.8f * A), Font);
+		Middle(FString::Printf(TEXT("%s %lld"), VillageWords(V->PlaceKind).Called, V->Seed), 0.20f * H + 62.0f * S, 1.4f * S, FLinearColor(Ink.R, Ink.G, Ink.B, 0.8f * A), Font);
 	}
 	if (C->IsMenuOpen()) return;
 	// A star of light with four long points, and a soft round middle.

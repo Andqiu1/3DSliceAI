@@ -62,7 +62,10 @@ int main()
 			pieces += (int)o.pieces.size();
 			Outcome fall; s.settle({ 0 }, fall); pieces += (int)fall.pieces.size();
 		}
-		check(cellsOf(s.slabs[0]) < before && pieces > 0, "twelve blows leave a wall whole", m, pieces);
+		// Cast concrete gives half its thickness at a time: twelve blows in twelve places leave craters in it and no hole.
+		int halved = 0;
+		for (const uint8_t c : s.slabs[0].cell) halved += (c & Slab::Solid) && (c & (Slab::HalfFront | Slab::HalfBack));
+		check((cellsOf(s.slabs[0]) < before || (s.slabs[0].cast() && halved > 0)) && pieces > 0, "twelve blows leave a wall whole", m, pieces);
 		Mesh mesh; s.slabs[0].mesh(plan.panels[0].origin, false, mesh);
 		for (const Vertex& v : mesh.vertices) if (!std::isfinite(v.x + v.y + v.z) || std::fabs(v.x) > 600 || std::fabs(v.y) > 600 || std::fabs(v.z) > 400) { check(false, "a vertex far from its wall", m, v.x); break; }
 	}

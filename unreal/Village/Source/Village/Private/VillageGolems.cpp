@@ -363,11 +363,14 @@ bool AVillageGolemKeeper::TakeEarned(TArray<TPair<village::Stock, double>>& Out)
 	return Out.Num() > 0;
 }
 
-double AVillageGolemKeeper::Salvage(const FVillageGrip& Grip, village::Stock& Of)
+double AVillageGolemKeeper::Salvage(const FVillageGrip& Grip, village::Stock& Of, village::Material& Cleared)
 {
+	Cleared = village::NumMaterials;
 	if (!Village.IsValid()) return 0.0;
 	uint8 M = 0;
-	const double Kg = Village->Remove(Grip, M);
+	bool bGone = false;
+	const double Kg = Village->Remove(Grip, M, bGone);
+	if (bGone) { Cleared = (village::Material)M; return 0.0; }       // out of the way, and nothing for it
 	if (Kg <= 0.0) return 0.0;
 	Of = stockOf((village::Material)M);
 	Credit(Of, Kg * Salvaged);
@@ -758,7 +761,7 @@ bool AVillageGolemKeeper::Spend(village::Stock S, double Kg)
 	return true;
 }
 
-FString AVillageGolemKeeper::BuiltFile() const { return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / FString::Printf(TEXT("Village/built_%lld%s.json"), Village->Seed, bTryBuilt ? TEXT("_test") : TEXT(""))); }
+FString AVillageGolemKeeper::BuiltFile() const { return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / FString::Printf(TEXT("Village/built_%s%s.json"), *Village->GetKey().Name(), bTryBuilt ? TEXT("_test") : TEXT(""))); }       // built_12.json in a village as ever, built_offices_12.json in an office park
 
 void AVillageGolemKeeper::WriteBuilt()
 {

@@ -7,6 +7,9 @@
 // Lanes are cheapest paths over the ground as in Galin et al. 2010, "Procedural Generation of Roads": steep ground is
 // dear, stairs are the dearer way to go steeply, and the ground is dug to the lane's profile.
 //
+// The same code makes other kinds of places (Place): an abandoned office park is land that is nearly level, a grid of
+// streets about a plaza, and blocks with a frame of concrete, each storey of which stands on the one below.
+//
 // Plain C++ without the engine, so unreal/Village/Tests/plan_test.cpp checks hundreds of seeds in seconds.
 // Lengths are in centimetres, as in Unreal: X forward, Y right, Z up.
 #pragma once
@@ -65,13 +68,18 @@ namespace village
 	double noise(uint64_t seed, double x, double y);
 	double fractal(uint64_t seed, double x, double y, int octaves, double gain = 0.5);
 
-	/** The materials, in the order of the texture arrays (and of scripts/train_village.py). */
+	/** The materials, in the order of the texture arrays (and of scripts/train_village.py).  The village's come first and keep
+	 *  their numbers; after them the stuffs of the other kinds of places (TOWN in that script), and glass, which has no photograph. */
 	enum Material : uint8_t
 	{
 		OldBrick, RedBrick, Ashlar, ClayPlaster, GreyPlaster, ClayTile, SlateTile, Cobble,
 		FloorPlanks, PaintedPlanks, Pine, RottenWood, Trail, Soil, DryGrass, Rock,
-		MossyStone, MossyAshlar, FieldStone, GreyStone, MossyBrick, WhiteBrick, NumMaterials
+		MossyStone, MossyAshlar, FieldStone, GreyStone, MossyBrick, WhiteBrick,
+		Concrete, StainedConcrete, PaintedConcrete, Asphalt, Paving, WarmPlaster, Carpet, Linoleum, Terrazzo, FloorTile,
+		Laminate, Veneer, GreyVeneer, Leather, SheetMetal, CorrugatedIron, RustyMetal, Glass, NumMaterials
 	};
+	constexpr int NumVillageMaterials = WhiteBrick + 1;
+	VILLAGE_API const char* nameOf(Material material);          // as a person would say it: "old brick", "sheet metal"
 
 	enum class Kind : uint8_t { Wall, Roof, Floor, Beam, Door, Step, Chimney, Garden, Fence, Prop, Trim };
 
@@ -94,6 +102,8 @@ namespace village
 		double raggedTop = 0;                  // how far the upper edge has crumbled down, at most
 		double moss = 0;                       // how damp it is at its foot, 0 to 1: moss grows there, less towards the top
 		bool grounded = false;                 // stands on the ground or on a foundation along v = 0
+		bool frame = false;                    // a column, beam or slab of a frame: only the frame carries it (see Plan::findContacts)
+		bool inner = false;                    // both its faces look into rooms: no face of it sees the sky
 		bool fixed = false;                    // the earth is behind it: only its near half can be broken off (foundations, what floors lie on)
 		uint32_t salt = 0;                     // its own random number, for the texture's offset and flaws
 		V3 shut, swing;                        // a door or shutter hangs on its origin: where U points when it is shut, and the way it opens
@@ -109,13 +119,17 @@ namespace village
 	/** Panel `held` rests on panel `by` at a place given in both panels' (u, v). */
 	struct Contact { int held, by; V2 onHeld, onBy; };
 
-	enum class BuildingType : uint8_t { Cottage, House, LongHouse, Barn, Hall, Shed };
+	enum class BuildingType : uint8_t { Cottage, House, LongHouse, Barn, Hall, Shed, Office };
+	/** What kind of place a seed is made into. */
+	enum class Place : uint8_t { Village, Offices, Count };
+	VILLAGE_API const char* nameOf(Place place);                // "village", "offices": for files and the command line
 	struct Building
 	{
 		BuildingType type = BuildingType::Cottage;
 		V2 middle, right;                      // right: unit vector along the front; the depth runs along right.side()
 		double width = 0, depth = 0, floor = 0, base = 0;   // floor: height of the ground floor; base: the lowest ground beneath
 		int storeys = 1;
+		double storey = 268;                   // from one floor to the next
 		double decay = 0;                      // 0 kept, 1 a ruin
 		V2 door;                               // the spot in front of the door
 		int firstPanel = 0, numPanels = 0;
@@ -132,6 +146,7 @@ namespace village
 	struct Settings
 	{
 		int houses = 26;
+		Place place = Place::Village;
 	};
 
 	class Plan
@@ -151,14 +166,16 @@ namespace village
 		VILLAGE_API std::vector<Panel> partsOf(int building) const;
 
 		uint64_t seed = 0;
+		Place place = Place::Village;
 		std::string name;                              // a made-up name for the place
 		std::vector<float> height;                     // Nodes x Nodes, row by row along Y; empty without land
 		double level = 0;                              // how high the ground is where there is no land
-		std::vector<std::array<uint8_t, 4>> cover;     // per node: how much cobble, trail, grass and bare rock (0..255)
+		std::vector<std::array<uint8_t, 4>> cover;     // per node: how much cobble, trail, grass and bare rock (0..255); among offices asphalt, paving, grass and bare rock
 		std::vector<Building> buildings;
 		std::vector<Panel> panels;
 		std::vector<Contact> contacts;
 		std::vector<Lane> lanes;
+		int court = -1;                                // which of them is no street but the car park of a place with streets; -1: none
 		std::vector<Plant> plants;
 		std::vector<Field> fields;                     // meadows outside, with old walls around them
 		V2 square;                                     // the middle of the village square
@@ -177,14 +194,21 @@ namespace village
 		static double bareRock(double slope);
 
 	private:
-		struct Shape { double slope = 0, turn = 0, hills = 0, bowl = 0; } shape;
+		struct Shape { double slope = 0, turn = 0, hills = 0, bowl = 0, rough = 1; } shape;
 		std::vector<float> lock;                       // how far a node is already spoken for by a lane or a house
 		std::vector<uint8_t> blocked;                  // lane search cells (2 m) under buildings
 		std::vector<int> laneCell;                     // lane search cells on a lane, or -1
 		std::vector<float> wander;                     // how a lane search cell makes lanes bend, for no other reason
 
 		void shapeLand();
-		void placeSquare();
+		void layLand();
+		void placeSquare(double reach = 3000, double least = 880, double most = 1250);
+		void underFloors();
+		void chooseStart();
+		void makeOffices();
+		void raiseOffice(int index);
+		void addStreetThings();
+		void paintTown();
 		void carve(V2 p, double z, double inner, double outer, double strength);
 		bool joinToLanes(V2 from, bool mainLane, double half);
 		void layLane(const std::vector<V2>& path, bool mainLane, double half);

@@ -23,7 +23,19 @@ public:
 	static constexpr double Whole = 600.0;                      // seconds
 	static constexpr int32 MostLevel = 5;
 	static constexpr double MostAdded = 180.0;                  // seconds that won jobs can add to a day
-	static double LevelAt(int32 Level);                         // kg to have broken
+	/** The numbers of a day, a row for each kind of place, so that each can be set by playing it. */
+	struct FNumbers
+	{
+		double LevelKg[MostLevel + 1];                          // kg to have broken for each level, from 1; the first is not used
+		double WreckKg[MostLevel], WreckRate[MostLevel];        // something to bring down, by level: how much, and the kg a second that are fair to ask
+		double OrderKg[MostLevel];                              // an order, by level
+		double PointsPerKg;                                     // what comes off pays a little by itself
+		double RankAt[4];                                       // the points from which a day earns the second rank, the third and so on
+	};
+	static const FNumbers& NumbersOf(EVillagePlace Of);
+	/** What a day of so many points is called there: 0, an apprentice's, to 4. */
+	static int32 RankOf(EVillagePlace Of, double Points);
+	double LevelAt(int32 Level) const;                          // kg to have broken
 	static const TCHAR* LevelName(int32 Level);
 
 	// What the person has in hand.
@@ -71,7 +83,9 @@ private:
 	TWeakObjectPtr<AVillageController> Player;
 	TWeakObjectPtr<AVillageActor> Village;
 	TWeakObjectPtr<AVillageGolemKeeper> Keeper;
+	const FNumbers& Numbers;                                    // of the kind of place the day is in
 	TArray<AVillageActor::FSite> Sites;
+	bool bWalls = false;                                        // the place has walls that stand by themselves: the small jobs of the first levels
 	TArray<FJob> Jobs;
 	TArray<int32> Gifts;                                        // the three on offer
 	int32 GiftsDue = 0;
