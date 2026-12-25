@@ -163,13 +163,13 @@ Golems follow you; G tells them to stay, and again to come.  With empty hands, l
 pushes it, and F while you hold one turns it back into all that it cost.  At most 20 golems, 5 of them workers.
 A golem that is struck with a tool cracks, and after about three blows it falls to pieces, which can be salvaged like any others
 5 builds with what is in the bank.  A preview shows where the part would stand, green where it can.  Left click builds it, right
-click takes one back at its full weight, the wheel turns it, R changes the part (block, walls, door, window, pillar, floor,
-steps) and T the stuff.  What you build stays in its village, and breaks like everything else
+click takes one back at its full weight, the wheel turns it, R changes the part (block, walls, doorway, window, pillar,
+floor, steps) and T the stuff.  What you build stays in its place, and breaks like everything else
 
 Two kinds of places: a village, or an office park of concrete frames, glass and car parks.  The game asks which whenever a
 new place is made.  In a block, the columns carry everything: without one, what stood on it comes down, floor by floor.
 
-Two ways to play.  Free village: no aim and no clock.  Wrecking day: ten minutes, a whole village and an empty bank of its own.
+Two ways to play.  Free village: no aim and no clock.  Wrecking day: ten minutes, a whole place and an empty bank of its own.
 What you break lifts your level: light hands, big hammer, powder (Q throws a crate), thunder, mountain (X calls a boulder).
 Three or four jobs are open at once, each with its own clock, and you cannot do them all.  H hands over an order from the
 bank; 7, 8 and 9 choose the gift of a new level.  Your bank and golems of the free village wait and are not touched
@@ -177,8 +177,8 @@ bank; 7, 8 and 9 choose the gift of a new level.  Your bank and golems of the fr
 E opens the menu: the way to play, another place by number or at random, mouse speed, graphics
 {leave} closes the game
 
-Each village makes its textures the first time, behind a loading screen that says how long it will take, about a minute or
-two.  They are kept, so each village does this once.
+A place makes its textures the first time you go there, behind a loading screen that says how long it will take, about a
+minute or two.  They are kept, so each place does this once.  A build may come with some places ready made: those open at once.
 
 Credits: the hands are made from the 3D scan "Hand" by Artec 3D (www.artec3d.com/3d-models/hand), CC BY 4.0
 (creativecommons.org/licenses/by/4.0); we thinned it, bent it into poses and coloured it. The photographs of brick, stone

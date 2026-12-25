@@ -711,7 +711,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <div class="bhead"><b>Sheet 1</b> · 8,821,898 parameters in five networks, and when each one runs</div>
       <div class="bbar"><div class="bseg noise" style="flex:2203968"><b>Encoder</b><span>2,203,968</span><small>once per texture</small></div><div class="bseg net" style="flex:3286884"><b>Generator</b><span>3,286,884</span><small>every region</small></div><div class="bseg cut" style="flex:487233"><b>Crack</b><span>487,233</span><small>every blow</small></div><div class="bseg cut" style="flex:1882337"><b>Fracture</b><span>1,882,337</span><small>every break</small></div><div class="bseg cut" style="flex:961476"><b>Split</b><span>961,476</span><small>every block</small></div></div>
     </div>
-    <div class="fig scroll cfig"><svg viewBox="0 0 1194 1054" class="csheet" role="img" aria-labelledby="Overview of the three networkst">
+    <div class="fig scroll cfig"><svg viewBox="0 0 1194 1054" class="csheet" role="img" aria-labelledby="sheet1-title">
 <defs><marker id="m1g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--faint)"/></marker><marker id="m1noise" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker><marker id="m1code" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--warn)"/></marker><marker id="m1out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--violet)"/></marker><marker id="m1cut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--red)"/></marker></defs>
 <rect x="0.5" y="0.5" width="1193" height="1053" rx="14" class="sheet-bg"/>
 <path class="rule" d="M0 70H1194M0 146H1194M0 970H1194"/>
@@ -903,7 +903,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <path class="ln " d="M999.0 420.0V980.0" marker-end="url(#m1g)"/>
 <text class="c-in" x="999.0" y="1012.0" text-anchor="middle" style="fill:var(--red)">faces of the pieces</text>
 <text class="c-sub" x="999.0" y="1028.0" text-anchor="middle" >colour and relief read from one 3D texture</text>
-<title id="Overview of the three networkst">Overview of the three networks</title></svg></div>
+<title id="sheet1-title">Overview of the three networks</title></svg></div>
     <figcaption><span class="fn">Sheet 1</span><b>The three networks.</b> Generator shapes are for a 192 px region of a brick wall at x = 1,000,000: 72 &times; 72 cells in, 198 &times; 198 px out, cropped to 192. Parameter counts per layer are weights plus biases. The brown line is the code z, applied to every generator layer.</figcaption>
     <aside class="pnotes "><span class="ptag">Presenter notes · sheet 1</span>
     <p><b>1.5 minutes. Read the three columns left to right, in the order you would use them.</b></p>
@@ -917,7 +917,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
   </figure>
 
   <figure class="csec" id="c-physics">
-    <div class="fig scroll cfig"><svg viewBox="0 0 1194 886" class="csheet" role="img" aria-labelledby="The three physics networks, layer by layert">
+    <div class="fig scroll cfig"><svg viewBox="0 0 1194 886" class="csheet" role="img" aria-labelledby="sheet2-title">
 <defs><marker id="m2g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--faint)"/></marker><marker id="m2noise" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker><marker id="m2code" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--warn)"/></marker><marker id="m2out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--violet)"/></marker><marker id="m2cut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--red)"/></marker></defs>
 <rect x="0.5" y="0.5" width="1193" height="885" rx="14" class="sheet-bg"/>
 <path class="rule" d="M0 70H1194M0 146H1194M0 802H1194"/>
@@ -1124,7 +1124,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <path class="ln " d="M999.0 766.0V812.0" marker-end="url(#m2g)"/>
 <text class="c-in" x="999.0" y="844.0" text-anchor="middle" style="fill:var(--violet)">R, G, B, height at every voxel</text>
 <text class="c-sub" x="999.0" y="860.0" text-anchor="middle" >crop 64³ of the 70³ result</text>
-<title id="The three physics networks, layer by layert">The three physics networks, layer by layer</title></svg></div>
+<title id="sheet2-title">The three physics networks, layer by layer</title></svg></div>
     <figcaption><span class="fn">Sheet 2</span><b>The physics networks, layer by layer.</b> Crack network: a 64 &times; 128 polar map. Fracture network: a face of H &times; W pixels, any multiple of 4. Split model: a 64&sup3; block (a 70&sup3; result is cropped). Lines on the left are skip connections.</figcaption>
     <aside class="pnotes "><span class="ptag">Presenter notes · sheet 2</span>
     <p><b>1.5 minutes. Say the idea of each network in one sentence, then point at its skip lines or dilations.</b></p>
@@ -1137,7 +1137,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
   </figure>
 
   <figure class="csec" id="c-modules">
-    <div class="fig scroll cfig"><svg viewBox="0 0 1194 484" class="csheet" role="img" aria-labelledby="Module designs: generator and encodert">
+    <div class="fig scroll cfig"><svg viewBox="0 0 1194 484" class="csheet" role="img" aria-labelledby="sheet3-title">
 <defs><marker id="m3g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--faint)"/></marker><marker id="m3noise" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker><marker id="m3code" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--warn)"/></marker><marker id="m3out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--violet)"/></marker><marker id="m3cut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--red)"/></marker></defs>
 <rect x="0.5" y="0.5" width="1193" height="483" rx="14" class="sheet-bg"/>
 <path class="rule" d="M0 70H1194M0 146H1194M0 400H1194"/>
@@ -1221,8 +1221,8 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <path class="ln " d="M999.0 308.0V324.0" marker-end="url(#m3g)"/>
 <path class="ln " d="M999.0 364.0V410.0" marker-end="url(#m3g)"/>
 <text class="c-in" x="999.0" y="450.0" text-anchor="middle" style="fill:var(--warn)">z : B × 64   (mean over 8 crops)</text>
-<title id="Module designs: generator and encodert">Module designs: generator and encoder</title></svg></div>
-    <div class="fig scroll cfig" style="margin-top:var(--s-6)"><svg viewBox="0 0 1194 484" class="csheet" role="img" aria-labelledby="Module designs: physics networkst">
+<title id="sheet3-title">Module designs: generator and encoder</title></svg></div>
+    <div class="fig scroll cfig" style="margin-top:var(--s-6)"><svg viewBox="0 0 1194 484" class="csheet" role="img" aria-labelledby="sheet4-title">
 <defs><marker id="m4g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--faint)"/></marker><marker id="m4noise" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker><marker id="m4code" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--warn)"/></marker><marker id="m4out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--violet)"/></marker><marker id="m4cut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--red)"/></marker></defs>
 <rect x="0.5" y="0.5" width="1193" height="483" rx="14" class="sheet-bg"/>
 <path class="rule" d="M0 70H1194M0 146H1194M0 400H1194"/>
@@ -1299,7 +1299,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <path class="ln " d="M999.0 252.0V268.0" marker-end="url(#m4g)"/>
 <path class="ln " d="M999.0 308.0V410.0" marker-end="url(#m4g)"/>
 <text class="c-in" x="999.0" y="450.0" text-anchor="middle" style="fill:var(--accent2)">x′ : B × C′ × (D−2d) × (H−2d) × (W−2d)</text>
-<title id="Module designs: physics networkst">Module designs: physics networks</title></svg></div>
+<title id="sheet4-title">Module designs: physics networks</title></svg></div>
     <figcaption><span class="fn">Sheet 3</span><b>The low-level design of each module.</b> Top: the three pieces of the generator and encoder. Bottom: the repeated block of each physics network. Shapes are symbolic; C is a channel count, d a dilation, s a stride.</figcaption>
     <aside class="pnotes "><span class="ptag">Presenter notes · sheet 3</span>
     <p><b>30 seconds, or skip.</b> This is the zoomed-in version, for anyone who asks &ldquo;what exactly is a layer?&rdquo;</p>
