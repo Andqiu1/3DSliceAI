@@ -49,6 +49,8 @@
   /* ---- the pan demo: squares of 128 pixels, each generated on its own when it comes into view ---- */
   const T = 128, NAMES = { soil: "Soil", pine: "Pine", dark_rock: "Dark rock", marble: "Marble", osb: "Wood board", desert_sand: "Sand", carved_layer_stack: "Carved stone" };
   const canvas = $("tCanvas"), ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
+  const token = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();   // the colors are the page's, from tokens.css
+  const GROUND = token("--bg2"), GRID = token("--card");
   let model = null, started = false, tiles = new Map(), busy = false, x = 0, y = 0, name = "soil", last = 0, note = "";
   const key = (i, j) => name + "," + i + "," + j;
   const setCode = () => model.setCode(name);
@@ -72,13 +74,13 @@
   }
   function paint() {
     if (!model) return;
-    ctx.fillStyle = "#eee"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = GROUND; ctx.fillRect(0, 0, W, H);
     let want = null, near = 1e9;
     for (let j = Math.floor(y / T); j * T < y + H; j++) for (let i = Math.floor(x / T); i * T < x + W; i++) {
       const c = tiles.get(key(i, j)), px = i * T - x, py = j * T - y;
       if (c) ctx.drawImage(c, px, py);
       else { const d = Math.hypot(px + T / 2 - W / 2, py + T / 2 - H / 2); if (d < near) { near = d; want = [i, j]; } }
-      if ($("tGrid").checked) { ctx.strokeStyle = "#fff"; ctx.strokeRect(px + 0.5, py + 0.5, T, T); }
+      if ($("tGrid").checked) { ctx.strokeStyle = GRID; ctx.strokeRect(px + 0.5, py + 0.5, T, T); }
     }
     $("tInfo").textContent = "x " + x.toLocaleString("en-US") + ", y " + y.toLocaleString("en-US") + (last ? ". Last square took " + last.toFixed(0) + " ms on this computer." : "") + (note ? " " + note : "");
     if (want && !busy) { busy = true; requestAnimationFrame(() => { busy = false; make(want); }); }

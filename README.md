@@ -192,7 +192,7 @@ The exponent says how fast the bumps shrink with their size, and ours is inside 
 - `tests/`: the pytest suite
 - `assets/`: exemplar textures, `<material>_<kind>.png` with `kind` one of `diff` (color), `disp` (height), `nor` (normal), and the simulated breaks, photographs and scans that other parts use
 - `models/`: the trained networks that the pages, the games and the tests load. Commands above that name `runs/...` need a model you trained yourself.
-- `pages/`: the project page with its demos
+- `pages/`: the site: an overview with the live demos, the game's page, and the details
 - `unreal/`: the Unreal 5.9 plugins, and the scripts that make the village game and the SDK
 - `docs/`: documents
 - `reports/`, `research_notes/`: a findings-only survey of prior work on the spec's topics, and a reading report on natural fracture surfaces

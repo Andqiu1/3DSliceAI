@@ -1,59 +1,63 @@
-/* Quiz page. Colors and fonts come from style.css. */
-.quiz { padding-top: 56px; padding-bottom: 72px; }
-.quiz h1 { font-size: clamp(34px, 6vw, 56px); margin-bottom: 14px; }
-.panel { margin-top: 28px; padding: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+/* The two quiz pages, on top of style.css. Every value is a token of tokens.css, apart from the sizes of single things. */
+.quiz { padding-top: var(--s-12); padding-bottom: var(--s-13); }
+.quiz h1 { font-size: var(--t-h1-page); margin-bottom: var(--s-5); }
+.panel { margin-top: var(--s-9); padding: var(--s-8); background: var(--card); border: var(--bw) solid var(--line); border-radius: var(--r-m); font-family: var(--sans); font-size: var(--t-panel); line-height: var(--lh-ui); }
 .panel[hidden] { display: none; }
-.panel h2 { margin: 0; font-size: 24px; }
-.panel .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.panel h2 { margin: 0; font-size: var(--t-figure); font-family: var(--sans); font-weight: var(--w-heavy); }
+.panel .top { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-5); margin-bottom: var(--s-3); }
 .panel button.btn { cursor: pointer; font-family: inherit; }
 .panel button.btn:disabled { opacity: .45; cursor: default; border-color: var(--line); }
-button:focus-visible { outline: 3px solid var(--accent2); outline-offset: 3px; }
+button:focus-visible { outline: var(--bw-3) solid var(--accent2); outline-offset: var(--bw-3); }
 
-.bar { height: 6px; background: #252b27; border-radius: 3px; overflow: hidden; margin: 12px 0 18px; }
+.bar { height: var(--s-3); background: var(--line); border-radius: var(--r-s); overflow: hidden; margin: var(--s-5) 0 var(--s-7); }
 .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
 
-.pair { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 14px 0; max-width: 620px; }
-.pick { position: relative; padding: 0; border: 3px solid transparent; border-radius: 10px; background: #000; cursor: pointer; overflow: hidden; line-height: 0; }
+.pair { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-6); margin: var(--s-5) 0; max-width: 620px; }
+.pick { position: relative; padding: 0; border: var(--bw-3) solid transparent; border-radius: var(--r-m); background: var(--stage); cursor: pointer; overflow: hidden; line-height: 0; }
 .pick img { width: 100%; aspect-ratio: 1; object-fit: cover; visibility: hidden; }
 .pick.lit img, .pick.shown img { visibility: visible; }
-.pick .ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 600 15px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: #5d645e; }
+.pick .ph { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: var(--w-strong) var(--t-ui) var(--mono); color: var(--stage-mute); }
 .pick.lit .ph, .pick.shown .ph { display: none; }
-.count { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 700 clamp(72px, 16vw, 140px)/1 var(--sans); color: var(--accent); pointer-events: none; }
+/* The number lies over two dark pictures and the light gap between them: it brings its own dark ground. */
+.count { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 0 .14em; border-radius: var(--r-m); background: var(--stage); font: var(--w-heavy) var(--t-count)/1 var(--sans); color: var(--on-stage); pointer-events: none; }
+.count:empty { display: none; }
 .pick:hover:not(:disabled) { border-color: var(--accent); }
 .pick.lit { border-color: transparent; }
 .pick:disabled { cursor: default; }
 .pick.right { border-color: var(--accent2); }
 .pick.wrong { border-color: var(--warn); }
-.tag { position: absolute; left: 8px; top: 8px; padding: 2px 9px; font: 600 13px/1.5 var(--mono); border-radius: 4px; color: #fff; display: none; }
+/* style.css has a .tag and a .pair of its own (the status tables, the captions under a picture): what they set is taken back here. */
+.tag { position: absolute; left: var(--s-4); top: var(--s-4); max-width: calc(100% - 2 * var(--s-4)); padding: var(--s-1) var(--s-4); font: var(--w-strong) var(--t-tiny)/var(--lh-ui) var(--mono); border-radius: var(--r-s); color: var(--on-accent); white-space: normal; display: none; }
+.pair .pick .tag { text-align: left; }
 .pick.shown .tag { display: block; }
-.tag.photo { background: #005adc; }
-.tag.gen { background: #c9431c; }
-.verdict { min-height: 1.7em; font-size: 18px; margin: 8px 0 10px; }
+.tag.photo { background: var(--accent); }
+.tag.gen { background: var(--warn); }
+.verdict { min-height: 1.7em; font-size: var(--t-body); margin: var(--s-4) 0; }
 .verdict.ok { color: var(--accent2); }
 .verdict.no { color: var(--warn); }
 
 #qScore { color: var(--accent); }
-.review { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin: 22px 0; }
-.review figure { margin: 0; padding: 8px; border: 2px solid var(--line); border-radius: 10px; background: #12161420; }
+.review { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--s-5); margin: var(--s-8) 0; }
+.review figure { margin: 0; padding: var(--s-4); border: var(--bw-2) solid var(--line); border-radius: var(--r-m); background: var(--bg2); }
 .review figure.right { border-color: var(--accent2); }
 .review figure.wrong { border-color: var(--warn); }
-.review .two { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.review .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
 .review .two span { position: relative; display: block; line-height: 0; }
-.review img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
-.review .two b { position: absolute; left: 3px; top: 3px; padding: 0 5px; font: 600 10px/1.6 var(--mono); border-radius: 3px; color: #fff; }
-.review .two b.photo { background: #005adc; }
-.review .two b.gen { background: #c9431c; }
-.review figcaption { margin-top: 6px; font: 12px var(--mono); color: var(--mute); display: flex; justify-content: space-between; }
+.review img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-s); }
+.review .two b { position: absolute; left: var(--s-2); top: var(--s-2); padding: 0 var(--s-2); font: var(--w-strong) var(--t-micro)/var(--lh-text) var(--mono); border-radius: var(--r-s); color: var(--on-accent); }
+.review .two b.photo { background: var(--accent); }
+.review .two b.gen { background: var(--warn); }
+.review figcaption { margin-top: var(--s-3); font: var(--t-micro) var(--sans); color: var(--mute); display: flex; justify-content: space-between; }
 
-@media (max-width: 520px) { .pair { gap: 8px; } .panel { padding: 16px; } }
+@media (max-width: 520px) { .pair { gap: var(--s-4); } .panel { padding: var(--s-6); } }
 @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 [hidden] { display: none !important; }
 
-.dur { border: 0; padding: 0; margin: 4px 0 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.dur legend { padding: 0; margin-bottom: 8px; color: var(--mute); }
+.dur { border: 0; padding: 0; margin: var(--s-2) 0 var(--s-4); display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: center; }
+.dur legend { padding: 0; margin-bottom: var(--s-4); color: var(--mute); font-family: var(--sans); font-size: var(--t-panel); }
 .dur label { position: relative; }
 .dur input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
-.dur span { display: inline-block; min-width: 64px; text-align: center; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; font: 600 15px var(--mono); color: var(--ink); background: #12161420; }
-.dur input:checked + span { background: var(--accent); border-color: var(--accent); color: #1a1209; }
-.dur input:focus-visible + span { outline: 3px solid var(--accent2); outline-offset: 3px; }
+.dur span { display: inline-block; min-width: var(--s-12); text-align: center; padding: var(--s-4) var(--s-5); border: var(--bw) solid var(--line); border-radius: var(--r-s); font: var(--w-strong) var(--t-ui) var(--sans); color: var(--ink); background: var(--card); }
+.dur input:checked + span { background: var(--ink); border-color: var(--ink); color: var(--on-accent); }
+.dur input:focus-visible + span { outline: var(--bw-3) solid var(--accent2); outline-offset: var(--bw-3); }
 .dur input:hover:not(:checked) + span { border-color: var(--accent); }
