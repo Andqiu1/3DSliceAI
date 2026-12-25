@@ -9,12 +9,22 @@ venv/
 # What training and rendering write. Trained models that are used live in models/ and are tracked.
 /runs/
 /outputs/
+/out/
 /checkpoints/
 
 # Compiled tests of the village
 unreal/Village/Tests/*.exe
 unreal/Village/Tests/*.obj
 unreal/Village/Tests/*.o
+unreal/Village/Tests/*_test
+unreal/Village/Tests/golem_view
+unreal/Village/Tests/*.txt
+unreal/Village/Tests/*.ppm
+unreal/Village/Tests/*.bin
+unreal/Village/Tests/*.png
+unreal/Village/Tests/*.jpg
+unreal/Village/Tests/*.pdb
+unreal/Village/Tests/*.ilk
 
 # Local settings, keys, system files
 .claude/

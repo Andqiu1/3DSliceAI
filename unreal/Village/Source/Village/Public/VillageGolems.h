@@ -74,9 +74,6 @@ public:
 	village::V2 FeltAt;
 	double FeltWay = 0.0;
 	bool bFeels = false;
-	/** For tests: how far the feet that stand have slid, in cm, and in how many frames one stood. */
-	double Slid = 0.0;
-	int32 Stood = 0;
 	/** For tests: ms that all of them have taken together. */
 	static double Spent;
 	static double SpentJoints;
@@ -93,8 +90,6 @@ private:
 	village::GolemRig Rig;                      // its joints and how they move
 	village::RigInput Sensed;
 	double EyeHigh = 0.0, Clock = 0.0, Behind = 0.0, Floored = 0.0;
-	village::V3 WasSole[2];
-	bool bWasDown[2] = {};
 	village::RigInput Senses() const;
 	/** What the other thread makes: the parts, and the triangles for the graphics card. */
 	struct FMade { village::GolemBody Body; FVillageMeshPtr Skin[2][village::NumLimbs], Paint[2][village::NumLimbs], Eyes, Tool; };
@@ -151,6 +146,8 @@ public:
 	/** What workers have brought in since this was last asked, by stuff. */
 	bool TakeEarned(TArray<TPair<village::Stock, double>>& Out);
 	int32 NumGolems() const { return Golems.Num(); }
+	/** With those that are still on their way into the world: what the most there can be is counted against. */
+	int32 NumAll() const { return Golems.Num() + Waiting.Num(); }
 	int32 NumOf(village::Stock S, bool bWorker) const;
 	AVillageGolem* Golem(int32 I) const { return Golems.IsValidIndex(I) ? Golems[I].Get() : nullptr; }
 	/** The golem someone looks at, and what there is to say about it. */
@@ -186,9 +183,9 @@ public:
 	double ThoughtMost = 0.0, ThoughtSum = 0.0;
 	int32 Thoughts = 0;
 	double Spent = 0.0;
-	/** For tests: asleep, they and all that moves them stand still. */
 	/** What they have done so far, in words. */
 	FString Deeds() const;
+	/** For tests: asleep, they and all that moves them stand still. */
 	void Rouse(bool bAwake, bool bSeen, bool bLives = true, bool bJoints = true);
 	bool bNoLives = false, bNoJoints = false;
 	const village::GolemYard& GetYard() const { return Yard; }

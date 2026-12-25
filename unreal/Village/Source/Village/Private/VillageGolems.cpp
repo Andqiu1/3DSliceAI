@@ -318,11 +318,6 @@ void AVillageGolem::Show()
 	Ground->SetRelativeLocation_Direct(At(In.p));
 	Ground->SetRelativeRotation_Direct(FRotator(0.0, FMath::RadiansToDegrees(In.yaw), 0.0));
 	Ground->UpdateComponentToWorld();
-	for (int32 I = 0; I < 2; ++I)
-	{
-		if (P.footDown[I] && bWasDown[I]) { Slid += (P.sole[I] - WasSole[I]).length(); ++Stood; }
-		bWasDown[I] = P.footDown[I]; WasSole[I] = P.sole[I];
-	}
 }
 
 // ---- Their keeper ----------------------------------------------------------------------------------------------------------

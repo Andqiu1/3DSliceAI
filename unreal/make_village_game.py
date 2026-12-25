@@ -9,11 +9,11 @@ A game for Windows is made on Windows, a game for the Mac on a Mac: Unreal canno
 
 It works in a folder of its own, VillageBuild in your home folder (--work names another), and does six steps:
   project   a small Unreal project with the village's code in it
-  data      the networks and the photographed stones, written from this repository
+  data      the networks, the photographed stones, the hands and the golems' minds, written from this repository
   build     compiles the code for the Unreal editor
-  setup     makes the materials and the level, in an editor without a window
+  setup     makes the materials and the level, then the golems' materials, in an editor without a window
   package   compiles the game and packs it
-  finish    adds a page on how to play, and on Windows a file to start it with
+  finish    checks that the game has its data, adds a page on how to play, and on Windows a file to start it with
 The first time takes long, since Unreal prepares every shader.  Later runs only do what has changed.  Name steps to do
 only those:  python unreal/make_village_game.py setup package finish
 

@@ -14,6 +14,8 @@ They stay in one folder because several import each other and the tests and Unre
 | `train_solid.py` | Train a 3D solid texture from a material's 2D maps, with no 3D data |
 | `fit_code.py` | Fit one texture's code with the universal generator frozen, starting from the encoder's guess |
 | `fit_texture.py` | Add a new texture to a trained shared model by fitting only its code (generator frozen) |
+| `train_refine.py` | Train the clean-up network on top of the exemplar patches (texsynth.refine) for regular and semi-regular textures |
+| `fit_texture_kind.py` | Fit the regular / irregular detector (texsynth.texture_kind) on the labels in assets/texture_kind.json; pass `--out models/texture_kind/texture_kind.pt`, where `extend_auto.py` reads it |
 | `make_fracture_maps.py` | Simulate how each material breaks, and save the break as a new map aligned with its photo |
 | `train_fracture.py` | Train the fracture network: a network that predicts how a slab of stone breaks |
 | `train_fracture_fast.py` | Train small, fast fracture networks that copy a big one: one for whole faces, one for quick previews |
@@ -32,6 +34,7 @@ They stay in one folder because several import each other and the tests and Unre
 | `render.py` | Render any region of the infinite texture from a trained model |
 | `render_maps.py` | Diffuse, displacement and normal maps of any region, for a trained texture or for ANY photo (encoded on the fly) |
 | `extend_texture.py` | Extend a texture photo to any region by copying patches of it on a hashed grid (texsynth.patches) |
+| `extend_auto.py` | Extend any texture photo, choosing the extender by the kind of texture: patches with the clean-up network for regular ones, patches alone or the universal generator for irregular ones |
 | `slice_demo.py` | Cut an object with a plane and export the exposed face for both halves |
 | `cut_object.py` | Make an object, cut it several times with a saw or a hammer, and export every piece |
 
@@ -46,6 +49,8 @@ They stay in one folder because several import each other and the tests and Unre
 | `scale_check.py` | Do generated textures have the same feature size as their exemplars? |
 | `estimate_pitch.py` | Estimate the pitch of regular structure for every exemplar, and draw overlays to check it by eye |
 | `pitch_check.py` | Does a model reproduce the regular structure (brick courses, tile joints, plank edges) of its exemplar? |
+| `realism_check.py` | How easily a small network tells a model's output from the photo: a check that shares nothing with the training loss |
+| `bump_check.py` | How noisy or bumpy renders are against their photo: the energy of the luminance in two detail bands |
 | `compare_breaks.py` | Compare our broken stone faces with 3D scans of real ones |
 | `contact_sheets.py` | Contact sheets: for every texture with a height map, the original and its normals next to the generated texture and its normals |
 | `time_village_networks.py` | The village game's two networks on the processor and on a graphics card: how long they take, and whether both give the same |
@@ -54,7 +59,7 @@ They stay in one folder because several import each other and the tests and Unre
 
 | Script | What it does |
 |---|---|
-| `export_web.py` | Export a trained shared model for the in-browser demo (pages/universal.js) |
+| `export_web.py` | Export a trained shared model for the in-browser demo (pages/assets/universal.js) |
 | `export_block.py` | Generate a block of a trained solid texture for the cutting demo on the page |
 | `export_fracture_web.py` | Export the fracture network for the page's cutting demo (pages/assets/fracture.js) |
 | `export_cracks_web.py` | Export the crack network for the page's cutting demo (pages/assets/cracks.js) |

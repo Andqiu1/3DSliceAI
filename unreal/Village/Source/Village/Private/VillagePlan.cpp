@@ -19,6 +19,8 @@ namespace village
 		constexpr double LaneCell = 200.0;
 		const V3 Up{ 0, 0, 1 };
 		// An office block: columns in a grid of bays, a beam between every two of them at each floor, and storeys of one height.
+		// The same numbers are typed again in AVillageActor::GetInside (Bay, and 24 for half a Column), Tests/office_test.cpp
+		// (Bay, Storey) and Tests/office_map.py (Storey): change them together.
 		constexpr double Bay = 480, Column = 48, Storey = 340, BeamDeep = 40, SlabThick = 16;
 
 		double clamp(double v, double a, double b) { return v < a ? a : v > b ? b : v; }

@@ -155,9 +155,7 @@ TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> FVillageTextures::Load(FString
 	ReadPairs(Root, TEXT("stages"), T->Stages);
 	for (const TSharedPtr<FJsonValue>& V : Root->GetArrayField(TEXT("materials")))
 	{
-		FMaterialDef M = ReadDef(V->AsObject());
-		T->EmbedDim = M.Code.Num();
-		T->Materials.Add(MoveTemp(M));
+		T->Materials.Add(ReadDef(V->AsObject()));
 	}
 	T->Stamp = FCrc::StrCrc32(*Text);
 	T->ReadPhotos();

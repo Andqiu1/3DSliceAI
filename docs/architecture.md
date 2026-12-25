@@ -26,7 +26,7 @@ Everything starts in Python: networks are defined in `src/texsynth`, trained by 
 |---|---|---|
 | Endless textures | world seed + pixel position | colour, height, normals of any region |
 | Objects that are cut | object seed + list of cuts | every piece and every face, computed again on demand |
-| The village | village seed | land, lanes, houses, furniture, plants, every texture |
+| The village and the office park | kind of place + seed | land, lanes or streets, houses or blocks, furniture, plants, every texture |
 
 ## The Python package
 
@@ -34,7 +34,7 @@ Everything starts in Python: networks are defined in `src/texsynth`, trained by 
 
 `noise.py` hashes 64-bit positions → `model.py` (`Generator`, only convolutions without padding) → `region.py` (`generate_region`: noise for the region and a margin as wide as the network can see, run, crop) → `maps.py` and `normals.py` (normals are always computed from the height, never learned).
 
-`encoder.py` turns a photo into the code that tells the generator which texture to make; `fit.py` improves that code. `pitch.py` measures courses of bricks and the like, so that the hashed lattice has the same spacing. `patches.py` is another way, without a network: it copies pieces of the photo.
+`encoder.py` turns a photo into the code that tells the generator which texture to make; `fit.py` improves that code. `pitch.py` measures courses of bricks and the like, so that the hashed lattice has the same spacing. `patches.py` is another way, without a network: it copies pieces of the photo. `refine.py` is a small clean-up network on top of the patches, trained against the patch discriminators of `adversarial.py`. `texture_kind.py` tells regular photos from irregular ones, and `scripts/extend_auto.py` extends them differently: the patches with the clean-up network for regular ones, the patches alone (or the universal generator) for irregular ones. `tiling.py` and `layout_detect.py` describe and find the layout of a regular texture (bricks in any bond, herringbone, basketweave) for the lattice inputs of `noise.py`; `flow.py` gives irregular textures a direction, lines and bands.
 
 Rules that must hold (tests: `test_seam`, `test_noise`, `test_maps`):
 - An output pixel depends only on noise within a fixed distance. So no normalization, no attention, no global pooling.
@@ -61,6 +61,8 @@ A blow on something thin, a wall, a roof or a floor, uses a third: `panelnet.py`
 | `models/shared_7tex` | `train.py` | page, block demo |
 | `models/fracture_net` | `train_fracture.py` | block demos (page and Unreal) |
 | `models/crack_net` | `train_cracks.py` | block demos |
+| `models/refine` | `train_refine.py` | `scripts/extend_auto.py`, for regular and semi-regular photos |
+| `models/texture_kind` | `fit_texture_kind.py` | `scripts/extend_auto.py`: which extender a photo goes to |
 | `models/village/textures.pt` | `train_village.py` | village, SDK, "Real or game?" page |
 | `models/village/town.pt` | `train_village.py --names town` | the office park's 17 materials |
 | `models/village/panel.pt` | `train_panel.py` | village, SDK |
@@ -90,8 +92,9 @@ Four plugins for Unreal 5.9:
 ```mermaid
 flowchart TB
   subgraph Engine["With Unreal"]
-    Game["VillageGame<br>keys, hands, screen, menus"]
-    Tour["VillageTour<br>the game plays itself: tests"]
+    Game["VillageGame<br>keys, hands, which screen is up"]
+    Screens["VillageScreens, VillageLook<br>menu, sheets, bank, what is drawn while one plays"]
+    Tour["VillageTour, VillageDeeds<br>the game plays itself: tests"]
     Rush["VillageRush<br>the wrecking day: jobs, levels, points"]
     Keeper["VillageGolems<br>bank, golems in the world, saving"]
     Actor["VillageActor<br>the village, loose pieces, built parts, jobs"]
@@ -106,6 +109,7 @@ flowchart TB
   end
   Game --> Keeper --> Actor
   Game --> Rush --> Keeper & Actor
+  Screens --> Game & Rush
   Tour --> Game
   Game --> Actor
   Actor --> Tex & Mesh
@@ -167,7 +171,7 @@ Change both sides together.
 |---|---|---|
 | `golems.py`, `golem_body.py` | `VillageGolemMind.cpp` | `tests/test_golems.py` |
 | `tile.py` | `VillageTextures.cpp` | console command `Village.SelfTest` |
-| units in `tile.py` and `export_village_photos.py` | `stuffOf` in `VillagePlan.cpp` | `tests/test_materials.py` |
+| units in `tile.py` and `export_village_photos.py` | `stuffOf` in `VillageBreak.cpp` | `tests/test_materials.py` |
 | `noise.py`, `region.py`, `maps.py` | `InfiniteTexture` plugin | console command `InfiniteTexture.SelfTest` |
 | `cracks.py` | `pages/assets/cracks.js` | `tests/test_cracks.py` (needs Node) |
 | `cracks.py`, `fracnet.py`, `toughness.py` | `SliceSim` plugin | no automatic check |
@@ -197,10 +201,11 @@ There is no automatic run on GitHub: run them before pushing.
 
 | I want to... | Look in |
 |---|---|
-| add a material to the village | `VillagePlan` (`stuffOf`), `tile.py` (`UNITS`), then `tests/test_materials.py` |
+| add a material to the village | `enum Material` in `VillagePlan.h` (its name in `nameOf`, `VillagePlan.cpp`), `stuffOf` in `VillageBreak.cpp`, `stockOf` in `VillageGolemBody.cpp` (its account in the bank), `UNITS` in `tile.py`, `MATERIALS` in `scripts/train_village.py`, `RELIEF` in `scripts/export_unreal_village.py`, then `tests/test_materials.py` |
 | change how something breaks | `VillageBreak.cpp`, and `panel.py` + `train_panel.py` if the network should learn it |
-| add a key or something on the screen | `VillageGame.cpp` (`PlayerTick`, `DrawHUD`) |
-| add a test that plays the game | a deed in `VillageTour.cpp` (`DeedsTick`) |
+| add a key | `VillageGame.cpp` (`PlayerTick`), and its line in the menu's table of keys (`MakeMenu` in `VillageScreens.cpp`), in `HOW` in `unreal/make_village_game.py` (the game's `How to play.txt`) and in the table of keys in `unreal/Village/README.md` |
+| change a menu, a sheet, the bank or what is drawn while one plays | `VillageScreens.cpp` (`DrawHUD` for the playing screen), and `FVillageRush::Draw` for the day's clock, jobs and gifts. The colours, type sizes and distances that screens share are in `VillageLook.h`: put there what two screens use |
+| add a test that plays the game | a deed in `VillageDeeds.cpp` (`DeedsTick`) |
 | change the wrecking day | `VillageRush.cpp`; its numbers are in [wrecking-day.md](wrecking-day.md) |
 | add a part one can build | the table `Shapes` in `VillageActor.cpp` |
 | change what golems do | what they perceive (`VillageGolems.cpp`), or their lessons and rewards (`golem_guide.py`, `golems.py`) and train |

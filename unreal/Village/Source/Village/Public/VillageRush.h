@@ -1,6 +1,7 @@
 // The wrecking day: a game of ten minutes in the village.  Destruction starts small and grows, from a light hammer to a boulder out of the
 // sky, and there are always more jobs open than one person can do, each with its own clock: one has to choose.
-// The rules only; keys and menus are in VillageGame.cpp.  docs/wrecking-day.md says how it plays.
+// The rules, and the day's part of the playing screen (Draw); keys are in VillageGame.cpp, menus and sheets in VillageScreens.cpp.
+// docs/wrecking-day.md says how it plays.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -70,6 +71,10 @@ public:
 	bool Offer(EJob Kind);                                      // a new job of this kind, if the village has a place for it
 
 	void Draw(AVillageHUD& On, float W, float H, float S) const;
+	/** There is powder, or the level at which it comes by itself: its line on the screen is taken. */
+	bool HasPowder() const { return Crates > 0 || Level >= 3; }
+	/** A weight as it is read at a glance: kilograms, and tonnes from ten of them on (a block of offices weighs a thousand). */
+	static FString Weight(double Kg);
 
 	double Left = Whole, Points = 0.0;
 	int32 Level = 1, Crates = 0, Won = 0, Missed = 0, Chain = 0, Blasts = 0;

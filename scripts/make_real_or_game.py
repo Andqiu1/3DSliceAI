@@ -32,6 +32,7 @@ from PIL import Image
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from export_village_photos import linear, srgb  # noqa: E402
 OUT = os.path.join(ROOT, "pages", "assets", "real")
 SIZE, WIDE = 480, 125.0                                                          # pixels and centimetres of a picture
 # material -> scans (file, its width in cm, depth of its relief in cm), views of the game (name, centres of the pieces in shares of the picture)
@@ -52,15 +53,6 @@ LIVE = [("brick", "model_village", "random_bricks_thick", POLY + "random_bricks_
         ("soil", "model_village", "soil", "assets/soil", None, True), ("trail", "model_village", "trail", "assets/trail", None, True), ("pine", "model_village", "pine", "assets/pine", None, False),
         ("marble", "model_height", "marble", "assets/marble", 7, True), ("wood board", "model_height", "osb", "assets/osb", 4, True)]
 VIEW, FAR = 82.0, 210.0                                                          # degrees across and centimetres to the wall, in -VillageFaces
-
-def linear(c):
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-
-
-def srgb(c):
-    c = np.clip(c, 0, 1)
-    return np.where(c <= 0.0031308, 12.92 * c, 1.055 * c ** (1 / 2.4) - 0.055)
-
 
 def load(name):
     for end in (".png", ".jpg"):

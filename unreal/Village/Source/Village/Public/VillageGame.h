@@ -1,12 +1,7 @@
 // Walking about the village, with a hammer, a pickaxe and an axe.
-//   W A S D walk   Space jumps   Shift runs   Ctrl or C crouches   the mouse looks around
-//   left click  a blow with the tool in hand (held: blow after blow)     right click  a heavy one, slower
-//   1 hammer  2 pickaxe  3 axe  4 hands, or the wheel.  With the hands: left click picks a loose piece up or puts it down,
-//   opens and shuts doors, pulls loose bricks out of walls and takes boards off; right click pushes, or throws what is held
-//   F  takes a loose thing into the bank, for four fifths of its weight (held: one after another)
-//   B  the bank: 100 kg of one stuff make a golem, 500 kg a worker (VillageGolems.h)     G  the golems come along, or stay where they are
-//   With the hands on a golem: left click picks it up, right click pushes it; F while it is held turns it back into what it cost
-//   E or Esc  the menu: a village from a seed of your own or a random one, the mouse's speed, the graphics
+//   The keys are listed where the game shows them: the table under "Keys" in the menu (MakeMenu in VillageScreens.cpp).
+//   The repository's unreal/Village/README.md has the same list with more words ("Keys"), and HOW in
+//   unreal/make_village_game.py becomes the game's "How to play.txt": change the three together.
 // With -VillageTour on the command line the game plays itself: it goes from house to house, breaks walls with every tool,
 // saves pictures and writes the frame times to the log (for tests, and for measuring a packaged game).  With -VillageDeeds
 // too it fells trees, breaks fences, floors and roofs, uses its hands, and is put into walls and under falling stones.
@@ -104,8 +99,13 @@ public:
 	struct FGlint { FVector At = FVector::ZeroVector; float Bright = 0.0f, Size = 1.0f, Turn = 0.0f; };
 	const FGlint& GetHeadGlint() const { return HeadGlint; }
 	const FGlint& GetBlowGlint() const { return BlowGlint; }
-	/** What the hands can do with the thing in the middle of the screen, in words; empty with a tool in hand. */
+	/** What is in the middle of the screen, in words, where that needs saying; in the colour of what cannot be done if it tells why not. */
 	const FString& GetHint() const { return Hint; }
+	bool IsHintBad() const { return bHintBad; }
+	/** What the keys do with it, and what they do in the state one is in (building, carrying): "Key|what;Key|what", as VillageLook.h draws it. */
+	const FString& GetHintKeys() const { return HintKeys; }
+	const FString& GetStateKeys() const { return StateKeys; }
+	FString HintInWords() const;
 	/** Two ways to play: the free village as ever, or a wrecking day in it, with jobs and a clock (VillageRush.h).  Either begins with a whole village. */
 	UFUNCTION(BlueprintCallable, Category = "Village") void PlayRush(int64 Seed);
 	UFUNCTION(BlueprintCallable, Category = "Village") void PlayRushIn(EVillagePlace Kind, int64 Seed);
@@ -138,7 +138,6 @@ private:
 	void Note(const FString& Text, const FLinearColor& Color);
 	void TellGolems();
 	bool MakeGolem(village::Stock Of, bool bWorker);
-	// Building, with bare hands: what, of which stuff, how far turned, and where it would stand now.
 	// The wrecking day.  The menu shows one of four faces.
 	enum class EFace : uint8 { Menu, Modes, Over, Places };
 	EFace Face = EFace::Menu;
@@ -156,6 +155,7 @@ private:
 	TSharedRef<SWidget> MakePlaces();
 	static bool ReadPlace(const FString& Text, EVillagePlace& Out);       // "village", "offices": as on the command line
 	void EndRush();
+	// Building, with bare hands: what, of which stuff, how far turned, and where it would stand now.
 	int32 BuildShape = 2, BuildStock = 0, BuildTurn = 0;
 	bool bBuilding = false, bBuildFits = false;
 	FTransform BuildAt;
@@ -181,7 +181,8 @@ private:
 	village::HandScan Scan;
 	struct FHand { FVector At = FVector(40.0, 16.0, -34.0); FRotator Turn = FRotator::ZeroRotator; double Share[village::HandScan::Poses] = { 0.0, 1.0, 0.0, 0.0 }; bool bDrawn = false; };
 	FHand Hands[2];
-	FString Hint;
+	FString Hint, HintKeys, StateKeys;
+	bool bHintBad = false;
 	double GripClock = 0.0, PushedAt = -9.0, TookAt = -9.0, HeldHalf = 0.2;
 	bool bCanGrip = false;
 	void UseHands(const FVector& Eyes, const FVector& Way);

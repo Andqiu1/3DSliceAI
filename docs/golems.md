@@ -6,7 +6,7 @@ What you break in the village can be picked up, banked by weight, and turned int
 
 1. Break something. Look at a loose piece and press **F** (or hold F to take one after another). It works with any tool in hand, and with a piece you are carrying.
 2. The piece goes into the bank for four fifths of its weight: a stone of 50 kg gives 40 kg. A piece above 120 kg has to be broken smaller first. Earth is worth nothing.
-3. The bank keeps eleven accounts, one for each stuff: old, red and white brick, sandstone, field stone, grey stone, slate, clay tile, plaster, timber and rotten wood. A piece counts as plaster if most of what one sees of it is still plastered, and otherwise as what is under it. **B** opens it.
+3. The bank keeps eleven accounts, one for each stuff: old, red and white brick, sandstone, field stone, grey stone, slate, clay tile, plaster, timber and rotten wood. A piece counts as plaster if most of what one sees of it is still plastered, and otherwise as what is under it. An office park has no accounts of its own: concrete, paving, terrazzo and floor tiles count as grey stone, its plaster as plaster, laminate and veneer as timber. Asphalt, carpet, linoleum, leather, sheet metal and glass are worth nothing, and F clears them away (`stockOf` in `VillageGolemBody.cpp`). **B** opens it.
 4. **100 kg** of one stuff make a golem of it, **500 kg** a worker. Its parts lie on the ground for a moment and then put themselves together.
 5. Golems come along with you. **G** tells them to stay about where you stand, and G again to come along.
 6. With empty hands (**4**), a left click picks a golem up and puts it down again, and a right click throws it, or pushes one that stands. **F** while you hold one turns it back into **all** that it cost, 100 or 500 kg.
@@ -29,7 +29,7 @@ They wear a red neckerchief and a belt with a pouch. Breaking is worked out for 
 
 ## How they look
 
-`VillageGolemBody.cpp` lays each golem of single stones, bricks, slates, tiles or boards, in the village's own textures, so a golem of red brick shows the same bricks as a red brick wall. A number (its salt) moves every stone a little and knocks off other corners, so no two are alike. What is not of that stuff (iron, brass, leather, cloth, rope, leaves, moss, mushrooms, tools) is textured too: each such part takes one of sixteen squares of `unreal/Village/Art/golem_paint.png`, which `scripts/make_golem_paint.py` draws, with its own colour, slope and roughness. The eyes are cut glass and shine.
+`VillageGolemBody.cpp` lays each golem of single stones, bricks, slates, tiles or boards, in the village's own textures, so a golem of red brick shows the same bricks as a red brick wall. A number (its salt) moves every stone a little and knocks off other corners, so no two are alike. What is not of that stuff (iron, brass, leather, cloth, rope, leaves, moss, mushrooms, tools) is textured too: each such part takes one of sixteen squares of `unreal/Village/Art/golem_paint.png`, which `scripts/make_golem_paint.py` draws, with its own colour, slope and roughness. The eyes are cut glass and shine. `unreal/setup_golems.py` makes the two materials, `M_GolemPaint` and `M_GolemEyes`.
 
 | Stuff | What it looks like |
 |---|---|
@@ -98,10 +98,10 @@ Golems are made on another thread. Twenty of them, the most there can be, are th
 ## Train them again
 
 ```
-python scripts/train_golem_body.py --out models/golem_body --minutes 8 --device gpu
-python scripts/train_golems.py --body models/golem_body/body.pt --out models/golems --minutes 170 --teach 60 --device gpu
+python scripts/train_golem_body.py --out runs/golem_body --minutes 8 --device gpu
+python scripts/train_golems.py --body runs/golem_body/body.pt --out runs/golems --minutes 170 --teach 60 --device gpu
 ```
 
-They write `golembody.bin` and `golems.bin`, which go to `models/village/`; `scripts/export_unreal_village.py` brings them into the game. `report.json` says how often each kind did what. To go on from what there is: `--init models/golems/minds.pt --lead 0 --teach 0 --anchor 0.4 --anchor-end 0.35`. The numbers in the log are those of golems that try things out; what they do when they mean it is better, and has to be measured apart.
+They write `golembody.bin` and `golems.bin`, which are then copied to `models/village/`; `scripts/export_unreal_village.py` brings them into the game. `body.pt` and `minds.pt`, which training itself reads, are not in the repository, so training again starts with the first command and replaces both files in `models/village/` together. `report.json` says how often each kind did what. To go on from a run of your own: `--init runs/golems/minds.pt --lead 0 --teach 0 --anchor 0.4 --anchor-end 0.35`. The numbers in the log are those of golems that try things out; what they do when they mean it is better, and has to be measured apart.
 
 The rules exist twice: in Python for the training and in `VillageGolemMind.cpp` for the game. Change both together. `python -m pytest tests/test_golems.py` compiles the C++, compares the two step by step, and lets the trained ones live together for ten minutes. A change of the body's movements needs the body network trained again, and then the minds, since they fight and lift with it.

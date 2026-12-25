@@ -31,7 +31,6 @@ import numpy as np
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(ROOT, "src"))
-sys.path.insert(0, os.path.join(ROOT, "scripts"))
 PART = 512
 
 # How far the surface stands out, in pixels of the tile for a height of 1: what its shading is worked out from.
@@ -80,7 +79,6 @@ def main():
     def generator(source, stem, first, test, like):
         """Writes <stem>.onnx and <stem>.json from a checkpoint, and `test` for the self-test.  `first`: the slice of its first material
         in the game's arrays.  `like`: the sizes and offsets another generator was written with, which the game reads once for both."""
-        import export_unreal_texture as shared
         model, codes, _ = checkpoint.load(source)
         lattices = checkpoint.load_lattice_params(source)
         cfg = model.cfg

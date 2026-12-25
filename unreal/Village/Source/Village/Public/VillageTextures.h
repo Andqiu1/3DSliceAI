@@ -1,5 +1,5 @@
-// The village's 22 materials, made from its seed, and the network that breaks things.  The texture network makes 18 of them;
-// the four others are real photographs of old walls and roofs, whose stones are laid anew for every seed (Lay).
+// The village's 22 materials, made from its seed, and the network that breaks things.  The texture network makes 12 of them;
+// the ten others (all brick and stone walls, and the slates) are laid from five photographs, stone by stone, anew for every seed (Lay).
 //
 // Every material is one tile of 1024 x 1024 pixels that repeats without a seam (src/texsynth/tile.py: the hashed noise
 // and the joints repeat after 1024 pixels).  All of them sit in two texture arrays, colour with height (DXT5) and
@@ -114,7 +114,7 @@ private:
 	TMap<int32, FPhoto> Photos;
 	void ReadPhotos();
 	void Lay(const FPhoto& P, uint64 Seed, TArray<float>& Maps) const;
-	int32 Part = 512, Period = 1024, Stride = 4, NoiseCh = 16, NoiseStages = 8, Start = 0, Count = 0, EmbedDim = 0;
+	int32 Part = 512, Period = 1024, Stride = 4, NoiseCh = 16, NoiseStages = 8, Start = 0, Count = 0;
 	double ShiftU = 0.37, ShiftV = 0.61;
 	uint32 Stamp = 0;                          // tells which model made kept textures
 	uint32 TownStamp = 0;                      // the same for the slices after the village's

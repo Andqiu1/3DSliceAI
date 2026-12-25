@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "VillageGame.h"
 #include "VillageGolems.h"
+#include "VillageLook.h"
 #include "VillageMesh.h"
 
 using namespace village;
@@ -13,12 +14,6 @@ namespace
 {
 	/** The step in which a weight is written: a kilogram, from ten tonnes on a tenth of a tonne, from a hundred a whole one. */
 	double WeightStep(double Kg) { return Kg < 10000.0 ? 1.0 : Kg < 100000.0 ? 100.0 : 1000.0; }
-	/** A weight as it is read at a glance: kilograms, and tonnes from ten of them on (a block of offices weighs a thousand). */
-	FString Weight(double Kg)
-	{
-		if (Kg < 10000.0) return FString::Printf(TEXT("%.0f kg"), Kg);
-		return Kg < 100000.0 ? FString::Printf(TEXT("%.1f t"), Kg / 1000.0) : FString::Printf(TEXT("%.0f t"), Kg / 1000.0);
-	}
 	/** How far of how much, both in the unit of the whole.  What is done is never rounded up: it reads "200 of 200 t" only when it
 	    is so.  For that the whole has to be a number of its steps, as the levels are and as a job's weight is made to be. */
 	FString WeightOf(double Done, double Whole)
@@ -27,6 +22,12 @@ namespace
 		if (Whole < 10000.0) return FString::Printf(TEXT("%.0f of %.0f kg"), Down, Whole);
 		return Whole < 100000.0 ? FString::Printf(TEXT("%.1f of %.1f t"), Down / 1000.0, Whole / 1000.0) : FString::Printf(TEXT("%.0f of %.0f t"), Down / 1000.0, Whole / 1000.0);
 	}
+}
+
+FString FVillageRush::Weight(double Kg)
+{
+	if (Kg < 10000.0) return FString::Printf(TEXT("%.0f kg"), Kg);
+	return Kg < 100000.0 ? FString::Printf(TEXT("%.1f t"), Kg / 1000.0) : FString::Printf(TEXT("%.0f t"), Kg / 1000.0);
 }
 
 const FVillageRush::FNumbers& FVillageRush::NumbersOf(EVillagePlace Of)
@@ -138,8 +139,9 @@ void FVillageRush::Close(FJob& J, bool bWon)
 	Left += More;
 	// What was built for a job stays: it cannot be taken back for its weight.
 	if (J.Kind == EJob::Raise && Village.IsValid()) Village->GiveAway(J.At, 700.0);
-	const FString Row = Chain > 1 ? FString::Printf(TEXT(" (x%.2f)"), Times) : FString(), Time = More > 0.0 ? FString::Printf(TEXT(", %.0f seconds more"), More) : FString();
-	if (Player.IsValid()) Player->Tell(FString::Printf(TEXT("%s: +%.0f points%s%s"), *J.What, J.Points * Times, *Row, *Time), FLinearColor(0.80f, 0.95f, 0.66f));
+	// Times is a number of quarters: it is written as it is, "x1.25", "x1.5", "x2".
+	const FString Row = Chain > 1 ? FString::Printf(TEXT(" (x%s)"), *FString::SanitizeFloat(Times, 0)) : FString(), Time = More > 0.0 ? FString::Printf(TEXT(", +%.0f s"), More) : FString();
+	if (Player.IsValid()) Player->Tell(FString::Printf(TEXT("%s: +%.0f points%s%s"), *J.What, J.Points * Times, *Row, *Time), VillageLook::Green);
 }
 
 // ---- Gifts ---------------------------------------------------------------------------------------------------------------------
@@ -181,7 +183,7 @@ bool FVillageRush::Choose(int32 Which)
 	case 1: bQuick = true; break;
 	case 2:
 		Keeper->Credit(Of, WorkerKg);
-		if (!Keeper->Buy(Of, true, Person + Looks.GetSafeNormal2D() * 160.0, Looks.Rotation().Yaw + 180.0) && Player.IsValid()) Player->Tell(TEXT("No room for a worker here: its 500 kg are in the bank"), FLinearColor::White);
+		if (!Keeper->Buy(Of, true, Person + Looks.GetSafeNormal2D() * 160.0, Looks.Rotation().Yaw + 180.0) && Player.IsValid()) Player->Tell(TEXT("No room for a worker here: its 500 kg are in the bank"), VillageLook::Warn);
 		break;
 	case 3: Left += 60.0; break;
 	case 4: Keeper->Credit(Of, 300.0); break;
@@ -190,7 +192,7 @@ bool FVillageRush::Choose(int32 Which)
 	default: for (FJob& J : Jobs) if (J.IsOpen()) { J.Left += 40.0; J.Whole = FMath::Max(J.Whole, J.Left); }
 	}
 	const FString Says = G == 4 ? FString::Printf(TEXT("300 kg of %s"), *FString(nameOf(Of)).ToLower()) : FString(GiftSays(G));
-	if (Player.IsValid()) Player->Tell(FString::Printf(TEXT("%s: %s"), GiftName(G), *Says), FLinearColor(1.0f, 0.88f, 0.55f));
+	if (Player.IsValid()) Player->Tell(FString::Printf(TEXT("%s: %s"), GiftName(G), *Says), VillageLook::Gold);
 	Gifts.Reset();
 	if (--GiftsDue > 0) NewGifts();
 	return true;
@@ -305,8 +307,8 @@ bool FVillageRush::Offer(EJob Kind)
 	{
 		if (!Keeper.IsValid() || (Keeper->TotalKg() < 150.0 && Level < 3)) return false;
 		J.At = Village->GetSquare();
-		// Near by the person, if the square is far.
-		if (FVector::Dist2D(J.At, Person) > 4500.0) { const int32 S = Pick(true, 0.0, 500.0, 4500.0); if (S == INDEX_NONE) return false; J.At = Sites[S].Door; }
+		// Near by the person, if the square is far or has a job of its own already.
+		if (FVector::Dist2D(J.At, Person) > 4500.0 || IsTaken(J.At)) { const int32 S = Pick(true, 0.0, 500.0, 4500.0); if (S == INDEX_NONE) return false; J.At = Sites[S].Door; }
 		if (IsTaken(J.At)) return false;
 		J.At.Z = Village->GroundAt(J.At) + 120.0;
 		J.Need = FMath::Min(6, 1 + Level);
@@ -448,7 +450,14 @@ bool FVillageRush::Tick(double Seconds, const FVector& Eyes, const FVector& Way)
 		if (!bOffered)
 		{
 			if (May.Num() > 1) May.RemoveAll([this](EJob K) { return K == Last && K != EJob::Wreck; });
-			bOffered = May.Num() && Offer(May[FMath::RandHelper(May.Num())]);
+			// One kind by lot, and where the place has no room for it just now, another: a kind that cannot be had does not cost
+			// the turn.  (With a full bank and a dozen golems, nothing is ordered and nobody is lost.)
+			while (!bOffered && May.Num())
+			{
+				const EJob K = May[FMath::RandHelper(May.Num())];
+				bOffered = Offer(K);
+				May.RemoveAll([K](EJob Q) { return Q == K; });
+			}
 		}
 		if (bOffered) OfferClock = 3.0;
 	}
@@ -459,112 +468,127 @@ bool FVillageRush::Tick(double Seconds, const FVector& Eyes, const FVector& Way)
 
 void FVillageRush::Draw(AVillageHUD& On, float W, float H, float S) const
 {
-	UFont *Font = GEngine->GetMediumFont(), *Large = GEngine->GetLargeFont();
-	const FLinearColor Ink(0.95f, 0.93f, 0.88f), Dark(0.03f, 0.03f, 0.03f, 0.58f), Gold(1.0f, 0.82f, 0.40f), Red(1.0f, 0.38f, 0.26f), Green(0.62f, 0.90f, 0.45f);
-	static const FLinearColor Of[] = { FLinearColor(1.0f, 0.55f, 0.28f), FLinearColor(0.55f, 0.80f, 1.0f), FLinearColor(0.70f, 0.95f, 0.55f), FLinearColor(1.0f, 0.38f, 0.26f), FLinearColor(0.90f, 0.72f, 1.0f) };
-	const auto Wide = [&](const FString& T, float Scale, UFont* F) { float Tw = 0.0f, Th = 0.0f; On.GetTextSize(T, Tw, Th, F, Scale); return Tw; };
-	const auto Text = [&](const FString& T, float X, float Y, float Scale, const FLinearColor& C, UFont* F)
-	{
-		On.DrawText(T, FLinearColor(0, 0, 0, 0.6f * C.A), X + 1.5f, Y + 1.5f, F, Scale);
-		On.DrawText(T, C, X, Y, F, Scale);
-	};
-	const auto Middle = [&](const FString& T, float X, float Y, float Scale, const FLinearColor& C, UFont* F) { Text(T, X - 0.5f * Wide(T, Scale, F), Y, Scale, C, F); };
-	const auto Bar = [&](float X, float Y, float Bw, float Bh, double Share, const FLinearColor& C)
-	{
-		On.DrawRect(FLinearColor(0, 0, 0, 0.55f), X, Y, Bw, Bh);
-		On.DrawRect(C, X, Y, Bw * (float)FMath::Clamp(Share, 0.0, 1.0), Bh);
-	};
+	namespace Look = VillageLook;
+	const FVillagePen Pen(On, W, H, S);
+	static const FLinearColor Of[] = { FLinearColor(1.0f, 0.55f, 0.28f), FLinearColor(0.55f, 0.80f, 1.0f), FLinearColor(0.70f, 0.95f, 0.55f), Look::Red, FLinearColor(0.90f, 0.72f, 1.0f) };
+	static_assert(UE_ARRAY_COUNT(Of) == (int32)EJob::Count, "a colour for every kind of job");
+	const float Edge = Look::Edge * S, Pad = Look::Pad * S, Mid = 0.5f * W, FineHigh = (float)Pen.SizeOf(TEXT("Ag"), Look::Fine).Y;
 
-	// The day: how long it lasts, points, and how big one may go.
+	// The day, in the middle of the upper border: how long it lasts and the points over a bar, under it the level and how far
+	// it is to the next.  All four hang on the bar's two ends.
 	const int32 Sec = FMath::CeilToInt32(FMath::Max(0.0, Left));
-	On.DrawRect(Dark, 0.5f * W - 230 * S, 14 * S, 460 * S, 104 * S);
-	Middle(FString::Printf(TEXT("%d:%02d"), Sec / 60, Sec % 60), 0.5f * W - 120 * S, 20 * S, 2.1f * S, Left < 30.0 ? Red : Ink, Large);
-	Middle(FString::Printf(TEXT("%.0f points"), FMath::FloorToDouble(Points)), 0.5f * W + 95 * S, 28 * S, 1.6f * S, Gold, Font);
+	const bool bRow = Chain > 1 && ChainClock > 0.0;
+	const float Pw = 460 * S, In = Mid - 0.5f * Pw + 18 * S, Out = Mid + 0.5f * Pw - 18 * S;
+	Pen.Plate(Mid - 0.5f * Pw, Edge, Pw, (bRow ? 126 : 100) * S);
+	Pen.Write(FString::Printf(TEXT("%d:%02d"), Sec / 60, Sec % 60), In, Edge + 6 * S, Look::Clock, Left < 30.0 ? Look::Red : Look::Ink, Pen.Large);
+	const double Round = FMath::FloorToDouble(Points);
+	const FString Score = FString::Printf(TEXT("%.0f %s"), Round, Round == 1.0 ? TEXT("point") : TEXT("points"));
+	Pen.Write(Score, Out - Pen.WidthOf(Score, Look::Loud), Edge + 14 * S, Look::Loud, Look::Gold);
 	const double From = LevelAt(Level), To = Level < MostLevel ? LevelAt(Level + 1) : BrokenKg;
-	Bar(0.5f * W - 212 * S, 70 * S, 424 * S, 9 * S, Level < MostLevel ? (BrokenKg - From) / (To - From) : 1.0, Gold);
-	Middle(Level < MostLevel ? FString::Printf(TEXT("Level %d, %s     %s to %s"), Level, LevelName(Level), *WeightOf(BrokenKg, To), LevelName(Level + 1)) : FString::Printf(TEXT("Level %d, %s     %s broken"), Level, LevelName(Level), *Weight(BrokenKg)), 0.5f * W, 86 * S, 1.15f * S, Ink, Font);
-	if (Chain > 1 && ChainClock > 0.0) Middle(FString::Printf(TEXT("%d jobs in a row: the next within %.0f s is worth more"), Chain, FMath::CeilToDouble(ChainClock)), 0.5f * W, 124 * S, 1.2f * S, Gold, Font);
+	Pen.Bar(In, Edge + 56 * S, Out - In, 9 * S, Level < MostLevel ? (BrokenKg - From) / (To - From) : 1.0, Look::Gold);
+	Pen.Write(FString::Printf(TEXT("Level %d: %s"), Level, LevelName(Level)), In, Edge + 72 * S, Look::Fine, Look::Ink);
+	const FString Next = Level < MostLevel ? FString::Printf(TEXT("%s to %s"), *WeightOf(BrokenKg, To), LevelName(Level + 1)) : FString::Printf(TEXT("%s broken"), *Weight(BrokenKg));
+	Pen.Write(Next, Out - Pen.WidthOf(Next, Look::Fine), Edge + 72 * S, Look::Fine, Look::Ink);
+	if (bRow)
+	{
+		const FString Row = FString::Printf(TEXT("%d jobs in a row: the next within %.0f s is worth more"), Chain, FMath::CeilToDouble(ChainClock));
+		Pen.Write(Row, Mid - 0.5f * Pen.WidthOf(Row, Look::Fine), Edge + 98 * S, Look::Fine, Look::Gold);
+	}
 
-	// The jobs.
-	const float Cw = 356 * S, Ch = 82 * S, X = 18 * S;
+	// The jobs, down the left border, and the gifts down the right one.  A card that has closed gives its place up in its last
+	// half second, and those under it move up into it.
+	const float Cw = 356 * S, Ch = 82 * S, Step = Ch + 8 * S, X = Edge;
+	const float Gw = 300 * S, Gh = 62 * S, Gx = W - Gw - Edge, GiftsEnd = Edge + (Look::Strip + Look::Gap) * S + 3 * (Gh + 8 * S);
+	float Y = Edge;
 	for (int32 I = 0; I < Jobs.Num(); ++I)
 	{
 		const FJob& J = Jobs[I];
 		if (!J.IsOpen() && J.Closed > 2.5) continue;
-		const float Y = 20 * S + I * (Ch + 9 * S), A = J.IsOpen() ? 1.0f : (float)FMath::Clamp(2.5 - J.Closed, 0.0, 1.0);
-		const FLinearColor C = J.IsOpen() ? Of[(int32)J.Kind] : J.bWon ? Green : FLinearColor(0.6f, 0.6f, 0.6f);
-		On.DrawRect(FLinearColor(Dark.R, Dark.G, Dark.B, 0.62f * A), X, Y, Cw, Ch);
-		On.DrawRect(FLinearColor(C.R, C.G, C.B, A), X, Y, 5 * S, Ch);
-		Text(J.What, X + 16 * S, Y + 7 * S, 1.25f * S, FLinearColor(C.R, C.G, C.B, A), Font);
-		const FString Worth = J.IsOpen() ? FString::Printf(TEXT("%d"), J.Points) : FString(J.bWon ? TEXT("done") : J.Kind == EJob::Fuse ? TEXT("boom") : TEXT("missed"));
-		Text(Worth, X + Cw - 12 * S - Wide(Worth, 1.25f * S, Font), Y + 7 * S, 1.25f * S, FLinearColor(Gold.R, Gold.G, Gold.B, A), Font);
-		const bool bReady = J.IsOpen() && J.Kind == EJob::Order && J.Done >= J.Need;
-		Text(!J.IsOpen() ? FString() : bReady ? FString(TEXT("H: hand it over")) : J.Kind == EJob::Raise ? (J.Done > 0.0 ? FString::Printf(TEXT("%.0f of %.0f"), J.Done, J.Need) : J.Doing) : J.Done >= WeightStep(J.Need) ? WeightOf(J.Done, J.Need) : J.Doing, X + 16 * S, Y + 31 * S, 1.0f * S, bReady ? FLinearColor(Green.R, Green.G, Green.B, A) : FLinearColor(Ink.R, Ink.G, Ink.B, 0.85f * A), Font);
+		const float A = J.IsOpen() ? 1.0f : (float)FMath::Clamp(2.5 - J.Closed, 0.0, 1.0), Top = Y;
+		Y += Step * (J.IsOpen() ? 1.0f : (float)FMath::Clamp((2.5 - J.Closed) / 0.5, 0.0, 1.0));
+		const FLinearColor C = J.IsOpen() ? Of[(int32)J.Kind] : J.bWon ? Look::Green : Look::Faint;
+		Pen.Plate(X, Top, Cw, Ch, A);
+		On.DrawRect(Look::Faded(C, A), X, Top, 5 * S, Ch);
+		Pen.Write(J.What, X + 16 * S, Top + 7 * S, Look::Text, Look::Faded(C, A));
+		const FString Worth = J.IsOpen() ? FString::Printf(TEXT("%d"), J.Points) : FString(J.bWon ? TEXT("done") : J.Kind == EJob::Fuse ? TEXT("boom") : TEXT("ran out"));
+		Pen.Write(Worth, X + Cw - Pad - Pen.WidthOf(Worth, Look::Text), Top + 7 * S, Look::Text, Look::Faded(Look::Gold, A));
 		if (!J.IsOpen()) continue;
-		Bar(X + 16 * S, Y + 55 * S, Cw - 84 * S, 6 * S, J.Done / J.Need, C);
+		// What is to do, or how far it is, once it has gone the first step that is written.
+		const bool bReady = J.Kind == EJob::Order && J.Done >= J.Need, bCounts = J.Kind == EJob::Wreck || J.Kind == EJob::Order || J.Kind == EJob::Raise;
+		const FString Doing = bReady ? FString() : J.Kind == EJob::Raise ? (J.Done > 0.0 ? FString::Printf(TEXT("%.0f of %.0f"), J.Done, J.Need) : J.Doing) : J.Done >= WeightStep(J.Need) ? WeightOf(J.Done, J.Need) : J.Doing;
+		if (bReady) Pen.Keys(TEXT("H|hand it over"), X + 16 * S, Top + 32 * S, Look::Fine, 1.0f, Look::Gold, Look::Green);
+		else Pen.Write(Doing, X + 16 * S, Top + 32 * S, Look::Fine, Look::Faded(Look::Ink, 0.85f));
+		// How long it is open: in seconds, and as the card's lower border, which runs out.
 		const bool bLate = J.Left < 10.0;
-		Bar(X + 16 * S, Y + 66 * S, Cw - 84 * S, 4 * S, J.Left / J.Whole, bLate ? Red : Ink);
 		const FString Time = FString::Printf(TEXT("%.0f s"), FMath::CeilToDouble(J.Left));
-		Text(Time, X + Cw - 12 * S - Wide(Time, 1.1f * S, Font), Y + 53 * S, 1.1f * S, bLate && FMath::Fmod(J.Left, 0.5) < 0.2 ? Red : Ink, Font);
+		Pen.Write(Time, X + Cw - Pad - Pen.WidthOf(Time, Look::Fine), Top + 54 * S, Look::Fine, bLate && FMath::Fmod(J.Left, 0.5) < 0.2 ? Look::Red : Look::Ink);
+		if (bCounts) Pen.Bar(X + 16 * S, Top + 54 * S + 0.5f * (FineHigh - 6 * S), Cw - 84 * S, 6 * S, J.Done / J.Need, C);
+		Pen.Bar(X + 5 * S, Top + Ch - 4 * S, Cw - 5 * S, 4 * S, J.Left / J.Whole, bLate ? Look::Red : Look::Faded(Look::Ink, 0.75f));
 
-		// And where it is: a mark in the world, or at the edge of the screen on its side.
+		// And where it is: a mark in the world.  One that is behind or out of view stands at the border of the screen on its side,
+		// each on a line of its own, and none of them on the cards.
 		const FVector To3 = J.At - Person;
 		const double Far = To3.Size() / 100.0;
 		FVector P = On.Project(J.At + FVector(0, 0, 40), false);
 		const FVector Right = FVector::CrossProduct(FVector::UpVector, Looks).GetSafeNormal();
-		const bool bAhead = FVector::DotProduct(To3, Looks) > 0.0;
-		const float Edge = Gifts.Num() ? 400 * S : 70 * S, Left0 = X + Cw + 60 * S;       // clear of the cards on both sides
-		if (!bAhead) P = FVector(FVector::DotProduct(To3, Right) > 0.0 ? W : 0.0, 0.5 * H + (I - 1.5) * 44.0 * S, 0.0);       // each on a line of its own
-		const bool bOff = !bAhead || P.X < Left0 || P.X > W - Edge || P.Y < 150 * S || P.Y > H - 170 * S;
-		P.X = FMath::Clamp(P.X, (double)Left0, (double)(W - Edge)); P.Y = FMath::Clamp(P.Y, 150.0 * S, (double)(H - 170 * S));
+		const bool bAhead = FVector::DotProduct(To3, Looks) > 0.0, bRight = bAhead ? P.X > Mid : FVector::DotProduct(To3, Right) > 0.0;
+		const double Py = bAhead ? P.Y : 0.5 * H + (I - 1.5) * 44.0 * S, Top0 = 150.0 * S, End0 = H - 170.0 * S;
+		const float Side = 52 * S, Row0 = (float)FMath::Clamp(Py, Top0, End0);
+		const float Least = Row0 < Edge + Jobs.Num() * Step + 16 * S ? X + Cw + 60 * S : Side, Most = W - (Gifts.Num() && Row0 < GiftsEnd + 16 * S ? Gw + Edge + 60 * S : Side);
+		const bool bOff = !bAhead || P.X < Least || P.X > Most || Py < Top0 || Py > End0;
+		P.X = bAhead ? FMath::Clamp(P.X, (double)Least, (double)Most) : bRight ? Most : Least;
+		P.Y = Row0;
 		const float R = (bOff ? 7.0f : 9.0f) * S;
 		On.DrawRect(FLinearColor(0, 0, 0, 0.7f), P.X - R - 2 * S, P.Y - R - 2 * S, 2 * R + 4 * S, 2 * R + 4 * S);
 		On.DrawRect(C, P.X - R, P.Y - R, 2 * R, 2 * R);
-		Middle(bOff ? FString::Printf(TEXT("%s %.0f m"), !bAhead ? (P.X < 0.5 * W ? TEXT("<") : TEXT(">")) : TEXT(""), Far) : FString::Printf(TEXT("%s, %.0f m"), *J.What, Far), P.X, P.Y + R + 4 * S, 1.05f * S, C, Font);
+		const FString Label = !bOff ? FString::Printf(TEXT("%s, %.0f m"), *J.What, Far) : bAhead ? FString::Printf(TEXT("%.0f m"), Far) : FString::Printf(TEXT("%s %.0f m"), bRight ? TEXT(">") : TEXT("<"), Far);
+		const float Half = 0.5f * Pen.WidthOf(Label, Look::Fine);
+		Pen.Middle(Label, FMath::Clamp((float)P.X, Edge + Half, W - Edge - Half), P.Y + R + 4 * S, Look::Fine, C);
 	}
 
-	// Powder.
-	FString Has;
-	if (Crates > 0 || Level >= 3) Has = FString::Printf(TEXT("Q  powder x%d"), Crates) + (Level >= 3 && Crates < MostCrates() ? FString::Printf(TEXT(" (%.0f s)"), FMath::CeilToDouble(CrateClock)) : FString());
-	if (Level >= 5) Has += BoulderClock > 0.0 ? FString::Printf(TEXT("     X  boulder in %.0f s"), FMath::CeilToDouble(BoulderClock)) : FString(TEXT("     X  boulder"));
-	if (Has.Len())
+	// Powder, in the first line over the tools.
+	if (HasPowder())
 	{
-		const float Tw = Wide(Has, 1.35f * S, Font), Y = H - 104 * S;
-		On.DrawRect(Dark, 0.5f * (W - Tw) - 12 * S, Y, Tw + 24 * S, 32 * S);
-		Text(Has, 0.5f * (W - Tw), Y + 5 * S, 1.35f * S, Gold, Font);
+		FString Powder = FString::Printf(TEXT("Q|powder x%d"), Crates) + (Level >= 3 && Crates < MostCrates() ? FString::Printf(TEXT(", next in %.0f s"), FMath::CeilToDouble(CrateClock)) : FString());
+		if (Level >= 5) Powder += BoulderClock > 0.0 ? FString::Printf(TEXT(";X|boulder in %.0f s"), FMath::CeilToDouble(BoulderClock)) : FString(TEXT(";X|boulder"));
+		Pen.KeyStrip(Powder, Mid, Look::LineOver(H, S, 1));
 	}
 
 	// How it begins.
 	if (Clock < 7.0)
 	{
 		const float A = (float)FMath::Clamp(FMath::Min(Clock / 0.3, (7.0 - Clock) / 1.0), 0.0, 1.0);
-		const float Y = 0.20f * H + 112 * S;                        // under the name of the place
-		Middle(TEXT("Wrecking day"), 0.5f * W, Y, 2.2f * S, FLinearColor(Gold.R, Gold.G, Gold.B, A), Large);
-		Middle(TEXT("Ten minutes. What you break makes you stronger."), 0.5f * W, Y + 48 * S, 1.5f * S, FLinearColor(Ink.R, Ink.G, Ink.B, A), Font);
-		Middle(TEXT("The jobs on the left pay the most, and you cannot do them all."), 0.5f * W, Y + 76 * S, 1.5f * S, FLinearColor(Ink.R, Ink.G, Ink.B, A), Font);
+		const float Y1 = 0.20f * H + 112 * S;                       // under the name of the place
+		Pen.Middle(TEXT("Wrecking day"), Mid, Y1, Look::Clock, Look::Faded(Look::Gold, A), Pen.Large);
+		Pen.Middle(TEXT("Ten minutes. What you break makes you stronger."), Mid, Y1 + 48 * S, Look::Loud, Look::Faded(Look::Ink, A));
+		Pen.Middle(TEXT("The jobs on the left pay the most, and you cannot do them all."), Mid, Y1 + 76 * S, Look::Loud, Look::Faded(Look::Ink, A));
 	}
 	// A new level.
 	if (const double Ago = Clock - LevelUpAt; Ago < 3.5)
 	{
 		static const TCHAR* Says[] = { TEXT(""), TEXT("tools hit half as hard again"), TEXT("Q throws a crate of powder"), TEXT("powder tears walls open"), TEXT("X calls a boulder out of the sky") };
 		const float A = (float)FMath::Clamp(FMath::Min(Ago / 0.2, (3.5 - Ago) / 0.8), 0.0, 1.0);
-		Middle(FString::Printf(TEXT("Level %d: %s"), Level, LevelName(Level)), 0.5f * W, 0.23f * H, 2.7f * S, FLinearColor(Gold.R, Gold.G, Gold.B, A), Large);
-		Middle(Says[Level - 1], 0.5f * W, 0.23f * H + 56 * S, 1.6f * S, FLinearColor(Ink.R, Ink.G, Ink.B, A), Font);
+		Pen.Middle(FString::Printf(TEXT("Level %d: %s"), Level, LevelName(Level)), Mid, 0.23f * H, Look::Headline, Look::Faded(Look::Gold, A), Pen.Large);
+		Pen.Middle(Says[Level - 1], Mid, 0.23f * H + 60 * S, Look::Loud, Look::Faded(Look::Ink, A));
 	}
-	// Its gift: one of three.
+	// Its gift, one of three.
+	if (Gifts.Num())
+	{
+		Pen.Plate(Gx, Edge, Gw, Look::Strip * S);
+		Pen.Write(TEXT("Choose one"), Gx + 16 * S, Edge + 0.5f * (Look::Strip * S - (float)Pen.SizeOf(TEXT("Ag"), Look::Text).Y), Look::Text, Look::Gold);
+	}
 	for (int32 I = 0; I < Gifts.Num(); ++I)
 	{
-		const float Gw = 300 * S, Gh = 62 * S, Gx = W - Gw - 18 * S, Gy = 176 * S + I * (Gh + 8 * S);
-		if (!I) Text(TEXT("Choose one"), Gx, Gy - 28 * S, 1.3f * S, Gold, Font);
-		On.DrawRect(FLinearColor(0.10f, 0.08f, 0.04f, 0.78f), Gx, Gy, Gw, Gh);
-		On.DrawRect(Gold, Gx, Gy, 4 * S, Gh);
-		Text(FString::Printf(TEXT("%d  %s"), 7 + I, GiftName(Gifts[I])), Gx + 14 * S, Gy + 8 * S, 1.3f * S, Gold, Font);
-		Text(GiftSays(Gifts[I]), Gx + 14 * S, Gy + 34 * S, 1.0f * S, Ink, Font);
+		const float Gy = Edge + (Look::Strip + Look::Gap) * S + I * (Gh + 8 * S);
+		Pen.Plate(Gx, Gy, Gw, Gh);
+		On.DrawRect(Look::Gold, Gx, Gy, 5 * S, Gh);
+		Pen.Keys(FString::Printf(TEXT("%d|%s"), 7 + I, GiftName(Gifts[I])), Gx + 16 * S, Gy + 7 * S, Look::Text, 1.0f, Look::Gold, Look::Gold);
+		Pen.Write(GiftSays(Gifts[I]), Gx + 16 * S, Gy + 34 * S, Look::Fine, Look::Faded(Look::Ink, 0.85f));
 	}
 	// What burns blinks.
 	for (const FJob& J : Jobs)
 		if (J.IsOpen() && J.Kind == EJob::Fuse && FMath::Fmod(J.Left, J.Left < 6.0 ? 0.24 : 0.6) > (J.Left < 6.0 ? 0.11 : 0.3))
-			if (const FVector P = On.Project(J.At); P.Z > 0.0) { const float R = 5 * S; On.DrawRect(Gold, P.X - R, P.Y - R, 2 * R, 2 * R); }
+			if (const FVector P = On.Project(J.At); P.Z > 0.0) { const float R = 5 * S; On.DrawRect(Look::Gold, P.X - R, P.Y - R, 2 * R, 2 * R); }
 	for (const FCrate& C : Flying)
-		if (const FVector P = On.Project(C.At); P.Z > 0.0 && FMath::Fmod(C.Fuse, 0.24) > 0.11) { const float R = 6 * S; On.DrawRect(Red, P.X - R, P.Y - R, 2 * R, 2 * R); }
+		if (const FVector P = On.Project(C.At); P.Z > 0.0 && FMath::Fmod(C.Fuse, 0.24) > 0.11) { const float R = 6 * S; On.DrawRect(Look::Red, P.X - R, P.Y - R, 2 * R, 2 * R); }
 }

@@ -1,6 +1,6 @@
 """Train the golems' body network (texsynth.golem_body): what a mind wants in, the posture of the whole body out.
 
-    python scripts/train_golem_body.py --out models/golem_body --minutes 10 --device gpu
+    python scripts/train_golem_body.py --out runs/golem_body --minutes 10 --device gpu
 
 It learns from `perform`, movements written down as formulas, on made-up moments: blends of movements, any phase, any place to aim at,
 every kind, golems and workers.  Writes body.pt, golembody.bin for the game, and how far it is off for every movement.

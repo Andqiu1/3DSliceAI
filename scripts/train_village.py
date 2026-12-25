@@ -2,9 +2,10 @@
 
     python scripts/train_village.py --widths 144,72,36 --steps 40000 --out runs/village_s --device gpu
     python scripts/train_village.py --init-from models/universal_height/model.pt --steps 15000 --out runs/village_l
+    python scripts/train_village.py --names town --init-from models/village/textures.pt --out runs/town     # the office park's 17, a second generator
 
-The network is the project's generator (src/texsynth/model.py) with the inputs the Unreal plugin supports, so
-scripts/export_unreal_texture.py ships it unchanged.  It differs from scripts/train_universal.py in three ways:
+The network is the project's generator (src/texsynth/model.py) with the inputs the Unreal plugins support;
+scripts/export_unreal_village.py writes it for the game.  It differs from scripts/train_universal.py in three ways:
 
   * a fixed set of materials with a learned code each and no encoder, so the whole network serves these materials;
   * the width is free: a laptop's processor makes a village's materials with it, so it should be small;
@@ -28,7 +29,7 @@ from texsynth.loss import (VGGSlicedLoss, spectrum_loss, patchiness_loss, color_
                            color_height_loss, slope_loss)
 from texsynth.maps import generate_maps, load_height
 from texsynth.model import Generator, GenConfig
-from texsynth.noise import (N_PL, PL_UNIT, _SQRT3, build_input, canon_params, noise_field, param_lattice_field)
+from texsynth.noise import (N_PL, PL_UNIT, _SQRT3, build_input, canon_params)
 from texsynth.region import STAGE_NOISE_LEVEL, generate_region
 
 ALIGN = 8                                   # as scripts/train.py: a random shift against VGG's pooling grid

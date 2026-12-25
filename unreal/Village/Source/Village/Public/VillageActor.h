@@ -181,13 +181,13 @@ public:
 	void Blast(const FVector& At, double Radius);
 	/** Something solid of one stuff is let go: a crate to throw, a boulder. */
 	UVillageMeshComponent* LetFall(uint8 Stock, const FVector& Size, const FVector& At, const FVector& Speed);
-	/** What has been broken off the village so far, in kg, and what still stands of some of its panels. */
 	/** Takes a loose thing out of the world. */
 	void TakeAway(const UVillageMeshComponent* Thing);
 	int32 NumBuiltNear(const FVector& At, double Far) const;
 	/** What was built within `Far` of `At` belongs to the village from now on. */
 	void GiveAway(const FVector& At, double Far);
 	bool IsGiven(int32 Piece) const { return Pieces.IsValidIndex(Piece) && Pieces[Piece].bGiven; }
+	/** What has been broken off the village so far, in kg, and what still stands of some of its panels. */
 	double GetBrokenKg() const { return BrokenKg; }
 	double StandingKg(const TArray<int32>& Panels) const;
 	/** Its houses and garden walls.  Where a building stands on a frame, the columns that stand on the ground: one of them cut brings down what it carried. */
@@ -215,6 +215,12 @@ public:
 	double Remove(const FVillageGrip& Grip, uint8& Of, bool& bCleared);
 	/** Whether Remove would only clear that thing away, for nothing: so that nobody is promised the bank for it. */
 	bool IsWorthNothing(const FVillageGrip& Grip) const;
+	/** Whether Remove would leave that thing where it lies, for nothing (a village's earth and straw): no key is promised for it. */
+	bool IsLeftLying(const FVillageGrip& Grip) const;
+private:
+	/** The stuff of the thing that Remove would take: for the two questions above. */
+	uint8 StuffToRemove(const FVillageGrip& Grip) const;
+public:
 
 	/** Whether a body fits in somewhere.  Given `Out`, loose pieces in its way are told to let it through, and `Out` gets the way out of the walls it is in. */
 	bool MakeRoom(const FVector& At, float Radius, float HalfHeight, FVector* Out, FString* What = nullptr);
@@ -236,7 +242,7 @@ public:
 	/** A place to stand before some part of a kind and a front material (any if below 0), with `MostAbove` one where the eyes are
 	    at most so far above the ground; and one inside a house. */
 	bool FindPart(int32 KindOf, int32 Front, double Distance, FTransform& View, double MostAbove = 0.0) const;
-	/** How finely the height maps are followed (the materials' "Steps"), and a number of the walls' material for tests. */
+	/** How finely the height maps are followed (the materials' "Steps"). */
 	void SetDepthSteps(int32 Steps);
 	/** Ways a player should be able to walk, for testing: in at every door, up every stair, along every lane.  Points on the ground. */
 	struct FWay { FString Name; TArray<FVector> Points; };
@@ -306,7 +312,7 @@ private:
 		double Volume = 0.0, Still = 0.0, Born = 0.0, Knock = 0.0;
 		FVector RestAt = FVector::ZeroVector;      // where it was when it last left its place or turned,
 		FQuat RestTurn = FQuat::Identity;          // how it lay then,
-		double Rested = 0.0;                       // and for how long it has stayed so: see TickActor on pieces that tremble
+		double Rested = 0.0;                       // and for how long it has stayed so: see Tick on pieces that tremble
 		FVector Speed = FVector::ZeroVector;       // a frame ago: a sudden change is a knock against something
 		bool bFrozen = false, bThrough = false;
 		bool bUnderfoot = false;                   // the person stands on it, or did until a moment ago: their shell does not push it

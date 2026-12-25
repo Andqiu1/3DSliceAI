@@ -2,7 +2,7 @@
 //   cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public break_test.cpp ..\Source\Village\Private\VillagePlan.cpp ..\Source\Village\Private\VillageBreak.cpp
 //   break_test               random blows all over a few villages: outlines, surfaces and cells must add up
 //   break_test seed 3        the same for one village, so that several can run at once
-//   break_test show out.txt  one wall, roof and floor of each material before and after blows, for Tests/break_view.py
+//   break_test show out.txt  nine walls, roofs and floors, each under the three tools, with their pieces, for Tests/break_view.py
 #include "VillageBreak.h"
 
 #include <algorithm>

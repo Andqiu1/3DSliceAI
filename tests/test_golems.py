@@ -56,7 +56,7 @@ def test_the_game_does_the_same(program, tmp_path):
     y.blur, y.live = 0.0, lambda: None
     y.whole[:] = 1e6                                # nothing breaks: where its pieces fall is chance
     who = torch.randint(G.COUNT, (worlds, N))
-    who[:, 0] = torch.randint(88, G.COUNT, (worlds,))                    # a worker in each
+    who[:, 0] = torch.randint(len(G.KINDS) * G.EACH, G.COUNT, (worlds,))                    # a worker in each
     y.kind, y.worker = G.kind_of(who)
     y.rock = y.p + 0.6 * torch.stack([y.h.cos(), y.h.sin()], -1)
     often = torch.tensor([*range(20), *[M.TALK, M.HEED, M.GUARD, M.STRIKE, M.STRIKE, M.STOOP, M.BEAR, M.PALMS, M.HUG, M.DUCK, M.DUCK] * 2])

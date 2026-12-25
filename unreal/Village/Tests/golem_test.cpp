@@ -1,5 +1,5 @@
 // Checks the golems without the engine.
-//   g++ -std=c++17 -O2 -I../Source/Village/Public -I../Source/Village/Private golem_test.cpp ../Source/Village/Private/VillageGolem*.cpp ../Source/Village/Private/VillageBreak.cpp ../Source/Village/Private/VillagePlan.cpp -o golem_test
+//   g++ -std=c++17 -O2 -I../Source/Village/Public -I../Source/Village/Private golem_test.cpp ../Source/Village/Private/VillageGolemBody.cpp ../Source/Village/Private/VillageGolemMind.cpp ../Source/Village/Private/VillageGolemRig.cpp ../Source/Village/Private/VillageBreak.cpp ../Source/Village/Private/VillagePlan.cpp -o golem_test
 //   golem_test bodies                     every kind, twenty of each: size, triangles, normals, places in the texture
 //   golem_test moves BODYNET              every kind walks, runs, turns, climbs steps and makes every movement: feet, joints and hands
 //   golem_test same MINDS BODYNET TRACE   the trace that tests/test_golems.py writes of the yard in src/texsynth/golems.py: the same senses,

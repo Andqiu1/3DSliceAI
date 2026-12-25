@@ -1,7 +1,7 @@
 """Train the golems' minds: 132 networks at once, in thousands of small yards (texsynth.golems), by proximal policy optimization.
 
-    python scripts/train_golem_body.py --out models/golem_body --minutes 8 --device gpu        # first: how they move
-    python scripts/train_golems.py --body models/golem_body/body.pt --out models/golems --minutes 60 --device gpu
+    python scripts/train_golem_body.py --out runs/golem_body --minutes 8 --device gpu        # first: how they move
+    python scripts/train_golems.py --body runs/golem_body/body.pt --out runs/golems --minutes 60 --device gpu
 
 First every network copies the lessons of texsynth.golem_guide in its own temperament (behaviour cloning, more and more on what follows from
 its own decisions).  Then it is on its own and is paid only for what its golem enjoys; the lessons fade out.  Writes minds.pt, golems.bin for the game and report.json with how often each kind did what.

@@ -52,7 +52,7 @@ A job to break into a block asks for 250 kg, then 900 kg. With powder it asks fo
 
 `VillageRush.h/.cpp` has all of it. The numbers are in `NumbersOf` (kind of place by kind of place), `ToolPower`, `CrateRadius` and `Offer`. `Structure::blast` takes the cells out, `AVillageActor::Blast` throws the pieces. The best day is kept in the user's game settings.
 
-The tests are deeds of the tour (`VillageTour.cpp`), run with `-VillageTour -VillageDeeds -VillageOnlyDeeds -VillageDeed=<name>`:
+The tests are deeds of the tour (`VillageDeeds.cpp`), run with `-VillageTour -VillageDeeds -VillageOnlyDeeds -VillageDeed=<name>`:
 
 | Deed | What it does | How long |
 |---|---|---|

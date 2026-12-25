@@ -90,7 +90,7 @@ ditto -c -k --sequesterRsrc --keepParent ~/VillageBuild/Game/Mac ~/Desktop/Aband
 
 A GitHub release is a page of the repository with files to download. Both of us can edit it.
 
-1. The Windows side makes a draft with the tag `village-v1`, attaches `AbandonedVillage-Windows.zip` and saves it as a draft. Only people who can push to the repository see a draft.
+1. The Windows side makes a draft with the version's tag (`village-v3` is the game with the office park and the screens put in order), attaches `AbandonedVillage-Windows.zip` and saves it as a draft. Only people who can push to the repository see a draft.
 2. The Mac side opens the [releases page](https://github.com/Andqiu1/3DSliceAI/releases), clicks the pencil on the draft, drops `AbandonedVillage-Mac.zip` into the box for files and waits until the upload ends. A file may have up to 2 GB.
 3. Whoever comes last checks that both zips are listed and clicks **Publish release**.
 

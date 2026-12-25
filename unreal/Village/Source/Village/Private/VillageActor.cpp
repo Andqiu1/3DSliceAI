@@ -1642,8 +1642,9 @@ FVillageGrip AVillageActor::Feel(const FVector& Eyes, const FVector& Way, double
 	G.U = FMath::Clamp(In.dot(P.U), 1.0, P.width - 1.0);
 	G.V = FMath::Clamp(In.dot(P.V), 1.0, P.height - 1.0);
 	G.bBack = FromBehind(P, Way, Hit);
-	// The walls belong to the work that is going on, if there is any: what was felt last still holds for a moment.
-	if (Running.IsValid()) { if (Felt.Panel == G.Panel) { G.What = Felt.What; G.Kg = Felt.Kg; } return G; }
+	// The walls belong to the work that is going on, if it changes them: what was felt last still holds for a moment.  Work
+	// that only makes the faces of stones reads them, as this does, so the hint does not go out whenever one comes to a wall.
+	if (AreWallsBusy()) { if (Felt.Panel == G.Panel) { G.What = Felt.What; G.Kg = Felt.Kg; } return G; }
 	G.Kg = World3->Parts.pull(G.Panel, G.U, G.V, G.bBack, MostPull, 0, nullptr);
 	if (G.Kg > 0.0) G.What = G.Kg > MostPull ? EVillageGrip::TooHeavy : P.kind == Kind::Wall || P.kind == Kind::Garden || P.kind == Kind::Chimney ? EVillageGrip::PullOut : EVillageGrip::Take;
 	Felt = G;
@@ -1730,7 +1731,7 @@ bool AVillageActor::Shove(const FVector& Eyes, const FVector& Way, double Reach)
 		if (SwingDoor(B->Panel, Ahead > 0.0 ? Most : 0.0, 0.38)) { OnBlow.Broadcast(Hit.ImpactPoint, PaintedPlanks, 0.5); return true; }
 	}
 	const village::Material Of = Plain(Way).dot(P.N) > 0.0 ? P.back : P.front;
-	if (stuffOf(P.core == Rock ? P.front : P.core).family == Family::Rotten)          // rotten wood gives way
+	if (FamilyOf(P) == Family::Rotten)          // rotten wood gives way
 	{
 		FWork W;
 		FHitResult Again;
@@ -1935,7 +1936,7 @@ void AVillageActor::LetThroughNear(const FVector& At, float Radius, float HalfHe
 
 bool AVillageActor::FindGrip(EVillageGrip What, int32 Skip, FTransform& View)
 {
-	if (!bReady || Running.IsValid()) return false;
+	if (!bReady || AreWallsBusy()) return false;
 	const Plan& P = World3->ThePlan;
 	for (size_t K = 0; K < P.panels.size(); ++K)
 	{
@@ -2991,9 +2992,9 @@ double AVillageActor::Remove(const FVillageGrip& G, uint8& Of, bool& bCleared)
 	return Kg;
 }
 
-bool AVillageActor::IsWorthNothing(const FVillageGrip& G) const
+uint8 AVillageActor::StuffToRemove(const FVillageGrip& G) const
 {
-	// The thing that Remove would take, which may still lie as it fell long ago, and Remove's rule for what is cleared away.
+	// The thing that Remove would take, which may still lie as it fell long ago.
 	uint8 Of = Soil;
 	if (const int32 I = Held != INDEX_NONE ? Held : G.Piece; Pieces.IsValidIndex(I)) Of = (uint8)(Pieces[I].Tree ? Pine : Pieces[I].Slab ? mainStuff(*Pieces[I].Slab) : Soil);
 	else if (World3.IsValid() && G.Rest >= 0 && G.Rest < (int32)World3->Rests.size())
@@ -3001,7 +3002,20 @@ bool AVillageActor::IsWorthNothing(const FVillageGrip& G) const
 		const FVillageNewPiece& Lies = World3->Rests[G.Rest].Piece;
 		Of = (uint8)(Lies.Tree ? Pine : Lies.Part ? mainStuff(*Lies.Part) : Soil);
 	}
+	return Of;
+}
+
+// Remove's two rules for a stuff that no account takes: one of another kind of place is cleared away, a village's own stays.
+bool AVillageActor::IsWorthNothing(const FVillageGrip& G) const
+{
+	const uint8 Of = StuffToRemove(G);
 	return Of >= NumVillageMaterials && stockOf((village::Material)Of) == Stock::Count;
+}
+
+bool AVillageActor::IsLeftLying(const FVillageGrip& G) const
+{
+	const uint8 Of = StuffToRemove(G);
+	return Of < NumVillageMaterials && stockOf((village::Material)Of) == Stock::Count;
 }
 
 /** Crumbs and dust come and go all the time.  Were their part to have as many instances as there are just now, the engine would

@@ -22,6 +22,10 @@
 
 #ifndef VILLAGE_API
 #define VILLAGE_API                                // Unreal's build sets it, for what other modules may call
+#elif defined(__has_include)
+#if __has_include("HAL/Platform.h")
+#include "HAL/Platform.h"                          // what Unreal sets it to is a word from there: a file built without a
+#endif                                             // precompiled header would not know it (the plain files include nothing else of Unreal)
 #endif
 
 namespace village

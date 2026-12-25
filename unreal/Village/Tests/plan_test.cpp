@@ -2,6 +2,7 @@
 //   cl /std:c++17 /O2 /EHsc /I..\Source\Village\Public plan_test.cpp ..\Source\Village\Private\VillagePlan.cpp
 //   plan_test 200            every seed from 1 to 200: does the plan make sense, and how long does it take
 //   plan_test map 7 out.txt  the plan of seed 7 as text, which Tests/plan_map.py draws
+//   plan_test walk 7 3       what can be reached on foot around building 3 of seed 7, as letters
 #include "VillagePlan.h"
 
 #include <algorithm>
@@ -33,7 +34,7 @@ static uint64_t fingerprint(const Plan& p)
 
 /** Walks the village as the player does, 1.75 m tall and 56 cm wide, up steps of at most 42 cm: which places are reached from
  *  the start, and from where one can walk back.  A grid of 20 cm cells, each with one height to stand on: the ground, a step or
- *  a ground floor over it. */
+ *  a ground floor over it.  (The numbers are AVillageWalker's in VillageGame.cpp: a capsule of radius 28 and MaxStepHeight 42.) */
 struct Walk
 {
 	static constexpr double S = 20;

@@ -7,14 +7,10 @@
 #include "Tasks/Task.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
-#include "CanvasItem.h"
-#include "Engine/Canvas.h"
 #include "Engine/Engine.h"
-#include "Engine/Font.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "GlobalRenderResources.h"
 #include "HAL/IConsoleManager.h"
 #include "InputCoreTypes.h"
 #include "Misc/App.h"
@@ -28,21 +24,15 @@
 #include "RenderTimer.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundWaveProcedural.h"
-#include "Styling/CoreStyle.h"
 #include "TextureResource.h"
 #include "UnrealClient.h"
+#include "VillageLook.h"
 #include "VillageMouse.h"
 #include "VillageRush.h"
 #include "VillageTextures.h"
-#include "Widgets/Input/SButton.h"
-#include "Widgets/Input/SEditableTextBox.h"
-#include "Widgets/Input/SSlider.h"
-#include "Widgets/Layout/SBorder.h"
-#include "Widgets/Layout/SBox.h"
-#include "Widgets/SLeafWidget.h"
-#include "Widgets/SBoxPanel.h"
-#include "Widgets/SOverlay.h"
-#include "Widgets/Text/STextBlock.h"
+#include "Widgets/SWidget.h"
+
+namespace Look = VillageLook;
 
 namespace
 {
@@ -62,47 +52,6 @@ namespace
 		{ TEXT("r.TemporalAA.Quality"), TEXT("2") }, { TEXT("r.TranslucencyLightingVolume"), TEXT("0") },
 	};
 	FName FastTag() { static const FName Tag(TEXT("VillageFast")); return Tag; }
-
-	/** The bar of the loading screen: how far it is, and a shine that keeps running over it, so that one sees it is at work. */
-	class SShiningBar : public SLeafWidget
-	{
-	public:
-		SLATE_BEGIN_ARGS(SShiningBar) {}
-			SLATE_ATTRIBUTE(float, Share)
-		SLATE_END_ARGS()
-		void Construct(const FArguments& In) { Share = In._Share; }
-		virtual bool ComputeVolatility() const override { return true; }
-		virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(560.0, 8.0); }
-		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& G, const FSlateRect& Cull, FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool) const override
-		{
-			const FVector2D Size = FVector2D(G.GetLocalSize());
-			const float Done = Size.X * FMath::Clamp(Share.Get(0.0f), 0.0f, 1.0f), Fade = Style.GetColorAndOpacityTint().A;
-			const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
-			const auto Part = [&](float X, float Y, float W, float H) { return G.ToPaintGeometry(FVector2f(W, H), FSlateLayoutTransform(FVector2f(X, Y))); };
-			FSlateDrawElement::MakeBox(Out, Layer, Part(0, 0, Size.X, Size.Y), White, ESlateDrawEffect::None, FLinearColor(0.07f, 0.066f, 0.06f, Fade));
-			if (Done > 0.5f) FSlateDrawElement::MakeBox(Out, Layer + 1, Part(0, 0, Done, Size.Y), White, ESlateDrawEffect::None, FLinearColor(0.62f, 0.55f, 0.41f, Fade));
-			// Bright on what is done, faint on what is still to come.
-			const double Along = FMath::Frac(FPlatformTime::Seconds() / 1.7);
-			const float Wide = 150.0f, Mid = (float)(Along * (Size.X + 2.0 * Wide)) - Wide;
-			const auto Shine = [&](float From, float To, float Bright)
-			{
-				const float A = FMath::Max(From, Mid - Wide), B = FMath::Min(To, Mid + Wide);
-				if (B - A < 1.0f) return;
-				TArray<FSlateGradientStop> Stops;
-				for (int32 I = 0; I <= 12; ++I)
-				{
-					const float X = FMath::Lerp(A, B, I / 12.0f), D = FMath::Clamp(FMath::Abs(X - Mid) / Wide, 0.0f, 1.0f);
-					Stops.Emplace(FVector2f(X - A, 0.0f), FLinearColor(1.0f, 0.96f, 0.86f, Bright * Fade * FMath::Square(1.0f - D * D)));
-				}
-				FSlateDrawElement::MakeGradient(Out, Layer + 2, Part(A, 0, B - A, Size.Y), Stops, Orient_Vertical);
-			};
-			Shine(0.0f, Done, 0.95f);
-			Shine(Done, Size.X, 0.10f);
-			return Layer + 2;
-		}
-	private:
-		TAttribute<float> Share;
-	};
 }
 
 // ---- The person -----------------------------------------------------------------------------------------------------------
@@ -409,18 +358,23 @@ void AVillageController::TickBuild(const FVector& Eyes, const FVector& Way)
 	BuildAt = At;
 	const village::Stock Of = (village::Stock)BuildStock;
 	const double Kg = Village->BuildKg((uint8)BuildStock, BuildShape), Has = Keeper ? Keeper->Kg(Of) : 0.0;
-	if (Has < Kg) { bBuildFits = false; BuildWhy = TEXT("not enough in the bank"); }
+	if (Has < Kg) { bBuildFits = false; BuildWhy = FString::Printf(TEXT("the bank has only %s"), *Look::Kilos(Has)); }
 	if (At.GetLocation().IsZero()) Village->HideGhost(); else Village->ShowGhost((uint8)BuildStock, BuildShape, At);
-	Hint = FString::Printf(TEXT("%s of %s: %.0f of %.0f kg%s%s     left click: build     right click: take back     wheel: turn     R: other part     T: other stuff"),
-		*FString(AVillageActor::BuildName(BuildShape)).Replace(TEXT("low"), TEXT("Low")), *FString(village::nameOf(Of)).ToLower(), Kg, Has, BuildWhy.IsEmpty() ? TEXT("") : TEXT("     "), *BuildWhy);
+	// Under the cross what would be built, of what and for how much, and beside it what the bank has of it, or why it cannot
+	// stand there; over the tools what the keys do while one builds.
+	Hint = FString::Printf(TEXT("%s of %s: %s     "), AVillageActor::BuildName(BuildShape), *FString(village::nameOf(Of)).ToLower(), *Look::Price(Kg));
 	Hint[0] = FChar::ToUpper(Hint[0]);
+	bHintBad = !bBuildFits && !BuildWhy.IsEmpty();
+	Hint += bHintBad ? BuildWhy : FString::Printf(TEXT("%s in the bank"), *Look::Kilos(Has));
+	HintKeys.Reset();
+	StateKeys = TEXT("Left click|build;Right click|take back;Wheel|turn;R|other part;T|other stuff");
 	bCanGrip = bBuildFits;
 }
 
 bool AVillageController::PutUp()
 {
 	const village::Stock Of = (village::Stock)BuildStock;
-	if (!Keeper || !Village.IsValid() || !bBuildFits) { if (!BuildWhy.IsEmpty()) Note(BuildWhy, FLinearColor(1.0f, 0.75f, 0.55f)); return false; }
+	if (!Keeper || !Village.IsValid() || !bBuildFits) { if (!BuildWhy.IsEmpty()) Note(BuildWhy, Look::Warn); return false; }
 	const double Kg = Village->BuildKg((uint8)BuildStock, BuildShape);
 	if (Keeper->Kg(Of) < Kg || Village->Build((uint8)BuildStock, BuildShape, BuildAt) == INDEX_NONE) return false;
 	Keeper->Spend(Of, Kg);
@@ -428,7 +382,7 @@ bool AVillageController::PutUp()
 	PushedAt = BankedAt = GetWorld()->GetTimeSeconds();
 	BuildClock = 0.0;
 	bBuildFits = false;
-	Note(FString::Printf(TEXT("-%.0f kg %s"), Kg, *FString(village::nameOf(Of)).ToLower()), FLinearColor(1.0f, 0.88f, 0.55f));
+	Note(FString::Printf(TEXT("-%s %s"), *Look::Price(Kg), *FString(village::nameOf(Of)).ToLower()), Look::Gold);
 	Village->AddDust(BuildAt.GetLocation(), FVector::UpVector, (int32)village::skinOf(Of), 0.5);
 	SoundOfBlow(BuildAt.GetLocation(), (int32)village::skinOf(Of), 0.7);
 	return true;
@@ -437,7 +391,7 @@ bool AVillageController::PutUp()
 bool AVillageController::TakeBack(const FVector& Eyes, const FVector& Way)
 {
 	const int32 I = Village->BuiltAhead(Eyes, Way, 420.0);
-	if (Village->IsGiven(I)) { Note(TEXT("That was built for a job: it stays"), FLinearColor(1.0f, 0.75f, 0.55f)); return false; }
+	if (Village->IsGiven(I)) { Note(TEXT("That was built for a job: it stays"), Look::Warn); return false; }
 	uint8 Of = 0;
 	const double Kg = I != INDEX_NONE && Keeper ? Village->TakeDown(I, Of) : 0.0;
 	if (Kg <= 0.0) return false;
@@ -445,7 +399,7 @@ bool AVillageController::TakeBack(const FVector& Eyes, const FVector& Way)
 	Keeper->WriteBuilt();
 	TookAt = BankedAt = GetWorld()->GetTimeSeconds();
 	BuildClock = 0.0;
-	Note(FString::Printf(TEXT("+%.0f kg %s"), Kg, *FString(village::nameOf((village::Stock)Of)).ToLower()), FLinearColor(0.80f, 0.95f, 0.66f));
+	Note(FString::Printf(TEXT("+%s %s"), *Look::Kilos(Kg), *FString(village::nameOf((village::Stock)Of)).ToLower()), Look::Green);
 	return true;
 }
 
@@ -587,8 +541,9 @@ void AVillageController::Arrive()
 	if (Keeper) Keeper->Arrive(At.GetLocation() + At.GetRotation().GetForwardVector() * 330.0);
 	ArrivedAt = FPlatformTime::Seconds();
 	if (bRushDue && Keeper) { Rush = MakeShared<FVillageRush>(this, Village.Get(), Keeper.Get()); SetTool(EVillageTool::Hammer); }
-	else if (!bAsked && !Tour.bOn) OpenFace(EFace::Modes);
-	bAsked = true;
+	// How one wants to play is asked once, on the first arrival: by PlayerTick, which waits with it for a menu that is open (the
+	// loading screen invites one to open it), so that nothing typed there is thrown away.
+	if (Rush || Tour.bOn) bAsked = true;
 }
 
 void AVillageController::Walk(float DeltaTime)
@@ -663,6 +618,7 @@ void AVillageController::PlayerTick(float DeltaTime)
 		return;
 	}
 	if (!bArrived) Arrive();
+	if (!bAsked && !Menu.IsValid() && !BankMenu.IsValid()) { bAsked = true; OpenFace(EFace::Modes); }
 	TickSharpness(Now);
 	// Should a falling wall have pushed the person under the land, they are set back on it.
 	const FVector At = Me->GetActorLocation();
@@ -730,7 +686,7 @@ void AVillageController::PlayerTick(float DeltaTime)
 			const FVector Eyes = Me->Eyes->GetComponentLocation(), Way = GetControlRotation().Vector();
 			if (WasInputKeyJustPressed(EKeys::Q) && Rush->Throw(Eyes, Way)) PushedAt = GetWorld()->GetTimeSeconds();
 			if (WasInputKeyJustPressed(EKeys::X)) Rush->CallBoulder(Eyes, Way);
-			if (WasInputKeyJustPressed(EKeys::H) && !Rush->HandOver()) Note(Rush->HasOrder() ? TEXT("Not enough in the bank for the order") : TEXT("No order is open"), FLinearColor(1.0f, 0.75f, 0.55f));
+			if (WasInputKeyJustPressed(EKeys::H) && !Rush->HandOver()) Note(Rush->HasOrder() ? TEXT("Not enough in the bank for the order") : TEXT("No order is open"), Look::Warn);
 			static const FKey Gifts[] = { EKeys::Seven, EKeys::Eight, EKeys::Nine };
 			for (int32 I = 0; I < 3; ++I) if (WasInputKeyJustPressed(Gifts[I])) Rush->Choose(I);
 		}
@@ -767,7 +723,7 @@ void AVillageController::PlayerTick(float DeltaTime)
 		// What the workers bring in is told now and then, not stone by stone.
 		TArray<TPair<village::Stock, double>> In;
 		EarnedNext = GetWorld()->GetTimeSeconds() + 6.0;
-		if (Keeper->TakeEarned(In)) for (const TPair<village::Stock, double>& E : In) Note(FString::Printf(TEXT("Workers: +%.1f kg %s"), E.Value, *FString(village::nameOf(E.Key)).ToLower()), FLinearColor(0.80f, 0.95f, 0.66f));
+		if (Keeper->TakeEarned(In)) for (const TPair<village::Stock, double>& E : In) Note(FString::Printf(TEXT("Workers: +%s %s"), *Look::Kilos(E.Value), *FString(village::nameOf(E.Key)).ToLower()), Look::Green);
 	}
 	if (bBuilding) TickBuild(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector());
 	else FeelAhead(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector());
@@ -799,60 +755,85 @@ void AVillageController::PushOrThrow(const FVector& Eyes, const FVector& Way)
 	else Village->Shove(Eyes, Way, Reach);
 }
 
-/** Ten times a second: what is in front of the hands, and what they would do with it. */
+/**
+ * Ten times a second: what is in front of the hands, and what they would do with it.  Under the cross stands what the thing
+ * ahead is, where that needs saying (Hint), and what the keys do with it (HintKeys); what the keys do with a thing one carries
+ * stands over the tools instead (StateKeys), not across the thing.  Keys are written the pen's way, "Key|what;Key|what".
+ */
 void AVillageController::FeelAhead(const FVector& Eyes, const FVector& Way)
 {
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (Now < GripClock) return;
 	GripClock = Now + 0.1;
+	Hint.Reset(); HintKeys.Reset(); StateKeys.Reset();
+	bHintBad = bCanGrip = false;
 	// What F does with a loose thing: into the bank with it, or only out of the way, if it is of a stuff of another kind of place that no
-	// account takes (the one in the hands, if there is one, whatever the grip says).
-	const auto Worth = [this](const FVillageGrip& Thing, double Kg) { return Village->IsWorthNothing(Thing) ? FString(TEXT("F: clear it away")) : FString::Printf(TEXT("F: into the bank (%.1f kg)"), Kg * village::Salvaged); };
+	// account takes (the one in the hands, if there is one, whatever the grip says).  A village's earth and straw F leaves lying: no key.
+	const auto Worth = [this](const FVillageGrip& Thing, double Kg)
+	{
+		if (Village->IsLeftLying(Thing)) return FString();
+		return Village->IsWorthNothing(Thing) ? FString(TEXT("F|clear it away")) : FString::Printf(TEXT("F|into the bank (%s)"), *Look::Kilos(Kg * village::Salvaged));
+	};
+	// What was paid for from the bank goes back into it whole.
+	const auto Back = [](double Kg, const FString& Of) { return FString::Printf(TEXT("F|back into the bank (%s%s%s)"), *Look::Kilos(Kg), Of.IsEmpty() ? TEXT("") : TEXT(" "), *Of); };
+	const auto With = [](const FString& Keys, const FString& More) { return More.IsEmpty() ? Keys : Keys + TEXT(";") + More; };
+	// A part one has built: F takes it back, unless it was built for a job, which keeps it.
+	const auto Mine = [&](int32 Part) { if (Village->IsGiven(Part)) Hint = TEXT("Built for a job: it stays"); else HintKeys = Back(Village->Weight(Part), FString()); };
 	if (const AVillageGolem* G = Keeper && Keeper->IsCarrying() ? Keeper->Golem(Keeper->CarriedOne()) : nullptr)
 	{
-		Hint = FString::Printf(TEXT("%s     left click: put down     right click: throw     F: back into the bank (%.0f kg %s)"), *G->Called, AVillageGolemKeeper::Price(G->bWorker), *FString(village::nameOf(G->Stock)).ToLower());
+		StateKeys = G->Called + TEXT(";Left click|put down;Right click|throw;") + Back(AVillageGolemKeeper::Price(G->bWorker), FString(village::nameOf(G->Stock)).ToLower());
 		bCanGrip = true;
 		return;
 	}
 	if (const int32 I = Village->IsCarrying() ? INDEX_NONE : GolemAhead(Eyes, Way); I != INDEX_NONE)
 	{
 		Hint = Keeper->Describe(I);
-		if (Keeper->Golem(I)->Cracked > 0.3) Hint += TEXT("     cracked");
-		if (Tool == EVillageTool::Hands) Hint += TEXT("     left click: pick up     right click: push");
+		if (Keeper->Golem(I)->Cracked > 0.3) Hint += TEXT(", cracked");
+		if (Tool == EVillageTool::Hands) HintKeys = TEXT("Left click|pick up;Right click|push");
 		bCanGrip = Tool == EVillageTool::Hands;
 		return;
 	}
 	const int32 Built = Village->IsCarrying() ? INDEX_NONE : Village->BuiltAhead(Eyes, Way, Reach);
 	if (Tool != EVillageTool::Hands)
 	{
-		Hint.Reset();
-		bCanGrip = false;
 		if (SwingAt >= 0.0 && Now < SwingAt + SwingTook) return;
-		if (Built != INDEX_NONE) { Hint = FString::Printf(TEXT("F: take it back into the bank (%.0f kg)"), Village->Weight(Built)); return; }
+		if (Built != INDEX_NONE) { Mine(Built); return; }
 		const FVillageGrip Loose = Village->Feel(Eyes, Way, Reach);
-		if (Loose.What == EVillageGrip::PickUp) Hint = Worth(Loose, Loose.Kg);
-		else if (Loose.What == EVillageGrip::TooHeavy && (Loose.Piece != INDEX_NONE || Loose.Rest != INDEX_NONE)) Hint = FString::Printf(TEXT("%.0f kg: too heavy %s, break it smaller"), Loose.Kg, Village->IsWorthNothing(Loose) ? TEXT("to clear away") : TEXT("for the bank"));
+		if (Loose.What == EVillageGrip::PickUp) HintKeys = Worth(Loose, Loose.Kg);
+		else if (Loose.What == EVillageGrip::TooHeavy && (Loose.Piece != INDEX_NONE || Loose.Rest != INDEX_NONE) && !Village->IsLeftLying(Loose)) Hint = FString::Printf(TEXT("%s: too heavy %s, break it smaller"), *Look::Kilos(Loose.Kg), Village->IsWorthNothing(Loose) ? TEXT("to clear away") : TEXT("for the bank"));
 		return;
 	}
 	if (Village->IsCarrying())
 	{
-		Hint = FString::Printf(TEXT("%.0f kg     left click: put it down     right click: throw it     "), Village->CarriedKg()) + Worth(FVillageGrip(), Village->CarriedKg());
+		StateKeys = With(Look::Kilos(Village->CarriedKg()) + TEXT(";Left click|put down;Right click|throw"), Worth(FVillageGrip(), Village->CarriedKg()));
 		bCanGrip = true;
 		return;
 	}
-	if (Built != INDEX_NONE) { Hint = FString::Printf(TEXT("F: take it back into the bank (%.0f kg)"), Village->Weight(Built)); bCanGrip = false; return; }
+	if (Built != INDEX_NONE) { Mine(Built); return; }
 	const FVillageGrip G = Village->Feel(Eyes, Way, Reach);
 	bCanGrip = G.What != EVillageGrip::Nothing && G.What != EVillageGrip::TooHeavy;
 	switch (G.What)
 	{
-	case EVillageGrip::PickUp: Hint = (G.Kg < 1.0 ? FString::Printf(TEXT("Pick up (%.1f kg)     "), G.Kg) : FString::Printf(TEXT("Pick up (%.0f kg)     "), G.Kg)) + Worth(G, G.Kg); break;
-	case EVillageGrip::TooHeavy: Hint = G.Piece != INDEX_NONE ? FString::Printf(TEXT("Too heavy to lift (%.0f kg)     right click: push"), G.Kg) : FString(TEXT("Too heavy to pull out")); break;
-	case EVillageGrip::Open: Hint = TEXT("Open"); break;
-	case EVillageGrip::Shut: Hint = TEXT("Shut"); break;
-	case EVillageGrip::PullOut: Hint = TEXT("Pull it out"); break;
-	case EVillageGrip::Take: Hint = TEXT("Take it off"); break;
-	default: Hint.Reset();
+	case EVillageGrip::PickUp: HintKeys = With(FString::Printf(TEXT("Left click|pick up (%s)"), *Look::Kilos(G.Kg)), Worth(G, G.Kg)); break;
+	case EVillageGrip::TooHeavy:
+		if (G.Piece != INDEX_NONE) { Hint = FString::Printf(TEXT("Too heavy to lift (%s)"), *Look::Kilos(G.Kg)); HintKeys = TEXT("Right click|push"); }
+		else Hint = TEXT("Too heavy to pull out");
+		break;
+	case EVillageGrip::Open: HintKeys = TEXT("Left click|open"); break;
+	case EVillageGrip::Shut: HintKeys = TEXT("Left click|shut"); break;
+	case EVillageGrip::PullOut: HintKeys = TEXT("Left click|pull it out"); break;
+	case EVillageGrip::Take: HintKeys = TEXT("Left click|take it off"); break;
+	default: break;
 	}
+}
+
+/** All that the screen says about what is ahead and in the hands, as one line of words: for the log of a test. */
+FString AVillageController::HintInWords() const
+{
+	FString Keys = StateKeys.IsEmpty() ? HintKeys : StateKeys;
+	Keys.ReplaceInline(TEXT("|"), TEXT(": "));
+	Keys.ReplaceInline(TEXT(";"), TEXT(", "));
+	return Hint.IsEmpty() ? Keys : Keys.IsEmpty() ? Hint : Hint + TEXT(" / ") + Keys;
 }
 
 /** Both hands in view: at rest, reaching for what they can take, holding it, pushing. */
@@ -1037,7 +1018,7 @@ void AVillageController::HoldTool(float DeltaTime)
 		{
 			const AVillageGolem* G = Keeper->Golem(I);
 			const FString Called = G->Called, Stuff = FString(village::nameOf(G->Stock)).ToLower();
-			if (Keeper->Smash(I, GetControlRotation().Vector(), Tool, Power)) Note(FString::Printf(TEXT("%s is in pieces: F takes the %s back, less a fifth"), *Called, *Stuff), FLinearColor(1.0f, 0.75f, 0.55f));
+			if (Keeper->Smash(I, GetControlRotation().Vector(), Tool, Power)) Note(FString::Printf(TEXT("%s is in pieces: F takes the %s back, less a fifth"), *Called, *Stuff), Look::Warn);
 		}
 		else Village->Strike(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector(), View.GetUnitAxis(EAxis::Z), Tool, Power, Reach);
 		bStriking = false;
@@ -1262,7 +1243,7 @@ bool AVillageController::Salvage()
 		TookAt = BankedAt = GetWorld()->GetTimeSeconds();
 		SalvageNext = BankedAt + 0.8;
 		GripClock = 0.0;
-		Note(FString::Printf(TEXT("%s is %.0f kg %s again"), *Called, Much, *Name), FLinearColor(0.80f, 0.95f, 0.66f));
+		Note(FString::Printf(TEXT("%s: +%s %s"), *Called, *Look::Kilos(Much), *Name), Look::Green);
 		return true;
 	}
 	FVillageGrip G;
@@ -1273,7 +1254,7 @@ bool AVillageController::Salvage()
 		G = Village->Feel(Me->Eyes->GetComponentLocation(), GetControlRotation().Vector(), Reach);
 		if (G.What != EVillageGrip::PickUp)
 		{
-			if (G.What == EVillageGrip::TooHeavy && (G.Piece != INDEX_NONE || G.Rest != INDEX_NONE) && WasInputKeyJustPressed(EKeys::F)) Note(TEXT("Too heavy: break it smaller"), FLinearColor(1.0f, 0.75f, 0.55f));
+			if (G.What == EVillageGrip::TooHeavy && (G.Piece != INDEX_NONE || G.Rest != INDEX_NONE) && WasInputKeyJustPressed(EKeys::F)) Note(TEXT("Too heavy: break it smaller"), Look::Warn);
 			return false;
 		}
 	}
@@ -1287,16 +1268,17 @@ bool AVillageController::Salvage()
 		const double Now = GetWorld()->GetTimeSeconds();
 		TookAt = Now;
 		GripClock = 0.0;
-		if (const FString Says = VillageStuffName((uint8)Cleared) + TEXT(" is worth nothing"); !Notes.Num() || Notes.Last().Text != Says || Now - Notes.Last().At > 2.0 + Notes.Last().Stays) Note(Says, FLinearColor(1.0f, 0.75f, 0.55f));
+		if (const FString Says = VillageStuffName((uint8)Cleared) + TEXT(" is worth nothing"); !Notes.Num() || Notes.Last().Text != Says || Now - Notes.Last().At > 2.0 + Notes.Last().Stays) Note(Says, Look::Warn);
 		return false;
 	}
-	if (Kg <= 0.0) { if (WasInputKeyJustPressed(EKeys::F)) Note(TEXT("Earth is worth nothing"), FLinearColor(1.0f, 0.75f, 0.55f)); return false; }
+	if (Kg <= 0.0) { if (WasInputKeyJustPressed(EKeys::F)) Note(TEXT("Earth is worth nothing"), Look::Warn); return false; }
 	TookAt = BankedAt = GetWorld()->GetTimeSeconds();
 	GripClock = 0.0;
 	const FString Name = FString(village::nameOf(Of)).ToLower();
-	Note(FString::Printf(TEXT("+%.1f kg %s"), Kg, *Name), FLinearColor(0.80f, 0.95f, 0.66f));
-	if (const double Now = Keeper->Kg(Of); Now >= village::GolemKg && Now - Kg < village::GolemKg) Note(FString::Printf(TEXT("Enough %s for a golem: B"), *Name), FLinearColor(1.0f, 0.88f, 0.55f));
-	else if (Had <= 0.0) Note(TEXT("B opens the bank: 100 kg of one stuff make a golem, 500 kg a worker"), FLinearColor(1.0f, 0.88f, 0.55f));
+	// A crumb counts in the bank, but its weight would be written as nothing.
+	Note(10.0 * Kg + 1.0e-6 < 10.0 * Look::LeastKg ? FString::Printf(TEXT("+a crumb of %s"), *Name) : FString::Printf(TEXT("+%s %s"), *Look::Kilos(Kg), *Name), Look::Green);
+	if (const double Now = Keeper->Kg(Of); Now >= village::GolemKg && Now - Kg < village::GolemKg) Note(FString::Printf(TEXT("Enough %s for a golem: the bank (B) makes it"), *Name), Look::Gold);
+	else if (Had <= 0.0) Note(FString::Printf(TEXT("B opens the bank: %.0f kg of one stuff make a golem, %.0f kg a worker"), village::GolemKg, village::WorkerKg), Look::Gold);
 	SoundOfBlow(Me->GetActorLocation(), (int32)village::skinOf(Of), -0.75);
 	return true;
 }
@@ -1305,9 +1287,9 @@ void AVillageController::TellGolems()
 {
 	const ACharacter* Me = GetCharacter();
 	if (!Keeper || !Me) return;
-	if (!Keeper->NumGolems()) { Note(TEXT("You have no golems yet: B"), FLinearColor::White); return; }
+	if (!Keeper->NumGolems()) { Note(TEXT("You have no golems yet: the bank (B) makes them"), Look::Warn); return; }
 	Keeper->Call(Me->GetActorLocation());
-	Note(Keeper->IsFollowing() ? TEXT("Golems: come along") : TEXT("Golems: stay around here"), FLinearColor(1.0f, 0.88f, 0.55f));
+	Note(Keeper->IsFollowing() ? TEXT("The golems come along") : TEXT("The golems stay here"), Look::Gold);
 }
 
 bool AVillageController::MakeGolem(village::Stock Of, bool bWorker)
@@ -1322,9 +1304,9 @@ bool AVillageController::MakeGolem(village::Stock Of, bool bWorker)
 	if (GetWorld()->LineTraceSingleByChannel(Wall, Me->GetActorLocation(), Me->GetActorLocation() + Ahead * (Far + 40.0), ECC_Pawn, FCollisionQueryParams(SCENE_QUERY_STAT(GolemBefore), false, Me))) Far = FMath::Clamp(Wall.Distance - 40.0, 0.0, Far);
 	AVillageGolem* G = Keeper->Buy(Of, bWorker, Feet + Ahead * Far, GetControlRotation().Yaw + 180.0);
 	if (!G) G = Keeper->Buy(Of, bWorker, Feet, GetControlRotation().Yaw + 180.0);
-	if (!G) { Note(TEXT("There is no room for a golem here"), FLinearColor(1.0f, 0.75f, 0.55f)); return false; }
+	if (!G) { Note(TEXT("There is no room for a golem here"), Look::Warn); return false; }
 	BankedAt = GetWorld()->GetTimeSeconds();
-	Note(FString::Printf(TEXT("%s, a %s of %s"), *G->Called, bWorker ? TEXT("worker") : TEXT("golem"), *FString(village::nameOf(Of)).ToLower()), FLinearColor(1.0f, 0.88f, 0.55f));
+	Note(FString::Printf(TEXT("%s, a %s: -%s %s"), *G->Called, bWorker ? TEXT("worker") : TEXT("golem"), *Look::Kilos(AVillageGolemKeeper::Price(bWorker)), *FString(village::nameOf(Of)).ToLower()), Look::Gold);
 	// One looks at it as it comes together.
 	const AVillageWalker* W = Cast<AVillageWalker>(Me);
 	if (W && !Tour.bOn) SetControlRotation((G->GetActorLocation() - W->Eyes->GetComponentLocation()).Rotation());
@@ -1348,135 +1330,7 @@ void AVillageController::SetBankOpen(bool bOpen)
 	TakeMouse(!bOpen);
 }
 
-/** The colour a stuff is shown with in the bank. */
-static FLinearColor ColorOf(int32 S)
-{
-	static const uint32 Colors[] = { 0x9C8A72, 0xB5553C, 0xDDD8CC, 0xD0AE7C, 0x868A7A, 0x7F8488, 0x4E5664, 0xD8743F, 0xCDBBA0, 0xB98A55, 0x5E5A38 };
-	const uint32 C = Colors[FMath::Clamp(S, 0, village::NumStocks - 1)];
-	return FLinearColor::FromSRGBColor(FColor((uint8)(C >> 16), (uint8)(C >> 8), (uint8)C));
-}
-
-TSharedRef<SWidget> AVillageController::MakeBank()
-{
-	const FSlateFontInfo Big = FCoreStyle::GetDefaultFontStyle("Bold", 20), Font = FCoreStyle::GetDefaultFontStyle("Regular", 12), Small = FCoreStyle::GetDefaultFontStyle("Regular", 10);
-	const FLinearColor Ink(0.92f, 0.90f, 0.86f), Faint(0.62f, 0.60f, 0.56f);
-	const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
-	TWeakObjectPtr<AVillageController> Me(this);
-	const auto Text = [&](TFunction<FString(AVillageGolemKeeper&)> Say, const FSlateFontInfo& F, const FLinearColor& Color, bool bWrap = true)
-	{
-		return SNew(STextBlock).Font(F).ColorAndOpacity(Color).AutoWrapText(bWrap).Text_Lambda([Me, Say] { return FText::FromString(Me.IsValid() && Me->Keeper ? Say(*Me->Keeper) : FString()); });
-	};
-	const TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
-	for (int32 I = 0; I < village::NumStocks; ++I)
-	{
-		const village::Stock S = (village::Stock)I;
-		const auto Can = [Me, S] { return Me.IsValid() && Me->Keeper && Me->Keeper->CanMake(S, false); };
-		const auto CanWork = [Me, S] { return Me.IsValid() && Me->Keeper && Me->Keeper->CanMake(S, true); };
-		static const TCHAR* ToolNames[] = { TEXT("hammer"), TEXT("pickaxe"), TEXT("axe") };
-		const FString ToolName = ToolNames[(int32)village::toolOf(S)];
-		Rows->AddSlot().AutoHeight().Padding(FMargin(0, 2))
-		[
-			SNew(SBorder).BorderImage(White).BorderBackgroundColor_Lambda([Can] { return Can() ? FLinearColor(0.085f, 0.075f, 0.052f, 1.0f) : FLinearColor(0.055f, 0.051f, 0.045f, 1.0f); }).Padding(FMargin(10, 6))
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SBox).WidthOverride(22).HeightOverride(22)[SNew(SBorder).BorderImage(White).BorderBackgroundColor(ColorOf(I))]]
-				+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(FMargin(12, 0))
-				[
-					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight()
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.0f)[SNew(STextBlock).Font(Font).ColorAndOpacity(Ink).Text(FText::FromString(FString(village::nameOf(S))))]
-						+ SHorizontalBox::Slot().AutoWidth()[SNew(STextBlock).Font(Font).ColorAndOpacity(Ink).Text_Lambda([Me, S] { return FText::FromString(Me.IsValid() && Me->Keeper ? FString::Printf(TEXT("%.1f kg"), Me->Keeper->Kg(S)) : FString()); })]
-					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 5, 0, 0))
-					[
-						// How far it is to the next golem.
-						SNew(SBox).HeightOverride(5)
-						[
-							SNew(SOverlay)
-							+ SOverlay::Slot()[SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0.012f, 0.011f, 0.010f, 1.0f))]
-							+ SOverlay::Slot().HAlign(HAlign_Left)
-							[
-								SNew(SBox).WidthOverride_Lambda([Me, S] { return FOptionalSize(Me.IsValid() && Me->Keeper ? (float)(250.0 * FMath::Clamp(Me->Keeper->Kg(S) / village::GolemKg, 0.0, 1.0)) : 0.0f); })
-								[SNew(SBorder).BorderImage(White).BorderBackgroundColor(ColorOf(I))]
-							]
-						]
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-				[
-					SNew(SBox).WidthOverride(168)
-					[
-						SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(8, 6)).IsEnabled_Lambda(Can)
-							.OnClicked_Lambda([Me, S] { if (Me.IsValid() && Me->MakeGolem(S, false)) Me->SetBankOpen(false); return FReply::Handled(); })
-							[Text([S](AVillageGolemKeeper& K) { FString Why; return K.CanMake(S, false, &Why) ? FString(TEXT("Golem: 100 kg")) : Why; }, Font, Ink, false)]
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8, 0, 0, 0))
-				[
-					SNew(SBox).WidthOverride(272)
-					[
-						SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(8, 6)).IsEnabled_Lambda(CanWork)
-							.ToolTipText(FText::FromString(FString::Printf(TEXT("Looks for %s by itself, breaks it with its %s and brings it into the bank"), *FString(village::nameOf(S)).ToLower(), *ToolName)))
-							.OnClicked_Lambda([Me, S] { if (Me.IsValid() && Me->MakeGolem(S, true)) Me->SetBankOpen(false); return FReply::Handled(); })
-							[Text([S, ToolName](AVillageGolemKeeper& K) { FString Why; return K.CanMake(S, true, &Why) ? FString::Printf(TEXT("Worker with %s: 500 kg"), *ToolName) : Why; }, Font, Ink, false)]
-					]
-				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(12, 0, 0, 0))
-				[
-					SNew(SBox).WidthOverride(112)
-					[
-						Text([S](AVillageGolemKeeper& K)
-						{
-							const int32 N = K.NumOf(S, false), M = K.NumOf(S, true);
-							FString T = N ? FString::Printf(TEXT("%d golem%s"), N, N > 1 ? TEXT("s") : TEXT("")) : FString();
-							if (M) T += FString::Printf(TEXT("%s%d worker%s"), N ? TEXT(", ") : TEXT(""), M, M > 1 ? TEXT("s") : TEXT(""));
-							return T;
-						}, Small, Ink)
-					]
-				]
-			]
-		];
-	}
-	const FMargin Gap(0, 6);
-	return SNew(SOverlay)
-		+ SOverlay::Slot()[SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0, 0, 0, 0.45f))]
-		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
-		[
-			SNew(SBorder).BorderImage(White).BorderBackgroundColor(FLinearColor(0.035f, 0.032f, 0.028f, 0.96f)).Padding(FMargin(26, 18))
-			[
-				SNew(SBox).WidthOverride(900)
-				[
-					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.0f)[SNew(STextBlock).Font(Big).ColorAndOpacity(Ink).Text(FText::FromString(TEXT("The bank")))]
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)[Text([](AVillageGolemKeeper& K) { return FString::Printf(TEXT("%.0f kg in all     %d of %d golems, %d of %d workers"), K.TotalKg(), K.NumGolems(), AVillageGolemKeeper::Most, K.NumWorkers(), AVillageGolemKeeper::MostWorkers); }, Font, Faint)]
-					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Text([](AVillageGolemKeeper&) { return FString(TEXT("Break something, look at a loose piece and press F: four fifths of its weight go into the bank. 100 kg of one stuff make a golem of it, 500 kg a worker, which looks for more of its stuff by itself. With empty hands (4) a golem can be picked up; F then turns it back into all that it cost.")); }, Font, Faint)]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Rows]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(0, 0, 8, 0))
-						[
-							SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(12, 7)).OnClicked_Lambda([Me] { if (Me.IsValid()) Me->TellGolems(); return FReply::Handled(); })
-								[Text([](AVillageGolemKeeper& K) { return FString(K.IsFollowing() ? TEXT("Golems come along (G)") : TEXT("Golems stay where they are (G)")); }, Font, Ink)]
-						]
-						+ SHorizontalBox::Slot().FillWidth(1.0f)
-						[
-							SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(12, 7)).OnClicked_Lambda([Me] { if (Me.IsValid()) Me->SetBankOpen(false); return FReply::Handled(); })
-								[SNew(STextBlock).Font(Font).Text(FText::FromString(TEXT("Back (B)")))]
-						]
-					]
-				]
-			]
-		];
-}
-
-// ---- The menu --------------------------------------------------------------------------------------------------------------
+// ---- The menu and the sheets: which of them is up.  What is on them is in VillageScreens.cpp --------------------------------------------------------------------------------------------------------------
 
 void AVillageController::SetMenuOpen(bool bOpen)
 {
@@ -1501,172 +1355,11 @@ void AVillageController::SetMenuOpen(bool bOpen)
 
 void AVillageController::OpenFace(EFace Which)
 {
+	static const TCHAR* const Names[] = { TEXT("the menu"), TEXT("how to play"), TEXT("the end of a day"), TEXT("what kind of place") };
+	UE_LOG(LogVillage, Log, TEXT("[Screens] a sheet opens: %s."), Names[(int32)Which]);
 	SetMenuOpen(false);
 	Face = Which;
 	SetMenuOpen(true);
-}
-
-/** A sheet in the middle of the screen: a title, some lines, and buttons one under the other. */
-static TSharedRef<SWidget> Sheet(const FString& Title, const TArray<FString>& Lines, const TArray<TPair<FString, TFunction<void()>>>& Buttons)
-{
-	const FSlateFontInfo Big = FCoreStyle::GetDefaultFontStyle("Bold", 22), Font = FCoreStyle::GetDefaultFontStyle("Regular", 13);
-	const FLinearColor Ink(0.92f, 0.90f, 0.86f);
-	const TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
-	Rows->AddSlot().AutoHeight().Padding(FMargin(0, 4, 0, 12))[SNew(STextBlock).Text(FText::FromString(Title)).Font(Big).ColorAndOpacity(Ink)];
-	for (const FString& L : Lines) Rows->AddSlot().AutoHeight().Padding(FMargin(0, 4))[SNew(STextBlock).Text(FText::FromString(L)).Font(Font).ColorAndOpacity(Ink).AutoWrapText(true)];
-	for (const TPair<FString, TFunction<void()>>& B : Buttons)
-		Rows->AddSlot().AutoHeight().Padding(FMargin(0, 10, 0, 0))
-		[
-			SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(12, 11)).OnClicked_Lambda([Do = B.Value] { Do(); return FReply::Handled(); })
-				[SNew(STextBlock).Text(FText::FromString(B.Key)).Font(Font)]
-		];
-	return SNew(SOverlay)
-		+ SOverlay::Slot()[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0, 0, 0, 0.45f))]
-		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
-		[
-			SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0.035f, 0.032f, 0.028f, 0.96f)).Padding(FMargin(30, 24))
-				[SNew(SBox).WidthOverride(520)[Rows]]
-		];
-}
-
-TSharedRef<SWidget> AVillageController::MakeModes()
-{
-	TWeakObjectPtr<AVillageController> Me(this);
-	const FVillageWords& Words = VillageWords(Village.IsValid() ? Village->PlaceKind : EVillagePlace::Village);
-	const FString FreePlay = FString::Printf(TEXT("Free %s"), Words.Noun);
-	const bool bPlaces = Village.IsValid() && Village->GetTextures() && Village->GetTextures()->HasTown();
-	return Sheet(TEXT("How do you want to play?"),
-		{ FreePlay + TEXT(": break, salvage, build and keep golems, with all the time in the world."),
-		  FString::Printf(TEXT("Wrecking day: ten minutes. You begin with light tools, and what you break lets you go bigger, up to powder and boulders from the sky. Several jobs are open at once, each with its own clock: you cannot do them all, and need not. It has a bank of its own, so what you have in the free %s is safe."), Words.Noun),
-		  bPlaces ? TEXT("A new place is made as a village or as an office park, whichever you choose. From the menu (Tab) you can go to another at any time.")
-		          : TEXT("From the menu (Tab) you can go to another place at any time.") },
-		{ { FreePlay, [Me] { if (Me.IsValid()) Me->SetMenuOpen(false); } },
-		  { TEXT("Wrecking day"), [Me] { if (Me.IsValid() && Me->Village.IsValid()) Me->AskPlace(Me->Village->Seed, true); } } });
-}
-
-/** Before a new world is made: of which kind it is to be, a button for each. */
-TSharedRef<SWidget> AVillageController::MakePlaces()
-{
-	TWeakObjectPtr<AVillageController> Me(this);
-	TArray<TPair<FString, TFunction<void()>>> Buttons;
-	for (int32 K = 0; K < (int32)village::Place::Count; ++K)
-	{
-		const EVillagePlace Kind = (EVillagePlace)K;
-		Buttons.Add(TPair<FString, TFunction<void()>>(FString(VillageWords(Kind).A), [Me, Kind]
-		{
-			if (!Me.IsValid()) return;
-			if (Me->Wanted.bRush) Me->PlayRushIn(Kind, Me->Wanted.Seed); else Me->NewPlace(Kind, Me->Wanted.Seed);
-		}));
-	}
-	PlacesOffered = Buttons.Num();
-	return Sheet(TEXT("What kind of place?"), {}, Buttons);
-}
-
-TSharedRef<SWidget> AVillageController::MakeOver()
-{
-	TWeakObjectPtr<AVillageController> Me(this);
-	static const TCHAR* Ranks[] = { TEXT("Apprentice"), TEXT("Wrecker"), TEXT("Foreman"), TEXT("Master wrecker"), TEXT("Earthquake") };
-	static_assert(UE_ARRAY_COUNT(Ranks) == sizeof(FVillageRush::FNumbers::RankAt) / sizeof(double) + 1, "a name for every rank");
-	const double P = Over.Points;
-	const FVillageWords& Words = VillageWords(Over.Key.Place);
-	return Sheet(FString::Printf(TEXT("%.0f %s: %s"), P, P == 1.0 ? TEXT("point") : TEXT("points"), Ranks[FVillageRush::RankOf(Over.Key.Place, P)]),
-		{ P > Over.Best ? (Over.Best > 0.0 ? FString::Printf(TEXT("Your best day%s so far. The one before had %.0f."), Words.InOne, Over.Best) : FString::Printf(TEXT("Your first day%s."), Words.InOne)) : P > Over.BestHere ? FString::Printf(TEXT("Your best day in this %s. Your best %s has %.0f points."), Words.Noun, Words.Anywhere, Over.Best) : FString::Printf(TEXT("Your best day here has %.0f points, your best %s %.0f."), Over.BestHere, Words.Anywhere, Over.Best),
-		  FString::Printf(TEXT("%d %s done, %d left"), Over.Won, Over.Won == 1 ? TEXT("job") : TEXT("jobs"), Over.Missed),
-		  FString::Printf(TEXT("%.1f tonnes broken, %d %s, level %d of %d"), Over.Broken / 1000.0, Over.Blasts, Over.Blasts == 1 ? TEXT("blast") : TEXT("blasts"), Over.Level, FVillageRush::MostLevel) },
-		{ { TEXT("Another day here"), [Me] { if (Me.IsValid()) Me->PlayRushIn(Me->Over.Key.Place, Me->Over.Key.Seed); } },
-		  { TEXT("Another day in another place"), [Me] { if (Me.IsValid()) Me->AskPlace((int64)(FMath::Rand32() % 1000000), true); } },
-		  { TEXT("Look around at what is left"), [Me] { if (Me.IsValid()) Me->SetMenuOpen(false); } },
-		  { FString::Printf(TEXT("Back to the free %s"), VillageWords(FreeKey.Place).Noun), [Me] { if (Me.IsValid()) Me->PlayFree(); } } });
-}
-
-TSharedRef<SWidget> AVillageController::MakeMenu()
-{
-	const FSlateFontInfo Big = FCoreStyle::GetDefaultFontStyle("Bold", 20), Font = FCoreStyle::GetDefaultFontStyle("Regular", 12);
-	const FLinearColor Ink(0.92f, 0.90f, 0.86f), Faint(0.62f, 0.60f, 0.56f);
-	TWeakObjectPtr<AVillageController> Me(this);
-	const auto Line = [&](const FString& Text, const FLinearColor& Color) { return SNew(STextBlock).Text(FText::FromString(Text)).Font(Font).ColorAndOpacity(Color).AutoWrapText(true); };
-	const auto Button = [&](const FString& Text, TFunction<void()> Do)
-	{
-		return SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(12, 7))
-			.OnClicked_Lambda([Do] { Do(); return FReply::Handled(); })[SNew(STextBlock).Text(FText::FromString(Text)).Font(Font)];
-	};
-	const auto Slider = [&](const FString& Name, double AVillageController::* Value)
-	{
-		return SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(0.42f).VAlign(VAlign_Center)[Line(Name, Ink)]
-			+ SHorizontalBox::Slot().FillWidth(0.45f).VAlign(VAlign_Center)[SNew(SSlider).Value((float)(0.5 + 0.25 * FMath::Log2(this->*Value)))
-				.OnValueChanged_Lambda([Me, Value](float V) { if (Me.IsValid()) Me.Get()->*Value = FMath::Pow(2.0, 4.0 * (V - 0.5)); })]
-			+ SHorizontalBox::Slot().FillWidth(0.13f).VAlign(VAlign_Center).HAlign(HAlign_Right)[SNew(STextBlock).Font(Font).ColorAndOpacity(Ink)
-				.Text_Lambda([Me, Value] { return FText::FromString(Me.IsValid() ? FString::Printf(TEXT("%.0f%%"), 100.0 * (Me.Get()->*Value)) : FString()); })];
-	};
-	const TSharedRef<SEditableTextBox> Seed = SNew(SEditableTextBox).Font(Font).Text(FText::FromString(LexToString(Village.IsValid() ? Village->Seed : 1)));
-	const auto Go = [Me, Seed]
-	{
-		if (!Me.IsValid()) return;
-		// Any words will do for a seed: a number is taken as it is, the rest by its hash.
-		const FString Text = Seed->GetText().ToString().TrimStartAndEnd();
-		const int64 Number = Text.IsNumeric() ? FCString::Atoi64(*Text) : (int64)(village::hashOf(FCrc::StrCrc32(*Text), 17) >> 16);
-		Me->AskPlace(Number, false);
-	};
-	const auto Random = [Me] { if (Me.IsValid()) Me->AskPlace((int64)(FMath::Rand32() % 1000000), false); };
-	const FVillageWords& Words = VillageWords(Village.IsValid() ? Village->PlaceKind : EVillagePlace::Village);
-	const FMargin Gap(0, 6);
-	return SNew(SOverlay)
-		+ SOverlay::Slot()[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0, 0, 0, 0.45f))]
-		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
-		[
-			SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0.035f, 0.032f, 0.028f, 0.96f)).Padding(FMargin(26, 20))
-			[
-				SNew(SBox).WidthOverride(440)
-				[
-					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[SNew(STextBlock).Text_Lambda([V = Village]
-					{
-						// The name of the place that stands.  One that is being made has none yet, and the menu may be opened meanwhile:
-						// it must not go on showing the name of the place before.
-						const AVillageActor* A = V.Get();
-						return FText::FromString(!A ? FString(TEXT("Village")) : A->IsReady() ? A->GetPlaceName() : FString(VillageWords(A->PlaceKind).Abandoned));
-					}).Font(Big).ColorAndOpacity(Ink)]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line(FString::Printf(TEXT("The seed makes everything: the land, the %s and their textures. The same seed gives the same %s."), Words.Houses, Words.Noun), Faint)]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[Seed]
-						+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(8, 0, 0, 0))[Button(TEXT("Go to this place"), Go)]
-					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Button(TEXT("Go to a random place"), Random)]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[Line(bRushDue ? FString(TEXT("Wrecking day: ten minutes, many jobs")) : FString::Printf(TEXT("Free %s"), Words.Noun), Ink)]
-						+ SHorizontalBox::Slot().AutoWidth()[Button(bRushDue ? FString::Printf(TEXT("Back to the free %s"), VillageWords(FreeKey.Place).Noun) : FString(TEXT("Play a wrecking day")), [Me] { if (Me.IsValid() && Me->Village.IsValid()) { if (Me->bRushDue) Me->PlayFree(); else Me->AskPlace(Me->Village->Seed, true); } })]
-					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 16, 0, 6))[Slider(TEXT("Mouse, left and right"), &AVillageController::MouseSpeedX)]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Slider(TEXT("Mouse, up and down"), &AVillageController::MouseSpeedY)]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[SNew(STextBlock).Font(Font).ColorAndOpacity(Ink)
-							.Text_Lambda([Me] { return FText::FromString(Me.IsValid() ? FString::Printf(TEXT("%s graphics, %.0f frames a second"), Me->IsFastGraphics() ? TEXT("Fast") : TEXT("Full"), Me->GetFramesPerSecond()) : FString()); })]
-						+ SHorizontalBox::Slot().AutoWidth()[Button(TEXT("Change"), [Me] { if (Me.IsValid()) Me->SetFastGraphics(!Me->IsFastGraphics()); })]
-					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)[SNew(STextBlock).Font(Font).ColorAndOpacity(Ink)
-							.Text_Lambda([Me] { return FText::FromString(Me.IsValid() && Me->Village.IsValid() ? FString::Printf(TEXT("Networks run on the %s"), Me->Village->AreNetworksOnCard() ? TEXT("graphics card") : TEXT("processor")) : FString()); })]
-						+ SHorizontalBox::Slot().AutoWidth()[Button(TEXT("Change"), [Me] { if (Me.IsValid() && Me->Village.IsValid()) Me->Village->SetNetworksOnCard(!Me->Village->AreNetworksOnCard()); })]
-					]
-					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 16, 0, 6))[Line(FString::Printf(TEXT("W A S D walk, Space jumps, Shift runs, Ctrl crouches. Left click strikes, right click strikes hard. 1 hammer, 2 pickaxe, 3 axe, 4 hands. With the hands, left click picks things up and puts them down, opens doors and pulls %s out; right click pushes or throws. F takes what is loose into the bank, B opens it, and G tells the golems to come along or to stay."), Words.Loose), Faint)]
-					+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(0, 0, 8, 0))[Button(TEXT("Back (E)"), [Me] { if (Me.IsValid()) Me->SetMenuOpen(false); })]
-						+ SHorizontalBox::Slot().FillWidth(1.0f)[Button(TEXT("Quit"), [Me] { if (Me.IsValid()) UKismetSystemLibrary::QuitGame(Me.Get(), Me.Get(), EQuitPreference::Quit, false); })]
-					]
-				]
-			]
-		];
 }
 
 // ---- The loading screen ------------------------------------------------------------------------------------------------------
@@ -1710,196 +1403,6 @@ void AVillageController::EndLoading()
 	Loading.Reset();
 	ArrivedAt = FPlatformTime::Seconds();                      // the name of the place and the keys show from now
 	ApplyGraphics();
-}
-
-TSharedRef<SWidget> AVillageController::MakeLoading()
-{
-	const FSlateFontInfo Big = FCoreStyle::GetDefaultFontStyle("Bold", 34), Font = FCoreStyle::GetDefaultFontStyle("Regular", 13);
-	const FLinearColor Ink(0.92f, 0.90f, 0.86f), Faint(0.62f, 0.60f, 0.56f);
-	TWeakObjectPtr<AVillageController> Me(this);
-	const auto Line = [&](TFunction<FString(const AVillageActor&)> Say, const FSlateFontInfo& F, const FLinearColor& Color)
-	{
-		return SNew(STextBlock).Font(F).ColorAndOpacity(Color).AutoWrapText(true)
-			.Text_Lambda([Me, Say] { const AVillageActor* V = Me.IsValid() ? Me->GetVillage() : nullptr; return FText::FromString(V ? Say(*V) : FString()); });
-	};
-	const auto Done = [Me] { double Left; const AVillageActor* V = Me.IsValid() ? Me->GetVillage() : nullptr; return V ? (float)V->GetTextureProgress(Left) : 0.0f; };
-	const auto State = [](const AVillageActor& V)
-	{
-		double Left = 0.0;
-		const double Share = V.GetTextureProgress(Left);
-		if (!V.IsReady()) return FString::Printf(TEXT("Building the %s"), VillageWords(V.PlaceKind).Houses);
-		if (V.GetTexturesDone() >= V.GetTexturesDue()) return FString(TEXT("Ready"));
-		FString Text = FString::Printf(TEXT("Making its textures: %.0f%%"), 100.0 * Share);
-		if (const int32 S = 5 * FMath::CeilToInt32(Left / 5.0); Left > 0.0) Text += S < 60 ? FString::Printf(TEXT(", about %d seconds left"), S) : FString::Printf(TEXT(", about %d min %d s left"), S / 60, S % 60);
-		return Text;
-	};
-	const FMargin Gap(0, 7);
-	return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0.012f, 0.011f, 0.010f, 1.0f)).HAlign(HAlign_Center).VAlign(VAlign_Center)
-	[
-		SNew(SBox).WidthOverride(560)
-		[
-			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()[Line([](const AVillageActor& V) { return V.IsReady() ? V.GetPlaceName() : FString(VillageWords(V.PlaceKind).Abandoned); }, Big, Ink)]
-			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 0, 0, 22))[Line([](const AVillageActor& V) { return FString::Printf(TEXT("%s %lld"), VillageWords(V.PlaceKind).Called, V.Seed); }, Font, Faint)]
-			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)
-			[
-				SNew(SBox).HeightOverride(8)[SNew(SShiningBar).Share(TAttribute<float>::CreateLambda(Done))]
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line(State, Font, Ink)]
-			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0, 26, 0, 7))[Line([](const AVillageActor& V) { return FString::Printf(TEXT("The %s of a new seed are made here, on this computer. They are kept, so the same seed opens at once next time."), VillageWords(V.PlaceKind).Stuffs); }, Font, Faint)]
-			+ SVerticalBox::Slot().AutoHeight().Padding(Gap)[Line([](const AVillageActor&) { return FString(TEXT("W A S D walk, Space jumps, left click strikes, right click strikes hard, 1 to 4 change tools, 5 builds, F salvages, B is the bank. E opens the menu, also from here.")); }, Font, Faint)]
-		]
-	];
-}
-
-// ---- On the screen -----------------------------------------------------------------------------------------------------------
-
-void AVillageHUD::DrawHUD()
-{
-	Super::DrawHUD();
-	const AVillageController* C = Cast<AVillageController>(GetOwningPlayerController());
-	const AVillageActor* V = C ? C->GetVillage() : nullptr;
-	if (!Canvas) return;
-	const float W = Canvas->ClipX, H = Canvas->ClipY, S = FMath::Max(0.6f, H / 1080.0f);
-	UFont *Font = GEngine->GetMediumFont(), *Large = GEngine->GetLargeFont();
-	const auto Middle = [&](const FString& Text, float Y, float Scale, const FLinearColor& Color, UFont* F)
-	{
-		float Tw = 0.0f, Th = 0.0f;
-		GetTextSize(Text, Tw, Th, F, Scale);
-		DrawText(Text, FLinearColor(0, 0, 0, 0.6f * Color.A), 0.5f * (W - Tw) + 1.5f, Y + 1.5f, F, Scale);
-		DrawText(Text, Color, 0.5f * (W - Tw), Y, F, Scale);
-	};
-	const FLinearColor Ink(0.95f, 0.93f, 0.88f);
-	if (!V || !V->IsReady())
-	{
-		DrawRect(FLinearColor(0.012f, 0.011f, 0.010f, 1.0f), 0, 0, W, H);
-		if (!V) Middle(TEXT("There is no village in this level"), 0.46f * H, 2.0f * S, Ink, Large);
-		return;
-	}
-	if (C->IsLoadingShown()) return;
-	// The name of the place, for a few seconds.
-	const double Here = C->SinceArrival();
-	if (Here < 6.0)
-	{
-		const float A = (float)FMath::Clamp(FMath::Min(Here / 0.8, (6.0 - Here) / 1.5), 0.0, 1.0);
-		Middle(V->GetPlaceName(), 0.20f * H, 3.0f * S, FLinearColor(Ink.R, Ink.G, Ink.B, A), Large);
-		Middle(FString::Printf(TEXT("%s %lld"), VillageWords(V->PlaceKind).Called, V->Seed), 0.20f * H + 62.0f * S, 1.4f * S, FLinearColor(Ink.R, Ink.G, Ink.B, 0.8f * A), Font);
-	}
-	if (C->IsMenuOpen()) return;
-	// A star of light with four long points, and a soft round middle.
-	const auto Star = [&](const AVillageController::FGlint& G, float Px, const FLinearColor& Color)
-	{
-		if (G.Bright <= 0.01f) return;
-		const FVector P = Project(G.At);
-		if (P.Z <= 0.0) return;
-		const FVector2D Mid(P.X, P.Y);
-		const float R = Px * S * G.Size * (0.45f + 0.55f * G.Bright);
-		const FLinearColor In(Color.R, Color.G, Color.B, G.Bright), Off(Color.R, Color.G, Color.B, 0.0f);
-		TArray<FCanvasUVTri> Tris;
-		const auto Add = [&](const FVector2D& B, const FVector2D& D, const FLinearColor& Core)
-		{
-			FCanvasUVTri& Q = Tris.AddDefaulted_GetRef();
-			Q.V0_Pos = Mid; Q.V1_Pos = B; Q.V2_Pos = D;
-			Q.V0_Color = Core; Q.V1_Color = Off; Q.V2_Color = Off;
-		};
-		const auto At = [&](float Angle, float Far) { return Mid + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Far; };
-		for (int32 K = 0; K < 4; ++K)
-		{
-			const float A = G.Turn + K * UE_HALF_PI, Far = K % 2 ? 0.72f * R : R;
-			Add(At(A, Far), At(A + 0.5f * UE_HALF_PI, 0.13f * R), In);
-			Add(At(A, Far), At(A - 0.5f * UE_HALF_PI, 0.13f * R), In);
-		}
-		const FLinearColor Soft(In.R, In.G, In.B, 0.75f * In.A);
-		for (int32 K = 0; K < 14; ++K) Add(At(K * UE_TWO_PI / 14, 0.30f * R), At((K + 1) * UE_TWO_PI / 14, 0.30f * R), Soft);
-		FCanvasTriangleItem Item(Tris, GWhiteTexture);
-		Item.BlendMode = SE_BLEND_Translucent;
-		Canvas->DrawItem(Item);
-	};
-	Star(C->GetHeadGlint(), 78.0f, FLinearColor(1.0f, 0.97f, 0.90f));
-	Star(C->GetBlowGlint(), 100.0f, FLinearColor(1.0f, 0.90f, 0.70f));
-	// The edges of what would be built.
-	FTransform BoxAt;
-	FVector BoxSize;
-	if (bool bFits = false; C->GetBuildBox(BoxAt, BoxSize, bFits))
-	{
-		const FLinearColor Edge = bFits ? FLinearColor(0.45f, 1.0f, 0.45f, 0.9f) : FLinearColor(1.0f, 0.35f, 0.25f, 0.9f);
-		FVector P[8];
-		for (int32 K = 0; K < 8; ++K) P[K] = Project(BoxAt.TransformPosition(FVector((K & 1 ? 0.5 : -0.5) * BoxSize.X, (K & 2 ? 0.5 : -0.5) * BoxSize.Y, K & 4 ? BoxSize.Z : 0.0)));
-		for (int32 K = 0; K < 8; ++K) for (const int32 Bit : { 1, 2, 4 }) if (!(K & Bit) && P[K].Z > 0.0 && P[K | Bit].Z > 0.0) DrawLine(P[K].X, P[K].Y, P[K | Bit].X, P[K | Bit].Y, Edge, FMath::Max(1.5f, 2.5f * S));
-	}
-	if (const FVillageRush* R = C->GetRush())
-	{
-		for (const FVillageRush::FFlash& F : R->Flashes)
-		{
-			AVillageController::FGlint G;
-			G.At = F.At; G.Bright = (float)FMath::Square(1.0 - F.Age / 0.35); G.Size = (float)(2.2 * F.Size * FMath::Clamp(900.0 / FMath::Max(200.0, FVector::Dist(F.At, C->PlayerCameraManager->GetCameraLocation())), 0.25, 3.0)); G.Turn = 0.4f;
-			Star(G, 130.0f, FLinearColor(1.0f, 0.72f, 0.36f));
-		}
-		R->Draw(*this, W, H, S);
-	}
-	const float Cx = 0.5f * W, Cy = 0.5f * H, L = 9.0f * S, T = FMath::Max(1.0f, 2.0f * S);
-	const FLinearColor Cross(1, 1, 1, 0.8f), Dark(0, 0, 0, 0.35f);
-	DrawRect(Dark, Cx - L - 1, Cy - 0.5f * T - 1, 2 * L + 2, T + 2);
-	DrawRect(Dark, Cx - 0.5f * T - 1, Cy - L - 1, T + 2, 2 * L + 2);
-	DrawRect(Cross, Cx - L, Cy - 0.5f * T, 2 * L, T);
-	DrawRect(Cross, Cx - 0.5f * T, Cy - L, T, 2 * L);
-	if (!C->GetHint().IsEmpty())                                                   // what the hands would do
-	{
-		float Tw = 0.0f, Th = 0.0f;
-		GetTextSize(C->GetHint(), Tw, Th, Font, 1.3f * S);
-		DrawRect(FLinearColor(0.03f, 0.03f, 0.03f, 0.5f), Cx - 0.5f * Tw - 9.0f * S, Cy + 30.0f * S, Tw + 18.0f * S, Th + 8.0f * S);
-		Middle(C->GetHint(), Cy + 34.0f * S, 1.3f * S, Ink, Font);
-	}
-	static const TCHAR* Names[] = { TEXT("Hammer"), TEXT("Pickaxe"), TEXT("Axe"), TEXT("Hands"), TEXT("Build") };
-	const float Bw = 128.0f * S, Bh = 44.0f * S, Gap = 6.0f * S, X0 = 0.5f * (W - 5 * Bw - 4 * Gap), Y0 = H - Bh - 22.0f * S;
-	for (int32 I = 0; I < 5; ++I)
-	{
-		const bool bOn = C->IsBuilding() ? I == 4 : (int32)C->GetTool() == I;
-		const float X = X0 + I * (Bw + Gap);
-		DrawRect(bOn ? FLinearColor(0.80f, 0.74f, 0.60f, 0.92f) : FLinearColor(0.03f, 0.03f, 0.03f, 0.55f), X, Y0, Bw, Bh);
-		float Tw = 0.0f, Th = 0.0f;
-		const FString Text = FString::Printf(TEXT("%d  %s"), I + 1, Names[I]);
-		GetTextSize(Text, Tw, Th, Font, 1.25f * S);
-		DrawText(Text, bOn ? FLinearColor(0.05f, 0.04f, 0.03f) : Ink, X + 0.5f * (Bw - Tw), Y0 + 0.5f * (Bh - Th), Font, 1.25f * S);
-	}
-	// The bank: how much there is, and after something has come in, of what.
-	if (const AVillageGolemKeeper* K = C->GetKeeper(); K && (K->TotalKg() > 0.0 || K->NumGolems() > 0))
-	{
-		const float Fs = 1.2f * S, Line = 26.0f * S, Right = W - 24.0f * S;
-		float Y = Y0 + 0.5f * Bh;
-		const auto Row = [&](const FString& Text, const FLinearColor& Color, float A)
-		{
-			float Tw = 0.0f, Th = 0.0f;
-			GetTextSize(Text, Tw, Th, Font, Fs);
-			DrawRect(FLinearColor(0.03f, 0.03f, 0.03f, 0.5f * A), Right - Tw - 18.0f * S, Y - 0.5f * Line, Tw + 18.0f * S, Line);
-			DrawText(Text, FLinearColor(Color.R, Color.G, Color.B, A), Right - Tw - 9.0f * S, Y - 0.5f * Th, Font, Fs);
-			Y -= Line;
-		};
-		Row(K->NumGolems() ? FString::Printf(TEXT("Bank %.0f kg (B)     %d golem%s %s (G)"), K->TotalKg(), K->NumGolems(), K->NumGolems() > 1 ? TEXT("s") : TEXT(""), K->IsFollowing() ? TEXT("with you") : TEXT("staying")) : FString::Printf(TEXT("Bank %.0f kg (B)"), K->TotalKg()), Ink, 1.0f);
-		if (const double Ago = C->SinceBanked(); Ago < 5.0)
-			for (int32 I = village::NumStocks - 1; I >= 0; --I)
-				if (const double Kg = K->Kg((village::Stock)I); Kg >= 0.05) Row(FString::Printf(TEXT("%s  %.1f kg"), *FString(village::nameOf((village::Stock)I)), Kg), Kg >= village::GolemKg ? FLinearColor(1.0f, 0.88f, 0.55f) : Ink, (float)FMath::Clamp(5.0 - Ago, 0.0, 1.0));
-	}
-	float Up = Cy - 60.0f * S;
-	for (int32 I = C->GetNotes().Num() - 1; I >= 0; --I)
-	{
-		const AVillageController::FNote& N = C->GetNotes()[I];
-		double Ago = GetWorld()->GetTimeSeconds() - N.At;
-		if (Ago > 0.3) Ago = FMath::Max(0.3, Ago - N.Stays);
-		if (Ago > 2.6) continue;
-		Middle(N.Text, Up - (float)(22.0 * S * FMath::Min(1.0, Ago * 4.0)), 1.5f * S, FLinearColor(N.Color.R, N.Color.G, N.Color.B, (float)FMath::Clamp(FMath::Min(Ago / 0.1, (2.6 - Ago) / 0.6), 0.0, 1.0)), Font);
-		Up -= 30.0f * S;
-	}
-	// The keys, until one has had time to read them.
-	if (Here < 14.0)
-	{
-		const FString Keys = TEXT("W A S D walk     Space jump     Left click strike     Right click strike hard     1 to 4 or wheel: tools     5 build     F salvage     B bank     E menu");
-		const float A = (float)FMath::Clamp(0.5 * (14.0 - Here), 0.0, 1.0);
-		float Tw = 0.0f, Th = 0.0f;
-		GetTextSize(Keys, Tw, Th, Font, 1.3f * S);
-		DrawRect(FLinearColor(0.03f, 0.03f, 0.03f, 0.62f * A), 0.5f * (W - Tw) - 14.0f * S, Y0 - 46.0f * S, Tw + 28.0f * S, 36.0f * S);
-		Middle(Keys, Y0 - 28.0f * S - 0.5f * Th, 1.3f * S, FLinearColor(Ink.R, Ink.G, Ink.B, A), Font);
-	}
 }
 
 AVillageGameMode::AVillageGameMode()
