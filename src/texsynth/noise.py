@@ -154,6 +154,27 @@ def lattice_field(seed, x0, y0, w, h, stride=4, device=None):
 # Exactness at any distance: pitches are integers in units of 1/64 px (multiples of 12, so that bonds 1/4, 1/3
 # and 1/2 are exact integers too), and cell, row and shift come from int64 floor division of absolute
 # coordinates; floats only ever hold the small remainder inside a cell.
+# An optional 7th element, `layout` = kind + 4 * rot45 + 8 * mirror, draws other ways of laying bricks with the
+# same channels (a 6-tuple is kind 0, unchanged bit for bit):
+#   kind 0   the grid above;  kind 1   herringbone, bricks px long and py wide (any length over the width);
+#            kind 2   basketweave, squares px wide, each holding px/py bricks (rounded to a whole number) that
+#            alternate direction like a chequerboard
+#            kind 3   chevron, columns px wide of planks py wide slanted at 45 degrees, whose joints meet on the
+#            straight seams between columns (planks cut at 45 degrees, as in chevron parquet)
+#   rot45    the layout turned 45 degrees (lengths measured along the turned axes)
+#   corner   (8th element, grid only, square or at 45 degrees, no bond) the half-diagonal in px of a small square
+#            turned 45 degrees at every corner of the grid, a piece of its own (octagon-and-square floors); the
+#            row-value channel is then +1 on the small squares and -1 on the tiles
+#   16       (layout bit) any periodic tiling: two repeat vectors and a map of the pieces of one repeat, in
+#            params[7:13] (see texsynth.tiling)
+#   mirror   grid: a chequerboard, whose row-value channel says which colour of tile the pixel is in (+1 or -1)
+#            instead of a random value per row; herringbone: its zigzag runs along the other diagonal of its axes;
+#            chevron: seams run along the first axis (horizontal) instead of the second
+# For kinds 1 and 2 the x and y channels are along the layout's own axes, and the row-value channel says which
+# way the brick under the pixel points (+1 along the first axis, -1 along the second).  For a chevron the x
+# channels are along the plank (distance to the seams) and the y channels across it, and the row-value channel
+# says which way the column slants.  Turned 45 degrees, the
+# axes are the integer diagonals x + y and y - x, so the layout stays exact at any distance.
 N_PL = 10
 PL_UNIT = 64                                         # pitch resolution: 1/64 px
 PL_STEP = 12                                         # pitches are multiples of 12 units
@@ -162,8 +183,9 @@ PL_MIN_PITCH = 8.0
 
 
 def canon_params(params):
-    """(Px, Py, bond_num, bond_den, vert, sx, sy): pitches as integer units, bond snapped to 0, 1/4, 1/3, 1/2."""
-    px, py, bond, vert, sx, sy = params
+    """(Px, Py, bond_num, bond_den, vert, sx, sy): pitches as integer units, bond snapped to 0, 1/4, 1/3, 1/2.
+    A layout (7th element) is ignored here: see `layout_of`."""
+    px, py, bond, vert, sx, sy = params[:6]
 
     def q(p, s):
         if not p or p < PL_MIN_PITCH or s <= 0:
@@ -175,26 +197,137 @@ def canon_params(params):
     return Px, Py, num, den, int(bool(vert)), sx, sy
 
 
-def transform_params(params, k=0, scale=1.0):
-    """Parameters of the same texture turned by k * 90 degrees (flips change nothing) and resized by `scale`."""
-    px, py, bond, vert, sx, sy = params
+def layout_of(params):
+    """(kind, rot45, mirror) of a parametric lattice's params (see `param_lattice_field`)."""
+    lay = int(round(float(params[6]))) if len(params) > 6 else 0
+    return lay & 3, (lay >> 2) & 1, (lay >> 3) & 1
+
+
+def transform_params(params, k=0, scale=1.0, flip=False):
+    """Parameters of the same texture turned by k * 90 degrees, then mirrored left to right if `flip`, and resized
+    by `scale`.  A plain grid does not change when mirrored; a 45-degree grid swaps its axes; a herringbone swaps
+    the diagonal its zigzag runs along; a basketweave stays as it is."""
+    from .tiling import is_tiling, transform
+    if is_tiling(params):
+        return transform(params, k, scale, flip)
+    px, py, bond, vert, sx, sy = params[:6]
     px, py = px * scale, py * scale
-    if k % 2:
+    kind, rot, mirror = layout_of(params)
+    if kind == 0 and (k + (flip if rot else 0)) % 2:
         px, py, sx, sy, vert = py, px, sy, sx, 1 - int(bool(vert))
-    return (px, py, bond, vert, sx, sy)
+    if kind == 1:
+        mirror ^= (k + (0 if rot else flip)) % 2
+    if kind == 3:
+        mirror ^= k % 2                                  # a chevron mirrored is the same chevron, shifted
+    out = (px, py, bond, vert, sx, sy)
+    if len(params) > 7:
+        return out + (kind + 4 * rot + 8 * mirror, params[7] * scale)
+    return out + (kind + 4 * rot + 8 * mirror,) if len(params) > 6 else out
+
+
+def _axis_feats(rem, P, k2=1.0):
+    """Border distance (relative, and in px capped at 12) and sin/cos of the position inside a cell of length P
+    (scalar or per pixel), from the remainder `rem` (integer units)."""
+    frac = rem.astype(np.float64) / P
+    ang = frac * (2 * np.pi)
+    dpx = np.minimum(rem, P - rem).astype(np.float64) / (PL_UNIT * k2)
+    return [(2 * np.minimum(frac, 1 - frac)).astype(np.float32), (np.minimum(dpx, 12.0) / 12.0).astype(np.float32),
+            np.sin(ang).astype(np.float32), np.cos(ang).astype(np.float32)]
+
+
+def _pattern(out, seed, FA, FB, Pl, Pw, kind, mirror, sa, sb, k2, shape):
+    """Herringbone (kind 1) or basketweave (kind 2) bricks Pl long and Pw wide (integer units) on the frame
+    coordinates FA, FB (px, int64), written into `out` (N_PL, *shape).  Brick, band and square indices come from
+    int64 floor division of absolute coordinates, as for the grid."""
+    W = Pw
+    L = max(Pl, Pw + PL_STEP) if kind == 1 else max(2, int(round(Pl / Pw))) * Pw   # basketweave: whole bricks per square
+    base = _base(seed, 910 + kind)
+    A = np.broadcast_to(PL_UNIT * FA, shape) * (-1 if (mirror and kind == 1) else 1)
+    B = np.broadcast_to(PL_UNIT * FB, shape)
+    if kind == 3:
+        # Chevron: columns Pl wide; in each, planks slanted at 45 degrees, Pw wide across the grain, run from seam
+        # to seam, and their joints meet the next column's on the seam (a zigzag v = b + triangle wave of a).
+        if mirror:
+            A, B = B, A                                  # seams along the first axis instead
+        C = Pl
+        P = PL_STEP * max(1, int(round(Pw * np.sqrt(2.0) / PL_STEP)))      # joint spacing along the seam
+        A = A + int(_hash_vals(base, 1) % _U(2 * C)); B = B + int(_hash_vals(base, 2) % _U(P))
+        col, ra = _floordiv_rem(A, C)
+        up = col % 2 == 0
+        v = B + np.where(up, ra, C - ra)
+        row, rv = _floordiv_rem(v, P)
+        val = _to_unit(_hash_vals(base, 3, col, row))
+        s = max(sa, sb)
+        out[0] = val * np.float32(s)
+        out[1] = np.where(up, np.float32(1.0), np.float32(-1.0)) * np.float32(s)
+        for rem, Pc, kk, s_, idx in ((ra, C, k2 / np.sqrt(2.0), sa, (2, 4, 6, 7)), (rv, P, k2 * np.sqrt(2.0), sb, (3, 5, 8, 9))):
+            for ch, f in zip(idx, _axis_feats(rem, Pc, kk)):
+                out[ch] = f * np.float32(s_)
+        return
+    if kind == 1:
+        # Herringbone of any length-to-width ratio: one horizontal brick [0, L) x [0, W) and one vertical brick
+        # [L, L+W) x [W-L, W) repeat on the lattice (W, W), (L, -L), which is rectangular in s = a + b, t = a - b
+        # with periods 2W and 2L.  Work in doubled units (2a, 2b) so every test is on integers.
+        S_ = A + B + int(_hash_vals(base, 1) % _U(2 * W)); T_ = A - B + int(_hash_vals(base, 2) % _U(2 * L))
+        cs, s1 = _floordiv_rem(S_, 2 * W); ct, t1 = _floordiv_rem(T_, 2 * L)
+        X2, Y2 = s1 + t1, s1 - t1                       # twice the position inside the cell's own frame
+        along_a = np.zeros(shape, bool); found = np.zeros(shape, bool)
+        along = np.zeros(shape, np.int64); across = np.zeros(shape, np.int64)
+        bm = np.zeros(shape, np.int64); bk = np.zeros(shape, np.int64)
+        for m in range(-(L // W) - 1, 1):              # the only translates that reach a cell
+            for k in (0, 1):
+                ox, oy = X2 - (2 * W * m + 2 * L * k), Y2 - (2 * W * m - 2 * L * k)
+                h_ = (ox >= 0) & (ox < 2 * L) & (oy >= 0) & (oy < 2 * W)
+                v_ = (ox >= 2 * L) & (ox < 2 * L + 2 * W) & (oy >= 2 * W - 2 * L) & (oy < 2 * W)
+                for hit, is_a, al, ac in ((h_, True, ox, oy), (v_, False, oy - (2 * W - 2 * L), ox - 2 * L)):
+                    along_a[hit] = is_a; found |= hit
+                    along[hit] = al[hit]; across[hit] = ac[hit]; bm[hit] = m; bk[hit] = k
+        assert found.all(), "herringbone cells must cover the plane"
+        val = _to_unit(_hash_vals(base, 3, cs + bm, ct + bk, along_a))
+        L, W, k2 = 2 * L, 2 * W, 2 * k2                 # remainders above are in doubled units
+    else:
+        # Basketweave: squares of n bricks, horizontal in the squares of one colour of a chequerboard
+        S = L
+        A = A + int(_hash_vals(base, 1) % _U(2 * S)); B = B + int(_hash_vals(base, 2) % _U(2 * S))
+        p, ra = _floordiv_rem(A, S); q, rb = _floordiv_rem(B, S)
+        along_a = (p + q) % 2 == 0
+        cross = np.where(along_a, rb, ra)
+        kk, across = _floordiv_rem(cross, W)
+        along = np.where(along_a, ra, rb)
+        val = _to_unit(_hash_vals(base, 3, p, q, kk))
+    rem_a, P_a = np.where(along_a, along, across), np.where(along_a, L, W)
+    rem_b, P_b = np.where(along_a, across, along), np.where(along_a, W, L)
+    s = max(sa, sb)
+    out[0] = val * np.float32(s)
+    out[1] = np.where(along_a, np.float32(1.0), np.float32(-1.0)) * np.float32(s)
+    for rem, P, s_, idx in ((rem_a, P_a, sa, (2, 4, 6, 7)), (rem_b, P_b, sb, (3, 5, 8, 9))):
+        for ch, f in zip(idx, _axis_feats(rem, P, k2)):
+            out[ch] = f * np.float32(s_)
 
 
 def param_lattice_field(seed, x0, y0, w, h, params, stride=4, device=None):
     """The N_PL parametric-lattice channels for the stage-0 cells [x0, x0+w) x [y0, y0+h): (N_PL, h, w)."""
-    Px, Py, num, den, vert, sx, sy = canon_params(params)
+    kind, rot, mirror = layout_of(params)
+    k2 = np.sqrt(2.0) if rot else 1.0                     # 45 degrees: a frame unit is 1/(64 sqrt 2) px
+    cp = (params[0] * k2, params[1] * k2) + tuple(params[2:6])
+    Px, Py, num, den, vert, sx, sy = canon_params(cp)
     out = np.zeros((N_PL, h * stride, w * stride), np.float32)
-    if Px or Py:
-        X = np.arange(x0 * stride, (x0 + w) * stride, dtype=np.int64)
-        Y = np.arange(y0 * stride, (y0 + h) * stride, dtype=np.int64)
+    X = np.arange(x0 * stride, (x0 + w) * stride, dtype=np.int64)
+    Y = np.arange(y0 * stride, (y0 + h) * stride, dtype=np.int64)
+    if rot:
+        FA, FB = X[None, :] + Y[:, None], Y[:, None] - X[None, :]     # the integer diagonals
+    else:
+        FA, FB = X[None, :], Y[:, None]
+    from .tiling import is_tiling, tiling_fill
+    if is_tiling(params):
+        tiling_fill(out, seed, X, Y, params, _hash_vals, _to_unit, _base)
+    elif kind and Px and Py:
+        _pattern(out, seed, FA, FB, Px, Py, kind, mirror, sx, sy, k2, (h * stride, w * stride))
+    elif kind == 0 and (Px or Py):
         if vert == 0:
-            Pu, Pv, U, V = Px, Py, X[None, :], Y[:, None]       # u along the rows, v across them
+            Pu, Pv, U, V = Px, Py, FA, FB                       # u along the rows, v across them
         else:
-            Pu, Pv, U, V = Py, Px, Y[:, None], X[None, :]
+            Pu, Pv, U, V = Py, Px, FB, FA
         base = _base(seed, 900)
         off_u = int(_hash_vals(base, 1) % _U(Pu)) if Pu else 0
         off_v = int(_hash_vals(base, 2) % _U(Pv)) if Pv else 0
@@ -220,18 +353,32 @@ def param_lattice_field(seed, x0, y0, w, h, params, stride=4, device=None):
         rowval = _to_unit(_hash_vals(base, 4, np.arange(int(r.min()), int(r.max()) + 1, dtype=np.int64)))[r - int(r.min())] if Pv else None
 
         def axis_feats(rem, P):
-            if rem is None:
-                return None
-            frac = (rem.astype(np.float64) / P)
-            ang = frac * (2 * np.pi)
-            dpx = np.minimum(rem, P - rem).astype(np.float64) / PL_UNIT
-            return [(2 * np.minimum(frac, 1 - frac)).astype(np.float32), (np.minimum(dpx, 12.0) / 12.0).astype(np.float32),
-                    np.sin(ang).astype(np.float32), np.cos(ang).astype(np.float32)]
+            return None if rem is None else _axis_feats(rem, P, k2)
         fu, fv = axis_feats(remu, Pu), axis_feats(remv, Pv)
         fx, fy = (fu, fv) if vert == 0 else (fv, fu)
         sa = max(sx, sy)
+        corner = float(params[7]) if len(params) > 7 else 0.0
+        if corner > 0 and Pu and Pv and not num:
+            # small squares turned 45 degrees at the grid's corners: |du| + |dv| < q from the nearest corner
+            du, dv = np.minimum(remu, Pu - remu), np.minimum(remv, Pv - remv)          # integer units
+            Q = int(round(corner * PL_UNIT * k2))
+            sdist = du + dv                                                            # exact int64
+            inside = sdist < Q
+            cr, cc = r + (2 * remv >= Pv), c + (2 * remu >= Pu)                         # the nearest corner
+            cval = _to_unit(_hash_vals(base, 5, cr, cc))
+            val = np.where(inside, cval, val)
+            edge = np.abs(sdist - Q).astype(np.float64) / (PL_UNIT * k2 * np.sqrt(2.0))  # px to the small square's edge
+            erel = (edge * PL_UNIT * k2 / (np.array([Pu, Pv], np.float64)[:, None, None] / 2))
+            for feats, j in ((fu, 0), (fv, 1)):
+                rel = np.minimum(np.where(inside, 1.0, feats[0]), erel[j]).astype(np.float32)
+                px_ = np.minimum(np.where(inside, 1.0, feats[1]), np.minimum(edge, 12.0) / 12.0).astype(np.float32)
+                feats[0], feats[1] = rel, px_
+            rowval = np.where(inside, np.float32(1.0), np.float32(-1.0))
+            mirror = 0
         out[0] = val * np.float32(sa)
-        if rowval is not None:
+        if mirror and Pu and Pv:                 # chequerboard: +1 on one colour of tiles, -1 on the other
+            out[1] = np.where((r + c) % 2 == 0, np.float32(1.0), np.float32(-1.0)) * np.float32(sa)
+        elif rowval is not None:
             out[1] = rowval * np.float32(sa)
         for feats, s_, idx in ((fx, sx, (2, 4, 6, 7)), (fy, sy, (3, 5, 8, 9))):
             if feats is not None:
@@ -328,7 +475,61 @@ def streak_field(seed, x0, y0, w, h, level=0):
     return torch.from_numpy(np.stack(out).astype(np.float32))
 
 
-def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None, plattice=None, cells=(), stride=4):
+def cells_gain(flow):
+    """Per-texture gain of the stone-cell channels: element 6 of the texture's flow params (train_universal.py
+    --cells-only gives 1 to the textures that get stone cells and 0 to the rest); 1 without it."""
+    return float(flow[6]) if flow is not None and len(flow) > 6 else 1.0
+
+
+JOINT_CAP = 12.0                                    # px: joint_distance saturates here, as the px border channels do
+
+
+def _joint_params(params):
+    """The lattice params with every axis that has a lattice at full strength (scale 1): same geometry, unscaled
+    border distances.  None if there is no lattice."""
+    if params is None or len(params) < 6 or not (float(params[4]) > 0 or float(params[5]) > 0):
+        return None
+    p = list(params)
+    p[4] = 1.0 if float(p[4]) > 0 else 0.0
+    p[5] = 1.0 if float(p[5]) > 0 else 0.0
+    return tuple(p)
+
+
+_JOINT_AXES = {}
+
+
+def _joint_axes(seed, p):
+    """Which of the two px border channels (4, 5) the lattice `p` draws: decided on a fixed window, so it depends
+    on the params alone and every region agrees."""
+    key = (int(seed), p)
+    if key not in _JOINT_AXES:
+        f = np.asarray(param_lattice_field(seed, 0, 0, 128, 128, p, stride=1))
+        _JOINT_AXES[key] = (bool(f[4].max() > 0), bool(f[5].max() > 0))
+    return _JOINT_AXES[key]
+
+
+def joint_distance(seed, x0, y0, w, h, params):
+    """Distance in px from each pixel of [x0, x0+w) x [y0, y0+h) to the nearest joint of the parametric lattice
+    (the borders between its pieces), capped at JOINT_CAP: float32 (h, w).  JOINT_CAP everywhere for a texture
+    without a lattice.  Each axis counts at full strength, weak axes (scale under 1) included.  A function of the
+    absolute pixel position and the params only (int64 arithmetic in `param_lattice_field`), so regions made
+    independently agree exactly at any distance.  Used by the generator's joint mask (`GenConfig.joint_mask`)."""
+    d = np.full((h, w), JOINT_CAP, np.float32)
+    p = _joint_params(params)
+    if p is None:
+        return d
+    ax = _joint_axes(seed, p)
+    if not any(ax):
+        return d
+    f = np.asarray(param_lattice_field(seed, x0, y0, w, h, p, stride=1))
+    for c, on in zip((4, 5), ax):
+        if on:
+            d = np.minimum(d, f[c] * np.float32(JOINT_CAP))
+    return d
+
+
+def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None, plattice=None, cells=(), stride=4,
+                flow=None, flow_dir=False, flow_ch=False):
     """Generator input for the stage-0 lattice window [x0, x0+w) x [y0, y0+h): (in_ch, h, w).
 
     Level 0 is fine noise, one cell per stage-0 cell.  Each (factor, channels) in `coarse` adds an
@@ -340,9 +541,16 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
     channels of `lattice_field` are appended (computed on `device` if given).  With `plattice`, the
     parameters of one texture (see `param_lattice_field`), its N_PL parametric-lattice channels are appended.
     With `cells` (sizes in px), the stone-cell channels of `cell_field` for stage-0 cells `stride` px wide.
+    `flow` = flow params of one texture (`flow.py`): with `flow_dir` the coarse levels are stretched along its
+    direction (`flow.coarse_levels`), with `flow_ch` its N_FLOW line and band channels are appended.
     """
     parts = [noise_field(seed, x0, y0, w, h, noise_ch, level=0)]
-    for lv, (f, ch) in enumerate(coarse, start=1):
+    if flow_dir or flow_ch:
+        assert flow is not None, "this input needs the texture's flow params (texsynth.flow)"
+        from .flow import coarse_levels
+    if flow_dir:
+        parts += coarse_levels(seed, coarse, x0, y0, w, h, flow[0], flow[1])
+    for lv, (f, ch) in enumerate(() if flow_dir else coarse, start=1):
         def axis(a0, n):
             i = np.arange(a0, a0 + n, dtype=np.int64)
             c = i // f                                           # floor: correct for negatives
@@ -367,7 +575,11 @@ def build_input(noise_ch, coarse, seed, x0, y0, w, h, lattice=False, device=None
     if plattice is not None:
         parts.append(param_lattice_field(seed, x0, y0, w, h, plattice, stride=stride))
     if cells:
-        parts.append(cell_field(seed, x0, y0, w, h, cells, stride=stride, full=True))
+        cf = cell_field(seed, x0, y0, w, h, cells, stride=stride, full=True)
+        parts.append(cf * cells_gain(flow) if cells_gain(flow) != 1.0 else cf)
+    if flow_ch:
+        from .flow import flow_field
+        parts.append(flow_field(seed, x0, y0, w, h, flow, step=stride))
     z = torch.cat(parts if device is None else [p.to(device) for p in parts], 0)
     if lattice:
         lat = lattice_field(seed, x0, y0, w, h, stride=stride, device=device)

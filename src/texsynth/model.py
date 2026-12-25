@@ -13,10 +13,13 @@ modulated per channel by a linear function of the code (FiLM: scale and shift). 
 modulation is constant over space, so it adds no spatial dependence and the locality and
 seam guarantees are unchanged.  A new texture needs only a new code (generator frozen).
 """
+from __future__ import annotations   # "GenConfig | None" on Python 3.9 too
+
 from dataclasses import dataclass, asdict
 from typing import Tuple
 
 from .noise import N_CELL_FULL, N_CELL_STAGE, N_LATTICE, N_PL, N_STREAK
+from .flow import N_FLOW
 
 import torch
 import torch.nn as nn
@@ -59,6 +62,15 @@ class GenConfig:
     # Streaks (`noise.streak_field`): values constant along 8 directions, at every later stage.  For grain, twill,
     # brushed surfaces, seams and lines.
     streaks: bool = False
+    # Per-texture shape inputs (`flow.py`), set by each texture's flow params: `flow_dir` stretches the coarse noise
+    # along the texture's direction; `flow` adds smooth line and contour-band channels at stage 0 and every later stage.
+    flow_dir: bool = False
+    flow: bool = False
+    # Joint mask: the output layer draws two layers, the pieces (bricks, tiles) and the joints (mortar, grout), plus
+    # a joint half-width, and `composite` puts them together with a mask from the lattice's own joint distance
+    # (`noise.joint_distance`), sharp to a 1 px ramp.  So a joint's edge is sharp by construction instead of
+    # something the network has to learn, and colour cannot bleed across it.  Needs plattice.
+    joint_mask: bool = False
     layout_noise: int = 8
     layout_width: int = 64
     layout_dil: Tuple[int, ...] = (1, 2, 4, 8, 4, 2, 1)
@@ -66,13 +78,13 @@ class GenConfig:
     @property
     def in_ch(self):
         return (self.noise_ch + sum(ch for _, ch in self.coarse) + (N_LATTICE if self.lattice else 0) + (N_PL if self.plattice else 0)
-                + N_CELL_FULL * len(self.cells) + self.layout_ch)
+                + N_CELL_FULL * len(self.cells) + self.layout_ch + (N_FLOW if self.flow else 0))
 
     @property
     def stage_ch(self):
         """Extra channels appended at every later stage."""
         return ((N_PL if self.plattice_stages else 0) + self.noise_stages + N_CELL_STAGE * len(self.cells)
-                + (N_STREAK if self.streaks else 0))
+                + (N_STREAK if self.streaks else 0) + (N_FLOW if self.flow else 0))
 
     @property
     def layout_margin(self):
@@ -153,6 +165,17 @@ class LayoutNet(nn.Module):
         return self.out(x)
 
 
+def composite(lay, dist, out_ch):
+    """Pieces and joints layers (`Generator.forward(..., layers=True)`, cropped to the pixels wanted) put together
+    by the joint distance `dist` (N, 1, H, W) of those pixels in px (`noise.joint_distance`).  The joint half-width
+    the network draws is -1 to 6 px (-1: no joints at all), and the mask goes from joint to piece over 1 px, so
+    the edge is sharp wherever the network puts it.  Pointwise, so seams and determinism are unchanged."""
+    a, b = lay[:, :out_ch], lay[:, out_ch:2 * out_ch]
+    half = 7.0 * torch.sigmoid(lay[:, 2 * out_ch:2 * out_ch + 1]) - 1.0
+    m = (dist - half + 0.5).clamp(0.0, 1.0)
+    return m * a + (1.0 - m) * b
+
+
 class Generator(nn.Module):
     def __init__(self, cfg: GenConfig | None = None):
         super().__init__()
@@ -181,7 +204,7 @@ class Generator(nn.Module):
                 self.film.append(nn.Linear(cfg.embed_dim, 2 * width))
                 self.ops.append(("conv", d))
                 cin = width
-        self.out = nn.Conv2d(cin, cfg.out_ch, 1)
+        self.out = nn.Conv2d(cin, 2 * cfg.out_ch + 1 if cfg.joint_mask else cfg.out_ch, 1)
         self.embed = nn.Embedding(cfg.n_textures, cfg.embed_dim)
         if cfg.layout_ch:
             self.layout = LayoutNet(cfg)
@@ -198,13 +221,14 @@ class Generator(nn.Module):
             nn.init.zeros_(f.bias)
         nn.init.normal_(self.embed.weight, std=1.0)
 
-    def forward(self, z, code=None, zl=None, lay=None, stages=None):
+    def forward(self, z, code=None, zl=None, lay=None, stages=None, layers=False):
         """z: (N, in_ch - layout_ch, h, w) input from `build_input`; code: (N, embed_dim) texture codes
         (None = all zeros).  With a layout network, `zl` is its noise window (N, layout_noise, hl, wl) and
         `lay` = (sx, sy) is where z starts inside the upsampled layout, both from `layout_range`.
         With `cfg.plattice_stages` or `cfg.noise_stages`, `stages` is the list of per-stage inputs, one
         (N, extra, h_s, w_s) tensor per later stage over the windows `stage_windows` gives (`region.stage_inputs`).
-        Returns (N, out_ch, H, W) in [0, 1]."""
+        Returns (N, out_ch, H, W) in [0, 1].  With `cfg.joint_mask`: the pieces layer alone, or with `layers` all
+        2 out_ch + 1 channels for `composite` (pieces, joints, then the joint half-width before its squashing)."""
         if code is None:
             code = z.new_zeros(z.shape[0], self.cfg.embed_dim)
         if self.inject and (stages is None or len(stages) != len(self.inject)):
@@ -229,7 +253,13 @@ class Generator(nn.Module):
                 g, b = self.film[k](code).chunk(2, dim=1)
                 x = F.silu(x * (1 + g[:, :, None, None]) + b[:, :, None, None])
                 k += 1
-        return torch.sigmoid(self.out(x))
+        y = self.out(x)
+        if not self.cfg.joint_mask:
+            return torch.sigmoid(y)
+        oc = self.cfg.out_ch
+        if layers:
+            return torch.cat([torch.sigmoid(y[:, :2 * oc]), y[:, 2 * oc:]], dim=1)
+        return torch.sigmoid(y[:, :oc])
 
     def texture_code(self, index):
         """Learned code(s) for texture index/indices (int or LongTensor)."""

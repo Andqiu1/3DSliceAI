@@ -5,15 +5,22 @@ import torch
 from .model import GenConfig, Generator
 
 
-def save(path, model, names, seed, extra_codes=None, encoder=None, lattice_params=None):
+def save(path, model, names, seed, extra_codes=None, encoder=None, lattice_params=None, flow_params=None, own_codes=None):
     """names[i] is the texture of embedding row i; extra_codes: {name: (embed_dim,)} for textures
     whose code was fitted afterwards with the generator frozen, or computed by the encoder.
     encoder: an `ExemplarEncoder`; only its small trainable network is stored (the VGG backbone is
-    public and reloaded from torchvision)."""
+    public and reloaded from torchvision).  own_codes: {name: (embed_dim,)} learned per-texture offsets that
+    train_universal.py --own-codes adds to the encoder's code; already included in extra_codes, kept apart so a
+    later stage can start from them."""
     ck = {"cfg": model.cfg.to_dict(), "state": model.state_dict(), "names": list(names),
           "seed": seed, "extra_codes": {k: v.detach().cpu() for k, v in (extra_codes or {}).items()}}
     if lattice_params:
-        ck["lattice_params"] = {k: tuple(float(x) for x in v) for k, v in lattice_params.items()}
+        ck["lattice_params"] = {k: tuple(x if isinstance(x, str) else float(x) for x in v)      # a tiling ends in its map (text)
+                               for k, v in lattice_params.items()}
+    if own_codes:
+        ck["own_codes"] = {k: v.detach().cpu() for k, v in own_codes.items()}
+    if flow_params:
+        ck["flow_params"] = {k: tuple(float(x) for x in v) for k, v in flow_params.items()}
     if encoder is not None:
         ck["encoder"] = {"embed_dim": encoder.embed_dim, "hidden": encoder.hidden, "ac_lags": encoder.ac_lags,
                          "crop": encoder.crop, "full": True, "state": encoder.state()}

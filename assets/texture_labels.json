@@ -1,0 +1,1002 @@
+{
+ "american_walnut_veneer": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "asphalt_01": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "asphalt_02": {
+  "kind": "X",
+  "role": "leave out",
+  "surface": "rough"
+ },
+ "asphalt_03": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "asphalt_04": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "asphalt_snow": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "asphalt_track": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "bamboo_veneer": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "bark_willow_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "beige_wall_001": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "bi_stretch": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "bitumen": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "black_walnut_veneer_03": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "blue_plaster_wall": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "brick_floor": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "brick_pavement_03": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "brick_wall_005": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "brick_wall_006": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "brick_wall_04": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "brick_wall_11": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "brick_wall_12": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "broken_wall": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "brown_floor_tiles": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "brown_leather": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "brown_mud_rocks_01": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "brown_planks_04": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "burned_ground_01": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "carved_layer_stack": {
+  "kind": "I",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "castle_brick_broken_06": {
+  "kind": "S",
+  "role": "held out",
+  "surface": "rough"
+ },
+ "chipped_concrete": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "clay_floor_001": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "clay_roof_tiles_02": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "climbing_wall": {
+  "kind": "X",
+  "role": "leave out",
+  "surface": "smooth"
+ },
+ "coast_sand_03": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "coated_pine": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "cobblestone_floor_001": {
+  "kind": "S",
+  "role": "held out",
+  "surface": "rough"
+ },
+ "cobblestone_floor_01": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "cobblestone_floor_02": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "cobblestone_floor_04": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "cobblestone_floor_08": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "concrete": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "concrete_floor_03": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "concrete_floor_damaged_01": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "concrete_slab_wall": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "concrete_wall_008": {
+  "kind": "X",
+  "role": "leave out",
+  "surface": "smooth"
+ },
+ "container_side": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "coral_fort_wall_03": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "corrugated_iron": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "corrugated_iron_02": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "corrugated_iron_03": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "cotton_jersey": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "cracked_concrete": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "cracked_red_ground": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "damaged_concrete_floor_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "dark_paneled_wood": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "dark_rock": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "dark_rock_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "decrepit_wallpaper": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "denim_fabric": {
+  "kind": "X",
+  "role": "leave out",
+  "surface": "rough"
+ },
+ "denim_fabric_06": {
+  "kind": "R",
+  "role": "held out",
+  "surface": "smooth"
+ },
+ "denmin_fabric_02": {
+  "kind": "R",
+  "role": "held out",
+  "surface": "rough"
+ },
+ "desert_sand": {
+  "kind": "I",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "diagonal_parquet": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "dirt": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "dirty_carpet": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "distressed_painted_planks": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "double_brick_floor": {
+  "kind": "R",
+  "role": "held out",
+  "surface": "rough"
+ },
+ "dry_decay_leaves": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "eucalyptus_bark": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "excavated_soil_wall": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "fabric_leather_01": {
+  "kind": "X",
+  "role": "leave out",
+  "surface": "smooth"
+ },
+ "factory_brick": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "farm_furrows": {
+  "kind": "X",
+  "role": "leave out",
+  "surface": "rough"
+ },
+ "farm_soil": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "faux_fur_geometric": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "floor_pavement": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "floor_tiles_06": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "floor_tiles_08": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "flour": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "flower_scattered_gravel": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "forest_leaves_03": {
+  "kind": "I",
+  "role": "held out",
+  "surface": "rough"
+ },
+ "ganges_river_pebbles": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "garage_floor": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "granite_tile_02": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "granite_tile_03": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "gravel_floor": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "gravel_floor_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "gravel_stones": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "grey_cartago_01": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "grey_lati_veneer": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "grey_oak_veneer_01": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "grey_oak_veneer_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "grey_roof_tiles": {
+  "kind": "R",
+  "role": "held out",
+  "surface": "rough"
+ },
+ "herringbone_brick": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "herringbone_concrete_tile_03": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "herringbone_parquet": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "hessian_380": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "interior_tiles": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "japanese_wooden_wall": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "japanese_zelkova_bark": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "lacquered_cherry_wood": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "laminate_floor_02": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "large_pebbles": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "leather_white": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "marble": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "marble_01": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "marble_cliff_01": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "marble_mosaic_tiles": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "marble_rock_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "metal_grate_rusty": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "metal_plate": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "metal_plate_02": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "mixed_stone_tiles": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "moon_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "moon_dusted_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "mossy_rock": {
+  "kind": "I",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "mud_cracked_dry_03": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "mud_cracked_dry_riverbed_002": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "muddy_tracks": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "oak_veneer_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "oak_veneer_03": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "oak_wood_planks": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "old_linoleum_flooring_01": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "old_stone_wall": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "osb": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "painted_concrete_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "park_dirt": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "patterned_brick_floor_02": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "patterned_brick_floor_03": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "patterned_clay_plaster": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "patterned_concrete_pavers_03": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "patterned_paving": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "patterned_plaster_wall": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "pavement_06": {
+  "kind": "R",
+  "role": "held out",
+  "surface": "smooth"
+ },
+ "pebble_bricks": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "pine": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "plank_flooring_04": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "plaster_grey_04": {
+  "kind": "I",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "plastered_wall_03": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "plywood": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "random_bricks_thick": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rectangular_parquet": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "red_slate_roof_tiles_01": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "reed_roof_03": {
+  "kind": "X",
+  "role": "leave out",
+  "surface": "rough"
+ },
+ "reed_roof_04": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "ribbed_corduroy": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "rock_04": {
+  "kind": "I",
+  "role": "held out",
+  "surface": "smooth"
+ },
+ "rock_face": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rock_tile_floor": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rock_wall_10": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "rock_wall_12": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rock_wall_14": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rock_wall_17": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rocks_ground_03": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rocks_ground_06": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rocky_terrain": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rocky_trail": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "roof_09": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "roof_3": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "roof_slates_03": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rough_linen": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rough_pine_door": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "rough_plaster_brick_02": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "rounded_square_tiled_wall": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "rubberized_track": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "running_track": {
+  "kind": "X",
+  "role": "leave out",
+  "surface": "rough"
+ },
+ "rusted_shutter": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "rusty_metal_02": {
+  "kind": "I",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "rusty_metal_05": {
+  "kind": "I",
+  "role": "held out",
+  "surface": "smooth"
+ },
+ "sandstone_cracks": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "seaside_rock": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "seaworn_sandstone_brick": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "shell_floor_01": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "smooth_concrete_floor": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "snow_04": {
+  "kind": "X",
+  "role": "held out",
+  "surface": "smooth"
+ },
+ "snow_05": {
+  "kind": "X",
+  "role": "leave out",
+  "surface": "rough"
+ },
+ "soil": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "stadium_limestone_gravel_floor": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "stained_pine": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "stone_brick_wall_001": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "stone_pathway": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "stone_tiles_02": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "stone_tiles_03": {
+  "kind": "S",
+  "role": "held out",
+  "surface": "rough"
+ },
+ "stone_wall_04": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "stone_wall_05": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "t_concrete_wall_002": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "tatami_mat_borderless": {
+  "kind": "R",
+  "role": "train",
+  "surface": "rough"
+ },
+ "terrazzo_tiles": {
+  "kind": "R",
+  "role": "held out",
+  "surface": "smooth"
+ },
+ "thatch_roof_angled": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "trail": {
+  "kind": "I",
+  "role": "held out",
+  "surface": "rough"
+ },
+ "tree_bark_03": {
+  "kind": "I",
+  "role": "held out",
+  "surface": "rough"
+ },
+ "weathered_pvc_tank": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "white_sandstone_bricks": {
+  "kind": "S",
+  "role": "train",
+  "surface": "rough"
+ },
+ "whitewashed_brick": {
+  "kind": "R",
+  "role": "held out",
+  "surface": "smooth"
+ },
+ "withered_grass": {
+  "kind": "I",
+  "role": "train",
+  "surface": "rough"
+ },
+ "wood_floor_worn": {
+  "kind": "S",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "wood_table_001": {
+  "kind": "I",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "wooden_barrel": {
+  "kind": "X",
+  "role": "leave out",
+  "surface": "rough"
+ },
+ "wooden_floor_01": {
+  "kind": "R",
+  "role": "train",
+  "surface": "smooth"
+ },
+ "wooden_gate": {
+  "kind": "X",
+  "role": "held out",
+  "surface": "smooth"
+ }
+}

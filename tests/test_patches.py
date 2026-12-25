@@ -240,3 +240,230 @@ def test_evenly_spaced_lines_become_a_lattice():
     assert lines[0] == () and lines[1]           # the lone horizontal line still gets strips
     lat, lines = layout_for(_lined(vx=(60, 200)))
     assert lat == () and lines[0]                # too few to repeat: kept whole, not a lattice
+
+
+def test_chequerboard_copies_along_diagonals():
+    """Light and dark tiles alternate: copies one tile apart would swap them, so the lattice is the diagonals."""
+    from texsynth.patches import _chequer
+    rng = np.random.default_rng(1)
+    y, x = np.mgrid[:512, :512]
+    tile = ((x // 64) + (y // 64)) % 2
+    rgb = (0.3 + 0.4 * tile[..., None] + 0.05 * rng.random((512, 512, 3))).astype(np.float32)
+    lat = _chequer(rgb, ((64.0, 0.0), (0.0, 64.0)))
+    assert sorted(lat) == sorted(((64.0, 64.0), (64.0, -64.0)))
+    plain = (0.5 + 0.05 * rng.random((512, 512, 3))).astype(np.float32)
+    plain[(x % 64 < 2) | (y % 64 < 2)] = 0.2                  # grout lines, all tiles alike
+    assert _chequer(plain, ((64.0, 0.0), (0.0, 64.0))) == ((64.0, 0.0), (0.0, 64.0))
+
+
+TURNS = ((0, 0, 0), (1, 0, 0), (4, 0, 0), (6, 0, 0))
+
+
+@pytest.mark.parametrize("lattice", [(), BOND])
+@pytest.mark.parametrize("origin", [(0, 0), (1_000_007, -333), (2**40 + 3, -(2**39) + 11)])
+def test_turned_copies_and_wandering_borders_keep_seams_and_determinism(lattice, origin):
+    ex = _exemplar()
+    x0, y0 = origin
+    kw = dict(lattice=lattice, size=64, margin=12, turns=TURNS, warp=0.0 if lattice else 7.0)
+    big = patch_region(ex, 7, x0, y0, 200, 180, **kw)
+    part = patch_region(ex, 7, x0 + 37, y0 + 51, 90, 77, **kw)
+    assert np.array_equal(big[51:51 + 77, 37:37 + 90], part)
+    assert np.array_equal(big, patch_region(ex, 7, x0, y0, 200, 180, **kw))
+    parts = patch_region(ex, 7, x0 + 37, y0 + 51, 90, 77, parts=True, **kw)
+    assert np.array_equal(patch_region(ex, 7, x0, y0, 200, 180, parts=True, **kw)[2][:, 51:51 + 77, 37:37 + 90],
+                          parts[2])
+
+
+def test_wandering_borders_are_not_straight():
+    """With warp the seam map's ridges are no longer straight rows and columns."""
+    ex = _exemplar()
+    straight = patch_region(ex, 3, 0, 0, 256, 256, size=64, margin=12, seam=True)[1]
+    wander = patch_region(ex, 3, 0, 0, 256, 256, size=64, margin=12, seam=True, warp=8.0)[1]
+    rows = lambda s: (s >= 0.49).mean(1).max()      # a row along the middle of a cross-fade, all the way across
+    assert rows(straight) > 0.99 and rows(wander) < 0.6
+
+
+def _tiles(x, y, p=32, gw=3):
+    """Square tiles, each symmetric under every turn and mirror about its centre, light and dark in a chequer."""
+    u, v = (x % p) - (p - 1) / 2, (y % p) - (p - 1) / 2
+    shade = np.where(((x // p) + (y // p)) % 2 == 0, 0.7, 0.35)
+    r = np.maximum(np.abs(u), np.abs(v))
+    img = np.where(r > p / 2 - gw, 0.95, shade - 0.15 * np.cos(r / 3.0) ** 2)
+    return np.repeat(img[..., None], 3, axis=2).astype(np.float32)
+
+
+@pytest.mark.parametrize("origin", [(5, 9), (1_000_003, 77), (2**40 + 3, -(2**39) + 11)])
+@pytest.mark.parametrize("err", [0.0, 0.2])
+def test_turned_tiles_stay_in_step(origin, err):
+    """symmetries_for finds the turns of a symmetric tiling and where they line up; copies turned that way still
+    continue the tiling exactly."""
+    from texsynth.patches import symmetries_for
+    y, x = np.mgrid[0:320, 0:320]
+    ex = _tiles(x + 11, y + 5)                     # the tile centres are not at the photo's centre
+    lat = ((32.0, 32.0), (32.0, -32.0))
+    turns = symmetries_for(ex, None, lat)
+    assert len(turns) == 8
+    x0, y0 = origin
+    lat = ((32.0 - err, 32.0 + err), (32.0 + err, -32.0 + err))     # a lattice measured a little off, as in photos
+    out = patch_region(ex, 5, x0, y0, 160, 160, lattice=lat, size=80, margin=12, preserve=0.0, turns=turns)
+    ident = patch_region(ex, 5, x0, y0, 160, 160, lattice=lat, size=80, margin=12, preserve=0.0)
+    if err == 0:
+        yy, xx = np.mgrid[0:160, 0:160]
+        assert np.allclose(out, _tiles(xx + x0 + 11, yy + y0 + 5), atol=1e-5)
+    # the turned copies keep the tiling where the unturned ones put it: the grout (bright) lies in the same places
+    assert ((out[..., 0] > 0.9) == (ident[..., 0] > 0.9)).mean() > 0.97
+
+
+def test_grain_and_baked_light_limit_the_turns():
+    from texsynth.patches import symmetries_for
+    rng = np.random.default_rng(0)
+    y, x = np.mgrid[0:256, 0:256]
+    stripes = 0.5 + 0.3 * np.sin(y / 3.0 + rng.random((256, 256)) * 0.5)          # horizontal grain
+    t = [s[0] for s in symmetries_for(np.repeat(stripes[..., None], 3, 2), None, ())]
+    assert set(t) == {0, 2, 4, 6}                    # mirrors and the half turn keep the grain horizontal
+    noise = rng.random((256, 256))
+    t = [s[0] for s in symmetries_for(np.repeat(noise[..., None], 3, 2), None, ())]
+    assert len(t) == 8
+
+
+@pytest.mark.parametrize("origin", [(5, 9), (1_000_003, 77), (2**40 + 3, -(2**39) + 11)])
+def test_cells_meet_on_the_joints_of_a_tile_grid(origin):
+    """joints_for finds the grout of a grid of tiles; cells are then whole tiles that start on joints, so the
+    texture keeps the tiling (the chequer included) at any distance, with seams and determinism."""
+    from texsynth.patches import joints_for, symmetries_for
+    y, x = np.mgrid[0:448, 0:448]
+    ex = _tiles(x + 21, y + 9, p=64)
+    lat = ((64.3, 63.7), (63.7, -64.3))                 # measured a little off
+    j = joints_for(ex, lat, target=128)
+    assert j is not None and (j["kx"], j["ky"]) == (2, 2) and j["lam"] == ((1, 1), (1, -1))
+    x0, y0 = origin
+    kw = dict(lattice=lat, size=128, margin=12, preserve=0.0, joints=j, turns=symmetries_for(ex, None, lat))
+    big = patch_region(ex, 5, x0, y0, 300, 280, **kw)
+    part = patch_region(ex, 5, x0 + 37, y0 + 51, 190, 177, **kw)
+    assert np.array_equal(big[51:51 + 177, 37:37 + 190], part)
+    assert np.array_equal(big, patch_region(ex, 5, x0, y0, 300, 280, **kw))
+    # every cell border lies in the grout: the grout runs straight across the whole region, every 64 px or so
+    g = big[..., 0] > 0.9
+    full = np.flatnonzero(g.mean(0) > 0.97)
+    assert len(full) >= 300 // 64 and np.all(np.diff(full)[np.diff(full) > 3] >= 64 - 2 * 6 - 2)
+    full = np.flatnonzero(g.mean(1) > 0.97)
+    assert len(full) >= 280 // 64 and np.all(np.diff(full)[np.diff(full) > 3] >= 64 - 2 * 6 - 2)
+    tile = big[..., 0][~g]
+    assert ((tile > 0.5).mean() > 0.3) and ((tile < 0.5).mean() > 0.3)
+
+
+def _courses(x, y, bw=64, bh=26.6, joint=3):
+    """A running bond whose courses are not a whole number of px tall (as in photos)."""
+    row = np.floor(y / bh)
+    xs = x + (row % 2) * (bw // 2)
+    k = np.floor_divide(xs, bw)
+    img = 0.3 + 0.35 * np.mod(np.sin(k * 12.9898 + row * 78.233) * 43758.5453, 1.0)    # each brick its own shade
+    img = img + 0.06 * (np.mod(np.sin(x * 12.9898 + y * 78.233) * 43758.5453, 1.0) - 0.5)  # and grain
+    img = np.where((y - row * bh < joint) | (xs % bw < joint), 0.92, img)
+    return np.repeat(img[..., None], 3, axis=2).astype(np.float32)
+
+
+@pytest.mark.parametrize("origin", [(5, 9), (1_000_003, 77), (2**40 + 3, -(2**39) + 11)])
+def test_cell_rows_meet_on_the_courses(origin):
+    """joints_for sees a running bond as courses (the vertical joints do not line up): cell rows then start on the
+    photo's course joints, so the mortar between courses runs unbroken across the cells at any distance."""
+    from texsynth.patches import joints_for
+    y, x = np.mgrid[0:512, 0:512]
+    ex = _courses(x + 7, y + 4)
+    lat = ((64.0, 0.0), (32.0, 26.6))
+    j = joints_for(ex, lat, target=96)
+    assert j is not None and j["mode"] == "rows"
+    x0, y0 = origin
+    kw = dict(lattice=lat, size=96, margin=16, preserve=0.0, joints=j)
+    big = patch_region(ex, 5, x0, y0, 300, 280, **kw)
+    part = patch_region(ex, 5, x0 + 37, y0 + 51, 190, 177, **kw)
+    assert np.array_equal(big[51:51 + 177, 37:37 + 190], part)
+    assert np.array_equal(big, patch_region(ex, 5, x0, y0, 300, 280, **kw))
+    rows = np.flatnonzero((big[..., 0] > 0.9).mean(1) > 0.95)          # mortar all the way across
+    starts = rows[np.r_[True, np.diff(rows) > 1]]
+    assert len(starts) >= 280 // 27 - 1
+    assert np.all(np.abs(np.diff(starts) - 26.6) <= 2.5)
+
+
+@pytest.mark.parametrize("origin", [(5, 9), (1_000_003, 77)])
+def test_a_regular_bond_is_cut_along_its_joints(origin):
+    """In a regular running bond the cells' borders follow each course's vertical joints (a staircase), so no
+    brick is cut: every run of brick between two mortar columns is a whole brick long."""
+    from texsynth.patches import joints_for
+    y, x = np.mgrid[0:512, 0:512]
+    ex = _courses(x + 7, y + 4)
+    lat = ((64.0, 0.0), (32.0, 26.6))
+    j = joints_for(ex, lat, target=96)
+    assert j is not None and "K" in j
+    x0, y0 = origin
+    out = patch_region(ex, 5, x0, y0, 400, 260, lattice=lat, size=96, margin=16, preserve=0.0, joints=j)
+    mortar = out[..., 0] > 0.9
+    gaps = []
+    for r in np.flatnonzero(mortar.mean(1) < 0.2)[::3]:              # rows through bricks
+        cols = np.flatnonzero(mortar[r])
+        starts = cols[np.r_[True, np.diff(cols) > 1]]
+        starts = starts[starts > 0]                                   # not a joint cut off by the region's edge
+        gaps += list(np.diff(starts))                                 # from one vertical joint to the next
+    gaps = np.array(gaps)
+    assert len(gaps) > 50 and np.all(np.abs(gaps - 64) <= 3)
+    # and no brick is two bricks: away from its joints (the cross-fade) each brick is one shade
+    for r in np.flatnonzero(mortar.mean(1) < 0.2)[::3]:
+        cols = np.flatnonzero(mortar[r])
+        starts = cols[np.r_[True, np.diff(cols) > 1]]
+        starts = starts[starts > 0]
+        for a, b in zip(starts[:-1], starts[1:]):
+            inner = out[r, a + 14:b - 11, 0]
+            assert abs(inner[:8].mean() - inner[-8:].mean()) < 0.03
+
+
+@pytest.mark.parametrize("lattice,lines", [(((64.0, 0.0), (32.0, 26.6)), ((), ())), (((64.0, 0.0),), ((), ())),
+                                           ((), ((), (24, 51, 77))), ((), ((40, 104), ()))])
+@pytest.mark.parametrize("origin", [(3, 7), (1_000_003, -999_983), (2 ** 40 + 5, 2 ** 40 - 9)])
+def test_quilted_copies_keep_seams_and_determinism(lattice, lines, origin):
+    """Copies that meet on min-cost seams: overlapping regions made apart agree exactly, at any distance."""
+    y, x = np.mgrid[0:400, 0:400]
+    ex = np.concatenate([_courses(x + 7, y + 4), (0.5 + 0.3 * np.sin(x * 0.1) * np.cos(y * 0.07))[..., None]], -1)
+    ex = ex.astype(np.float32)
+    kw = dict(lattice=lattice, lines=lines, size=96, margin=16, preserve=0.0, quilt=True)
+    x0, y0 = origin
+    a = patch_region(ex, 11, x0, y0, 230, 190, **kw)
+    b = patch_region(ex, 11, x0 + 77, y0 + 51, 230, 190, **kw)
+    assert np.array_equal(a[51:, 77:], b[:-51, :-77])
+    assert np.array_equal(a, patch_region(ex, 11, x0, y0, 230, 190, **kw))
+    c = patch_region(ex, 11, x0 + 1, y0 + 1, 1, 1, **kw)            # a single pixel agrees too
+    assert np.array_equal(c[0, 0], a[1, 1])
+
+
+def test_quilted_seams_follow_the_copies():
+    """A min-cost seam is not a straight line: where the copies meet varies along it."""
+    y, x = np.mgrid[0:400, 0:400]
+    ex = np.repeat(_courses(x + 7, y + 4)[..., :1], 4, -1).astype(np.float32)
+    _, seam = patch_region(ex, 3, 0, 0, 300, 300, lattice=((64.0, 0.0),), size=96, margin=16, preserve=0.0,
+                           quilt=True, seam=True)
+    cols = [int(np.argmax(seam[r, 80:200])) for r in range(10, 90, 4)]   # the first vertical seam, row by row
+    assert len(set(cols)) > 2
+
+
+@pytest.mark.parametrize("origin", [(3, 7), (2 ** 40 + 5, -(2 ** 40) + 9)])
+def test_quilted_copies_in_step_with_a_second_vector(origin):
+    """A second lattice vector (`second_vector`) keeps every quilted copy in step: overlapping regions still agree,
+    and the bond's vertical joints stay a brick apart."""
+    from texsynth.patches import second_vector
+    y, x = np.mgrid[0:400, 0:400]
+    ex = _courses(x + 7, y + 4).astype(np.float32)
+    v2 = second_vector(ex, (64.0, 0.0))
+    k = abs(v2[1]) / 26.6
+    assert v2 is not None and abs(k - round(k)) * 26.6 < 2 and round(k) >= 1     # a whole number of courses
+    kw = dict(lattice=((64.0, 0.0),), size=96, margin=16, preserve=0.0, quilt=True, quilt_lattice=((64.0, 0.0), v2))
+    x0, y0 = origin
+    a = patch_region(ex, 2, x0, y0, 230, 190, **kw)
+    b = patch_region(ex, 2, x0 + 61, y0 + 47, 230, 190, **kw)
+    assert np.array_equal(a[47:, 61:], b[:-47, :-61])
+    mortar = a[..., 0] > 0.9
+    gaps = []
+    for r in np.flatnonzero(mortar.mean(1) < 0.2)[::3]:
+        cols = np.flatnonzero(mortar[r])
+        starts = cols[np.r_[True, np.diff(cols) > 1]]
+        gaps += list(np.diff(starts[starts > 0]))
+    gaps = np.array(gaps)
+    assert len(gaps) > 20 and np.mean(np.abs(gaps - 64) <= 3) > 0.95

@@ -10,6 +10,10 @@ git (about 2 MB each): run this script to get them.  Downloads are resumable: fi
 
     python -I scripts/fetch_polyhaven.py --out assets/polyhaven --maps disp            # height of every texture
     python -I scripts/fetch_polyhaven.py --out assets/polyhaven --maps nor --ids a,b   # normals of a few
+    python -I scripts/fetch_polyhaven.py --out assets/polyhaven --add a,b,c             # add chosen textures
+
+With --add, the given ids are downloaded (diffuse) and appended to manifest.json, keeping its entries; then
+--maps disp --ids a,b,c fetches their heights.
 
 With --maps, the textures already in manifest.json (or --ids) get more of their maps: disp (16-bit height, written
 as <id>_disp.png) or nor (OpenGL normal map, <id>_nor.png), the 1k PNGs, size- and MD5-checked and stored
@@ -61,6 +65,25 @@ def choose(assets, count, seed):
 MAP_KEYS = {"disp": "Displacement", "nor": "nor_gl"}
 
 
+def fit_square(im):
+    """A near-square 1k image (one side 1024, the other 1000-1048: some fabrics are a few px off) cropped to a
+    centred square and resized to 1024 x 1024, a scale change under 2.5%.  16-bit images stay 16-bit.  None if
+    the image is not near-square."""
+    w, h = im.size
+    if 1024 not in (w, h) or not 1000 <= w + h - 1024 <= 1048:
+        return None
+    m = min(w, h); x0, y0 = (w - m) // 2, (h - m) // 2
+    im = im.crop((x0, y0, x0 + m, y0 + m))
+    if m == 1024:
+        return im
+    if im.mode in ("I;16", "I;16B", "I"):
+        import numpy as np
+        a = np.asarray(im, dtype=np.float32)
+        r = np.asarray(Image.fromarray(a).resize((1024, 1024), Image.LANCZOS))
+        return Image.fromarray(np.clip(np.round(r), 0, 65535).astype(np.uint16))
+    return im.resize((1024, 1024), Image.LANCZOS)
+
+
 def fetch_maps(out, kind, ids):
     """Download map `kind` (disp or nor) of each texture id into out/<id>_<kind>.png, checked, byte for byte."""
     failed = []
@@ -74,10 +97,15 @@ def fetch_maps(out, kind, ids):
                     raise ValueError("size/md5 mismatch")
                 im = Image.open(io.BytesIO(data)); im.load()
                 if im.size != (1024, 1024):
-                    raise ValueError(f"unexpected size {im.size}")
-                with open(dest + ".part", "wb") as fh:
-                    fh.write(data)
-                os.replace(dest + ".part", dest)
+                    fit = fit_square(im)
+                    if fit is None:
+                        raise ValueError(f"unexpected size {im.size}")
+                    fit.save(dest + ".part.png"); os.replace(dest + ".part.png", dest)
+                    print(f"      {tid}_{kind}: {im.size} cropped to a square and resized to 1024", flush=True)
+                else:
+                    with open(dest + ".part", "wb") as fh:
+                        fh.write(data)
+                    os.replace(dest + ".part", dest)
                 time.sleep(0.2)
             print(f"[{n:3d}/{len(ids)}] {tid}_{kind}", flush=True)
         except Exception as e:
@@ -93,6 +121,7 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--maps", choices=sorted(MAP_KEYS), help="fetch this map of textures already in manifest.json")
     ap.add_argument("--ids", default="", help="with --maps: only these texture ids (comma-separated)")
+    ap.add_argument("--add", default="", help="download these texture ids (comma-separated) and add them to manifest.json")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     if a.maps:
@@ -103,9 +132,20 @@ def main():
             sys.exit(f"not in manifest.json: {unknown}")
         return fetch_maps(a.out, a.maps, ids)
     assets = json.loads(get(f"{API}/assets?t=textures"))
-    ids = choose(assets, a.count, a.seed)
-    print(f"{len(assets)} textures listed, taking {len(ids)}", flush=True)
-    manifest, failed = [], []
+    mpath = os.path.join(a.out, "manifest.json")
+    if a.add:
+        manifest = json.load(open(mpath)) if os.path.exists(mpath) else []
+        known = {e["id"] for e in manifest}
+        ids = [i for i in a.add.split(",") if i and i not in known]
+        unknown = [i for i in ids if i not in assets]
+        if unknown:
+            sys.exit(f"not on Poly Haven: {unknown}")
+        print(f"adding {len(ids)} textures to the {len(manifest)} in manifest.json", flush=True)
+    else:
+        ids = choose(assets, a.count, a.seed)
+        print(f"{len(assets)} textures listed, taking {len(ids)}", flush=True)
+        manifest = []
+    failed, resized = [], {}
     for n, tid in enumerate(ids, 1):
         dest = os.path.join(a.out, f"{tid}_diff.png")
         try:
@@ -116,7 +156,10 @@ def main():
                     raise ValueError("size/md5 mismatch")
                 im = Image.open(io.BytesIO(data)); im.load()
                 if im.size != (1024, 1024):
-                    raise ValueError(f"unexpected size {im.size}")
+                    fit = fit_square(im)
+                    if fit is None:
+                        raise ValueError(f"unexpected size {im.size}")
+                    resized[tid] = list(im.size); im = fit
                 if im.mode != "RGB":
                     im = im.convert("RGB")
                 im.save(dest, optimize=False)
@@ -124,12 +167,13 @@ def main():
             v = assets[tid]
             manifest.append({"id": tid, "name": v["name"], "authors": list(v["authors"]), "categories": v["categories"],
                              "group": v.get("category", "").split("/")[0], "tags": v.get("tags", []),
-                             "source": f["url"], "license": "CC0 (https://polyhaven.com/license)"})
+                             "source": f["url"], "license": "CC0 (https://polyhaven.com/license)",
+                             **({"resized_from": resized[tid]} if tid in resized else {})})
             print(f"[{n:3d}/{len(ids)}] {tid}", flush=True)
         except Exception as e:
             failed.append((tid, str(e)))
             print(f"[{n:3d}/{len(ids)}] {tid}  FAILED: {e}", flush=True)
-    with open(os.path.join(a.out, "manifest.json"), "w") as fh:
+    with open(mpath, "w") as fh:
         json.dump(manifest, fh, indent=1)
     print(f"done: {len(manifest)} textures, {len(failed)} failed {failed}")
 

@@ -17,7 +17,7 @@ from texsynth.noise import build_input, layout_noise
 from texsynth.region import generate_region, stage_inputs
 
 
-def noise_batch(model, seed, bs, patch, rng, device, plattices=None, with_stages=False):
+def noise_batch(model, seed, bs, patch, rng, device, plattices=None, with_stages=False, flows=None, origins=None):
     """Input windows for `bs` output patches of size `patch` at random far-apart positions.
 
     Patch origins are multiples of the stride so every window has the same shape; the network is a
@@ -33,12 +33,16 @@ def noise_batch(model, seed, bs, patch, rng, device, plattices=None, with_stages
     for i in range(bs):
         px, py = S * rng.randint(-2**38, 2**38), S * rng.randint(-2**38, 2**38)
         x0, y0 = px // S + ax0, py // S + ay0
+        if origins is not None:                     # px of the patch's top-left pixel in the network's output
+            origins.append((px, py))
         zs.append(build_input(model.cfg.noise_ch, model.cfg.coarse, seed, x0, y0,
                               ax1 - ax0, ay1 - ay0, lattice=model.cfg.lattice, device=device,
                               plattice=None if plattices is None else plattices[i],
-                              cells=model.cfg.cells, stride=model.stride))
+                              cells=model.cfg.cells, stride=model.stride, flow=None if flows is None else flows[i],
+                              flow_dir=model.cfg.flow_dir, flow_ch=model.cfg.flow))
         if model.inject:
-            st.append(stage_inputs(model, seed, x0, y0, x0 + ax1 - ax0, y0 + ay1 - ay0, None if plattices is None else plattices[i]))
+            st.append(stage_inputs(model, seed, x0, y0, x0 + ax1 - ax0, y0 + ay1 - ay0, None if plattices is None else plattices[i],
+                                   flow=None if flows is None else flows[i]))
     z = torch.stack(zs).to(device)
     if not with_stages:
         assert not model.inject, "this model needs per-stage inputs: call with with_stages=True"
