@@ -65,7 +65,7 @@ A flat ground around the camera that never repeats. `Texture` is one of twelve: 
 
 ### Breakable Village
 
-The whole abandoned village of our game from one `Seed`, with land, lanes and trees. It needs a level of its own: open `SliceKit Content/Village/VillageMap` and press Play. There you can also bank what you break (F), build with it (5) and make golems of it (B), small helpers that follow you. These belong to the village and cannot be used in other levels yet.
+The whole abandoned village of our game from one `Seed`, with land, lanes and trees. It needs a level of its own: open `SliceKit Content/Village/VillageMap` and press Play. There you can also bank what you break (F), build with it (5) and make golems of it (B), small helpers that follow you. These belong to the village and cannot be used in other levels yet. Leave `Place Kind` at Village: the textures of our office park are not in the SDK, so its walls would stay plain.
 
 ## Letting the player break things
 

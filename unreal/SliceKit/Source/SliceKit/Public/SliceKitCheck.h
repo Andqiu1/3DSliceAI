@@ -22,7 +22,7 @@ public:
 	virtual void Tick(float DeltaTime) override;
 
 private:
-	struct FThing { FString Name; FVector Eyes, At; TWeakObjectPtr<AActor> What; int32 Pieces = 0; double Longest = 0.0; };
+	struct FThing { FString Name; FVector Eyes, At; TWeakObjectPtr<AActor> What; int32 Pieces = 0; double Longest = 0.0, Aside = 12.0; int32 Met = 0; };
 	TArray<FThing> Things;
 	int32 Turn = -1, Blows = 0, Failures = 0;
 	double Began = 0.0, Next = 0.0;
@@ -36,6 +36,7 @@ private:
 	void LookFrom(const FVector& Eyes, const FVector& At) const;
 	bool FindThings();
 	void CloseBusy(double Now);
+	UFUNCTION() void Landed(bool bMet, AActor* What);
 	UFUNCTION() void TexturesMade(UTexture2D* BaseColor, UTexture2D* Normal);
 	UFUNCTION() void TexturesFailed(UTexture2D* BaseColor, UTexture2D* Normal);
 };

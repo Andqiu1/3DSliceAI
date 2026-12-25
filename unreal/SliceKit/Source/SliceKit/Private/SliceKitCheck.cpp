@@ -127,7 +127,8 @@ namespace
 	}
 
 	/** The spot where something is struck, and where the player stands for it. */
-	void Aim(const ABreakableStructure& S, FVector& At, FVector& Eyes)
+	/** Where to strike it, and how far to the side of that (Aside, in cm) it is still there. */
+	void Aim(const ABreakableStructure& S, FVector& At, FVector& Eyes, double& Aside)
 	{
 		FVector From(0.0, -170.0, 30.0);
 		At = FVector(20.0, 0.0, 130.0);                                                                     // a wall: near its middle
@@ -141,6 +142,7 @@ namespace
 				P = S.Parts.FindByPredicate([](const FBreakablePart& Q) { return Q.Shape == EBreakableShape::Beam; });
 				if (!P) P = &S.Parts[0];
 				At = P->Corner + P->Turn.RotateVector(FVector(0.5 * P->Size.X, 0.0, FMath::Min(120.0, 0.5 * P->Size.Y)));
+				Aside = FMath::Min(Aside, 0.25 * P->Size.X);                                                   // a post is narrow
 			}
 		}
 		const FTransform Place(S.GetActorRotation(), S.GetActorLocation());
@@ -235,7 +237,7 @@ bool ASliceKitCheck::FindThings()
 			const FBreakablePart* Roof = S->Parts.FindByPredicate([](const FBreakablePart& P) { return P.Shape == EBreakableShape::Roof; });
 			T.Name = S->Form == EBreakableForm::House ? TEXT("house") : S->Form == EBreakableForm::Wall ? TEXT("wall of ") + Kinds->GetNameStringByValue((int64)S->WallMaterial)
 				: Roof ? TEXT("roof of ") + Kinds->GetNameStringByValue((int64)Roof->Front) : TEXT("shelter");
-			Aim(*S, T.At, T.Eyes);
+			Aim(*S, T.At, T.Eyes, T.Aside);
 			T.Pieces = S->NumPieces();
 		}
 		else if (const ASliceBlockActor* B = Cast<ASliceBlockActor>(*It))
@@ -250,6 +252,11 @@ bool ASliceKitCheck::FindThings()
 		}
 	}
 	return true;
+}
+
+void ASliceKitCheck::Landed(bool bMet, AActor* What)
+{
+	if (Things.IsValidIndex(Turn) && bMet && What == Things[Turn].What.Get()) ++Things[Turn].Met;
 }
 
 void ASliceKitCheck::Tick(float DeltaTime)
@@ -273,23 +280,25 @@ void ASliceKitCheck::Tick(float DeltaTime)
 	{
 		const FThing& T = Things[Turn];
 		ASliceBlockActor* Block = Cast<ASliceBlockActor>(T.What.Get());
-		const FVector Side = FVector::CrossProduct(FVector::UpVector, (T.At - T.Eyes).GetSafeNormal2D());
-		LookFrom(T.Eyes, T.At + Side * (12.0 * (Blows % 3 - 1)) + FVector(0.0, 0.0, 10.0 * (Blows % 2)));
 		UBreakerComponent* Breaker = GetWorld()->GetFirstPlayerController()->GetPawn()->FindComponentByClass<UBreakerComponent>();
+		if (Breaker && Breaker->IsSwinging()) return;          // on slow frames a blow is still on its way: it lands where one looks then
+		const FVector Side = FVector::CrossProduct(FVector::UpVector, (T.At - T.Eyes).GetSafeNormal2D());
+		LookFrom(T.Eyes, T.At + Side * (T.Aside * (Blows % 3 - 1)) + FVector(0.0, 0.0, 10.0 * (Blows % 2)));
 		if (Blows < 4)
 		{
 			// Wood gets the axe, everything else the hammer.
 			const ABreakableStructure* S = Cast<ABreakableStructure>(T.What.Get());
 			const bool bWood = S && S->Form == EBreakableForm::Wall && (S->WallMaterial == EBreakMaterial::FloorPlanks || S->WallMaterial == EBreakMaterial::PaintedPlanks || S->WallMaterial == EBreakMaterial::Pine || S->WallMaterial == EBreakMaterial::RottenWood);
-			if (Breaker) { Breaker->Tool = bWood ? EVillageTool::Axe : EVillageTool::Hammer; Breaker->Swing(2.0f); }
+			if (Breaker) { Breaker->OnLanded.AddUniqueDynamic(this, &ASliceKitCheck::Landed); Breaker->Tool = bWood ? EVillageTool::Axe : EVillageTool::Hammer; Breaker->Swing(2.0f); }
 			++Blows;
 			Next = Now + (Block ? 1.5 : 0.4);
 			return;
 		}
 		if (Blows == 4) { ++Blows; Next = Now + 0.5; return; }
 		const AVillageActor* Built = Cast<AVillageActor>(T.What.Get());
+		if (Built && Built->IsBusy() && Now < Next + 10.0) return;      // the last break is still being worked out
 		const int32 Pieces = Block ? Block->NumPieces() : Built ? Built->NumPieces() : 0;
-		Say(Pieces > T.Pieces, FString::Printf(TEXT("%s: %d pieces after four blows, longest frame %.0f ms"), *T.Name, Pieces, T.Longest));
+		Say(Pieces > T.Pieces, FString::Printf(TEXT("%s: %d pieces after four blows, of which %d met it, longest frame %.0f ms"), *T.Name, Pieces, T.Met, T.Longest));
 		if (const FString Bare = T.What.IsValid() ? Grey(*T.What) : FString(); !Bare.IsEmpty()) Say(false, T.Name + TEXT(": ") + Bare);
 		Picture(FString::Printf(TEXT("%02d_"), Turn) + T.Name.Replace(TEXT(" "), TEXT("_")));
 		Blows = 0;
