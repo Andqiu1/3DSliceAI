@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Infinite Texture Synthesis · Slides</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/slides.css?v=20261220">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/tokens.css?v=20261224d">
+<link rel="stylesheet" href="assets/slides.css?v=20261224d">
 </head>
 <body>
 <div id="viewport">
@@ -32,13 +33,13 @@
         <div class="col">
           <div class="ph" style="height:250px">
             <img src="assets/slides/tiled.jpg" alt="One crop of marble repeated six times">
-            <svg viewBox="0 0 360 250" style="position:absolute;inset:0;width:100%;height:100%" aria-hidden="true"><g stroke="#e2a65a" stroke-width="2" stroke-dasharray="6 5" fill="none"><path d="M120 0V250M240 0V250M0 125H360"/></g></svg>
+            <svg viewBox="0 0 360 250" style="position:absolute;inset:0;width:100%;height:100%" aria-hidden="true"><g style="stroke:var(--on-stage)" stroke-width="2" stroke-dasharray="6 5" fill="none"><path d="M120 0V250M240 0V250M0 125H360"/></g></svg>
             <span class="tag a">tiled · repeats every 192 px</span>
           </div>
           <div class="big">Tiling repeats</div>
         </div>
         <div class="col">
-          <div class="ph" style="height:250px;padding:14px 14px 44px;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr);gap:8px;background:#111514">
+          <div class="ph" style="height:250px;padding:var(--s-6) var(--s-6) var(--s-11);display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr);gap:var(--s-4);background:var(--stage)">
             <img src="assets/materials/soil_diff.jpg" alt=""><img src="assets/materials/pine_diff.jpg" alt=""><img src="assets/materials/dark_rock_diff.jpg" alt=""><img src="assets/materials/marble_diff.jpg" alt="">
             <img src="assets/materials/osb_diff.jpg" alt=""><img src="assets/materials/desert_sand_diff.jpg" alt=""><img src="assets/materials/trail_diff.jpg" alt=""><img src="assets/materials/carved_layer_stack_diff.jpg" alt="">
                         <span class="tag a">one unique texture per surface</span>
@@ -59,22 +60,22 @@
     <div class="kicker">The idea</div>
     <h2>Texture as a function of a <em>hashed</em> random field</h2>
     <div class="body">
-      <div class="row center" style="gap:26px">
+      <div class="row center" style="gap:var(--s-8)">
         <div class="col" style="width:330px"><div class="ph" style="height:186px"><img src="assets/slides/noise_0.jpg" alt="Hashed noise shown as colour"><span class="tag t">hashed noise</span></div><div class="cap">integer hash of <span class="mono">(seed, x, y)</span></div></div>
         <div class="arrow">→</div>
         <div class="col" style="width:300px;align-items:center">
           <svg viewBox="0 0 300 186" width="300" height="186" role="img" aria-label="A small convolutional network conditioned on a texture code">
-            <rect x="2" y="2" width="296" height="182" rx="16" fill="#161a18" stroke="rgba(255,255,255,.14)" stroke-width="2"/>
-            <g fill="#232a27" stroke="#e2a65a" stroke-width="2"><rect x="30" y="64" width="22" height="46" rx="4"/><rect x="62" y="64" width="22" height="46" rx="4"/><rect x="94" y="64" width="22" height="46" rx="4"/><rect x="126" y="54" width="22" height="66" rx="4"/><rect x="158" y="54" width="22" height="66" rx="4"/><rect x="190" y="44" width="22" height="86" rx="4"/><rect x="222" y="44" width="22" height="86" rx="4"/></g>
-            <text x="150" y="30" fill="#a9ada4" font-size="13" text-anchor="middle">small conv net · 1.4 M weights</text>
-            <rect x="64" y="150" width="172" height="24" rx="12" fill="rgba(127,183,164,.12)" stroke="#7fb7a4"/><text x="150" y="166" fill="#7fb7a4" font-size="12" text-anchor="middle">texture code · 64 numbers</text>
+            <rect x="2" y="2" width="296" height="182" rx="16" style="fill:var(--bg2);stroke:var(--line)" stroke-width="2"/>
+            <g style="fill:var(--card);stroke:var(--accent2)" stroke-width="2"><rect x="30" y="64" width="22" height="46" rx="4"/><rect x="62" y="64" width="22" height="46" rx="4"/><rect x="94" y="64" width="22" height="46" rx="4"/><rect x="126" y="54" width="22" height="66" rx="4"/><rect x="158" y="54" width="22" height="66" rx="4"/><rect x="190" y="44" width="22" height="86" rx="4"/><rect x="222" y="44" width="22" height="86" rx="4"/></g>
+            <text x="150" y="30" style="fill:var(--mute);font-size:var(--t-tiny)" text-anchor="middle">small conv net · 1.4 M weights</text>
+            <rect x="64" y="150" width="172" height="24" rx="12" style="fill:var(--warn-soft);stroke:var(--warn)"/><text x="150" y="166" style="fill:var(--warn);font-size:var(--t-micro)" text-anchor="middle">texture code · 64 numbers</text>
           </svg>
           <div class="cap" style="text-align:center">one network, many materials</div>
         </div>
         <div class="arrow">→</div>
         <div class="col" style="width:330px"><div class="ph" style="height:186px"><img src="assets/slides/far_1e6.jpg" alt="Generated marble"><span class="tag a">texture</span></div><div class="cap">generated at <span class="mono">x = 1,000,000</span></div></div>
       </div>
-      <div class="chips" style="justify-content:center;margin-top:8px"><span class="chip t">no stored state</span><span class="chip t">any window computed alone</span><span class="chip t">any order, any machine</span></div>
+      <div class="chips" style="justify-content:center;margin-top:var(--s-4)"><span class="chip t">no stored state</span><span class="chip t">any window computed alone</span><span class="chip t">any order, any machine</span></div>
     </div>
     <aside class="notes"><p>Random-access synthesis: the texture is a learned function of a hashed random field. The noise comes from an integer hash of the coordinates, so the same place always gets the same noise. A small fully convolutional network, about 1.4 million parameters, turns that noise into colour. A learned code per texture selects the material. Because each output pixel depends only on a bounded neighbourhood of noise, any chunk can be generated independently, in any order, on any machine, and chunks join exactly.</p></aside>
   </section>
@@ -90,8 +91,8 @@
         <div class="ph" style="height:150px"><img src="assets/slides/noise_2.jpg" alt="64 px noise"><span class="tag t">64 px · 8 ch</span></div>
         <div class="ph" style="height:150px"><img src="assets/slides/noise_3.jpg" alt="256 px noise"><span class="tag t">256 px · 8 ch</span></div>
       </div>
-      <svg viewBox="0 0 1128 50" style="width:100%;height:50px" aria-hidden="true"><g fill="none" stroke="#6f746c" stroke-width="2"><path d="M134 0V22H995V0M564 22V42"/><path d="M556 34l8 10 8-10" fill="#6f746c"/></g></svg>
-      <div class="row center" style="margin-top:-6px"><div class="card" style="padding:14px 26px;display:flex;gap:26px;align-items:center"><span class="big">40-channel input</span><span class="cap">the coarse cells carry large-scale structure the network could never see on its own</span></div></div>
+      <svg viewBox="0 0 1128 50" style="width:100%;height:50px" aria-hidden="true"><g fill="none" style="stroke:var(--faint)" stroke-width="2"><path d="M134 0V22H995V0M564 22V42"/><path d="M556 34l8 10 8-10" style="fill:var(--faint)"/></g></svg>
+      <div class="row center" style="margin-top:calc(-1 * var(--s-3))"><div class="card" style="padding:var(--s-6) var(--s-8);display:flex;gap:var(--s-8);align-items:center"><span class="big">40-channel input</span><span class="cap">the coarse cells carry large-scale structure the network could never see on its own</span></div></div>
       <div class="chips" style="justify-content:center"><span class="chip">exact at 10⁶ and 2⁴⁰</span><span class="chip">64-bit integer coordinates</span><span class="chip">value = hash(seed, level, x, y, channel)</span></div>
     </div>
     <aside class="notes"><p>Each cell's value is an integer hash of seed, level, x, y and channel. There is no stored state and no running random generator, so any window can be computed alone. Coordinates are 64-bit integers and values come from integer arithmetic only, so cell 1,000,000 is as exact as cell 0. The four lattices have 4, 16, 64 and 256 px cells and are read by absolute cell index, so a window is always an exact crop of any larger window. The coarse levels are smoothly interpolated (hard-edged cells printed a visible grid into earlier versions). The 256 px level was added late in training, with its weights starting at zero, to vary crack and structure sizes from place to place. The images show the first three channels of each level as colour.</p></aside>
@@ -103,31 +104,31 @@
     <h2>Noise in, texture out</h2>
     <div class="body">
       <svg viewBox="0 0 1128 310" style="width:100%;height:auto" role="img" aria-label="Noise feeds three stages of 3x3 convolutions with 2x upsampling between them, then a 1x1 convolution produces RGB. A texture code modulates every stage.">
-        <defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f86"/></marker></defs>
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--faint)"/></marker></defs>
         <!-- noise -->
-        <g fill="#161a18" stroke="#7fb7a4" stroke-width="2"><rect x="10" y="112" width="60" height="76" rx="5"/><rect x="24" y="106" width="60" height="76" rx="5"/><rect x="38" y="100" width="60" height="76" rx="5"/></g>
-        <text x="60" y="84" fill="#7fb7a4" font-size="14" text-anchor="middle">noise</text><text x="60" y="216" fill="#a9ada4" font-size="13" text-anchor="middle">40 channels</text>
-        <path d="M112 150H168" stroke="#8a8f86" stroke-width="2" marker-end="url(#ah)"/>
+        <g style="fill:var(--bg2);stroke:var(--accent)" stroke-width="2"><rect x="10" y="112" width="60" height="76" rx="5"/><rect x="24" y="106" width="60" height="76" rx="5"/><rect x="38" y="100" width="60" height="76" rx="5"/></g>
+        <text x="60" y="84" style="fill:var(--accent);font-size:var(--t-small)" text-anchor="middle">noise</text><text x="60" y="216" style="fill:var(--mute);font-size:var(--t-tiny)" text-anchor="middle">40 channels</text>
+        <path d="M112 150H168" style="stroke:var(--faint)" stroke-width="2" marker-end="url(#ah)"/>
         <!-- stage 1 -->
-        <g fill="#161a18" stroke="#e2a65a" stroke-width="2"><rect x="190" y="108" width="40" height="84" rx="5"/><rect x="220" y="108" width="40" height="84" rx="5"/><rect x="250" y="108" width="40" height="84" rx="5"/><rect x="280" y="108" width="40" height="84" rx="5"/></g>
-        <text x="255" y="86" fill="#e2a65a" font-size="14" text-anchor="middle">4 convs · 160 ch</text><text x="255" y="216" fill="#a9ada4" font-size="13" text-anchor="middle">dilation 1 · 2 · 4 · 1</text><text x="255" y="236" fill="#6f746c" font-size="12" text-anchor="middle">¼ resolution</text>
-        <path d="M338 150H414" stroke="#8a8f86" stroke-width="2" marker-end="url(#ah)"/><text x="376" y="140" fill="#e2a65a" font-size="14" text-anchor="middle">×2</text>
+        <g style="fill:var(--bg2);stroke:var(--accent2)" stroke-width="2"><rect x="190" y="108" width="40" height="84" rx="5"/><rect x="220" y="108" width="40" height="84" rx="5"/><rect x="250" y="108" width="40" height="84" rx="5"/><rect x="280" y="108" width="40" height="84" rx="5"/></g>
+        <text x="255" y="86" style="fill:var(--accent2);font-size:var(--t-small)" text-anchor="middle">4 convs · 160 ch</text><text x="255" y="216" style="fill:var(--mute);font-size:var(--t-tiny)" text-anchor="middle">dilation 1 · 2 · 4 · 1</text><text x="255" y="236" style="fill:var(--faint);font-size:var(--t-micro)" text-anchor="middle">¼ resolution</text>
+        <path d="M338 150H414" style="stroke:var(--faint)" stroke-width="2" marker-end="url(#ah)"/><text x="376" y="140" style="fill:var(--accent2);font-size:var(--t-small)" text-anchor="middle">×2</text>
         <!-- stage 2 -->
-        <g fill="#161a18" stroke="#e2a65a" stroke-width="2"><rect x="436" y="86" width="40" height="128" rx="5"/><rect x="466" y="86" width="40" height="128" rx="5"/><rect x="496" y="86" width="40" height="128" rx="5"/></g>
-        <text x="486" y="64" fill="#e2a65a" font-size="14" text-anchor="middle">3 convs · 112 ch</text><text x="486" y="238" fill="#a9ada4" font-size="13" text-anchor="middle">dilation 1 · 2 · 1</text><text x="486" y="258" fill="#6f746c" font-size="12" text-anchor="middle">½ resolution</text>
-        <path d="M556 150H632" stroke="#8a8f86" stroke-width="2" marker-end="url(#ah)"/><text x="594" y="140" fill="#e2a65a" font-size="14" text-anchor="middle">×2</text>
+        <g style="fill:var(--bg2);stroke:var(--accent2)" stroke-width="2"><rect x="436" y="86" width="40" height="128" rx="5"/><rect x="466" y="86" width="40" height="128" rx="5"/><rect x="496" y="86" width="40" height="128" rx="5"/></g>
+        <text x="486" y="64" style="fill:var(--accent2);font-size:var(--t-small)" text-anchor="middle">3 convs · 112 ch</text><text x="486" y="238" style="fill:var(--mute);font-size:var(--t-tiny)" text-anchor="middle">dilation 1 · 2 · 1</text><text x="486" y="258" style="fill:var(--faint);font-size:var(--t-micro)" text-anchor="middle">½ resolution</text>
+        <path d="M556 150H632" style="stroke:var(--faint)" stroke-width="2" marker-end="url(#ah)"/><text x="594" y="140" style="fill:var(--accent2);font-size:var(--t-small)" text-anchor="middle">×2</text>
         <!-- stage 3 -->
-        <g fill="#161a18" stroke="#e2a65a" stroke-width="2"><rect x="654" y="56" width="40" height="188" rx="5"/><rect x="684" y="56" width="40" height="188" rx="5"/></g>
-        <text x="689" y="34" fill="#e2a65a" font-size="14" text-anchor="middle">2 convs · 80 ch</text><text x="689" y="268" fill="#a9ada4" font-size="13" text-anchor="middle">dilation 1 · 1</text><text x="689" y="288" fill="#6f746c" font-size="12" text-anchor="middle">full resolution</text>
-        <path d="M748 150H800" stroke="#8a8f86" stroke-width="2" marker-end="url(#ah)"/><text x="774" y="140" fill="#a9ada4" font-size="12" text-anchor="middle">1×1</text>
+        <g style="fill:var(--bg2);stroke:var(--accent2)" stroke-width="2"><rect x="654" y="56" width="40" height="188" rx="5"/><rect x="684" y="56" width="40" height="188" rx="5"/></g>
+        <text x="689" y="34" style="fill:var(--accent2);font-size:var(--t-small)" text-anchor="middle">2 convs · 80 ch</text><text x="689" y="268" style="fill:var(--mute);font-size:var(--t-tiny)" text-anchor="middle">dilation 1 · 1</text><text x="689" y="288" style="fill:var(--faint);font-size:var(--t-micro)" text-anchor="middle">full resolution</text>
+        <path d="M748 150H800" style="stroke:var(--faint)" stroke-width="2" marker-end="url(#ah)"/><text x="774" y="140" style="fill:var(--mute);font-size:var(--t-micro)" text-anchor="middle">1×1</text>
         <!-- output -->
         <clipPath id="oc"><rect x="824" y="56" width="188" height="188" rx="10"/></clipPath>
         <image href="assets/slides/gen_marble.jpg" x="824" y="56" width="188" height="188" clip-path="url(#oc)" preserveAspectRatio="xMidYMid slice"/>
-        <rect x="824" y="56" width="188" height="188" rx="10" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="2"/>
-        <text x="918" y="34" fill="#7fb7a4" font-size="14" text-anchor="middle">RGB texture</text>
+        <rect x="824" y="56" width="188" height="188" rx="10" fill="none" style="stroke:var(--line)" stroke-width="2"/>
+        <text x="918" y="34" style="fill:var(--violet);font-size:var(--t-small)" text-anchor="middle">RGB texture</text>
         <!-- texture code -->
-        <rect x="190" y="276" width="346" height="24" rx="12" fill="rgba(127,183,164,.12)" stroke="#7fb7a4"/><text x="363" y="292" fill="#7fb7a4" font-size="12" text-anchor="middle">texture code · scale &amp; shift every layer</text>
-        <g stroke="#7fb7a4" stroke-width="1.5" stroke-dasharray="4 4" fill="none"><path d="M255 276V250M486 276V268"/></g>
+        <rect x="190" y="276" width="346" height="24" rx="12" style="fill:var(--warn-soft);stroke:var(--warn)"/><text x="363" y="292" style="fill:var(--warn);font-size:var(--t-micro)" text-anchor="middle">texture code · scale &amp; shift every layer</text>
+        <g style="stroke:var(--warn)" stroke-width="1.5" stroke-dasharray="4 4" fill="none"><path d="M255 276V250M486 276V268"/></g>
       </svg>
       <div class="chips" style="justify-content:center"><span class="chip a">no padding: every conv shrinks the window</span><span class="chip a">one pixel sees 96 px of noise</span><span class="chip a">no normalization · attention · pooling</span></div>
     </div>
@@ -139,9 +140,9 @@
     <div class="kicker">How it works · training</div>
     <h2>Match the <em>look</em>, not the picture</h2>
     <div class="body">
-      <div class="row center" style="gap:30px">
+      <div class="row center" style="gap:var(--s-9)">
         <div class="col" style="align-items:center">
-          <div style="display:grid;grid-template-columns:repeat(3,112px);gap:8px">
+          <div style="display:grid;grid-template-columns:repeat(3,112px);gap:var(--s-4)">
             <div class="ph" style="width:112px;height:112px;background:url(assets/slides/gen_marble.jpg) 0 0/320px"></div>
             <div class="ph" style="width:112px;height:112px;background:url(assets/slides/gen_marble.jpg) -100px -10px/320px"></div>
             <div class="ph" style="width:112px;height:112px;background:url(assets/slides/gen_marble.jpg) -200px 0/320px"></div>
@@ -149,20 +150,20 @@
             <div class="ph" style="width:112px;height:112px;background:url(assets/slides/gen_marble.jpg) -100px -190px/320px"></div>
             <div class="ph" style="width:112px;height:112px;background:url(assets/slides/gen_marble.jpg) -200px -200px/320px"></div>
           </div>
-          <div class="big" style="color:var(--accent)">Generated patches</div><div class="cap">random far-away noise windows</div>
+          <div class="big" style="color:var(--warn)">Generated patches</div><div class="cap">random far-away noise windows</div>
         </div>
         <svg viewBox="0 0 250 300" width="250" height="300" role="img" aria-label="Both sets of patches are described with VGG-19 features, projected onto random directions, sorted and compared">
-          <defs><marker id="ah2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f86"/></marker></defs>
-          <path d="M0 80H44M250 80H206" stroke="#8a8f86" stroke-width="2" marker-end="url(#ah2)"/>
-          <rect x="46" y="30" width="158" height="190" rx="14" fill="#161a18" stroke="rgba(255,255,255,.16)" stroke-width="2"/>
-          <text x="125" y="58" fill="#ebe8e1" font-size="13" text-anchor="middle">VGG-19 features</text>
-          <path d="M66 150C86 110 98 190 118 150S150 110 184 150" fill="none" stroke="#e2a65a" stroke-width="3"/>
-          <path d="M66 156C88 124 100 180 120 154S152 118 184 154" fill="none" stroke="#7fb7a4" stroke-width="3" stroke-dasharray="6 5"/>
-          <text x="125" y="190" fill="#a9ada4" font-size="12" text-anchor="middle">sort · compare</text><text x="125" y="208" fill="#a9ada4" font-size="12" text-anchor="middle">sliced Wasserstein</text>
-          <text x="125" y="262" fill="#6f746c" font-size="12" text-anchor="middle">distributions, not pixels</text>
+          <defs><marker id="ah2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--faint)"/></marker></defs>
+          <path d="M0 80H44M250 80H206" style="stroke:var(--faint)" stroke-width="2" marker-end="url(#ah2)"/>
+          <rect x="46" y="30" width="158" height="190" rx="14" style="fill:var(--bg2);stroke:var(--line)" stroke-width="2"/>
+          <text x="125" y="58" style="fill:var(--ink);font-size:var(--t-tiny)" text-anchor="middle">VGG-19 features</text>
+          <path d="M66 150C86 110 98 190 118 150S150 110 184 150" fill="none" style="stroke:var(--warn)" stroke-width="3"/>
+          <path d="M66 156C88 124 100 180 120 154S152 118 184 154" fill="none" style="stroke:var(--accent2)" stroke-width="3" stroke-dasharray="6 5"/>
+          <text x="125" y="190" style="fill:var(--mute);font-size:var(--t-micro)" text-anchor="middle">sort · compare</text><text x="125" y="208" style="fill:var(--mute);font-size:var(--t-micro)" text-anchor="middle">sliced Wasserstein</text>
+          <text x="125" y="262" style="fill:var(--faint);font-size:var(--t-micro)" text-anchor="middle">distributions, not pixels</text>
         </svg>
         <div class="col" style="align-items:center">
-          <div style="display:grid;grid-template-columns:repeat(3,112px);gap:8px">
+          <div style="display:grid;grid-template-columns:repeat(3,112px);gap:var(--s-4)">
             <div class="ph" style="width:112px;height:112px;background:url(assets/slides/ex_marble.jpg) 0 0/320px"></div>
             <div class="ph" style="width:112px;height:112px;background:url(assets/slides/ex_marble.jpg) -100px -10px/320px"></div>
             <div class="ph" style="width:112px;height:112px;background:url(assets/slides/ex_marble.jpg) -200px 0/320px"></div>
@@ -170,7 +171,7 @@
             <div class="ph" style="width:112px;height:112px;background:url(assets/slides/ex_marble.jpg) -100px -190px/320px"></div>
             <div class="ph" style="width:112px;height:112px;background:url(assets/slides/ex_marble.jpg) -200px -200px/320px"></div>
           </div>
-          <div class="big" style="color:var(--teal)">Exemplar crops</div><div class="cap">random wrap-around crops</div>
+          <div class="big" style="color:var(--accent2)">Exemplar crops</div><div class="cap">random wrap-around crops</div>
         </div>
       </div>
       <div class="chips" style="justify-content:center"><span class="chip t">no paired data</span><span class="chip t">order ignored, so no memorizing</span><span class="chip t">8,500 steps on one H100 · crops grow 256 → 512 px</span></div>
@@ -183,19 +184,19 @@
     <div class="kicker">Region generation</div>
     <h2>Region plus halo, then crop</h2>
     <div class="body">
-      <div class="row center" style="gap:34px">
+      <div class="row center" style="gap:var(--s-9)">
         <svg viewBox="0 0 520 260" width="500" height="250" role="img" aria-label="Two neighbouring regions each read noise from their own area plus a halo; the halos overlap on the same noise.">
-          <rect x="10" y="30" width="290" height="200" rx="8" fill="none" stroke="#6f746c" stroke-dasharray="6 6" stroke-width="2"/>
-          <rect x="220" y="30" width="290" height="200" rx="8" fill="none" stroke="#6f746c" stroke-dasharray="6 6" stroke-width="2"/>
-          <rect x="220" y="30" width="80" height="200" fill="rgba(226,166,90,.2)"/>
-          <rect x="50" y="70" width="210" height="120" rx="3" fill="rgba(127,183,164,.28)" stroke="#7fb7a4" stroke-width="3"/>
-          <rect x="260" y="70" width="210" height="120" rx="3" fill="rgba(226,166,90,.28)" stroke="#e2a65a" stroke-width="3"/>
-          <g fill="#ebe8e1" font-size="16" text-anchor="middle"><text x="155" y="136">region A</text><text x="365" y="136">region B</text></g>
-          <text x="260" y="252" fill="#e2a65a" font-size="12" text-anchor="middle">halos overlap on identical noise</text>
-          <text x="10" y="20" fill="#a9ada4" font-size="12">noise window = region + halo</text>
+          <rect x="10" y="30" width="290" height="200" rx="8" fill="none" style="stroke:var(--faint)" stroke-dasharray="6 6" stroke-width="2"/>
+          <rect x="220" y="30" width="290" height="200" rx="8" fill="none" style="stroke:var(--faint)" stroke-dasharray="6 6" stroke-width="2"/>
+          <rect x="220" y="30" width="80" height="200" style="fill:var(--warn);fill-opacity:.2"/>
+          <rect x="50" y="70" width="210" height="120" rx="3" style="fill:var(--accent2);fill-opacity:.28;stroke:var(--accent2)" stroke-width="3"/>
+          <rect x="260" y="70" width="210" height="120" rx="3" style="fill:var(--warn);fill-opacity:.28;stroke:var(--warn)" stroke-width="3"/>
+          <g style="fill:var(--ink);font-size:var(--t-panel)" text-anchor="middle"><text x="155" y="136">region A</text><text x="365" y="136">region B</text></g>
+          <text x="260" y="252" style="fill:var(--warn);font-size:var(--t-micro)" text-anchor="middle">halos overlap on identical noise</text>
+          <text x="10" y="20" style="fill:var(--mute);font-size:var(--t-micro)">noise window = region + halo</text>
         </svg>
         <div class="ph" style="width:560px;height:280px"><img src="assets/slides/mosaic.jpg" alt="Marble made of 18 tiles generated one by one">
-          <svg viewBox="0 0 560 280" style="position:absolute;inset:0;width:100%;height:100%" aria-hidden="true"><g stroke="rgba(255,255,255,.55)" stroke-width="1" stroke-dasharray="5 4"><path d="M93.3 0V280M186.7 0V280M280 0V280M373.3 0V280M466.7 0V280M0 93.3H560M0 186.7H560"/></g></svg>
+          <svg viewBox="0 0 560 280" style="position:absolute;inset:0;width:100%;height:100%" aria-hidden="true"><g style="stroke:var(--line)" stroke-width="1" stroke-dasharray="5 4"><path d="M93.3 0V280M186.7 0V280M280 0V280M373.3 0V280M466.7 0V280M0 93.3H560M0 186.7H560"/></g></svg>
           <span class="tag t">18 tiles, each generated alone · max difference 0</span></div>
       </div>
       <div class="chips" style="justify-content:center"><span class="chip">256² px region</span><span class="chip">→ 88² noise cells</span><span class="chip">→ one forward pass</span><span class="chip">→ crop, quantize to 8 bits</span></div>
@@ -208,7 +209,7 @@
     <div class="kicker">Random access</div>
     <h2>Same cost, same quality, <em>anywhere</em></h2>
     <div class="body">
-      <div class="row center" style="gap:26px">
+      <div class="row center" style="gap:var(--s-8)">
         <div class="col"><div class="ph" style="width:350px;height:350px"><img src="assets/slides/far_0.jpg" alt="Marble at x = 0"><span class="tag a">x = 0</span></div></div>
         <div class="col"><div class="ph" style="width:350px;height:350px"><img src="assets/slides/far_1e6.jpg" alt="Marble at x = 1,000,000"><span class="tag a">x = 1,000,000</span></div></div>
         <div class="col"><div class="ph" style="width:350px;height:350px"><img src="assets/slides/far_2p40.jpg" alt="Marble at x = 2^40"><span class="tag a">x = 2⁴⁰ ≈ 10¹²</span></div></div>
@@ -223,12 +224,12 @@
     <div class="kicker">Guarantees</div>
     <h2>Four properties, each with a test</h2>
     <div class="body">
-      <div class="row" style="gap:44px;align-items:center">
-        <div class="col grow" style="gap:20px">
-          <div class="row" style="gap:16px;align-items:center"><svg width="46" height="46" viewBox="0 0 46 46" fill="none" stroke="#7fb7a4" stroke-width="2.5" stroke-linecap="round"><path d="M10 23a13 13 0 0 1 22-9.5M36 23a13 13 0 0 1-22 9.5"/><path d="M33 6v8h-8M13 40v-8h8"/></svg><div><div class="big">Deterministic</div><div class="cap">same seed + coordinates → same pixels</div></div></div>
-          <div class="row" style="gap:16px;align-items:center"><svg width="46" height="46" viewBox="0 0 46 46" fill="none" stroke="#7fb7a4" stroke-width="2.5" stroke-linecap="round"><circle cx="23" cy="23" r="11"/><path d="M23 4v10M23 32v10M4 23h10M32 23h10"/></svg><div><div class="big">Random access</div><div class="cap">cost = region + fixed halo, never the distance</div></div></div>
-          <div class="row" style="gap:16px;align-items:center"><svg width="46" height="46" viewBox="0 0 46 46" fill="none" stroke="#7fb7a4" stroke-width="2.5" stroke-linejoin="round"><rect x="5" y="9" width="22" height="28" rx="3"/><rect x="19" y="9" width="22" height="28" rx="3"/></svg><div><div class="big">Seamless</div><div class="cap">overlapping regions differ by exactly 0</div></div></div>
-          <div class="row" style="gap:16px;align-items:center"><svg width="46" height="46" viewBox="0 0 46 46" fill="none" stroke="#7fb7a4" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="1 6"><path d="M8 8h30M8 23h30M8 38h30M8 8v30M23 8v30M38 8v30"/></svg><div><div class="big">Not tiled</div><div class="cap">no repeating cell; all variety from the noise</div></div></div>
+      <div class="row" style="gap:var(--s-11);align-items:center">
+        <div class="col grow" style="gap:var(--s-7)">
+          <div class="row" style="gap:var(--s-6);align-items:center"><svg width="46" height="46" viewBox="0 0 46 46" fill="none" style="stroke:var(--accent2)" stroke-width="2.5" stroke-linecap="round"><path d="M10 23a13 13 0 0 1 22-9.5M36 23a13 13 0 0 1-22 9.5"/><path d="M33 6v8h-8M13 40v-8h8"/></svg><div><div class="big">Deterministic</div><div class="cap">same seed + coordinates → same pixels</div></div></div>
+          <div class="row" style="gap:var(--s-6);align-items:center"><svg width="46" height="46" viewBox="0 0 46 46" fill="none" style="stroke:var(--accent2)" stroke-width="2.5" stroke-linecap="round"><circle cx="23" cy="23" r="11"/><path d="M23 4v10M23 32v10M4 23h10M32 23h10"/></svg><div><div class="big">Random access</div><div class="cap">cost = region + fixed halo, never the distance</div></div></div>
+          <div class="row" style="gap:var(--s-6);align-items:center"><svg width="46" height="46" viewBox="0 0 46 46" fill="none" style="stroke:var(--accent2)" stroke-width="2.5" stroke-linejoin="round"><rect x="5" y="9" width="22" height="28" rx="3"/><rect x="19" y="9" width="22" height="28" rx="3"/></svg><div><div class="big">Seamless</div><div class="cap">overlapping regions differ by exactly 0</div></div></div>
+          <div class="row" style="gap:var(--s-6);align-items:center"><svg width="46" height="46" viewBox="0 0 46 46" fill="none" style="stroke:var(--accent2)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="1 6"><path d="M8 8h30M8 23h30M8 38h30M8 8v30M23 8v30M38 8v30"/></svg><div><div class="big">Not tiled</div><div class="cap">no repeating cell; all variety from the noise</div></div></div>
         </div>
         <div class="col" style="width:420px">
           <div class="ph" style="height:210px"><img src="assets/slides/tiled.jpg" alt="Tiled exemplar crop"><span class="tag a">tiled baseline</span></div>
@@ -244,20 +245,20 @@
     <div class="kicker">Universal model</div>
     <h2>One network, seven textures</h2>
     <div class="body">
-      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:12px">
-        <div class="col" style="gap:8px"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_soil.jpg" alt="Generated soil"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_soil.jpg" alt="Soil exemplar"></div><div class="sm" style="text-align:center">SOIL</div></div>
-        <div class="col" style="gap:8px"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_pine.jpg" alt="Generated pine"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_pine.jpg" alt="Pine exemplar"></div><div class="sm" style="text-align:center">PINE</div></div>
-        <div class="col" style="gap:8px"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_dark_rock.jpg" alt="Generated dark rock"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_dark_rock.jpg" alt="Dark rock exemplar"></div><div class="sm" style="text-align:center">DARK ROCK</div></div>
-        <div class="col" style="gap:8px"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_marble.jpg" alt="Generated marble"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_marble.jpg" alt="Marble exemplar"></div><div class="sm" style="text-align:center">MARBLE</div></div>
-        <div class="col" style="gap:8px"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_osb.jpg" alt="Generated OSB"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_osb.jpg" alt="OSB exemplar"></div><div class="sm" style="text-align:center">OSB</div></div>
-        <div class="col" style="gap:8px"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_desert_sand.jpg" alt="Generated desert sand"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_desert_sand.jpg" alt="Desert sand exemplar"></div><div class="sm" style="text-align:center">SAND</div></div>
-        <div class="col" style="gap:8px"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_carved_layer_stack.jpg" alt="Generated carved layers"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_carved_layer_stack.jpg" alt="Carved layers exemplar"></div><div class="sm" style="text-align:center">CARVED</div></div>
+      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:var(--s-5)">
+        <div class="col" style="gap:var(--s-4)"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_soil.jpg" alt="Generated soil"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_soil.jpg" alt="Soil exemplar"></div><div class="sm" style="text-align:center">SOIL</div></div>
+        <div class="col" style="gap:var(--s-4)"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_pine.jpg" alt="Generated pine"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_pine.jpg" alt="Pine exemplar"></div><div class="sm" style="text-align:center">PINE</div></div>
+        <div class="col" style="gap:var(--s-4)"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_dark_rock.jpg" alt="Generated dark rock"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_dark_rock.jpg" alt="Dark rock exemplar"></div><div class="sm" style="text-align:center">DARK ROCK</div></div>
+        <div class="col" style="gap:var(--s-4)"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_marble.jpg" alt="Generated marble"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_marble.jpg" alt="Marble exemplar"></div><div class="sm" style="text-align:center">MARBLE</div></div>
+        <div class="col" style="gap:var(--s-4)"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_osb.jpg" alt="Generated OSB"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_osb.jpg" alt="OSB exemplar"></div><div class="sm" style="text-align:center">OSB</div></div>
+        <div class="col" style="gap:var(--s-4)"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_desert_sand.jpg" alt="Generated desert sand"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_desert_sand.jpg" alt="Desert sand exemplar"></div><div class="sm" style="text-align:center">SAND</div></div>
+        <div class="col" style="gap:var(--s-4)"><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/gen_carved_layer_stack.jpg" alt="Generated carved layers"></div><div class="ph" style="aspect-ratio:1/.84"><img src="assets/slides/ex_carved_layer_stack.jpg" alt="Carved layers exemplar"></div><div class="sm" style="text-align:center">CARVED</div></div>
       </div>
-      <div class="row" style="gap:18px;margin-top:6px">
+      <div class="row" style="gap:var(--s-7);margin-top:var(--s-3)">
         <div class="card kpi grow"><div class="n">1.42 M</div><div class="l">parameters, shared by all seven</div></div>
         <div class="card kpi grow"><div class="n">64</div><div class="l">numbers make one texture code</div></div>
         <div class="card kpi grow"><div class="n">5.7 MB</div><div class="l">model, vs 11.5 MB for the 7 diffuse PNGs*</div></div>
-        <div class="card grow" style="display:flex;flex-direction:column;justify-content:center;gap:8px"><div class="chips"><span class="chip a">top: generated</span><span class="chip t">bottom: exemplar</span></div><div class="sm">step-8,500 checkpoint · x = 1,000,000</div></div>
+        <div class="card grow" style="display:flex;flex-direction:column;justify-content:center;gap:var(--s-4)"><div class="chips"><span class="chip a">top: generated</span><span class="chip t">bottom: exemplar</span></div><div class="sm">step-8,500 checkpoint · x = 1,000,000</div></div>
       </div>
     </div>
     <aside class="notes"><p>Seven materials share one network; a learned code per texture modulates every layer. Checkpoint at step 8,500 (three training stages on an H100, stopped early). Top row of each pair: generated at x = 1,000,000. Bottom: the exemplar crop. Known problems, measured by scripts/repetition.py: crack and structure sizes still vary a little less than in the exemplars, most in dark rock, pine and desert sand, and long structures such as planks and rock ledges do not appear because the receptive field is 96 px. *Size is for 1k diffuse PNGs only, with no quality comparison yet: 5,705,044 bytes for the checkpoint against 11,473,851 bytes for the seven diffuse PNGs. A new texture adds a 64-number code, 256 bytes, once the generator is frozen.</p></aside>
@@ -268,7 +269,7 @@
     <div class="kicker">Material maps</div>
     <h2>Height and normals, so light can <em>move</em></h2>
     <div class="body">
-      <div class="row center" style="gap:20px">
+      <div class="row center" style="gap:var(--s-7)">
         <div class="ph" style="width:267px;height:267px"><img src="assets/img/maps_brick_diff.jpg" alt="Generated brick wall color"><span class="tag a">color</span></div>
         <div class="ph" style="width:267px;height:267px"><img src="assets/img/maps_brick_disp.jpg" alt="Generated height map"><span class="tag a">height</span></div>
         <div class="ph" style="width:267px;height:267px"><img src="assets/img/maps_brick_nor.jpg" alt="Normal map computed from the height"><span class="tag a">normals</span></div>
@@ -284,8 +285,8 @@
     <div class="kicker">Stretch · 3D</div>
     <h2>Solid textures you can <em>cut open</em></h2>
     <div class="body">
-      <div class="row" style="gap:40px;align-items:center">
-        <div class="col" style="width:380px;gap:22px">
+      <div class="row" style="gap:var(--s-10);align-items:center">
+        <div class="col" style="width:380px;gap:var(--s-8)">
           <div><div class="big">Cut anywhere</div><div class="cap">The inside is the same material as the outside.</div></div>
           <div><div class="big">Marble, pine, dark rock</div><div class="cap">Three generated blocks so far.</div></div>
           <div class="chips"><span class="chip t">interactive on the project page</span></div>
@@ -302,14 +303,14 @@
     <h2>Every claim gets a measurement</h2>
     <div class="body">
       <div class="g4" style="grid-auto-rows:150px">
-        <div class="tile"><div class="nm">Seam test</div><div><span class="chip t">target: 0 difference</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>measured: 0 difference</div></div>
-        <div class="tile"><div class="nm">Determinism</div><div><span class="chip t">target: identical</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>measured at 10⁶, 2⁴⁰</div></div>
-        <div class="tile"><div class="nm">Repetition</div><div><span class="chip">target: no peaks</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>weave ≤ 1.3 on all 7</div></div>
-        <div class="tile"><div class="nm">Size</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>5.7 vs 11.5 MB</div></div>
-        <div class="tile"><div class="nm">Speed</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot ok"></span>≈100 ms per 128 px tile in-browser</div></div>
-        <div class="tile"><div class="nm">Fidelity</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot part"></span>VGG distance on held-out</div></div>
-        <div class="tile"><div class="nm">Map consistency</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot part"></span>normals about half as steep</div></div>
-        <div class="tile"><div class="nm">Held-out textures</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:14px"><span class="dot part"></span>16 held out, newest model</div></div>
+        <div class="tile"><div class="nm">Seam test</div><div><span class="chip t">target: 0 difference</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot ok"></span>measured: 0 difference</div></div>
+        <div class="tile"><div class="nm">Determinism</div><div><span class="chip t">target: identical</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot ok"></span>measured at 10⁶, 2⁴⁰</div></div>
+        <div class="tile"><div class="nm">Repetition</div><div><span class="chip">target: no peaks</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot ok"></span>weave ≤ 1.3 on all 7</div></div>
+        <div class="tile"><div class="nm">Size</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot ok"></span>5.7 vs 11.5 MB</div></div>
+        <div class="tile"><div class="nm">Speed</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot ok"></span>≈100 ms per 128 px tile in-browser</div></div>
+        <div class="tile"><div class="nm">Fidelity</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot part"></span>VGG distance on held-out</div></div>
+        <div class="tile"><div class="nm">Map consistency</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot part"></span>normals about half as steep</div></div>
+        <div class="tile"><div class="nm">Held-out textures</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot part"></span>16 held out, newest model</div></div>
       </div>
       <div class="chips"><span class="chip">compared against a tiled-exemplar baseline</span><span class="chip">targets only where a hard answer exists</span></div>
     </div>
@@ -322,25 +323,25 @@
     <h2>Five days, <em>early</em></h2>
     <div class="body">
       <svg viewBox="0 0 1128 92" style="width:100%;height:92px" role="img" aria-label="Five day timeline: day 1 done, day 2 in progress, day 3 started, days 4 and 5 planned">
-        <path d="M100 30H1028" stroke="rgba(255,255,255,.14)" stroke-width="3"/>
-        <path d="M100 30H400" stroke="#e2a65a" stroke-width="3"/>
+        <path d="M100 30H1028" style="stroke:var(--line)" stroke-width="3"/>
+        <path d="M100 30H400" style="stroke:var(--accent)" stroke-width="3"/>
         <g text-anchor="middle">
-          <circle cx="100" cy="30" r="14" fill="#e2a65a"/><path d="M93 30l5 5 9-10" stroke="#1a1209" stroke-width="3" fill="none"/>
-          <circle cx="332" cy="30" r="14" fill="#161a18" stroke="#e2a65a" stroke-width="3"/><circle cx="332" cy="30" r="5" fill="#e2a65a"/>
-          <circle cx="564" cy="30" r="14" fill="#161a18" stroke="#e2a65a" stroke-width="3" stroke-dasharray="4 3"/>
-          <circle cx="796" cy="30" r="14" fill="#161a18" stroke="#555b54" stroke-width="3"/>
-          <circle cx="1028" cy="30" r="14" fill="#161a18" stroke="#555b54" stroke-width="3"/>
-          <g font-size="13" fill="#ebe8e1"><text x="100" y="68">Day 1 · foundation</text><text x="332" y="68">Day 2 · maps, many textures</text><text x="564" y="68">Day 3 · extend</text><text x="796" y="68">Day 4 · integrate</text><text x="1028" y="68">Day 5 · ship</text></g>
-          <g font-size="11" fill="#6f746c"><text x="100" y="86">done</text><text x="332" y="86">in progress</text><text x="564" y="86">started</text><text x="796" y="86">planned</text><text x="1028" y="86">planned</text></g>
+          <circle cx="100" cy="30" r="14" style="fill:var(--accent)"/><path d="M93 30l5 5 9-10" style="stroke:var(--on-accent)" stroke-width="3" fill="none"/>
+          <circle cx="332" cy="30" r="14" style="fill:var(--bg2);stroke:var(--accent)" stroke-width="3"/><circle cx="332" cy="30" r="5" style="fill:var(--accent)"/>
+          <circle cx="564" cy="30" r="14" style="fill:var(--bg2);stroke:var(--accent)" stroke-width="3" stroke-dasharray="4 3"/>
+          <circle cx="796" cy="30" r="14" style="fill:var(--bg2);stroke:var(--bar)" stroke-width="3"/>
+          <circle cx="1028" cy="30" r="14" style="fill:var(--bg2);stroke:var(--bar)" stroke-width="3"/>
+          <g style="fill:var(--ink);font-size:var(--t-tiny)"><text x="100" y="68">Day 1 · foundation</text><text x="332" y="68">Day 2 · maps, many textures</text><text x="564" y="68">Day 3 · extend</text><text x="796" y="68">Day 4 · integrate</text><text x="1028" y="68">Day 5 · ship</text></g>
+          <g style="fill:var(--faint);font-size:var(--t-micro)"><text x="100" y="86">done</text><text x="332" y="86">in progress</text><text x="564" y="86">started</text><text x="796" y="86">planned</text><text x="1028" y="86">planned</text></g>
         </g>
       </svg>
       <div class="g3" style="align-items:stretch">
-        <div class="card"><div class="chip t" style="margin-bottom:14px;display:inline-block">works</div>
-          <div class="cap" style="line-height:1.9;font-size:18px">Seam test: exactly 0<br>One model, many textures<br>Height and normal maps<br>Breaking, in browser and Unreal</div></div>
-        <div class="card"><div class="chip a" style="margin-bottom:14px;display:inline-block">in progress</div>
-          <div class="cap" style="line-height:1.9;font-size:18px">New textures from one photo<br>Steeper, sharper relief<br>Longer cracks and ridges</div></div>
-        <div class="card"><div class="chip" style="margin-bottom:14px;display:inline-block">next</div>
-          <div class="cap" style="line-height:1.9;font-size:18px">Generated ground in Unreal<br>Faster new model in the browser<br>Final metrics table</div></div>
+        <div class="card"><div class="chip t" style="margin-bottom:var(--s-6);display:inline-block">works</div>
+          <div class="cap" style="line-height:var(--lh-text);font-size:var(--k-note)">Seam test: exactly 0<br>One model, many textures<br>Height and normal maps<br>Breaking, in browser and Unreal</div></div>
+        <div class="card"><div class="chip a" style="margin-bottom:var(--s-6);display:inline-block">in progress</div>
+          <div class="cap" style="line-height:var(--lh-text);font-size:var(--k-note)">New textures from one photo<br>Steeper, sharper relief<br>Longer cracks and ridges</div></div>
+        <div class="card"><div class="chip" style="margin-bottom:var(--s-6);display:inline-block">next</div>
+          <div class="cap" style="line-height:var(--lh-text);font-size:var(--k-note)">Generated ground in Unreal<br>Faster new model in the browser<br>Final metrics table</div></div>
       </div>
     </div>
     <aside class="notes"><p>Honest status. The seam test is exact (independent overlapping regions differ by exactly 0, also at 10^6 and 2^40). The browser demo runs both the colour model for seven textures and the newer one with height. A newer model trained on 135 textures also makes height, and takes a new texture from one photo; its normals are about half as steep as real ones on textures it has not seen. The breaking demo runs in the browser and as a plugin in Unreal. Putting generated ground on an Unreal landscape, the Nanite displacement check and the final metrics table are still ahead.</p></aside>
@@ -352,22 +353,22 @@
     <h2>Into Unreal Engine</h2>
     <div class="body">
       <svg viewBox="0 0 1128 330" style="width:100%;height:auto" role="img" aria-label="Offline route: PyTorch model to exported tiles to a landscape with Nanite tessellation. Stretch route: ONNX to the Neural Network Engine inside Unreal.">
-        <defs><marker id="ah3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8f86"/></marker></defs>
-        <text x="0" y="18" fill="#e2a65a" font-size="13" letter-spacing="2">PLANNED · OFFLINE</text>
-        <g font-size="18" fill="#ebe8e1" text-anchor="middle">
-          <rect x="0" y="34" width="250" height="90" rx="14" fill="#161a18" stroke="rgba(255,255,255,.16)" stroke-width="2"/><text x="125" y="72">PyTorch model</text><text x="125" y="98" font-size="13" fill="#a9ada4">diffuse · height · normal</text>
-          <rect x="339" y="34" width="250" height="90" rx="14" fill="#161a18" stroke="rgba(255,255,255,.16)" stroke-width="2"/><text x="464" y="72">Exported tiles</text><text x="464" y="98" font-size="13" fill="#a9ada4">PNG images</text>
-          <rect x="678" y="34" width="450" height="90" rx="14" fill="rgba(226,166,90,.08)" stroke="#e2a65a" stroke-width="2"/><text x="903" y="72">Landscape material</text><text x="903" y="98" font-size="13" fill="#e2a65a">Nanite tessellation displaces the mesh</text>
+        <defs><marker id="ah3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--faint)"/></marker></defs>
+        <text x="0" y="18" style="fill:var(--warn);font-size:var(--t-tiny);letter-spacing:.15em">PLANNED · OFFLINE</text>
+        <g style="fill:var(--ink);font-size:var(--t-body)" text-anchor="middle">
+          <rect x="0" y="34" width="250" height="90" rx="14" style="fill:var(--bg2);stroke:var(--line)" stroke-width="2"/><text x="125" y="72">PyTorch model</text><text x="125" y="98" style="fill:var(--mute);font-size:var(--t-tiny)">diffuse · height · normal</text>
+          <rect x="339" y="34" width="250" height="90" rx="14" style="fill:var(--bg2);stroke:var(--line)" stroke-width="2"/><text x="464" y="72">Exported tiles</text><text x="464" y="98" style="fill:var(--mute);font-size:var(--t-tiny)">PNG images</text>
+          <rect x="678" y="34" width="450" height="90" rx="14" style="fill:var(--warn-soft);stroke:var(--warn)" stroke-width="2"/><text x="903" y="72">Landscape material</text><text x="903" y="98" style="fill:var(--warn);font-size:var(--t-tiny)">Nanite tessellation displaces the mesh</text>
         </g>
-        <g stroke="#8a8f86" stroke-width="2" marker-end="url(#ah3)"><path d="M254 79H335"/><path d="M593 79H674"/></g>
-        <text x="0" y="190" fill="#7fb7a4" font-size="13" letter-spacing="2">STRETCH · IN ENGINE</text>
-        <g font-size="18" fill="#ebe8e1" text-anchor="middle">
-          <rect x="0" y="206" width="250" height="90" rx="14" fill="#161a18" stroke="rgba(255,255,255,.16)" stroke-width="2" stroke-dasharray="7 6"/><text x="125" y="244">ONNX export</text><text x="125" y="270" font-size="13" fill="#a9ada4">check every operator</text>
-          <rect x="339" y="206" width="250" height="90" rx="14" fill="#161a18" stroke="rgba(255,255,255,.16)" stroke-width="2" stroke-dasharray="7 6"/><text x="464" y="244">Neural Network Engine</text><text x="464" y="270" font-size="13" fill="#a9ada4">inference only</text>
-          <rect x="678" y="206" width="450" height="90" rx="14" fill="rgba(127,183,164,.08)" stroke="#7fb7a4" stroke-width="2" stroke-dasharray="7 6"/><text x="903" y="244">Generated live, no tiles</text><text x="903" y="270" font-size="13" fill="#7fb7a4">training stays in PyTorch</text>
+        <g style="stroke:var(--faint)" stroke-width="2" marker-end="url(#ah3)"><path d="M254 79H335"/><path d="M593 79H674"/></g>
+        <text x="0" y="190" style="fill:var(--accent2);font-size:var(--t-tiny);letter-spacing:.15em">STRETCH · IN ENGINE</text>
+        <g style="fill:var(--ink);font-size:var(--t-body)" text-anchor="middle">
+          <rect x="0" y="206" width="250" height="90" rx="14" style="fill:var(--bg2);stroke:var(--line)" stroke-width="2" stroke-dasharray="7 6"/><text x="125" y="244">ONNX export</text><text x="125" y="270" style="fill:var(--mute);font-size:var(--t-tiny)">check every operator</text>
+          <rect x="339" y="206" width="250" height="90" rx="14" style="fill:var(--bg2);stroke:var(--line)" stroke-width="2" stroke-dasharray="7 6"/><text x="464" y="244">Neural Network Engine</text><text x="464" y="270" style="fill:var(--mute);font-size:var(--t-tiny)">inference only</text>
+          <rect x="678" y="206" width="450" height="90" rx="14" style="fill:var(--ok-soft);stroke:var(--accent2)" stroke-width="2" stroke-dasharray="7 6"/><text x="903" y="244">Generated live, no tiles</text><text x="903" y="270" style="fill:var(--accent2);font-size:var(--t-tiny)">training stays in PyTorch</text>
         </g>
-        <g stroke="#8a8f86" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah3)"><path d="M254 251H335"/><path d="M593 251H674"/></g>
-        <text x="564" y="322" fill="#a9ada4" font-size="13" text-anchor="middle">Fallback if tessellation is unstable: normal map only</text>
+        <g style="stroke:var(--faint)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ah3)"><path d="M254 251H335"/><path d="M593 251H674"/></g>
+        <text x="564" y="322" style="fill:var(--mute);font-size:var(--t-tiny)" text-anchor="middle">Fallback if tessellation is unstable: normal map only</text>
       </svg>
     </div>
     <aside class="notes"><p>Unreal is the showcase. The breaking demo already runs there as a plugin (unreal/SliceSim); the ground routes on this slide are still to do. Nanite handles geometry, not textures; it connects to this project through tessellation, which displaces a Nanite mesh with a displacement map, and the generator outputs one. Planned route: generate tiles in Python, export images, import them as textures for a landscape material. Stretch route: export the trained model to ONNX and run it through Unreal's Neural Network Engine, which runs inference only. Nanite tessellation has been marked experimental in some engine versions, so it is tested on the exact version on the first day of Unreal work, with a normal-map-only fallback ready.</p></aside>
@@ -378,13 +379,13 @@
     <div class="kicker">Risks</div>
     <h2>Core first, so every risk has a <em>fallback</em></h2>
     <div class="body">
-      <div style="display:grid;grid-template-columns:1fr 40px 1fr;row-gap:14px;align-items:center">
-        <div class="card" style="padding:14px 20px"><span class="dot" style="background:var(--warn)"></span><b>Seams appear</b></div><div class="arrow" style="font-size:26px">→</div><div class="card" style="padding:14px 20px">Seam test on every change</div>
-        <div class="card" style="padding:14px 20px"><span class="dot" style="background:var(--warn)"></span><b>Float drift across GPUs</b></div><div class="arrow" style="font-size:26px">→</div><div class="card" style="padding:14px 20px">8-bit output, one fixed runtime</div>
-        <div class="card" style="padding:14px 20px"><span class="dot" style="background:var(--warn)"></span><b>Looks like plain noise</b></div><div class="arrow" style="font-size:26px">→</div><div class="card" style="padding:14px 20px">Coarse noise at several scales</div>
-        <div class="card" style="padding:14px 20px"><span class="dot" style="background:var(--warn)"></span><b>Nanite unstable</b></div><div class="arrow" style="font-size:26px">→</div><div class="card" style="padding:14px 20px">Normal-map fallback, export images first</div>
-        <div class="card" style="padding:14px 20px"><span class="dot" style="background:var(--warn)"></span><b>Encoder generalizes poorly</b></div><div class="arrow" style="font-size:26px">→</div><div class="card" style="padding:14px 20px">Fit one code per texture; report honestly</div>
-        <div class="card" style="padding:14px 20px"><span class="dot" style="background:var(--warn)"></span><b>3D too hard</b></div><div class="arrow" style="font-size:26px">→</div><div class="card" style="padding:14px 20px">Decide at end of Day 3; 2D stays complete</div>
+      <div style="display:grid;grid-template-columns:1fr 40px 1fr;row-gap:var(--s-6);align-items:center">
+        <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Seams appear</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">Seam test on every change</div>
+        <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Float drift across GPUs</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">8-bit output, one fixed runtime</div>
+        <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Looks like plain noise</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">Coarse noise at several scales</div>
+        <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Nanite unstable</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">Normal-map fallback, export images first</div>
+        <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Encoder generalizes poorly</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">Fit one code per texture; report honestly</div>
+        <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>3D too hard</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">Decide at end of Day 3; 2D stays complete</div>
       </div>
     </div>
     <aside class="notes"><p>The main risk is the generalization of the encoder, not the core, so the core is built first. Normalization layers or stride misalignment would break the seam guarantee, which is why there are none and the seam test runs on every change. Floating-point differences across devices are limited by quantizing output and demoing on one runtime. Missing large-scale structure is addressed with coarse noise lattices. Too little GPU time is handled by small models and few textures first. Unreal setup time is handled by exporting images first and attempting in-engine NNE only if time remains.</p></aside>
@@ -392,17 +393,17 @@
 
   <!-- 18 · uses + close -->
   <section class="slide cover" data-title="Close">
-    <div class="bg"><img src="assets/slides/far_1e6.jpg" alt="" style="opacity:.55"></div>
-    <div class="txt" style="padding-bottom:70px">
+    <div class="bg"><img src="assets/slides/far_1e6.jpg" alt=""></div>
+    <div class="txt" style="padding-bottom:var(--s-12)">
       <div class="kicker">If it works</div>
-      <div class="g4" style="margin:6px 0 38px;gap:16px">
-        <div class="card" style="background:rgba(22,26,24,.82)"><svg width="34" height="34" viewBox="0 0 34 34" fill="none" stroke="#e2a65a" stroke-width="2.2" stroke-linejoin="round"><path d="M2 28l10-16 6 9 5-7 9 14z"/></svg><div class="big" style="margin-top:10px;font-size:21px">Open-world games</div></div>
-        <div class="card" style="background:rgba(22,26,24,.82)"><svg width="34" height="34" viewBox="0 0 34 34" fill="none" stroke="#e2a65a" stroke-width="2.2" stroke-linejoin="round"><circle cx="17" cy="17" r="6"/><path d="M17 3v6M17 25v6M3 17h6M25 17h6M7 7l4 4M23 23l4 4M27 7l-4 4M11 23l-4 4"/></svg><div class="big" style="margin-top:10px;font-size:21px">Robotics simulators</div></div>
-        <div class="card" style="background:rgba(22,26,24,.82)"><svg width="34" height="34" viewBox="0 0 34 34" fill="none" stroke="#e2a65a" stroke-width="2.2" stroke-linecap="round"><circle cx="14" cy="14" r="9"/><path d="M21 21l10 10"/></svg><div class="big" style="margin-top:10px;font-size:21px">Surface inspection</div></div>
-        <div class="card" style="background:rgba(22,26,24,.82)"><svg width="34" height="34" viewBox="0 0 34 34" fill="none" stroke="#e2a65a" stroke-width="2.2" stroke-linejoin="round"><rect x="3" y="3" width="11" height="11" rx="2"/><rect x="20" y="3" width="11" height="11" rx="2"/><rect x="3" y="20" width="11" height="11" rx="2"/><rect x="20" y="20" width="11" height="11" rx="2" stroke-dasharray="3 3"/></svg><div class="big" style="margin-top:10px;font-size:21px">Streaming worlds</div></div>
+      <div class="g4" style="margin:var(--s-3) 0 var(--s-10);gap:var(--s-6)">
+        <div class="card" style="background:var(--bg2)"><svg width="34" height="34" viewBox="0 0 34 34" fill="none" style="stroke:var(--accent)" stroke-width="2.2" stroke-linejoin="round"><path d="M2 28l10-16 6 9 5-7 9 14z"/></svg><div class="big" style="margin-top:var(--s-5);font-size:var(--k-small)">Open-world games</div></div>
+        <div class="card" style="background:var(--bg2)"><svg width="34" height="34" viewBox="0 0 34 34" fill="none" style="stroke:var(--accent)" stroke-width="2.2" stroke-linejoin="round"><circle cx="17" cy="17" r="6"/><path d="M17 3v6M17 25v6M3 17h6M25 17h6M7 7l4 4M23 23l4 4M27 7l-4 4M11 23l-4 4"/></svg><div class="big" style="margin-top:var(--s-5);font-size:var(--k-small)">Robotics simulators</div></div>
+        <div class="card" style="background:var(--bg2)"><svg width="34" height="34" viewBox="0 0 34 34" fill="none" style="stroke:var(--accent)" stroke-width="2.2" stroke-linecap="round"><circle cx="14" cy="14" r="9"/><path d="M21 21l10 10"/></svg><div class="big" style="margin-top:var(--s-5);font-size:var(--k-small)">Surface inspection</div></div>
+        <div class="card" style="background:var(--bg2)"><svg width="34" height="34" viewBox="0 0 34 34" fill="none" style="stroke:var(--accent)" stroke-width="2.2" stroke-linejoin="round"><rect x="3" y="3" width="11" height="11" rx="2"/><rect x="20" y="3" width="11" height="11" rx="2"/><rect x="3" y="20" width="11" height="11" rx="2"/><rect x="20" y="20" width="11" height="11" rx="2" stroke-dasharray="3 3"/></svg><div class="big" style="margin-top:var(--s-5);font-size:var(--k-small)">Streaming worlds</div></div>
       </div>
-      <h1 style="font-size:56px;margin-bottom:12px">Try it <em>live</em></h1>
-      <p class="tagline" style="font-size:22px">Pan the real model, cut a 3D block: <a href="index.html#universal">project page</a> · <a href="https://github.com/Andqiu1/3DSliceAI">source</a></p>
+      <h1 style="font-size:var(--k-title);margin-bottom:var(--s-5)">Try it <em>live</em></h1>
+      <p class="tagline" style="font-size:var(--k-body)">Pan the real model, cut a 3D block: <a href="index.html#universal">project page</a> · <a href="https://github.com/Andqiu1/3DSliceAI">source</a></p>
       <div class="meta">Hypotheses, not claims · none tried in a real application · a five-day project, not a product</div>
     </div>
     <aside class="notes"><p>Possible uses, all hypotheses until the matching metric is measured: open-world games and engines (no visible tiling, a small model in place of large texture libraries); simulators for robotics and autonomy (endless varied ground, any test world reproducible from its seed); surface inspection (flag where a real photo deviates from a model of the normal material); streaming worlds (chunks generated in any order that still match at their borders). None has been tried in a real application. Spec: github.com/Andqiu1/3DSliceAI. The live demos are on the project page.</p></aside>

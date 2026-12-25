@@ -1,90 +1,89 @@
-:root{
-  --bg:#0d100f; --panel:#161a18; --line:rgba(255,255,255,.09);
-  --ink:#f0ede6; --mute:#a9ada4; --faint:#6f746c;
-  --accent:#e2a65a; --teal:#7fb7a4; --warn:#d9775b;
-  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  --sans:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-}
+/* The older technical slides (slides.html). Every color, font, type size, distance, border width and corner
+   here comes from tokens.css, which the page links first; this file sets no value of its own for them.
+   What is written out belongs to one drawing alone: the 1280 by 720 stage and its scaling, the size and
+   the place of a slide element, a picture or a mark, the columns of a grid.
+   Type on the stage takes the slide sizes (--k-*). The bar, the buttons and the notes lie outside the
+   stage, are not scaled with it, and take the page sizes (--t-*). */
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:#050605;color:var(--ink);font-family:var(--sans);overflow:hidden;-webkit-font-smoothing:antialiased}
-a{color:var(--accent);text-decoration:none}
+html,body{margin:0;height:100%;background:var(--bg2);color:var(--ink);font-family:var(--sans);overflow:hidden;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:underline;text-decoration-thickness:var(--bw);text-underline-offset:.18em}
 #viewport{position:fixed;inset:0;overflow:hidden}
 #stage{width:1280px;height:720px;position:absolute;left:50%;top:50%;margin:-360px 0 0 -640px;transform-origin:center;background:var(--bg);overflow:hidden;flex:none}
 
-/* slide frame */
-.slide{position:absolute;inset:0;padding:58px 76px 64px;display:flex;flex-direction:column;opacity:0;visibility:hidden;transform:translateY(6px);transition:opacity .3s,transform .3s}
+/* slide frame: a white slide with ink text; the foot lines up with the text */
+.slide{position:absolute;inset:0;padding:var(--s-12) var(--k-edge);display:flex;flex-direction:column;opacity:0;visibility:hidden;transform:translateY(6px);transition:opacity .3s,transform .3s}
 .slide.on{opacity:1;visibility:visible;transform:none}
-.kicker{font:600 13px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin:0 0 14px;display:flex;align-items:center;gap:12px}
-.kicker::before{content:"";width:28px;height:2px;background:var(--accent)}
-.slide h2{font-size:46px;line-height:1.06;letter-spacing:-.028em;margin:0;font-weight:700;max-width:1000px}
+/* the line over a heading, the foot and the small print are quiet sans lettering, as on the site's pages */
+.kicker{font:var(--w-strong) var(--k-fine) var(--sans);color:var(--faint);margin:0 0 var(--s-6)}
+.slide h2{font-family:var(--serif);font-size:var(--k-title);line-height:var(--lh-head);letter-spacing:-.02em;margin:0;font-weight:var(--w-strong);max-width:1000px}
 .slide h2 em{font-style:normal;color:var(--accent)}
-.lead{font-size:21px;color:var(--mute);margin:12px 0 0;max-width:900px;line-height:1.4}
-.body{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:18px;padding-top:18px}
-.foot{position:absolute;left:76px;right:76px;bottom:24px;display:flex;justify-content:space-between;font:11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);border-top:1px solid var(--line);padding-top:10px}
+.lead{font-size:var(--k-small);color:var(--mute);margin:var(--s-5) 0 0;max-width:900px;line-height:var(--lh-ui)}
+.body{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:var(--s-7);padding-top:var(--s-7)}
+.foot{position:absolute;left:var(--k-edge);right:var(--k-edge);bottom:24px;display:flex;justify-content:space-between;font:var(--k-fine) var(--sans);color:var(--faint);border-top:var(--bw) solid var(--line);padding-top:var(--s-5)}
 .notes{display:none}
 
 /* layout helpers */
-.row{display:flex;gap:22px;align-items:stretch}
-.col{display:flex;flex-direction:column;gap:14px}
+.row{display:flex;gap:var(--s-8);align-items:stretch}
+.col{display:flex;flex-direction:column;gap:var(--s-6)}
 .center{align-items:center;justify-content:center}
 .grow{flex:1;min-width:0}
-.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
-.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s-8)}
+.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s-7)}
 
-/* picture frames */
-.ph{position:relative;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#000;box-shadow:0 14px 34px rgba(0,0,0,.35);flex:none}
+/* picture frames: a picture stands on the stage color, and the tag over it is a strip of the veil.
+   On the veil only the stage lettering can be read, so a tag is white whether its class is a or t. */
+.ph{position:relative;border-radius:var(--r-m);overflow:hidden;border:var(--bw) solid var(--line);background:var(--stage);flex:none}
 .ph img{display:block;width:100%;height:100%;object-fit:cover}
-.ph .tag{position:absolute;left:10px;bottom:10px;font:600 12px var(--mono);letter-spacing:.04em;padding:5px 10px;border-radius:7px;background:rgba(10,12,11,.74);backdrop-filter:blur(6px);color:var(--ink);border:1px solid rgba(255,255,255,.08)}
-.ph .tag.a{color:var(--accent)} .ph .tag.t{color:var(--teal)}
-.cap{font-size:17px;color:var(--mute);line-height:1.35}
-.cap b{color:var(--ink);font-weight:650}
-.big{font-size:26px;font-weight:650;letter-spacing:-.01em;line-height:1.2}
+.ph .tag{position:absolute;left:10px;bottom:10px;font:var(--w-strong) var(--k-fine) var(--mono);letter-spacing:.04em;padding:var(--s-3) var(--s-5);border-radius:var(--r-m);background:var(--veil);backdrop-filter:blur(6px);color:var(--on-stage);border:var(--bw) solid var(--stage-line)}
+.cap{font-size:var(--k-note);color:var(--mute);line-height:var(--lh-snug)}
+.cap b{color:var(--ink);font-weight:var(--w-heavy)}
+.big{font-size:var(--k-body);font-weight:var(--w-heavy);letter-spacing:-.01em;line-height:var(--lh-head)}
 .mono{font-family:var(--mono)}
-.sm{font:12px var(--mono);letter-spacing:.06em;color:var(--faint)}
-.arrow{flex:none;align-self:center;color:var(--faint);font-size:38px;line-height:1}
-.chips{display:flex;gap:10px;flex-wrap:wrap}
-.chip{font:600 13px var(--mono);letter-spacing:.03em;padding:7px 13px;border-radius:999px;border:1px solid rgba(255,255,255,.14);color:var(--mute);background:rgba(255,255,255,.03)}
-.chip.a{color:var(--accent);border-color:rgba(226,166,90,.5);background:rgba(226,166,90,.08)}
-.chip.t{color:var(--teal);border-color:rgba(127,183,164,.5);background:rgba(127,183,164,.08)}
-.chip.w{color:var(--warn);border-color:rgba(217,119,91,.5);background:rgba(217,119,91,.08)}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px}
-.kpi .n{font-size:46px;font-weight:700;letter-spacing:-.03em;line-height:1;color:var(--accent)}
-.kpi .l{font-size:15px;color:var(--mute);margin-top:8px;line-height:1.3}
-svg text{font-family:var(--mono)}
+.sm{font:var(--k-fine) var(--mono);letter-spacing:.06em;color:var(--faint)}
+.arrow{flex:none;align-self:center;color:var(--faint);font-size:var(--k-big);line-height:var(--lh-head)}
+/* chips: a is what is made or in progress (brown), t is what works or is the real thing (green), w is what falls short (red) */
+.chips{display:flex;gap:var(--s-5);flex-wrap:wrap}
+.chip{font:var(--w-strong) var(--k-fine) var(--mono);letter-spacing:.03em;padding:var(--s-4) var(--s-5);border-radius:var(--r-pill);border:var(--bw) solid var(--line);color:var(--mute);background:var(--card)}
+.chip.a{color:var(--warn);border-color:var(--warn);background:var(--warn-soft)}
+.chip.t{color:var(--accent2);border-color:var(--accent2);background:var(--ok-soft)}
+.chip.w{color:var(--red);border-color:var(--red);background:var(--red-soft)}
+.card{background:var(--bg2);border:var(--bw) solid var(--line);border-radius:var(--r-m);padding:var(--s-7) var(--s-8);font-size:var(--k-note)}
+.kpi .n{font-size:var(--k-title);font-weight:var(--w-heavy);letter-spacing:-.03em;line-height:1;color:var(--warn)}
+.kpi .l{font-size:var(--k-fine);color:var(--mute);margin-top:var(--s-4);line-height:var(--lh-snug)}
+svg text{font-family:var(--sans)}   /* lettering in a drawing is sans, as in the drawings of the other pages */
 
-/* title / closing */
+/* title / closing: the picture fills the slide on the stage color, and the words stand below on a strip of the page's own color */
 .slide.cover{padding:0;justify-content:flex-end}
-.cover .bg{position:absolute;inset:0}
+.cover .bg{position:absolute;inset:0;background:var(--stage)}
 .cover .bg img{width:100%;height:100%;object-fit:cover}
-.cover .bg::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(13,16,15,.15) 0%,rgba(13,16,15,.55) 45%,rgba(13,16,15,.96) 100%)}
-.cover .txt{position:relative;padding:0 76px 84px}
-.cover h1{font-size:92px;line-height:1;letter-spacing:-.04em;margin:0 0 18px;font-weight:750}
+.cover .txt{position:relative;padding:var(--s-10) var(--k-edge) var(--s-13);background:var(--veil-light)}
+.cover h1{font-family:var(--serif);font-size:var(--k-hero);line-height:var(--lh-head);letter-spacing:-.025em;margin:0 0 var(--s-7);font-weight:var(--w-strong)}
 .cover h1 em{font-style:normal;color:var(--accent)}
-.cover .tagline{font-size:28px;color:#d8d5cc;margin:0;max-width:820px;line-height:1.35}
-.cover .meta{font:13px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mute);margin-top:26px}
+.cover .tagline{font-size:var(--k-lede);color:var(--mute);margin:0;max-width:820px;line-height:var(--lh-snug)}
+.cover .meta{font:var(--k-fine) var(--sans);color:var(--mute);margin-top:var(--s-8)}
 
 /* tables as tiles */
-.tile{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:10px;justify-content:space-between}
-.tile .nm{font-size:20px;font-weight:650;letter-spacing:-.01em}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;vertical-align:1px}
-.dot.ok{background:var(--teal)} .dot.part{background:var(--accent)} .dot.todo{background:#555b54}
+.tile{background:var(--bg2);border:var(--bw) solid var(--line);border-radius:var(--r-m);padding:var(--s-6) var(--s-7);display:flex;flex-direction:column;gap:var(--s-5);justify-content:space-between}
+.tile .nm{font-size:var(--k-small);font-weight:var(--w-heavy);letter-spacing:-.01em}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:var(--s-4);vertical-align:1px}
+.dot.ok{background:var(--accent2)} .dot.part{background:var(--warn)} .dot.todo{background:var(--bar)}
 
-/* chrome */
-#bar{position:fixed;left:0;right:0;bottom:0;height:3px;background:#141816;z-index:5}
+/* chrome: outside the stage, on the grey around it or over the slide */
+#bar{position:fixed;left:0;right:0;bottom:0;height:var(--bw-3);background:var(--line);z-index:5}
 #bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
-#hud{position:fixed;right:18px;bottom:14px;z-index:5;font:12px var(--mono);color:var(--faint);display:flex;gap:14px;align-items:center;transition:opacity .4s}
-#hud a,#hud button{color:var(--faint);background:none;border:0;font:inherit;cursor:pointer;padding:4px 6px}
+#hud{position:fixed;right:18px;bottom:14px;z-index:5;font:var(--t-micro) var(--mono);color:var(--mute);display:flex;gap:var(--s-6);align-items:center;transition:opacity .4s}
+#hud a,#hud button{color:var(--mute);background:none;border:0;font:inherit;cursor:pointer;padding:var(--s-2) var(--s-3);text-decoration:none}
 #hud a:hover,#hud button:hover{color:var(--ink)}
 #hud.hide{opacity:0}
 .nav{position:fixed;top:0;bottom:0;width:16%;z-index:3;cursor:pointer;background:none;border:0}
 #prev{left:0}#next{right:0}
-#notes{position:fixed;left:0;right:0;bottom:0;z-index:6;background:rgba(8,10,9,.94);border-top:1px solid var(--line);padding:16px 5vw 22px;font:16px/1.5 var(--sans);color:#d8d5cc;display:none;max-height:34vh;overflow:auto}
+#notes{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--bg2);border-top:var(--bw) solid var(--line);padding:var(--s-6) var(--pad) var(--s-8);font:var(--t-panel)/var(--lh-ui) var(--sans);color:var(--ink);display:none;max-height:34vh;overflow:auto}
 #notes.on{display:block}
-#notes b{font:600 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);display:block;margin-bottom:6px}
+#notes b{font:var(--w-strong) var(--t-tiny) var(--sans);color:var(--faint);display:block;margin-bottom:var(--s-3)}
 
 @media print{
   @page{size:1280px 720px;margin:0}
-  html,body{overflow:visible;height:auto;background:#fff}
+  html,body{overflow:visible;height:auto;background:var(--bg)}
   #viewport{position:static;display:block;overflow:visible}
   #stage{transform:none!important;position:static;margin:0;width:1280px;height:auto;overflow:visible}
   .slide{position:relative;width:1280px;height:720px;opacity:1!important;visibility:visible!important;transform:none!important;page-break-after:always;break-after:page;overflow:hidden;background:var(--bg)}

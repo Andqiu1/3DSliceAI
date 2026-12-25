@@ -72,7 +72,7 @@ What a training run writes goes to `runs/`, which is not tracked. A model that i
 
 ## The web pages
 
-`pages/` is plain HTML, CSS and JavaScript without a build step, published by GitHub Pages from `main`. `assets/universal.js` runs the generator in WebGL, `assets/cut.js` is the block that breaks (with `cracks.js` and `fracture.js`), and `assets/real-worker.js` runs the village's textures for "Real or game?". `pages/assets/cut`, `cracks` and `fracture` are also what the Unreal block demo reads, so they are not only for the page.
+`pages/` is plain HTML, CSS and JavaScript without a build step, published by GitHub Pages from `main`. `index.html` is the overview for any reader with the two live demos, `game.html` the game's page, and `details.html` the numbers, tests and plan; all share `assets/style.css`. Every page takes its colors, fonts, sizes and distances from the tokens in `assets/tokens.css`. `assets/universal.js` runs the generator in WebGL, `assets/cut.js` is the block that breaks (with `cracks.js` and `fracture.js`), and `assets/real-worker.js` runs the village's textures for "Real or game?". `pages/assets/cut`, `cracks` and `fracture` are also what the Unreal block demo reads, so they are not only for the page.
 
 ## Unreal
 

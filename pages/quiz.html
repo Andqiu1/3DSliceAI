@@ -5,23 +5,26 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Photo or generated? quiz</title>
 <meta name="description" content="Seven pairs of textures: one is a photo, one was just made on your computer by our network. Which is which?">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css">
-<link rel="stylesheet" href="assets/quiz.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/tokens.css?v=20261224d">
+<link rel="stylesheet" href="assets/style.css?v=20261224d">
+<link rel="stylesheet" href="assets/quiz.css?v=20261224d">
 </head>
 <body>
+<a class="skip" href="#main">Skip to the text</a>
 
-<nav>
+<nav aria-label="Pages">
   <div class="wrap">
-    <a class="brand" href="index.html">/quiz</a>
-    <a class="l" href="index.html#universal">Live model</a>
+    <a class="brand" href="index.html">Infinite Texture Synthesis</a>
+    <a class="l" href="index.html">The project</a>
+    <a class="l" href="game.html">The game</a>
     <a class="l" href="real.html">Real or game?</a>
-    <a class="l" href="presentation.html">Presentation</a>
+    <a class="l" href="details.html">Details</a>
     <a class="cta" href="https://github.com/Andqiu1/3DSliceAI">Source</a>
   </div>
 </nav>
 
-<main class="wrap quiz">
+<main class="wrap quiz" id="main">
   <p class="eyebrow">Quiz · one network, seven materials</p>
   <h1>Photo or generated?</h1>
   <p class="lede" id="intro">Seven pairs, one for each material. In each pair one picture is a piece of the photo our network learned from, and the other was made a moment ago on your computer by the network. Each round counts down 3, 2, 1, flashes the pictures for as long as you choose, and then asks which one was the real photo. Every round is different.</p>
@@ -74,8 +77,8 @@
 
 <footer>
   <div class="wrap">
-    <div>Infinite Texture Synthesis, a project in progress · <a href="index.html">Project page</a> · <a href="presentation.html">Presentation</a> · <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></div>
-    <div>Not a product. Photos are CC0 (Poly Haven, ambientCG).</div>
+    <p>Infinite Texture Synthesis, a class project in progress. Not a product.</p>
+    <p>The photographs are CC0. See also <a href="real.html">Real or game?</a></p>
   </div>
 </footer>
 

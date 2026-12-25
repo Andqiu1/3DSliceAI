@@ -5,26 +5,29 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Real or game?</title>
 <meta name="description" content="Two pictures of one material: one is a photograph, one was made by a neural network. Click the real one.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1110'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23e2a65a'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css">
-<link rel="stylesheet" href="assets/quiz.css">
-<link rel="stylesheet" href="assets/real.css?v=5">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/tokens.css?v=20261224d">
+<link rel="stylesheet" href="assets/style.css?v=20261224d">
+<link rel="stylesheet" href="assets/quiz.css?v=20261224d">
+<link rel="stylesheet" href="assets/real.css?v=20261224d">
 </head>
 <body>
+<a class="skip" href="#main">Skip to the text</a>
 
-<nav>
+<nav aria-label="Pages">
   <div class="wrap">
-    <a class="brand" href="index.html">/real or game</a>
-    <a class="l" href="index.html">Project page</a>
-    <a class="l" href="quiz.html">Texture quiz</a>
-    <a class="l" href="presentation.html">Presentation</a>
+    <a class="brand" href="index.html">Infinite Texture Synthesis</a>
+    <a class="l" href="index.html">The project</a>
+    <a class="l" href="game.html">The game</a>
+    <a class="l" href="real.html" aria-current="page">Real or game?</a>
+    <a class="l" href="details.html">Details</a>
     <a class="cta" href="https://github.com/Andqiu1/3DSliceAI">Source</a>
   </div>
 </nav>
 
-<main class="wrap quiz">
+<main class="wrap quiz" id="main">
   <h1>Real or game?</h1>
-  <p class="lede">One picture is a photograph. The other was made by one of our neural networks, or shows a wall in our village game. Click the real one, and the next pair follows by itself. There is always another pair, with new pictures. Your answers are stored, and we will use them to make the game look more real.</p>
+  <p class="lede">One picture is a photograph. The other was made by one of our neural networks, or shows a wall in our village game. Click the real one, and the next pair follows by itself. There is always another pair, with new pictures. Your answers are stored in this browser. If you send them to us, we will use them to make the game look more real.</p>
 
   <div class="play">
     <section class="panel" aria-labelledby="rTitle">
@@ -62,8 +65,8 @@
 
 <footer>
   <div class="wrap">
-    <div>Infinite Texture Synthesis, a project in progress. <a href="index.html">Project page</a>, <a href="quiz.html">texture quiz</a>, <a href="https://github.com/Andqiu1/3DSliceAI">source</a></div>
-    <div>Not a product. Photographs are CC0 (Poly Haven).</div>
+    <p>Infinite Texture Synthesis, a class project in progress. Not a product.</p>
+    <p>The photographs are CC0, from Poly Haven. There is also a <a href="quiz.html">texture quiz</a>.</p>
   </div>
 </footer>
 

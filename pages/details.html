@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Details: Infinite Texture Synthesis</title>
+<meta name="description" content="The longer account of the project: how the texture network is built, what is tested, the numbers, the plan and what is still open.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/tokens.css?v=20261224d">
+<link rel="stylesheet" href="assets/style.css?v=20261224d">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+
+<nav aria-label="Pages">
+  <div class="wrap">
+    <a class="brand" href="index.html">Infinite Texture Synthesis</a>
+    <a class="l" href="index.html">The project</a>
+    <a class="l" href="game.html">The game</a>
+    <a class="l" href="real.html">Real or game?</a>
+    <a class="l" href="details.html" aria-current="page">Details</a>
+    <a class="cta" href="https://github.com/Andqiu1/3DSliceAI">Source</a>
+  </div>
+</nav>
+
+<main id="main">
+
+<header class="pagehead">
+  <div class="wrap">
+    <h1>Details</h1>
+    <p class="lede">The longer account, for readers who want the numbers: how the texture network is built, what is tested, where each part stands, and the plan we worked from. <a href="index.html">The project</a> tells the same story in plain words.</p>
+    <p class="small" style="margin-top:var(--s-7);max-width:70ch">On this page: <a href="#idea">the approach</a> · <a href="#guarantees">four properties</a> · <a href="#demo">a demo of the idea</a> · <a href="#viewer">the texture viewer</a> · <a href="#height">height and normals</a> · <a href="#block">the block</a> · <a href="#maps">materials</a> · <a href="#status">status</a> · <a href="#plan">plan</a> · <a href="#unreal">Unreal</a> · <a href="#risks">risks</a> · <a href="#apps">possible uses</a>. Further: <a href="architecture.html">every layer of the network</a>, <a href="presentation.html">the class presentation</a>, <a href="slides.html">the technical slides</a>, <a href="quiz.html">the texture quiz</a>, <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">the project plan</a>.</p>
+  </div>
+</header>
+
+
+<section id="idea">
+  <div class="wrap">
+    <div class="eyebrow">Approach</div>
+    <h2>The texture is a learned function of a random field</h2>
+    <p class="lede">The randomness is not sampled at run time. It is hashed from the coordinates, so the same place always gets the same noise, and the network only ever looks at a bounded neighborhood of it. <a href="architecture.html">The architecture page</a> has every layer, the exact hash and the halo bookkeeping.</p>
+
+    <div class="diagram">
+      <svg viewBox="0 0 960 250" role="img" aria-label="Pipeline: hashed multi-scale noise feeds a fully convolutional generator conditioned on a texture embedding, which outputs diffuse, displacement and normal maps.">
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--faint)"/></marker></defs>
+        <g style="stroke:var(--line);fill:var(--card)">
+          <rect x="20" y="30" width="190" height="130" rx="12"/><rect x="290" y="30" width="190" height="130" rx="12"/><rect x="580" y="30" width="170" height="130" rx="12"/>
+        </g>
+        <g style="fill:var(--ink);font-size:var(--t-ui);font-weight:var(--w-heavy)"><text x="38" y="62">Hashed noise</text><text x="308" y="62">Generator</text><text x="598" y="62">Material maps</text></g>
+        <g style="fill:var(--mute);font-size:var(--t-tiny)">
+          <text x="38" y="86">hash(x, y, seed)</text><text x="38" y="106">64-bit integer coords</text><text x="38" y="126">fine + coarse lattices</text><text x="38" y="146">no stored state</text>
+          <text x="308" y="86">6–8 conv layers</text><text x="308" y="106">~1–1.5 M params</text><text x="308" y="126">no norm, attention</text><text x="308" y="146">or global pooling</text>
+          <text x="598" y="90">diffuse (color)</text><text x="598" y="112">displacement</text><text x="598" y="134">normal, computed</text>
+        </g>
+        <path d="M212 95H286" stroke-width="2" marker-end="url(#ar)" style="stroke:var(--faint)"/><path d="M482 95H576" stroke-width="2" marker-end="url(#ar)" style="stroke:var(--faint)"/>
+        <rect x="320" y="196" width="130" height="34" rx="17" style="fill:var(--warn-soft);stroke:var(--warn)"/><text x="385" y="218" text-anchor="middle" style="fill:var(--warn);font-size:var(--t-micro)">texture embedding</text>
+        <path d="M385 194V164" stroke-width="2" marker-end="url(#ar)" style="stroke:var(--warn)"/>
+        <g style="fill:var(--mute);font-size:var(--t-tiny)"><text x="790" y="62" style="fill:var(--ink);font-weight:var(--w-heavy);font-size:var(--t-ui)">Guarantee</text><text x="790" y="86">each output pixel</text><text x="790" y="106">depends only on a</text><text x="790" y="126">bounded neighborhood</text><text x="790" y="146">of noise</text></g>
+      </svg>
+    </div>
+
+    <ol class="steps">
+      <li><div><b>Hashed noise field</b><span>An integer hash of each lattice cell and a world seed gives a random vector per cell. 64-bit integer coordinates keep results exact at any distance.</span></div></li>
+      <li><div><b>Fully convolutional generator</b><span>About 6 to 8 convolution layers map a window of noise to diffuse, displacement and a normal map computed from the displacement.</span></div></li>
+      <li><div><b>Multi-scale noise</b><span>Coarser hashed lattices feed the deeper layers, so large-scale structure appears without a larger receptive field. Cost per pixel does not grow with distance.</span></div></li>
+      <li><div><b>Texture conditioning</b><span>A learned embedding per texture modulates the generator, so one network covers many materials.</span></div></li>
+      <li><div><b>Training</b><span>Random generated patches are compared with random crops of the exemplar using a sliced Wasserstein loss on the stacked diffuse and displacement channels. No paired data is needed.</span></div></li>
+      <li><div><b>Region generation</b><span>Hash the noise for the region plus a halo equal to the receptive field, run the network, crop. Region origins align to the network's total stride.</span></div></li>
+    </ol>
+
+    <div class="diagram">
+      <svg viewBox="0 0 960 270" role="img" aria-label="Two neighboring regions are generated independently. Each reads noise from its own area plus a halo, and the halos overlap on the same noise.">
+        <rect x="150" y="30" width="330" height="200" rx="6" stroke-dasharray="5 5" style="fill:var(--card);stroke:var(--faint)"/>
+        <rect x="480" y="30" width="330" height="200" rx="6" stroke-dasharray="5 5" style="fill:var(--card);stroke:var(--faint)"/>
+        <rect x="445" y="30" width="70" height="200" style="fill:var(--warn);fill-opacity:.24"/>
+        <rect x="200" y="70" width="280" height="120" stroke-width="2" style="fill:var(--accent2);fill-opacity:.14;stroke:var(--accent2)"/>
+        <rect x="480" y="70" width="280" height="120" stroke-width="2" style="fill:var(--warn);fill-opacity:.14;stroke:var(--warn)"/>
+        <g text-anchor="middle" style="fill:var(--ink);font-size:var(--t-tiny)"><text x="340" y="134">Region A</text><text x="620" y="134">Region B</text></g>
+        <g style="fill:var(--mute);font-size:var(--t-micro)"><text x="160" y="22">noise read for A = region + halo</text><text x="810" y="22" text-anchor="end">noise read for B = region + halo</text></g>
+        <text x="480" y="252" text-anchor="middle" style="fill:var(--warn);font-size:var(--t-tiny)">The halos overlap on identical hashed noise, with identical weights. The crops meet exactly.</text>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<section id="guarantees">
+  <div class="wrap">
+    <div class="eyebrow">Guarantees</div>
+    <h2>Four properties, each with a test</h2>
+    <div class="grid g2" style="margin-top:var(--s-9)">
+      <div class="card"><div class="num">01</div><h3>Deterministic</h3><p class="muted">The same seed and coordinates give the same output. Integer hashing and 8-bit output quantization reduce floating-point drift. Bitwise equality across different GPUs and CPUs is not guaranteed, so the demo runs on one fixed runtime.</p></div>
+      <div class="card"><div class="num">02</div><h3>Random access</h3><p class="muted">Cost depends on the region size plus a fixed halo, not on how far the region is from the origin.</p></div>
+      <div class="card"><div class="num">03</div><h3>Seamless</h3><p class="muted">Overlapping regions generated independently are identical, because they use the same noise and the same weights. The seam test checks this on every change.</p></div>
+      <div class="card"><div class="num">04</div><h3>Not tiled</h3><p class="muted">There is no repeating tile. All variation comes from the noise field. A repetition metric on a large render checks for periodic autocorrelation peaks.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="demo">
+  <div class="wrap">
+    <div class="eyebrow">Concept demo</div>
+    <h2>Random access, in your browser</h2>
+    <p class="lede">Drag the texture, or jump to a far-away coordinate. In <b>Chunked</b> mode every 64 px chunk is generated on its own, in random order, from hashed noise plus a halo, then cropped. The page compares the result with a single-shot render of the whole view.</p>
+
+    <div class="demo">
+      <div class="controls">
+        <div><div class="lbl">Mode</div>
+          <div class="seg" role="group" aria-label="Render mode">
+            <button data-mode="infinite" aria-pressed="true">Single shot</button>
+            <button data-mode="chunked" aria-pressed="false">Chunked, random order</button>
+            <button data-mode="tiled" aria-pressed="false">Tiled baseline</button>
+          </div></div>
+        <div><div class="lbl">Jump to</div>
+          <div class="seg" role="group" aria-label="Jump to coordinate">
+            <button data-jump="0,0">0</button>
+            <button data-jump="1000000,-2000">1,000,000</button>
+            <button data-jump="1099511627776,77">2<sup>40</sup></button>
+            <button data-jump="-987654321,123456">−987,654,321</button>
+          </div></div>
+        <label class="check"><input type="checkbox" id="gridToggle" checked> Show chunk / tile borders</label>
+        <button class="btn small" id="replay">Replay chunks</button>
+        <button class="btn small" id="reseed">New seed</button>
+      </div>
+      <canvas id="demoCanvas" tabindex="0" aria-label="Interactive texture view. Drag or use arrow keys to pan."></canvas>
+      <div class="readout">
+        <div><div class="lbl">View origin</div><div class="v">x <span id="rdX">0</span> · y <span id="rdY">0</span></div></div>
+        <div><div class="lbl">Time to render view</div><div class="v" id="rdTime">–</div></div>
+        <div><div class="lbl">Seam test: chunked vs single shot</div><div class="v" id="rdSeam">running…</div></div>
+      </div>
+      <p class="note">This is a small fixed stand-in generator (hashed noise at four scales plus local filters), not the trained network. It exists to show the guarantees: the chunked render matches the single-shot render pixel for pixel, the cost is the same at 2<sup>40</sup> as at 0, and the <i>Tiled baseline</i> repeats every 128 px.</p>
+    </div>
+  </div>
+</section>
+
+<section id="viewer">
+  <div class="wrap">
+    <div class="eyebrow">The texture viewer</div>
+    <h2>One universal model, running in the browser</h2>
+    <p class="lede">Seven materials share <b>one</b> network. A learned code per texture steers every layer, and the noise is the same hashed field for all of them. The viewer on the first page runs the <b>real trained network</b> in your browser through WebGL: nothing is pre-rendered, and each tile is generated on demand from hashed noise plus a halo. A newer model also makes height, and normals are computed from it. <a href="index.html#universal">Open the viewer</a>.</p>
+    <div class="grid g3" style="margin-top:var(--s-8)">
+      <div class="card"><div class="k">Model</div><div class="stat">1.42 M</div><p class="small">parameters, shared by 7 textures. Receptive field 96 px; noise at four scales, the coarsest with 256 px cells.</p></div>
+      <div class="card"><div class="k">Checkpoint</div><div class="stat">step 8,500</div><p class="small">Trained on an H100 in three stages with growing crops; stopped early, before the planned schedule ended.</p></div>
+      <div class="card"><div class="k">Cost per region</div><div class="stat">live</div><p class="small">The viewer measures the time for each 128 px tile on your own graphics card and shows it beside the picture.</p></div>
+    </div>
+    <figure class="figure">
+      <img src="assets/img/universal_gallery.jpg" alt="Generated textures (top row) and exemplar crops (bottom row) for soil, pine, dark rock, marble, OSB, desert sand and carved layer stack" loading="lazy">
+      <div class="pair"><span>top: generated by the shared model, x = 1,000,000</span><span>bottom: exemplar</span></div>
+      <figcaption>Each column is one texture code, 256 px. Colors, grain and relief carry over, and the 4 px lattice weave and the block patterns of the first snapshots are gone. Crack and structure sizes still vary a little less than in the exemplars, and long structures (full planks, long rock ledges) do not appear yet.</figcaption>
+    </figure>
+    <p class="note">Each 128 px tile is produced alone: hash the noise for the tile plus the 96 px halo, run the network, crop. Tiles arrive nearest-first and never see each other, so a seam would show as a visible edge. The weights are exported from the PyTorch checkpoint (float16); the in-browser output matches PyTorch to within 1/255 per pixel, for color, height and normals. Normals are not predicted: they are the slope of the generated height, so each tile is made one pixel larger. The newer model reads a photo with an encoder that does not run here, so the page ships the result for twelve textures. Bitwise equality across different GPUs is not guaranteed.</p>
+  </div>
+</section>
+
+<section id="height">
+  <div class="wrap">
+    <div class="eyebrow">Newest model</div>
+    <h2>Height and normal maps, from any texture photo</h2>
+    <p class="lede">Give it one color photo of a surface. A second network, the <b>encoder</b>, turns the photo into the texture code, and the generator draws color and height together. Normals are computed from that height, so the three maps cannot disagree, and separately made regions still join exactly on all three. You can run it in <a href="index.html#universal">the live viewer</a>. The pictures below were rendered with it in Python.</p>
+    <div class="grid g3" style="margin-top:var(--s-8)">
+      <div class="card"><div class="k">Model</div><div class="stat">3.29 M</div><p class="small">parameters in the generator, plus a 2.2 M encoder on top of the public VGG-19.</p></div>
+      <div class="card"><div class="k">Training</div><div class="stat">135</div><p class="small">textures with height maps, 9,000 steps on an H100. 16 more textures were held out to check it.</p></div>
+      <div class="card"><div class="k">Cost per region</div><div class="stat">0.53 s</div><p class="small">for all three maps of a 1024 &times; 1024 region on an Apple M6 GPU.</p></div>
+    </div>
+
+    <h3 style="margin-top:var(--s-10)">A brick wall it never trained on</h3>
+    <div class="grid maps" style="margin-top:var(--s-5)">
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_brick_diff.jpg" alt="Generated brick wall color" loading="lazy"><figcaption>Color</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_brick_disp.jpg" alt="Generated height map: bricks light, mortar dark" loading="lazy"><figcaption>Height</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_brick_nor.jpg" alt="Normal map computed from the height" loading="lazy"><figcaption>Normals</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_brick_lit.jpg" alt="The brick color lit through the normals" loading="lazy"><figcaption>Lit from one side</figcaption></figure>
+    </div>
+    <h3 style="margin-top:var(--s-9)">A harder one: a dirt trail, also never seen</h3>
+    <div class="grid maps" style="margin-top:var(--s-5)">
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_trail_photo.jpg" alt="The photo given to the model: a dirt trail with small pebbles" loading="lazy"><figcaption>The photo it was given</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_trail_diff.jpg" alt="Generated dirt color" loading="lazy"><figcaption>Color</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_trail_disp.jpg" alt="Generated height map of the dirt" loading="lazy"><figcaption>Height</figcaption></figure>
+      <figure class="figure" style="margin:0"><img src="assets/img/maps_trail_lit.jpg" alt="The dirt color lit through the normals" loading="lazy"><figcaption>Lit from one side</figcaption></figure>
+    </div>
+    <p class="note">The color is close, but the pebbles are mostly gone and the relief is guesswork.</p>
+
+    <div class="grid g2" style="margin-top:var(--s-9)">
+      <div class="card"><h3>What works, on the 16 held-out textures</h3><ul class="clean"><li>Height is closer to the real maps than using brightness as height, on 15 of 16</li><li>Brick, tile and plank spacing is read from the photo, and found on 9 of 10 strong axes</li><li>Color is closer to the real photos than in the earlier run without height</li></ul></div>
+      <div class="card"><h3>What is still wrong</h3><ul class="clean"><li>Normals are about half as steep as the real ones</li><li>The relief is the right way up (bricks high, mortar low) in only 6 of 9 clear cases</li><li>Sharp weaves such as denim get blotchy, nearly flat height</li></ul></div>
+    </div>
+    <p class="note">Details and the checks behind these numbers are in <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/docs/height-and-normals.md">the height and normals notes</a>.</p>
+  </div>
+</section>
+
+<section id="block">
+  <div class="wrap">
+    <div class="eyebrow">The block</div>
+    <h2>What is real in the block that breaks</h2>
+    <p class="lede">The block on the first page cracks where you hit it. A small network, the <b>crack network</b>, decides how many cracks there are and where they go. The color of the whole block, outside and inside, comes from the <b>split model</b>, a 3D texture with a color at every point. In marble and dark rock, the shape of each broken face is worked out by the <b>fracture network</b>. <a href="index.html#cut">Open the block</a>.</p>
+    <p class="note">What is real here: the block, inside and outside, is one window of an unbounded 3D solid texture. It was generated ahead of time by a small 3D convolutional generator that was trained only on 2D maps: slices of the volume are trained to match the photographed color of the material, and their height is trained to match a simulated break of it. <b>That network does not run here:</b> the block is stored, so there is no new object to make. The crack network does run here, once for every blow, and so does the fracture network, once for every crack in marble or dark rock.</p>
+    <p class="note">The outside and the cut faces are one 3D texture, so a vein or a line of grain carries on around every edge and corner of the block and into every crack. The outside takes its relief from the height stored in the block. Earlier the outside came from the 2D texture model, one picture per face, and lines stopped at every edge. The ends of the pine block show end grain, which the 3D network learned from an end-grain face we built from the colors of the board.</p>
+    <p class="note">How a blow works: the hammer goes in the way you are looking, so turning the block first changes how it breaks. If you look at the face from too far to the side (more than 45 degrees), the hammer slips and hits less hard. The crack network gets a map of the piece around the point you hit, as seen from the hammer. The map holds how tough the material is in every direction (dark veins are weak), where the piece ends, which way the fibers run in wood, and how hard you hit. The network marks where cracks run, and the page follows each one from the point to the edge. Cracks that would stop inside the piece are left out, and if fewer than two get through, the piece holds. The network learned this from about 10,000 simulated blows, 8,300 with the hammer and the rest with a chisel. In the simulation the hammer pushes the stone apart at the point, and cracks open wherever the pull gets too strong. On 768 simulated hammer blows it had not seen, the network found 78% of the cracks to within 15 degrees, and 72% of the cracks it drew were real. The rule we used before found 42%. It told a blow that breaks the piece from one that does not 96% of the time. The fracture network then makes the broken surface. The demo stops at 14 pieces to keep the drawing fast. Deleting pieces makes room for more. Pieces fit because both sides of a crack read the same numbers.</p>
+    <p class="note">What is simulated and what is learned: breaks come from a physical model, not from photos of broken samples. The model looks for the surface through a slab that costs the least energy to open, where dark veins, grain boundaries and the stone around the blow are weak. The fracture network was trained on 48 slabs solved that way. On four slabs it had not seen, its surface lies 1.8 voxels from the solver's on average, where the breaks themselves have a standard deviation of 7.7, and it takes 0.2 seconds on a data-center GPU where the solver takes about 3. It covers marble and dark rock. Pine uses the relief stored in the block, which a network learned from simulated breaks with tough fibers along the grain, and its end grain was built from the colors of the board because there was no photo of it.</p>
+    <p class="note">What this leaves out: the simulation is flat. It averages the block along the line of the blow, so the cracks go straight through in that direction. A crack that forks keeps only one branch. There is no dust, and the animation is only a drawing of the finished result spreading from the point. We compared the broken faces with 3D scans of six real broken rocks (<a href="https://doi.org/10.14279/depositonce-9592.3">Kristofer Marsch, TU Berlin, CC BY 4.0</a>). How the bumps get smaller with their size was about right from the start, but they were about three times too steep. So the demo keeps a third of their height, which makes them about as steep as the real ones on average. We measured that factor, the network did not learn it. Where the cracks go has not been compared with real hits. The red ring marks the last blow.</p>
+  </div>
+</section>
+
+<section id="maps">
+  <div class="wrap">
+    <div class="eyebrow">Materials</div>
+    <h2>Three aligned maps per texture</h2>
+    <p class="lede">The model is trained on diffuse, displacement and normal maps from CC0 material libraries such as Poly Haven. The viewer below shows the <b>exemplar</b> maps the model learns from, not generated output. Move the pointer over the lit view to move the light.</p>
+    <div class="gal">
+      <div>
+        <canvas id="galCanvas" aria-label="Material preview"></canvas>
+        <div class="pair"><span id="galName">Soil</span><span id="lightHint">move the pointer to move the light</span></div>
+      </div>
+      <div>
+        <div class="lbl" style="margin-bottom:var(--s-4)">View</div>
+        <div class="seg" role="group" aria-label="Map view" style="width:100%;flex-wrap:wrap">
+          <button data-view="lit" aria-pressed="true">Lit</button>
+          <button data-view="diff" aria-pressed="false">Diffuse</button>
+          <button data-view="disp" aria-pressed="false">Height</button>
+          <button data-view="nor" aria-pressed="false">Normal</button>
+        </div>
+        <div class="lbl" style="margin:var(--s-7) 0 var(--s-4)">Exemplars (8)</div>
+        <div class="thumbs" id="thumbs"></div>
+        <p class="small" style="margin-top:var(--s-6)">Height is contrast-stretched for display. Normal maps use the OpenGL convention. The generator outputs displacement and derives the normal map from it, so the maps cannot disagree.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="status">
+  <div class="wrap">
+    <div class="eyebrow">Status</div>
+    <h2>Where it stands</h2>
+    <p class="lede">The core works: any region on demand, exact seams, many materials, and height with normals. What works and what does not yet:</p>
+    <div class="tw"><table>
+      <tr><th>Goal</th><th>State</th><th>Detail</th></tr>
+      <tr><td>Seam test exact</td><td><span class="tag t-ok">passing</span></td><td>Independent overlapping regions match exactly on color, height and normals, including at coordinates of 2<sup>40</sup> and beyond.</td></tr>
+      <tr><td>One model for many textures</td><td><span class="tag t-ok">working</span></td><td>Seven materials in one color-only network, live in <a href="index.html#universal">the browser</a>. A newer model trained on 135 textures also makes height.</td></tr>
+      <tr><td>Height and normal maps</td><td><span class="tag t-part">partial</span></td><td>Made by the <a href="#height">newest model</a>. Normals on unseen textures are about half as steep as real ones. All three run in <a href="index.html#universal">the browser</a>.</td></tr>
+      <tr><td>A new texture from one photo</td><td><span class="tag t-part">partial</span></td><td>The encoder needs no extra training. Strong patterns such as brick carry over; fine detail and sharp weaves often do not.</td></tr>
+      <tr><td>Large structure</td><td><span class="tag t-part">partial</span></td><td>The newest model gets most brick and plank spacing right. Long cracks and ridges still come out short.</td></tr>
+      <tr><td>3D solid texture (stretch)</td><td><span class="tag t-part">partial</span></td><td>The seam, determinism and locality tests pass in 3D. Marble, dark rock and pine are trained from 2D maps, with the relief of a cut learned from simulated breaks. Their slices are softer than the 2D model's. A check of a learned marble model found that its structure carries through depth as far as across a slice, but it lacks large veins. See <a href="#block">the block</a>.</td></tr>
+      <tr><td>Breaking stone with a network</td><td><span class="tag t-part">partial</span></td><td>A network of 1.9 M parameters predicts the break of a face from its colors and the hammer blow, for marble and dark rock. It is trained on a physics solver and runs in the <a href="index.html#cut">demo</a>. Wood still uses the older learned relief. Its breaks were about three times steeper than scans of six real broken rocks, so we flatten them to match.</td></tr>
+      <tr><td>Choosing where the cracks go</td><td><span class="tag t-part">partial</span></td><td>A network of 0.49 M parameters decides how many cracks leave the point you hit and where they run, for marble, dark rock and pine. It is trained on simulated blows and runs in the <a href="index.html#cut">demo</a>. The blow goes in the way you are looking.</td></tr>
+      <tr><td>Cutting an object more than once</td><td><span class="tag t-part">partial</span></td><td>The code keeps a record per object (material, seed, frame, list of saw and hammer cuts), and every piece can be cut again with faces that still fit. The outside of a new object and its cut faces come from the same 3D solid, so they match at every edge. It is tested and has a script, and the <a href="index.html#cut">block demo on the first page</a> breaks blocks generated ahead of time into up to 14 pieces, which can be worked on one by one or deleted. The same breaking runs in Unreal as a plugin.</td></tr>
+      <tr><td>Unreal Engine</td><td><span class="tag t-part">partial</span></td><td>The breaking demo, the endless ground and a small village game run there as C++ plugins. Displacing a landscape with our height maps has not been done.</td></tr>
+    </table></div>
+    <div class="grid g2" style="margin-top:var(--s-9)">
+      <div class="card"><h3>What is in the repo</h3><ul class="clean"><li><code>models/shared_7tex</code> the seven-material color model in the browser demo</li><li><code>models/universal_height</code> the newest model, with height and an encoder</li><li><code>scripts/render_maps.py</code> color, height and normal maps of any region, from any photo</li><li><code>unreal/SliceSim</code> the breaking demo as an Unreal plugin</li></ul></div>
+      <div class="card"><h3>Next</h3><ul class="clean"><li>Sharper height on textures unlike any in training</li><li>Longer cracks and ridges</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="plan">
+  <div class="wrap">
+    <div class="eyebrow">Plan</div>
+    <h2>What we planned for each day</h2>
+    <p class="lede">The main part should be done by the end of Day 2. The extras come after that.</p>
+    <div class="tw"><table>
+      <tr><th>Day</th><th>Topic</th><th>What we do</th><th>Done when</th></tr>
+      <tr><td>1 <span class="tag t-part">mostly done</span></td><td>Foundation</td><td>Pick 8 to 10 CC0 materials. Hash noise and generator with halo and stride alignment. Train one texture. In parallel, test Nanite displacement in Unreal.</td><td>Seam test exact. One texture looks right. Nanite works, or fallback chosen.</td></tr>
+      <tr><td>2 <span class="tag t-part">mostly done</span></td><td>Maps and many textures</td><td>Displacement output, normals computed from it, joint training. Multi-scale noise and embeddings for 5 to 10 textures. Pan viewer with lighting. Measure size and speed.</td><td>Seam test passes on all maps. Lit render looks right. Core works end to end.</td></tr>
+      <tr><td>3 <span class="tag t-part">in progress</span></td><td>Extend</td><td>Fit a new embedding for an unseen texture. Paint-a-map blending demo. Start the encoder.</td><td>New-texture fit works. Go or no-go on encoder and 3D recorded.</td></tr>
+      <tr><td>4 <span class="tag t-part">started</span></td><td>Integrate and evaluate</td><td>Held-out textures against the tiled baseline, repetition metric. Export tiles to Unreal on a landscape with Nanite tessellation. Check chunk borders in-engine.</td><td>Unreal demo shows a large patch with displacement and no visible seams. Metrics table filled.</td></tr>
+      <tr><td>5</td><td>Wrap up</td><td>Polish, backup video, final metrics, report, final presentation.</td><td>Demo runs from a clean start. Backup recording exists.</td></tr>
+    </table></div>
+
+    <h3 style="margin-top:var(--s-12)">Scope</h3>
+    <div class="grid g2" style="margin-top:var(--s-5)">
+      <div class="card"><div class="k">Guaranteed core</div><ul class="clean"><li>Hash noise, the 2D generator, a passing seam test</li><li>Diffuse, displacement and normal maps trained jointly, then one shared model for 5 to 10 or more textures</li><li>An infinite-pan viewer, plus measured model size and speed against the source textures</li></ul></div>
+      <div class="card"><div class="k">Stretch goals, in order</div><ol class="clean" style="padding-left:var(--s-7)"><li>Fit a new embedding for an unseen texture, generator frozen</li><li>Paint-a-map terrain blending</li><li>Real-time generation in Unreal through NNE</li><li>Exemplar encoder, no fitting</li><li>3D solid textures with a slice-based loss</li></ol></div>
+    </div>
+
+    <h3 style="margin-top:var(--s-12)">How every claim is measured</h3>
+    <p class="muted">Each claim gets a measurement against a tiled-exemplar baseline. Targets are set only where a hard answer exists.</p>
+    <div class="tw"><table>
+      <tr><th>Metric</th><th>What it checks</th><th>Target</th></tr>
+      <tr><td>Seam test</td><td>Overlapping regions generated independently match, on every map</td><td>Exact, within float tolerance</td></tr>
+      <tr><td>Determinism</td><td>Repeated runs and far offsets (around 10<sup>6</sup>) give the same output</td><td>Identical output</td></tr>
+      <tr><td>Texture fidelity</td><td>Sliced Wasserstein or Gram distance to exemplar crops, plus side-by-side visuals</td><td>Report against baseline</td></tr>
+      <tr><td>Map consistency</td><td>Normals from generated displacement match the exemplar's; lit renders look right as the light moves</td><td>Report error, check visually</td></tr>
+      <tr><td>Repetition</td><td>Autocorrelation of a large render shows no periodic peaks</td><td>No peaks, unlike tiled baseline</td></tr>
+      <tr><td>Size</td><td>Model size against total size of source textures</td><td>Report</td></tr>
+      <tr><td>Speed</td><td>Time for a 1024 × 1024 region on the target GPU</td><td>Report</td></tr>
+      <tr><td>Generalization (stretch)</td><td>Quality on textures held out from training</td><td>Report honestly against per-texture fitting</td></tr>
+    </table></div>
+  </div>
+</section>
+
+<section id="unreal">
+  <div class="wrap">
+    <div class="eyebrow">Unreal Engine</div>
+    <h2>What runs in Unreal</h2>
+    <p class="lede">The research core stays in Python so it can be tested and changed quickly. Unreal is where we show the result.</p>
+    <div class="grid g3" style="margin-top:var(--s-9)">
+      <div class="card"><div class="k">Working</div><h3>Breakable blocks</h3><p class="muted">The <code>SliceSim</code> plugin runs the saw, hammer and chisel in a level, with pieces that fall under gravity. The crack and fracture networks run on the CPU. It builds on Windows and on a Mac.</p></div>
+      <div class="card"><div class="k">Working</div><h3>An endless ground</h3><p class="muted">The <code>InfiniteTexture</code> plugin runs the texture network inside the engine, through Unreal's Neural Network Engine, and makes squares of ground around the camera as it moves. Training stays in PyTorch.</p></div>
+      <div class="card"><div class="k">Working</div><h3>The village game</h3><p class="muted">Textures are made once per place, and every blow is worked out while the tool swings. See <a href="game.html">The game</a>.</p></div>
+    </div>
+    <p class="note">Not done: displacing a landscape with our height maps. Nanite tessellation has been marked experimental in some engine versions and has reported bugs on terrain in recent ones, so a normal-map-only fallback is kept ready.</p>
+    <p class="note">What has been tried, with timings, is in <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/docs/unreal-engine.md">the Unreal notes</a>.</p>
+  </div>
+</section>
+
+<section id="risks">
+  <div class="wrap">
+    <div class="eyebrow">Risks</div>
+    <h2>The core is built first, so every risk has a fallback</h2>
+    <p class="lede">The main risk is the generalization of the encoder, not the core.</p>
+    <div class="tw"><table>
+      <tr><th>Risk</th><th>Effect</th><th>Mitigation</th></tr>
+      <tr><td>Encoder generalizes poorly</td><td>Unseen textures look wrong</td><td>Fall back to fast embedding fitting; report held-out results honestly</td></tr>
+      <tr><td>Too little GPU time</td><td>Training unfinished</td><td>Small models and few textures first; free cloud GPU tiers if needed</td></tr>
+      <tr><td>Normalization layers or stride misalignment</td><td>Seams appear, core guarantee breaks</td><td>No normalization layers; seam test on every change</td></tr>
+      <tr><td>Float differences across devices</td><td>Tiny edge mismatches between machines</td><td>Quantize output; one fixed runtime for the demo</td></tr>
+      <tr><td>No large-scale structure</td><td>Large renders look like plain noise</td><td>Coarse noise lattices at several scales</td></tr>
+      <tr><td>Unreal setup takes too long</td><td>Integration unfinished</td><td>Export images first; in-engine NNE only if time remains</td></tr>
+      <tr><td>Nanite tessellation unstable</td><td>Displacement demo fails</td><td>Test first on the exact engine version; keep a normal-map fallback</td></tr>
+      <tr><td>3D solid textures too hard</td><td>No volumetric demo</td><td>Decide at end of Day 3; the 2D project stays complete</td></tr>
+    </table></div>
+  </div>
+</section>
+
+<section id="apps">
+  <div class="wrap">
+    <div class="eyebrow">Possible uses</div>
+    <h2>Where this could help, if it works</h2>
+    <p class="lede">None of these has been tried in a real application. Each one is a hypothesis until the matching metric is measured.</p>
+    <div class="grid g2" style="margin-top:var(--s-9)">
+      <div class="card"><h3>Open-world games and engines</h3><p class="muted">Terrain, roads and cliffs could be covered with no visible tiling, with a small model in place of large texture libraries.</p></div>
+      <div class="card"><h3>Simulators for robotics and autonomy</h3><p class="muted">Ground appearance could vary without end, and any test world could be reproduced exactly from its seed.</p></div>
+      <div class="card"><h3>Surface inspection</h3><p class="muted">A model of a normal material might flag where a real photo deviates from it, which would suit fabric, wood and metal.</p></div>
+      <div class="card"><h3>Streaming worlds</h3><p class="muted">Chunks could be generated in any order and still match at their borders.</p></div>
+    </div>
+  </div>
+</section>
+
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Infinite Texture Synthesis, a class project in progress. Not a product.</p>
+    <p>The photographed materials are CC0, from free libraries such as Poly Haven.</p>
+  </div>
+</footer>
+
+<script src="assets/site.js?v=20261221p"></script>
+</body>
+</html>
