@@ -131,7 +131,6 @@ nav a:focus-visible{outline-offset:calc(-1 * var(--bw-3))}
 details.more{margin-top:var(--s-7);font-family:var(--sans)}
 details.more > summary{cursor:pointer;font:var(--w-strong) var(--t-ui) var(--sans);color:var(--accent);padding:var(--s-3) 0}
 details.more[open] > summary{margin-bottom:var(--s-4)}
-details.more + details.more{margin-top:var(--s-4)}
 
 /* Steps that follow each other. With "plain" they are parts that have no order, so they get no numbers. */
 .steps{counter-reset:s;list-style:none;margin:var(--s-7) 0 0;padding:0;display:grid;gap:0;max-width:var(--measure)}
@@ -172,8 +171,7 @@ details.more + details.more{margin-top:var(--s-4)}
 .seg button[aria-pressed=true]:focus-visible{outline-color:var(--on-accent)}
 .lbl{font:var(--w-strong) var(--t-tiny) var(--sans);color:var(--faint)}
 .readout{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s-5);margin-top:var(--s-5)}
-.readout.two{grid-template-columns:repeat(2,1fr);margin-top:var(--s-2)}
-@media(max-width:700px){.readout,.readout.two{grid-template-columns:1fr}}
+@media(max-width:700px){.readout{grid-template-columns:1fr}}
 .readout>div{background:var(--card);border:var(--bw) solid var(--line);border-radius:var(--r-s);padding:var(--s-4) var(--s-5)}
 .readout .v{font:var(--w-strong) var(--t-ui) var(--mono);color:var(--ink);overflow-wrap:anywhere}
 .readout .v.fine{font-size:var(--t-tiny)}
@@ -206,7 +204,6 @@ kbd{font:var(--w-strong) var(--t-tiny) var(--sans);border:var(--bw) solid var(--
 .keys td:first-child{white-space:nowrap}
 /* On a phone a table with short cells keeps a width at which it can be read, and is moved sideways. */
 .tw.wide table{min-width:680px}
-.plan td:first-child .tag{display:block;width:fit-content;margin-top:var(--s-2)}
 /* The status table has long cells. On a phone each goal stands with its state on one line, and the detail under them at full width. */
 .status td:first-child{width:22%}
 @media(max-width:620px){

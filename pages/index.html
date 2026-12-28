@@ -8,10 +8,10 @@
 <meta property="og:title" content="Infinite Texture Synthesis">
 <meta property="og:description" content="A class project in progress: textures that are made when they are needed, and walls that break where you hit them.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261228a">
-<link rel="stylesheet" href="assets/style.css?v=20261228a">
+<link rel="stylesheet" href="assets/tokens.css?v=20261228b">
+<link rel="stylesheet" href="assets/style.css?v=20261228b">
 <script>/* Sections that moved to the Details page: an old link to one of them goes on to it. */
-if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|risks|apps)$/.test(location.hash)) location.replace("details.html" + location.hash);</script>
+if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(location.hash)) location.replace("details.html" + location.hash);</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
@@ -107,7 +107,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|risks|apps)$/.test(l
           <div><div class="lbl">Network</div>
             <div class="seg" role="group" aria-label="Network">
               <button type="button" data-umodel="color" aria-pressed="true">Color only</button>
-              <button type="button" data-umodel="maps" aria-pressed="false">With height (newest)</button>
+              <button type="button" data-umodel="maps" aria-pressed="false">With height</button>
             </div></div>
         </div>
         <div class="lbl">Material</div>
@@ -137,15 +137,8 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|risks|apps)$/.test(l
           <button class="btn small" id="uVerify">Check that the squares fit</button>
           <span class="small" id="uVerifyOut" aria-live="polite">Makes one stretch of surface in a single go and again as six separate pieces, then compares the two.</span>
         </div>
-        <details class="more">
-          <summary>About this network</summary>
-          <div class="grid g3">
-            <div class="card"><div class="k">Size</div><div class="stat" id="uParams">1.42 M</div><p class="small"><span id="uShared">parameters, shared by 7 textures</span>. Each pixel looks at <span id="uRf">96</span> px around it; <span id="uNoise">noise at four scales, the coarsest with 256 px cells</span>.</p></div>
-            <div class="card"><div class="k">Training</div><div class="stat" id="uStep">step 8,500</div><p class="small" id="uStepNote">Trained on an H100 in three stages with growing crops; stopped early, before the planned schedule ended.</p></div>
-            <div class="card"><div class="k">Time for one square</div><div class="stat" id="uMs">–</div><p class="small" id="uMsNote">Measured here once the network is loaded.</p></div>
-          </div>
-        </details>
-        <p class="note">Every square is made alone and never sees its neighbors, so a bad fit would show as an edge. <a href="details.html#viewer">Details</a> says more about how this is checked. Height, Normals and Lit use a second, newer network, so the row of materials changes when you choose them. The ones marked (new) are materials it was never trained on. Another version of a surface starts from other random numbers: the same material, laid out differently.</p>
+        <div hidden><!-- universal-ui.js writes into these --><span id="uParams"></span><span id="uShared"></span><span id="uRf"></span><span id="uNoise"></span><span id="uStep"></span><span id="uStepNote"></span><span id="uMs"></span><span id="uMsNote"></span></div>
+        <p class="note">Every square is made alone and never sees its neighbors, so a bad fit would show as an edge. <a href="details.html#viewer">Details</a> says more about how this is checked. Height, Normals and Lit use a second, newer network, so the row of materials changes when you choose them. The ones marked (new) are materials it never saw while it was trained. It makes each of them from one photo. Another version of a surface starts from other random numbers: the same material, laid out differently.</p>
       </div>
     </div>
   </div>
@@ -156,7 +149,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|risks|apps)$/.test(l
     <div>
       <h2>Networks that learned where things break</h2>
       <p>When a wall breaks in most games, it falls into pieces that somebody cut ahead of time. Hit it anywhere, as hard as you like, and the same pieces come off. The honest way is to calculate where the material gives way: along a vein in the stone, with the grain of the wood, through the mortar between the bricks. That calculation takes seconds for a single crack, and a game has a few thousandths of a second.</p>
-      <p>So we ran the slow calculation ahead of time, thousands of times, on simulated stone, wood and walls, and trained small networks on the results. During play a network is asked one question: this material, hit here, this hard, where does it break? In the game a whole blow takes mostly 1 to 20 thousandths of a second on a laptop's processor, and the answer is different for every blow.</p>
+      <p>So we ran the slow calculation ahead of time, thousands of times, on simulated stone, wood and walls, and trained small networks on the results. During play a network is asked one question: this material, hit here, this hard, where does it break? In the game a whole blow is worked out while the tool swings, in mostly 1 to 20 thousandths of a second on a laptop's processor, and the answer is different for every blow.</p>
       <p>In the block further down, the texture is solid: it has a color at every point inside. A vein on the outside runs on across every broken face.</p>
     </div>
     <div>
@@ -165,11 +158,11 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|risks|apps)$/.test(l
           <div class="bar"><span><b>The physics calculation:</b> 3.2 seconds</span><i style="width:100%"></i></div>
           <div class="bar ours"><span><b>With our network:</b> 0.19 seconds</span><i style="width:5.9%"></i></div>
         </div>
-        <figcaption>The time to work out the shape of one broken face of stone, as in the block below, drawn to scale. Both ran on the same graphics card in a data center, on four slabs the network had not seen in training. That is about 17 times faster, and still too slow for a game.</figcaption>
+        <figcaption>The time to work out the shape of one broken face of stone, as in the block below, drawn to scale. Both ran on the same graphics card in a data center, on four slabs the network had not seen in training. That is about 17 times faster, and still too slow for a game. The game leaves this step out and only asks a network where the cracks run.</figcaption>
       </figure>
       <figure class="shot gap">
         <img src="assets/game/break-brick.jpg" width="1280" height="720" alt="A red brick wall in the game after two blows of a hammer: a hole beside a door, with single bricks falling out of it" loading="lazy">
-        <figcaption>A wall in our game after two blows. The walls of the game are thin, and another network, trained for walls, roofs and floors, says where they crack.</figcaption>
+        <figcaption>A wall in our game after two blows. The walls of the game are thin, and the network that says where they crack was trained for walls, roofs and floors.</figcaption>
       </figure>
     </div>
   </div>
@@ -236,14 +229,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|risks|apps)$/.test(l
               <input type="range" id="cPos" min="-100" max="100" step="1" value="0"></div>
           </div>
         </details>
-        <details class="more">
-          <summary>About this block and its networks</summary>
-          <div class="readout two">
-            <div><div class="lbl">Block</div><div class="v fine" id="cSize">–</div></div>
-            <div><div class="lbl">What made it</div><div class="v fine" id="cGen">–</div></div>
-          </div>
-        </details>
-        <p class="note" id="cBlockNote" hidden></p>
+        <div hidden><!-- cut.js writes into these --><span id="cSize"></span><span id="cGen"></span><span id="cBlockNote"></span></div>
       </div>
       <p class="note">The block itself was made ahead of time and is downloaded. Where the cracks go is worked out here, anew for every blow. The red ring marks the last blow. In marble and dark rock this page also shapes every broken face, which the game does not do, so a blow takes longer here than in the game. The broken faces of pine take the shape that is stored in the block. What is simulated and what is learned, and where this differs from real broken stone, is under <a href="details.html#block">Details</a>.</p>
     </div>

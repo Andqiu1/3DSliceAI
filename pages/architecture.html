@@ -8,8 +8,8 @@
 <meta property="og:title" content="Architecture">
 <meta property="og:description" content="Exact layer tables, diagrams and checks for the texture generator, its encoder and the three breaking networks.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261228a">
-<link rel="stylesheet" href="assets/architecture.css?v=20261228a">
+<link rel="stylesheet" href="assets/tokens.css?v=20261228b">
+<link rel="stylesheet" href="assets/architecture.css?v=20261228b">
 </head>
 <body>
 
@@ -41,7 +41,7 @@
     <div><b class="num">2.20<small>M</small></b><span>encoder parameters, on a frozen VGG-19</span></div>
     <div><b class="num">83</b><span>numbers that describe one texture</span></div>
     <div><b class="num">96<small>px</small></b><span>receptive field of one output pixel</span></div>
-    <div><b class="num">0</b><span>normalization, attention or pooling layers</span></div>
+    <div><b class="num">0</b><span>normalization, attention or pooling layers in the generator</span></div>
     <div><b class="num">4</b><span>generated channels: R, G, B, height</span></div>
   </div>
   <div class="legend" aria-label="Color key for the diagrams">
@@ -484,7 +484,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <text class="t-s" x="24" y="302">The code is the mean over the 8 crops.</text>
       <text class="t-s" x="24" y="320">Weights: 1.90 M + 0.26 M + 0.03 M in the MLP, plus LayerNorm: 2,203,968 parameters in all.</text>
     </svg></div>
-    <figcaption><span class="fn">Fig. 10</span><b>The exemplar encoder.</b> VGG-19 already describes texture well, so a small network on top of its statistics is enough to train on a few hundred textures. The autocorrelation profiles tell apart bricks of 60 px and 120 px, which VGG's averages cannot. The encoder sees color only: height comes from the generator.</figcaption>
+    <figcaption><span class="fn">Fig. 10</span><b>The exemplar encoder.</b> VGG-19 already describes texture well, so a small network on top of its statistics is enough to train on 135 textures. The autocorrelation profiles tell apart bricks of 60 px and 120 px, which VGG's averages cannot. The encoder sees color only: height comes from the generator.</figcaption>
   </figure>
   <p class="small">A new texture needs only a new code. <code>scripts/fit_code.py</code> can also fit a code by gradient descent with the generator frozen, which separates the limits of the encoder from those of the generator.</p>
 </section>
@@ -592,7 +592,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <tr><td class="k">Code</td><td>A texture code changes the texture and leaves locality unchanged</td><td><code>test_code_is_spatially_constant_so_locality_is_unchanged</code></td></tr>
     </tbody>
   </table></div>
-  <p class="small">In the browser, the same checks are repeated against PyTorch: color, height and normals differ by at most 1/255 on five regions, one of them at 2<sup>40</sup>, and the viewer's own <b>Verify seams</b> button re-makes a region from pieces and compares.</p>
+  <p class="small">In the browser, the same checks are repeated against PyTorch: color, height and normals differ by at most 1/255 on five regions, one of them at 2<sup>40</sup>, and the <b>Check that the squares fit</b> button of the live viewer on the project page re-makes a region from pieces and compares.</p>
 </section>
 
 <!-- ============================================================ 11 -->
@@ -616,7 +616,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <g fill="none" stroke-dasharray="4 4" style="stroke:var(--line-strong)"><path d="M234 124V152"/><path d="M438 124V152"/><path d="M642 124V152"/></g>
       <text class="t-k" x="24" y="172">Imitates</text>
       <g class="t-s"><text x="154" y="176">a phase-field simulation</text><text x="154" y="192">of a blow in an elastic plate</text><text x="154" y="208" style="font-family:var(--mono)">blow.py</text>
-      <text x="358" y="176">a least-energy surface solver,</text><text x="358" y="192">about a thousand steps</text><text x="358" y="208" style="font-family:var(--mono)">fracture.py</text>
+      <text x="358" y="176">a least-energy surface solver,</text><text x="358" y="192">5,600 steps</text><text x="358" y="208" style="font-family:var(--mono)">fracture.py</text>
       <text x="562" y="176">the photo of the material,</text><text x="562" y="192">sliced in x, y and z</text><text x="562" y="208" style="font-family:var(--mono)">train_solid.py</text></g>
     </svg></div>
     <figcaption><span class="fn">Fig. 12</span><b>Who decides what.</b> A blow starts cracks; each crack is a cut through the point that was hit; the faces it exposes read their color from the one 3D texture, so a vein on the outside carries on into every crack.</figcaption>
@@ -647,13 +647,13 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <dt>size</dt><dd>961,476 parameters, reach 56 voxels (default configuration)</dd>
       <dt>trained</dt><dd>one per material, on slices in x, y and z against crops of the photo</dd></dl></div>
   </div>
-  <p class="small">Breaks from the fracture model are about three times steeper than six scanned breaks of real stone, while the mix of large and small bumps is right, so an object keeps only a third of the height. That number is measured, not learned. The marble split model carries its veins through depth as far as across a slice, but lacks large veins. Both are in <code>docs/marble-splits-and-cube-corners.md</code>.</p>
+  <p class="small">Breaks from the fracture model are about three times steeper than six scanned breaks of real stone, while the mix of large and small bumps is right, so an object keeps only a third of the height. That number is measured, not learned. The marble split model carries its veins through depth as far as across a slice, but lacks large veins. The comparison with scans is in the repository's <code>README.md</code>, the marble check in <code>docs/marble-splits-and-cube-corners.md</code>.</p>
 </section>
 
 <!-- ============================================================ 12 -->
 <section id="versions">
   <div class="sn">12 Versions and browser</div>
-  <h2>Two texture models are in the repository, and both run in the browser</h2>
+  <h2>The first shared model and this one both run in the browser</h2>
   <div class="tw"><table>
     <caption>The first shared model against run L</caption>
     <thead><tr><th></th><th><code>shared_7tex</code></th><th><code>universal_height</code> (run L)</th></tr></thead>
@@ -671,7 +671,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
     </tbody>
   </table></div>
   <h3>In the browser</h3>
-  <p>The page runs the same generator in WebGL2. Each convolution is a pass over a float texture array, with weights stored as float16 in <code>model.bin</code>. The hash is done with 64-bit arithmetic on pairs of 32-bit integers and matches Python bit for bit. The encoder does not run there, so a new photo still needs Python; the 12 textures in the viewer were encoded beforehand. On an Apple M6 a 128 px tile of all three maps takes about 0.25 s. Try it in the <a href="index.html#universal">live viewer</a>.</p>
+  <p>The live viewer on the project page runs the same generator in WebGL2. Each convolution is a pass over a float texture array, with weights stored as float16 in <code>model.bin</code>. The hash is done with 64-bit arithmetic on pairs of 32-bit integers and matches Python bit for bit. The encoder does not run there, so a new photo still needs Python; the 12 textures in the viewer were encoded beforehand. On an Apple M6 a 128 px tile of all three maps takes about 0.25 s. Try it in the <a href="index.html#universal">live viewer</a>.</p>
 </section>
 
 <!-- ============================================================ 13 -->
@@ -899,7 +899,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <text class="c-name" x="999.0" y="394.0" text-anchor="middle" style="fill:var(--red)">Split model (3D generator)</text>
 <text class="c-lsub" x="999.0" y="409.0" text-anchor="middle" >7 Conv3d + 1×1, reach 56 voxels · 961,476</text>
 <rect x="1003.0" y="416.0" width="100.3" height="12" class="sheet-bg2"/>
-<text class="c-shape" x="1006.0" y="425.0" text-anchor="start" >16×n³ → 4×(n+40)³</text>
+<text class="c-shape" x="1006.0" y="425.0" text-anchor="start" >16×30³ → 4×70³</text>
 <path class="dash" d="M822.0 422.0H1176.0"/>
 <path class="ln " d="M999.0 364.0V380.0" marker-end="url(#m1g)"/>
 <path class="ln " d="M999.0 420.0V980.0" marker-end="url(#m1g)"/>
@@ -1306,8 +1306,8 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
     <aside class="pnotes "><span class="ptag">Presenter notes · sheet 3</span>
     <p><b>30 seconds, or skip.</b> This is the zoomed-in version, for anyone who asks &ldquo;what exactly is a layer?&rdquo;</p>
     <p>Top sheet: the pieces the generator and encoder are built from. A generator layer is a valid 3&times;3 convolution, scaled and shifted per channel by the code, then SiLU. There is no normalization, attention or pooling anywhere in the generator, and that is why one pixel depends only on a bounded neighborhood.</p>
-    <p>Bottom sheet: the physics networks use ordinary padding, because they work on a given piece and not on an unbounded field. The crack network wraps around in the direction axis, the fracture network uses dilations for reach, and the split model is the generator again in 3D.</p>
-    <p><b>Likely questions.</b> <b>Why is the encoder separate?</b> The code is the same everywhere in space, so it cannot break seams or random access, and it is free to look at the whole photo. <b>Why not simulate the cracks?</b> A blow takes thousands of small time steps and the break solver about a thousand; we want an answer while the hammer is still moving. <b>Does the fracture network know the texture?</b> Yes, through the toughness of the slab: dark veins in the cut face are weak, and that carries through the slab.</p>
+    <p>Bottom sheet: the crack and fracture networks use ordinary padding, because they work on a given piece and not on an unbounded field. The crack network wraps around in the direction axis, the fracture network uses dilations for reach, and the split model is the generator again in 3D.</p>
+    <p><b>Likely questions.</b> <b>Why is the encoder separate?</b> The code is the same everywhere in space, so it cannot break seams or random access, and it is free to look at the whole photo. <b>Why not simulate the cracks?</b> A blow takes thousands of small time steps and the break solver 5,600; we want an answer while the hammer is still moving. <b>Does the fracture network know the texture?</b> Yes, through the toughness of the slab: dark veins in the cut face are weak, and that carries through the slab.</p>
 </aside>
   </figure>
 </div>
