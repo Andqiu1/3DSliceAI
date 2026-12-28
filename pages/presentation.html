@@ -5,8 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Infinite textures and breakable blocks</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261224d">
-<link rel="stylesheet" href="assets/talk.css?v=20261224d">
+<link rel="stylesheet" href="assets/tokens.css?v=20261228a">
+<link rel="stylesheet" href="assets/talk.css?v=20261228a">
+<!-- without scripts the slides stand one under another, as in print. The buttons and the two demo slides, which need a script, are left out -->
+<noscript><style>html,body{overflow:auto;height:auto}#stage{position:static;transform:none;margin:0 auto;height:auto}.slide{position:relative;height:720px;visibility:visible}#nav,#panSlide,#cutSlide{display:none}</style></noscript>
 </head>
 <body>
 <main id="stage">
@@ -57,7 +59,7 @@
   </div>
   <ul class="ticks points" style="margin-top:var(--s-12)">
     <li>The same place always gets the same random numbers, so nothing is stored</li>
-    <li>A 1024 &times; 1024 square takes 0.09 s, at 0 or at a million</li>
+    <li>A 1024 &times; 1024 square takes 0.09 s on an H100 GPU, at 0 or at a million</li>
   </ul>
   <aside class="notes">
     <p><b>1.5 minutes. This is the main idea, so go slowly.</b> Start on the left. We take the x and y of a spot and a seed, and turn them into random numbers with a hash. The same spot always gets the same numbers, so there's no picture to store.</p>
@@ -103,7 +105,7 @@
 </section>
 
 <section class="slide bare" id="panSlide">
-  <h2 style="margin-bottom:var(--s-6)">Demo: moving around</h2><span class="demotag">Live demo</span>
+  <h2 style="margin-bottom:var(--s-6)">Demo: moving around</h2>
   <canvas id="tCanvas" width="1136" height="396" tabindex="0" aria-label="Generated texture. Drag, or use the arrow keys, to move over it."></canvas>
   <div class="tools" style="margin-top:var(--s-5)"><span id="tNames" class="tools" role="group" aria-label="Material"></span></div>
   <div class="tools" style="margin-top:var(--s-4)">
@@ -208,7 +210,7 @@
 </section>
 
 <section class="slide bare" id="cutSlide">
-  <h2 style="margin-bottom:var(--s-5)">Breaking demo</h2><span class="demotag">Live demo</span>
+  <h2 style="margin-bottom:var(--s-5)">Breaking demo</h2>
   <div id="cGate"><p class="tools"><button type="button" id="cLoad">Load the block</button> <span id="cErr" role="alert"></span></p></div>
   <div id="cApp" hidden>
     <div class="cols" style="gap:var(--s-8)">
@@ -294,7 +296,7 @@
     <svg class="arrow" viewBox="0 0 44 24" aria-hidden="true"><path d="M2 12h36m-9-9 9 9-9 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <div class="node"><img src="assets/talk/noise_out.jpg" alt="A square of generated marble" style="width:200px"></div>
     <svg class="arrow" viewBox="0 0 44 24" aria-hidden="true"><path d="M2 12h36m-9-9 9 9-9 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <div class="node"><div class="box net" style="width:230px;height:200px"><strong>Unreal Engine</strong></div></div>
+    <div class="node"><div class="box" style="width:230px;height:200px"><strong>Unreal Engine</strong></div></div>
   </div>
   <ul class="ticks points" style="margin-top:var(--s-12)">
     <li>Games get ground that never repeats, and rocks you can break open</li>

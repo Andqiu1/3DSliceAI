@@ -40,7 +40,7 @@ figure > img, .pic { border-radius: var(--r-m); border: var(--bw) solid var(--li
 .node img { border-radius: var(--r-m); border: var(--bw) solid var(--line); }
 .code { font-family: var(--mono); font-size: var(--k-small); line-height: var(--lh-ui); text-align: left; }
 .net { background: var(--ink) !important; border-color: var(--ink) !important; color: var(--on-accent) !important; }
-.net strong { font-size: var(--k-lede); letter-spacing: -0.01em; padding: 0 var(--s-5); }
+.box strong { font-size: var(--k-lede); letter-spacing: -0.01em; padding: 0 var(--s-5); }
 .net span { font-size: var(--k-note); color: var(--stage-mute); margin-top: var(--s-2); }
 
 /* steps and ticks */
@@ -58,13 +58,13 @@ figure > img, .pic { border-radius: var(--r-m); border: var(--bw) solid var(--li
 /* demos */
 button, input, select { font: inherit; }
 input { accent-color: var(--accent); }
-.demotag { position: absolute; right: var(--k-edge); top: 58px; font-size: var(--k-fine); font-weight: var(--w-heavy); color: var(--accent); background: var(--accent-soft); padding: var(--s-3) var(--s-5); border-radius: var(--r-pill); }
 .tools { display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: center; font-size: var(--k-note); }
-.tools button { font-size: var(--k-note); padding: var(--s-3) var(--s-6); background: var(--card); color: var(--ink); border: var(--bw) solid var(--line-strong); border-radius: var(--r-pill); cursor: pointer; }
+.tools button { font-size: var(--k-note); padding: var(--s-3) var(--s-6); background: var(--card); color: var(--ink); border: var(--bw) solid var(--line-strong); border-radius: var(--r-s); cursor: pointer; }
 .tools button:hover { border-color: var(--ink); }
 .tools button[aria-pressed="true"] { background: var(--ink); color: var(--on-accent); border-color: var(--ink); }
 .tools button:disabled { color: var(--faint); border-color: var(--line); background: var(--bg2); cursor: default; }
 #cLoad { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+#cErr { color: var(--warn); }
 button:focus-visible, canvas:focus-visible, #cCanvas:focus-visible, input:focus-visible, select:focus-visible { outline: var(--bw-3) solid var(--accent); outline-offset: var(--s-1); }
 canvas { display: block; touch-action: none; cursor: grab; border-radius: var(--r-m); }
 canvas.drag { cursor: grabbing; }
@@ -83,7 +83,7 @@ canvas.drag { cursor: grabbing; }
 /* the buttons at the foot of the window: they are not on the stage, so their size is a page size */
 #nav { position: fixed; left: 14px; bottom: 10px; display: flex; gap: var(--s-3); opacity: 0; transition: opacity .2s; z-index: 4; }
 #nav.show, #nav:focus-within { opacity: 1; }
-#nav button { font-size: var(--t-small); padding: var(--s-2) var(--s-5); background: var(--card); color: var(--ink); border: var(--bw) solid var(--line-strong); border-radius: var(--r-pill); cursor: pointer; }
+#nav button { font-size: var(--t-small); padding: var(--s-2) var(--s-5); background: var(--card); color: var(--ink); border: var(--bw) solid var(--line-strong); border-radius: var(--r-s); cursor: pointer; }
 body:has(.slide.dark.on) #nav button:focus-visible { outline-color: var(--on-stage); }   /* the ring shows on a dark slide too */
 @media (prefers-reduced-motion: reduce) { #nav { transition: none; } }
 @media print {

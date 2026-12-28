@@ -6,10 +6,10 @@
 <title>Real or game?</title>
 <meta name="description" content="Two pictures of one material: one is a photograph, one was made by a neural network. Click the real one.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261224d">
-<link rel="stylesheet" href="assets/style.css?v=20261224d">
-<link rel="stylesheet" href="assets/quiz.css?v=20261224d">
-<link rel="stylesheet" href="assets/real.css?v=20261224d">
+<link rel="stylesheet" href="assets/tokens.css?v=20261228a">
+<link rel="stylesheet" href="assets/style.css?v=20261228a">
+<link rel="stylesheet" href="assets/quiz.css?v=20261228a">
+<link rel="stylesheet" href="assets/real.css?v=20261228a">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
@@ -32,12 +32,13 @@
   <div class="play">
     <section class="panel" aria-labelledby="rTitle">
       <h2 id="rTitle">Loading the pictures</h2>
+      <noscript><p class="small">This needs JavaScript, which is switched off in this browser.</p></noscript>
       <div class="pair" role="group" aria-label="Two pictures. Pick the real one.">
         <button type="button" class="pick" id="rL" aria-label="Left picture" disabled><img alt="" id="rLimg"><span class="tag" id="rLtag"></span></button>
         <button type="button" class="pick" id="rR" aria-label="Right picture" disabled><img alt="" id="rRimg"><span class="tag" id="rRtag"></span></button>
       </div>
       <p class="verdict" id="rVerdict" aria-live="polite">&nbsp;</p>
-      <p class="small">Keys: left and right arrow. It goes on for as long as you like.</p>
+      <p class="small">Keys: left and right arrow.</p>
     </section>
 
     <aside class="panel stats" aria-label="Your answers">
@@ -54,18 +55,18 @@
       <p class="small" id="sNone">Comes with your first answer.</p>
       <ul id="sMaterials"></ul>
       <p class="small" id="rStored"></p>
-      <p class="acts"><button type="button" class="btn primary" id="rSend">Send my answers</button> <button type="button" class="btn" id="rSave">Save as a file</button> <button type="button" class="btn" id="rForget">Delete</button></p>
+      <p class="acts"><button type="button" class="btn primary" id="rSend">Send my answers</button> <button type="button" class="btn" id="rSave">Save as a file</button> <button type="button" class="btn" id="rForget">Delete all</button></p>
       <p class="small" id="rSaid" aria-live="polite"></p>
     </aside>
   </div>
 
-  <p class="note">Both pictures of a pair are made in your browser. The real one is a piece of a scanned photograph with its measured height. The other one is the same material, made by the network at a random place, color and height. Both get the same sun, which stands somewhere else in every pair, with shade and shadows worked out from the height. Walls of the game itself come in between, each of them once. They have the sun of the game, and the photographs beside them get one from the side.</p>
+  <p class="note">Both pictures of a pair are made in your browser. The real one is a piece of a scanned photograph with its measured height. The other one is the same material: the network makes its color and height at a random place. Both get the same sun, which stands somewhere else in every pair, with shade and shadows worked out from the height. Walls of the game itself come in between, each of them once. They have the sun of the game, and the photographs beside them get one from the side.</p>
   <p class="note">Each answer is stored in this browser: how both pictures were made, which one you picked, when, and how long it took. Nothing leaves it by itself. "Send my answers" opens a public issue on GitHub with them filled in, for which you need an account there.</p>
 </main>
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project in progress. Not a product.</p>
+    <p>Infinite Texture Synthesis, a class project in progress.</p>
     <p>The photographs are CC0, from Poly Haven. There is also a <a href="quiz.html">texture quiz</a>.</p>
   </div>
 </footer>

@@ -6,9 +6,9 @@
 <title>Photo or generated? quiz</title>
 <meta name="description" content="Seven pairs of textures: one is a photo, one was just made on your computer by our network. Which is which?">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261224d">
-<link rel="stylesheet" href="assets/style.css?v=20261224d">
-<link rel="stylesheet" href="assets/quiz.css?v=20261224d">
+<link rel="stylesheet" href="assets/tokens.css?v=20261228a">
+<link rel="stylesheet" href="assets/style.css?v=20261228a">
+<link rel="stylesheet" href="assets/quiz.css?v=20261228a">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
@@ -25,13 +25,13 @@
 </nav>
 
 <main class="wrap quiz" id="main">
-  <p class="eyebrow">Quiz · one network, seven materials</p>
   <h1>Photo or generated?</h1>
-  <p class="lede" id="intro">Seven pairs, one for each material. In each pair one picture is a piece of the photo our network learned from, and the other was made a moment ago on your computer by the network. Each round counts down 3, 2, 1, flashes the pictures for as long as you choose, and then asks which one was the real photo. Every round is different.</p>
+  <p class="lede" id="intro">Seven pairs, one for each material. In each pair one picture is a piece of the photo our network learned from, and the other was made a moment ago on your computer by the network. Each round counts down 3, 2, 1, flashes the pictures for as long as you choose, and then asks which one was the real photo. The pictures are new every time you play.</p>
 
   <!-- loading / start -->
   <section id="qStart" class="panel">
     <p id="qStartMsg" class="muted">Loading the network…</p>
+    <noscript><p class="small">This needs JavaScript, which is switched off in this browser.</p></noscript>
     <div class="bar" id="qBar" hidden><i id="qBarFill"></i></div>
     <fieldset class="dur">
       <legend>How long is each picture shown?</legend>
@@ -65,7 +65,6 @@
 
   <!-- results -->
   <section id="qEnd" class="panel" hidden aria-labelledby="qScoreH">
-    <p class="eyebrow">Your result</p>
     <h2 id="qScoreH"><span id="qScore"></span></h2>
     <p class="small mono" id="qSetting"></p>
     <p class="lede" id="qMeaning"></p>
@@ -77,7 +76,7 @@
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project in progress. Not a product.</p>
+    <p>Infinite Texture Synthesis, a class project in progress.</p>
     <p>The photographs are CC0. See also <a href="real.html">Real or game?</a></p>
   </div>
 </footer>

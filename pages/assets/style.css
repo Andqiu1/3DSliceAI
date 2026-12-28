@@ -18,8 +18,12 @@ p{margin:0 0 var(--s-6);max-width:var(--measure)}
 .wrap{max-width:var(--maxw);margin:0 auto;padding:0 var(--pad)}
 section{padding:var(--sec) 0}
 section + section{border-top:var(--bw) solid var(--line)}
+/* A section that shows what the one above it says: no line between the two, and half the distance. */
+section.follows{border-top:0;padding-top:0}
+/* A heading in the middle of a section's text stands off from what came before it. */
+.wrap > :is(p,ul,ol,figure) + h3{margin-top:var(--s-9)}
 .eyebrow{font:var(--w-strong) var(--t-ui) var(--sans);color:var(--faint);margin:0 0 var(--s-4)}
-.lede{font-size:var(--t-lede);line-height:var(--lh-ui);color:var(--mute);max-width:60ch}
+.lede{font-size:var(--t-lede);line-height:var(--lh-ui);color:var(--mute);max-width:var(--measure-short)}
 .muted{color:var(--mute)}
 .small{font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute)}
 :focus-visible{outline:var(--bw-2) solid var(--accent);outline-offset:var(--bw-2)}
@@ -49,6 +53,8 @@ nav a:focus-visible{outline-offset:calc(-1 * var(--bw-3))}
   nav a.cta{padding-left:var(--s-4)}
   html{scroll-padding-top:var(--s-5)}
 }
+/* Below this width four tabs fit a line and the fifth would stand alone: three and two, each as wide as its word. */
+@media(max-width:442px){nav .wrap{display:grid;grid-template-columns:repeat(3,max-content);justify-content:start;justify-items:start}}
 
 /* the head of a page */
 .hero{padding:var(--s-12) 0 0}
@@ -59,8 +65,8 @@ nav a:focus-visible{outline-offset:calc(-1 * var(--bw-3))}
 .pagehead .lede{margin-top:var(--s-7)}
 .strip{margin:var(--s-11) 0 0}
 .strip img{width:100%;border-radius:var(--r-m)}
-.strip .rows{display:grid;grid-template-columns:1fr 1fr;gap:var(--s-6);font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute);margin-top:var(--s-4)}
-.strip .rows span:last-child{text-align:right}
+.strip .rows{font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute);margin-top:var(--s-4)}
+.strip .rows span{display:block}
 
 /* buttons */
 .btns{display:flex;gap:var(--s-5);flex-wrap:wrap;margin-top:var(--s-8)}
@@ -73,31 +79,35 @@ nav a:focus-visible{outline-offset:calc(-1 * var(--bw-3))}
 
 /* the two points, side by side */
 .points{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:var(--s-11) 0 0;border-top:var(--bw-2) solid var(--ink)}
-.points > div{padding:var(--s-8) var(--s-9) var(--s-3) 0}
-.points > div + div{padding-left:var(--s-9);padding-right:0;border-left:var(--bw) solid var(--line)}
+.points > div{padding:var(--s-8) calc(var(--gutter) / 2) var(--s-3) 0}
+.points > div + div{padding-left:calc(var(--gutter) / 2);padding-right:0;border-left:var(--bw) solid var(--line)}
 .points .n{font:var(--w-strong) var(--t-ui) var(--sans);color:var(--faint);margin-bottom:var(--s-3)}
 .points h2{font-size:var(--t-h2-point);margin-bottom:var(--s-4)}
 .points p{color:var(--mute);margin-bottom:var(--s-4)}
 @media(max-width:760px){.points{grid-template-columns:1fr}.points > div{padding-right:0}.points > div + div{padding-left:0;border-left:0;border-top:var(--bw) solid var(--line)}}
 
 /* text beside a figure */
-.cols{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:var(--s-11);align-items:start}
+.cols{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:var(--gutter);align-items:start}
 .cols.even{grid-template-columns:1fr 1fr}
 @media(max-width:860px){.cols,.cols.even{grid-template-columns:1fr;gap:var(--s-9)}}
 .fig{margin:0;font-family:var(--sans)}
-.fig figcaption,.figure figcaption{font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute);margin-top:var(--s-5);max-width:60ch}
+.fig figcaption,.figure figcaption{font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute);margin-top:var(--s-5);max-width:var(--measure-short)}
 
-/* sizes drawn to scale: the areas are in proportion to the megabytes */
-.scale{display:flex;align-items:flex-end;gap:var(--s-8);flex-wrap:wrap}
-.scale .big{width:264px;height:264px;display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s-1);background:var(--line);border:var(--bw-2) solid var(--line);border-radius:var(--r-s);overflow:hidden;flex:none}
+/* sizes drawn to scale: the areas are in proportion to the megabytes. Both squares stand on one line, and both captions start on one line under them. */
+.scale{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s-4) var(--s-8);align-items:start}
+.scale .one{display:contents}
+.scale .big,.scale .net{grid-row:1;align-self:end}
+.scale .say{grid-row:2}
+.scale .big{width:264px;height:264px;display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s-1);background:var(--line);border:var(--bw-2) solid var(--line);border-radius:var(--r-s);overflow:hidden}
 .scale .big img{width:100%;height:100%;object-fit:cover}
 .scale .big b{display:grid;place-items:center;background:var(--card);font:var(--w-heavy) var(--t-figure) var(--sans);color:var(--ink)}
-.scale .net{width:72px;height:72px;background:var(--accent);border-radius:var(--r-s);display:grid;place-items:center;color:var(--on-accent);font:var(--w-heavy) var(--t-panel) var(--sans);flex:none}
+.scale .net{width:72px;height:72px;background:var(--accent);border-radius:var(--r-s);display:grid;place-items:center;color:var(--on-accent);font:var(--w-heavy) var(--t-panel) var(--sans)}
 .scale .say{font:var(--t-ui)/var(--lh-ui) var(--sans);color:var(--mute);max-width:24ch;margin:0}
 .scale .say b{display:block;color:var(--ink)}
-.scale .one{display:flex;flex-direction:column;gap:var(--s-4)}
 .scale .one + .one .say{max-width:15ch}
-@media(max-width:420px){.scale .big{width:198px;height:198px}.scale .net{width:54px;height:54px;font-size:var(--t-tiny)}}
+@media(max-width:420px){.scale{column-gap:var(--s-6)}.scale .big{width:198px;height:198px}.scale .big b{font-size:var(--t-panel);white-space:nowrap}.scale .net{width:54px;height:54px;font-size:var(--t-tiny)}}
+/* Just above the width at which the figure goes under the text, its column is narrow: the smaller pair of squares, so that the second caption keeps room. */
+@media(min-width:861px) and (max-width:960px){.scale .big{width:198px;height:198px}.scale .big b{font-size:var(--t-panel);white-space:nowrap}.scale .net{width:54px;height:54px;font-size:var(--t-tiny)}}
 
 /* times drawn to scale */
 .bars{display:grid;gap:var(--s-5);font-family:var(--sans)}
@@ -117,41 +127,47 @@ nav a:focus-visible{outline-offset:calc(-1 * var(--bw-3))}
 .card p{max-width:none}
 .card p:last-child{margin:0}
 .card .k{font:var(--w-strong) var(--t-small) var(--sans);color:var(--faint);margin-bottom:var(--s-4)}
-.num{font:var(--w-strong) var(--t-small) var(--sans);color:var(--faint);margin-bottom:var(--s-3)}
 .stat{font:var(--w-heavy) var(--t-stat) var(--sans);letter-spacing:-.02em}
 details.more{margin-top:var(--s-7);font-family:var(--sans)}
 details.more > summary{cursor:pointer;font:var(--w-strong) var(--t-ui) var(--sans);color:var(--accent);padding:var(--s-3) 0}
 details.more[open] > summary{margin-bottom:var(--s-4)}
+details.more + details.more{margin-top:var(--s-4)}
 
-/* steps that follow each other */
-.steps{counter-reset:s;list-style:none;margin:var(--s-7) 0 0;padding:0;display:grid;gap:0}
+/* Steps that follow each other. With "plain" they are parts that have no order, so they get no numbers. */
+.steps{counter-reset:s;list-style:none;margin:var(--s-7) 0 0;padding:0;display:grid;gap:0;max-width:var(--measure)}
 .steps li{counter-increment:s;display:grid;grid-template-columns:var(--s-9) 1fr;gap:var(--s-5);padding:var(--s-5) 0;border-top:var(--bw) solid var(--line)}
 .steps li::before{content:counter(s);font:var(--w-heavy) var(--t-ui) var(--sans);color:var(--ink);border:var(--bw-2) solid var(--ink);width:var(--s-8);height:var(--s-8);border-radius:50%;display:grid;place-items:center;margin-top:var(--s-1)}
 .steps b{display:block;margin-bottom:var(--s-1);font-family:var(--sans);font-size:var(--t-panel)}
 .steps span{color:var(--mute);font-size:var(--t-panel);line-height:var(--lh-text);display:block}
+.steps.plain li{grid-template-columns:1fr}
+.steps.plain li::before{content:none}
 
 /* drawings */
 /* On a phone a drawing keeps a width at which its lettering can be read, and is moved sideways. */
 .diagram{background:var(--bg2);border:var(--bw) solid var(--line);border-radius:var(--r-m);padding:var(--s-7);margin-top:var(--s-9);overflow-x:auto}
 .diagram svg{width:100%;min-width:720px;height:auto;display:block}
-.diagram text{font-family:var(--mono)}
+.diagram text{font-family:var(--sans)}
+.diagram text.code{font-family:var(--mono)}
 
 /* a live demo */
 .demo{background:var(--bg2);border:var(--bw) solid var(--line);border-radius:var(--r-m);padding:var(--s-7);margin-top:var(--s-9);font-family:var(--sans);font-size:var(--t-panel);line-height:var(--lh-ui)}
 .demo p{max-width:none}
+.demo .note{max-width:var(--measure-note)}
 .demo canvas{width:100%;aspect-ratio:16/9;border-radius:var(--r-s);background:var(--stage);cursor:grab;touch-action:none;image-rendering:auto}
 .demo canvas.drag{cursor:grabbing}
 .gate{text-align:center;padding:var(--s-9) var(--s-4)}
 .gate p{max-width:56ch;margin:0 auto var(--s-6)}
+.gate [role=alert]{margin:var(--s-5) auto 0;color:var(--warn)}
+.gate [role=alert]:empty{margin:0}
 .controls{display:flex;flex-wrap:wrap;gap:var(--s-5) var(--s-8);align-items:center;margin-bottom:var(--s-5)}
 .controls > div > .lbl{margin-bottom:var(--s-3)}
-.seg{display:inline-flex;flex-wrap:wrap;border:var(--bw) solid var(--line-strong);border-radius:var(--r-s);overflow:hidden;background:var(--card)}
-.seg button{background:var(--card);color:var(--mute);border:0;padding:var(--s-3) var(--s-5);font:var(--w-strong) var(--t-small) var(--sans);cursor:pointer;border-right:var(--bw) solid var(--line)}
-.seg button:last-child{border-right:0}
+/* The choices of one row fill it, also where they wrap, and the gaps between them draw the dividing lines. */
+.seg{display:inline-flex;flex-wrap:wrap;gap:var(--bw);border:var(--bw) solid var(--line-strong);border-radius:var(--r-s);overflow:hidden;background:var(--line)}
+.seg button{flex:1 1 auto;background:var(--card);color:var(--mute);border:0;padding:var(--s-3) var(--s-5);font:var(--w-strong) var(--t-small) var(--sans);cursor:pointer}
 .seg button:hover{color:var(--ink)}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--on-accent)}
-.seg button:disabled{opacity:.45;cursor:default}
-.seg button:disabled:hover{color:var(--mute)}
+/* A choice that cannot be made yet stays white, with pale lettering. */
+.seg button:disabled,.seg button:disabled:hover{color:var(--line-strong);cursor:default}
 .seg button:focus-visible{outline-offset:calc(-1 * var(--bw-3))}
 .seg button[aria-pressed=true]:focus-visible{outline-color:var(--on-accent)}
 .lbl{font:var(--w-strong) var(--t-tiny) var(--sans);color:var(--faint)}
@@ -164,11 +180,12 @@ details.more[open] > summary{margin-bottom:var(--s-4)}
 .readout .ok{color:var(--accent2)}
 .check{display:inline-flex;align-items:center;gap:var(--s-4);font-size:var(--t-small);color:var(--mute)}
 input[type=checkbox],input[type=range]{accent-color:var(--accent)}
-.note{border-left:var(--bw-3) solid var(--line);padding:var(--s-1) 0 var(--s-1) var(--s-5);color:var(--mute);font:var(--t-ui)/var(--lh-text) var(--sans);margin-top:var(--s-7);max-width:78ch}
+.note{color:var(--mute);font:var(--t-ui)/var(--lh-text) var(--sans);margin-top:var(--s-7);max-width:var(--measure-note)}
 
 /* the materials with their three maps */
 .gal{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:var(--s-8);margin-top:var(--s-9);align-items:start;font-family:var(--sans)}
 @media(max-width:860px){.gal{grid-template-columns:1fr}}
+.gal .seg{display:flex}
 .gal canvas{width:100%;aspect-ratio:1;border-radius:var(--r-m);border:var(--bw) solid var(--line);background:var(--stage)}
 .thumbs{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s-4);margin-top:var(--s-5)}
 .thumb{padding:0;border:var(--bw-2) solid transparent;border-radius:var(--r-s);overflow:hidden;background:none;cursor:pointer;aspect-ratio:1}
@@ -186,13 +203,30 @@ td:first-child{font-weight:var(--w-strong)}
 .t-ok{background:var(--ok-soft);color:var(--accent2)}
 .t-part{background:var(--warn-soft);color:var(--warn)}
 kbd{font:var(--w-strong) var(--t-tiny) var(--sans);border:var(--bw) solid var(--line-strong);border-bottom-width:var(--bw-2);border-radius:var(--r-s);padding:var(--s-1) var(--s-3);background:var(--card);white-space:nowrap}
+.keys td:first-child{white-space:nowrap}
+/* On a phone a table with short cells keeps a width at which it can be read, and is moved sideways. */
+.tw.wide table{min-width:680px}
+.plan td:first-child .tag{display:block;width:fit-content;margin-top:var(--s-2)}
+/* The status table has long cells. On a phone each goal stands with its state on one line, and the detail under them at full width. */
+.status td:first-child{width:22%}
+@media(max-width:620px){
+  .status table,.status tbody{display:block}
+  .status tr{display:grid;grid-template-columns:minmax(0,1fr) auto;border-bottom:var(--bw) solid var(--line)}
+  .status tr:last-child{border-bottom:0}
+  .status th,.status td{border-bottom:0}
+  .status td:first-child{width:auto}
+  .status tr > :last-child{grid-column:1/-1;padding-top:0}
+  .status th:last-child{display:none}
+}
 
 /* pictures */
 .figure{margin:var(--s-9) 0 0}
 .figure img{border-radius:var(--r-m);border:var(--bw) solid var(--line);width:100%}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:0;font:var(--t-tiny) var(--sans);color:var(--faint);margin-top:var(--s-3)}
 .pair span:last-child{text-align:right}
-.shots{display:grid;grid-template-columns:repeat(2,1fr);gap:var(--s-8) var(--s-7);margin-top:var(--s-8)}
+.figure .pair{grid-template-columns:1fr;font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute)}
+.figure .pair span:last-child{text-align:left}
+.shots{display:grid;grid-template-columns:repeat(2,1fr);gap:var(--s-8) var(--gutter);margin-top:var(--s-8)}
 .shots figure{margin:0}
 .shots img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:var(--r-m);border:var(--bw) solid var(--line)}
 .shots figcaption{font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute);margin-top:var(--s-4)}
@@ -207,7 +241,11 @@ ul.clean,ol.clean{margin:0;padding-left:var(--s-7);color:var(--mute)}
 ul.clean li,ol.clean li{margin:var(--s-3) 0}
 ul.clean b{color:var(--ink)}
 ul.clean.plain{font-family:var(--sans);font-size:var(--t-list)}
-.yesno{display:grid;grid-template-columns:1fr 1fr;gap:var(--s-10);margin-top:var(--s-4)}
+.toc{list-style:none;margin:var(--s-7) 0 0;padding:0;columns:3;column-gap:var(--s-9);max-width:var(--measure);font:var(--t-ui)/var(--lh-ui) var(--sans)}
+.toc li{break-inside:avoid;padding:var(--s-2) 0}
+@media(max-width:620px){.toc{columns:2}}
+.toc + p{margin-top:var(--s-7)}
+.yesno{display:grid;grid-template-columns:1fr 1fr;gap:var(--gutter);margin-top:var(--s-4)}
 .yesno h3{font-family:var(--sans);font-size:var(--t-list);font-weight:var(--w-heavy);padding-bottom:var(--s-4);border-bottom:var(--bw-2) solid var(--accent2);margin-bottom:var(--s-3)}
 .yesno div + div h3{border-bottom-color:var(--warn)}
 .yesno ul{list-style:none;margin:0;padding:0}
@@ -229,14 +267,25 @@ footer .links{display:flex;gap:var(--s-3) var(--s-7);flex-wrap:wrap}
 .tex[aria-pressed=true]{border-color:var(--accent);color:var(--ink)}
 .texrow.six{grid-template-columns:repeat(6,1fr)}
 @media(max-width:760px){.texrow.six{grid-template-columns:repeat(4,1fr)}}
+/* In the demos of the first page the picture comes before most of its controls: the distances between the rows in that order.
+   What to show and which network stand above the row of materials, because they change that row. */
+.lbl + .texrow{margin-top:var(--s-4)}
+.texrow + canvas,.demo canvas + .controls{margin-top:var(--s-6)}
+.readout + .controls{margin:var(--s-6) 0 0}
 
 /* the block to break */
 .sliders{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-5) var(--s-8);margin-bottom:var(--s-5)}
+.sliders.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:760px){.sliders{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .sliders .slider{min-width:0}
 .sliders .row{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s-4)}
 .sliders output{font:var(--w-strong) var(--t-tiny) var(--mono);color:var(--ink);white-space:nowrap}
 .sliders input[type=range]{display:block;width:100%;margin:var(--s-3) 0 0}
+/* The two lines the block writes about itself keep their height while they are empty, so that nothing under them jumps.
+   On a phone the first of them often takes two lines, and keeps room for two. */
+#cStatus,#cCutInfo{margin:0 0 var(--s-5);min-height:calc(var(--lh-ui) * var(--t-small))}
+#cStatus{margin-top:var(--s-4)}
+@media(max-width:760px){#cStatus{min-height:calc(2 * var(--lh-ui) * var(--t-small))}}
 @media(max-width:620px){#cut .demo canvas{aspect-ratio:4/3}}
 
 /* four maps side by side */

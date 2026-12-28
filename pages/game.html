@@ -6,10 +6,10 @@
 <title>The game: Infinite Texture Synthesis</title>
 <meta name="description" content="Abandoned Village, the small game in which we try the project's two ideas together: textures made by a network, and walls that break where you hit them.">
 <meta property="og:title" content="Abandoned Village, the project's game">
-<meta property="og:description" content="A small test game: its textures are made by a network when a place is opened, and everything that stands in it can be broken.">
+<meta property="og:description" content="A small test game: most of its textures are made by a network, and everything that stands in it can be broken.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261224d">
-<link rel="stylesheet" href="assets/style.css?v=20261224d">
+<link rel="stylesheet" href="assets/tokens.css?v=20261228a">
+<link rel="stylesheet" href="assets/style.css?v=20261228a">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
@@ -33,20 +33,20 @@
     <p class="lede">A small first-person game in which everything that stands can be broken. We built it to see whether <a href="index.html">the project's two ideas</a> hold up together, at the speed a game needs. It is a test bed and not a finished game.</p>
     <figure class="shot" style="margin-top:var(--s-10)">
       <img src="assets/game/village.jpg" width="1280" height="720" alt="The square of a village in the game: plastered and stone houses with tiled roofs, a well on the cobbles, and a hammer in the player's hand">
-      <figcaption>A village in the game, seen as the player sees it.</figcaption>
+      <figcaption>A village in the game. Its plaster, roof tiles, cobbles and wood were made by a neural network.</figcaption>
     </figure>
   </div>
 </header>
 
 <section id="ideas">
   <div class="wrap">
-    <h2>What the two ideas do here</h2>
+    <h2>How the game uses the two ideas</h2>
     <div class="cols even" style="margin-top:var(--s-4)">
       <div>
-        <h3>The textures are made, not shipped</h3>
+        <h3>A network makes most of the textures</h3>
         <p>The game comes with a neural network, a program that learned from examples, in place of most of its textures, the pictures that cover its surfaces. The first time a place is opened, a loading screen shows for a minute or two while the textures of that place are made. They are kept on your disk, about 60 MB for a village and about 110 MB for an office park, so each place does this once.</p>
         <p>One number decides a whole place: its map, its houses, how far each has decayed, and every texture. The same number gives the same place again.</p>
-        <p class="small">The brick and stone walls and the slates, ten of a village's 22 materials, are the exception. They are still laid from five photographs, because the network is not good enough at regular patterns yet. And each material is one square that repeats on a wall about every two meters: the surface without an end, which the <a href="index.html#universal">demo on the first page</a> shows, is not in the game yet.</p>
+        <p class="small">The brick and stone walls and the slates, 10 of a village's 22 materials, are the exception. They are still laid from five photographs, because the network is not good enough at regular patterns yet. And each material is one square that repeats on a wall about every two meters: the surface without an end, which the <a href="index.html#universal">demo on the first page</a> shows, is not in the game yet.</p>
       </div>
       <div>
         <h3>The walls break where you hit them</h3>
@@ -57,7 +57,7 @@
     </div>
     <div class="shots">
       <figure><img src="assets/game/break-brick.jpg" width="1280" height="720" alt="A red brick wall with a hole beside a door after two blows of a hammer, single bricks falling" loading="lazy"><figcaption>Two blows of the hammer on a brick wall. The bricks come loose along their joints.</figcaption></figure>
-      <figure><img src="assets/game/break-plaster.jpg" width="1280" height="720" alt="A gray plastered wall with two ragged holes made by a pickaxe; the brick behind the plaster shows through them" loading="lazy"><figcaption>A pickaxe on a plastered wall: the plaster comes off the brick behind it. The same wall breaks differently with another tool or at another spot.</figcaption></figure>
+      <figure><img src="assets/game/break-plaster.jpg" width="1280" height="720" alt="A gray plastered wall with two ragged holes made by a pickaxe; the brick behind the plaster shows through them" loading="lazy"><figcaption>A pickaxe on a plastered wall: the plaster comes off the brick behind it.</figcaption></figure>
     </div>
   </div>
 </section>
@@ -79,7 +79,7 @@
       </div>
       <div>
         <h3>Wrecking day</h3>
-        <p>The other way to play. It came from a question to another group in our class about what would make this fun. Their answer: several levels of destruction, from small to big, and several things to do at once, so that you have to choose.</p>
+        <p>The other way to play. We asked another group in our class what would make this fun. They said several levels of destruction, from small to big, and several things to do at once, so that you have to choose.</p>
       </div>
     </div>
   </div>
@@ -96,7 +96,7 @@
     </div>
     <div>
       <h3>Keys</h3>
-      <div class="tw" style="margin-top:var(--s-4)"><table>
+      <div class="tw" style="margin-top:var(--s-4)"><table class="keys">
         <tr><td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, mouse</td><td>walk and look</td></tr>
         <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td>hammer, pickaxe, axe, hands</td></tr>
         <tr><td>Left and right button</td><td>a quick blow, a heavy blow</td></tr>
@@ -117,7 +117,7 @@
       <div>
         <h3>It shows</h3>
         <ul>
-          <li>The texture network and the breaking run inside Unreal 5.9, the software the game is built on, on an ordinary laptop.</li>
+          <li>The texture network and the breaking run inside Unreal 5.9, the software the game is built on, on a laptop without a separate graphics card.</li>
           <li>A place can be made from one number, textures included, and comes out the same again.</li>
           <li>A village has 22 materials and an office park adds 18. They fall into seven families that break differently, among them brick, stone, plaster, roof tiles and wood.</li>
         </ul>
@@ -139,7 +139,7 @@
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project in progress. Not a product.</p>
+    <p>Infinite Texture Synthesis, a class project in progress.</p>
     <p class="links"><a href="index.html">The project</a> <a href="real.html">Real or game?</a> <a href="details.html">Details</a> <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></p>
   </div>
 </footer>

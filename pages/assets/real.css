@@ -37,6 +37,8 @@
   .play { grid-template-columns: minmax(0, 1fr) 210px; gap: var(--s-5); }
   .play .panel { padding: var(--s-5); }
   .play h2 { font-size: var(--t-h3); }
+  .stats .acts { gap: var(--s-3); }
+  .stats .btn { padding: var(--s-3) var(--s-4); }
   .stats li { grid-template-columns: 1fr 30px 52px; gap: 0 var(--s-3); font-size: var(--t-tiny); }
   .stats dl { font-size: var(--t-small); }
 }
