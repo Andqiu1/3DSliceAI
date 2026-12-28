@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>The game: Infinite Texture Synthesis</title>
-<meta name="description" content="Abandoned Village, the small game in which we try the project's two ideas together: textures made by a network, and walls that break where you hit them.">
+<meta name="description" content="Abandoned Village is the small game in which we try the project's two ideas together. A network makes most of its textures, and its walls break where they are hit.">
 <meta property="og:title" content="Abandoned Village, the project's game">
 <meta property="og:description" content="A small test game: most of its textures are made by a network, and everything that stands in it can be broken.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
@@ -43,13 +43,13 @@
     <h2>How the game uses the two ideas</h2>
     <div class="cols even" style="margin-top:var(--s-4)">
       <div>
-        <h3>A network makes most of the textures</h3>
+        <h3>Textures</h3>
         <p>The game comes with a neural network, a program that learned from examples, in place of most of its textures, the pictures that cover its surfaces. The first time a place is opened, a loading screen shows for a minute or two while the textures of that place are made. They are kept on your disk, about 60 MB for a village and about 110 MB for an office park (the game's other kind of place), so each place does this once.</p>
         <p>One number decides a whole place: its map, its houses, how far each has decayed, and every texture. The same number gives the same place again.</p>
-        <p class="small">The brick and stone walls and the slates, 10 of a village's 22 materials, are the exception. They are still laid from five photographs, because the network is not good enough at regular patterns yet. And each material is one square that repeats on a wall about every two meters: the surface without an end, which the <a href="index.html#universal">demo on the first page</a> shows, is not in the game yet.</p>
+        <p class="small">The brick and stone walls and the slates, 10 of a village's 22 materials, are the exception. They are still laid from five photographs, because the network is not good enough at regular patterns yet. And each material is one square that repeats on a wall about every two meters: the endless surface, which the <a href="index.html#universal">texture demo on the first page</a> shows, is not in the game yet.</p>
       </div>
       <div>
-        <h3>The walls break where you hit them</h3>
+        <h3>Breaking</h3>
         <p>Nothing is cut into pieces ahead of time. Each blow is worked out while the tool swings, by a small network that learned from our simulation of breaking walls. Which stones, boards or tiles come loose depends on the tool, the spot and the material. What loses its support falls, and the pieces stay where they land.</p>
         <p>The game also has office parks. An office block there stands on its columns: take one away, and what stood on it comes down, floor by floor.</p>
         <p class="small">A blow is worked out in the background in mostly 1 to 20 thousandths of a second, on a laptop's processor.</p>
@@ -70,12 +70,12 @@
       <figure><img src="assets/game/offices.jpg" width="1280" height="720" alt="An office park in the game: concrete blocks with rows of windows around a paved yard with trees" loading="lazy"><figcaption><b>Two kinds of places.</b> A village of stone, brick and wood, or an office park of concrete frames, glass and parking lots. The game asks which whenever a new place is made.</figcaption></figure>
       <figure><img src="assets/game/golems.jpg" width="1280" height="720" alt="A crowd of small golems made of brick, stone and wood standing on a cobbled square" loading="lazy"><figcaption><b>A bank and golems.</b> Loose pieces can be salvaged into a bank, which counts each material by weight. 100 kg of one material make a golem of that material, which follows you around. The golems move and get along by small networks of their own.</figcaption></figure>
       <figure><img src="assets/game/build.jpg" width="1280" height="720" alt="A small house that the player has built on the village square, with walls of brick, cut stone and plaster and a floor of slabs and planks on top" loading="lazy"><figcaption><b>Building.</b> What is in the bank can be built with: blocks, walls, doorways, windows, pillars, floors and steps. What you build breaks like everything else.</figcaption></figure>
-      <figure><img src="assets/game/day.jpg" width="1280" height="720" alt="The wrecking day: a list of jobs with their clocks at the left of the screen and a collapsed house in front" loading="lazy"><figcaption><b>A wrecking day.</b> Ten minutes, a whole place, and three or four jobs open at once, each with its own clock. You cannot do them all. What you break lifts your level, from light tools to crates of powder that blow up, and boulders.</figcaption></figure>
+      <figure><img src="assets/game/day.jpg" width="1280" height="720" alt="The wrecking day: a list of jobs with their clocks at the left of the screen and a collapsed house in front" loading="lazy"><figcaption><b>A wrecking day.</b> You have ten minutes and a whole place. Three or four jobs are open at once, each with its own clock, and you cannot do them all. What you break lifts your level, from light tools to crates of powder that blow up, and boulders.</figcaption></figure>
     </div>
     <div class="cols even" style="margin-top:var(--s-11)">
       <div>
         <h3>Free village</h3>
-        <p>No aim and no clock. Walk around, break what you like, salvage it, make golems, build. Your bank and your golems are kept.</p>
+        <p>There is no aim and no clock. You walk around, break what you like, salvage it, make golems and build. Your bank and your golems are kept.</p>
       </div>
       <div>
         <h3>Wrecking day</h3>
@@ -88,7 +88,7 @@
 <section id="get">
   <div class="wrap cols even">
     <div>
-      <h2>Get it</h2>
+      <h2>Download</h2>
       <p>A Windows build is attached to the <a href="https://github.com/Andqiu1/3DSliceAI/releases">releases page</a> of the project on GitHub. Unzip it and start <code>Play village.bat</code>. There is no installer and nothing to pay. On a PC that lacks Microsoft's Visual C++ files, the game offers to install them when it starts.</p>
       <p>Take the newest build. The office park is in the builds from <code>village-v3</code> on; older ones have only the village. The build comes with the textures of a few places already made, 60 MB or more for each, so that it opens at once. Any other place is made on your computer.</p>
       <p>We develop it on a laptop without a separate graphics card, so it does not need one. An earlier version was also built on a Mac. The current one has only been built and tried on Windows.</p>
@@ -112,7 +112,7 @@
 
 <section id="limits">
   <div class="wrap">
-    <h2>What it shows, and what it leaves out</h2>
+    <h2>What it shows and what it leaves out</h2>
     <div class="yesno">
       <div>
         <h3>It shows</h3>
@@ -139,7 +139,7 @@
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project in progress.</p>
+    <p>Infinite Texture Synthesis, a class project in progress by Andre Qiu and Ronchen Luo.</p>
     <p class="links"><a href="index.html">The project</a> <a href="real.html">Real or game?</a> <a href="details.html">Details</a> <a href="https://github.com/Andqiu1/3DSliceAI">Source</a></p>
   </div>
 </footer>

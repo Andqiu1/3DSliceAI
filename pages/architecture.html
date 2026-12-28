@@ -167,7 +167,7 @@
 <!-- ============================================================ 02 -->
 <section id="contract">
   <div class="sn">02 The contract</div>
-  <h2>One rule shapes every layer</h2>
+  <h2>The rule every generator layer follows</h2>
   <p class="lead">Each output pixel must be a fixed function of a bounded set of noise cells. If that holds, any region can be made on its own from the region plus a halo, and the pieces fit exactly. So the generator may only contain operations that keep it true.</p>
   <div class="tw"><table>
     <caption>What the generator may contain</caption>
@@ -422,7 +422,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <!-- ============================================================ 06 -->
 <section id="code">
   <div class="sn">06 Texture code</div>
-  <h2>One network, any texture: 64 numbers say which</h2>
+  <h2>A 64-number code selects which texture the generator draws</h2>
   <p class="lead">A code vector scales and shifts every channel of every convolution. It is the same everywhere in space, so it adds no spatial dependence and all the guarantees survive it.</p>
   <div class="eq">
     [γ, β] = W z + b &nbsp;&nbsp;<span class="c">one Linear layer per convolution: 64 → 2 · C<sub>out</sub></span><br>
@@ -455,7 +455,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
         <span><b>brick_wall_006</b></span><span><b>rusted_shutter</b></span><span><b>marble</b></span><span><b>wooden_floor_01</b></span><span><b>desert_sand</b></span><span><b>asphalt_snow</b></span>
       </div>
     </div>
-    <figcaption><span class="fn">Fig. 9</span><b>The same noise, six textures.</b> The same seed and the same 192 px at x = 1,000,000. Only the texture's numbers change: its code, and for textures with joints their six lattice numbers. The row below is the normal map.</figcaption>
+    <figcaption><span class="fn">Fig. 9</span><b>Six textures drawn from the same noise.</b> The same seed and the same 192 px at x = 1,000,000. Only the texture's numbers change: its code, and for textures with joints their six lattice numbers. The row below is the normal map.</figcaption>
   </figure>
 
   <h3>The encoder: from a photo to a code</h3>
@@ -624,7 +624,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 
   <div class="cols three">
     <div class="card"><span class="tag" style="color:var(--cut)">Crack network</span>
-      <h3>Which way do the cracks run?</h3>
+      <h3>Where the cracks go</h3>
       <p>A map of the piece around the blow, in polar form: 128 directions by 64 distances that grow by a constant factor, so turning the piece only shifts the map sideways. It outputs the chance of a crack at each place.</p>
       <dl><dt>input</dt><dd>6 × 64 × 128: log toughness, material present, log energy, distance, fiber direction (cos, sin)</dd>
       <dt>layers</dt><dd>11 convolutions, widths 32, 64, 96, skip connections; circular padding across directions</dd>
@@ -632,7 +632,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <dt>trained</dt><dd>10,165 simulated blows</dd>
       <dt>held out</dt><dd>Hammer and chisel blows together: 78% of cracks found, 78% of drawn cracks real, 97% right on break or hold, median angle error 3.2°. A rule of the darkest direction finds 42%.</dd></dl></div>
     <div class="card"><span class="tag" style="color:var(--cut)">Fracture network</span>
-      <h3>What does the break look like?</h3>
+      <h3>The shape of each break</h3>
       <p>Reads the toughness of the slab around a cut, 32 layers deep as channels, and writes the height of the break at every pixel. A 50-step polish in the same energy then settles it into the weak layers.</p>
       <dl><dt>input</dt><dd>log toughness, 32 × H × W</dd>
       <dt>layers</dt><dd>U-shaped: 64, 96, 128 channels; 9 residual dilated convolutions (1, 2, 4, 8, 16, 8, 4, 2, 1) in the middle</dd>
@@ -640,7 +640,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <dt>trained</dt><dd>on solver surfaces, and on the break's own energy, which needs no solved examples</dd>
       <dt>held out</dt><dd>energy 1.03× the solver's, 0.92× after polish. 0.19 s against 3.2 s.</dd></dl></div>
     <div class="card"><span class="tag" style="color:var(--cut)">Split model</span>
-      <h3>What is the block made of?</h3>
+      <h3>Color and height in 3D</h3>
       <p>The 2D idea in 3D: hashed noise on a 3D lattice feeds valid 3×3×3 convolutions, giving color and height at every voxel. A cut face and the outside are both slices of the same field, so two cuts that cross agree along their shared line.</p>
       <dl><dt>input</dt><dd>16 channels: 8 fine, 2 × 4 coarse at 16 and 64 voxels</dd>
       <dt>layers</dt><dd>7 convolutions, widths 96, 64, 48; dilations (1, 2, 1), (1, 1), (1, 1)</dd>
@@ -1314,7 +1314,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <!-- COMPACT:END -->
 
 <footer><div class="in">
-  <span>A student project in progress <a href="index.html">The project</a> <a href="presentation.html">Presentation</a></span>
+  <span>A student project in progress by Andre Qiu and Ronchen Luo <a href="index.html">The project</a> <a href="presentation.html">Presentation</a></span>
   <span><a href="https://github.com/Andqiu1/3DSliceAI">Source code</a> <a href="https://github.com/Andqiu1/3DSliceAI/tree/main/models/universal_height">Model card</a></span>
 </div></footer>
 

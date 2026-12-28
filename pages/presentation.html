@@ -16,6 +16,7 @@
 <!-- 1 -->
 <section class="slide dark bare">
   <h1 style="margin-top:calc(var(--s-13) + var(--s-10))">Infinite textures<br>and breakable blocks</h1>
+  <p class="small">Andre Qiu and Ronchen Luo</p>
   <figure style="position:absolute;left:0;right:0;bottom:0">
     <img src="assets/talk/strip.jpg" alt="Seven generated materials side by side: soil, pine, dark rock, marble, wood board, sand and carved stone">
   </figure>
@@ -47,7 +48,7 @@
 
 <!-- 3 -->
 <section class="slide">
-  <h2>Noise in, texture out</h2>
+  <h2>A network turns noise into a texture</h2>
   <div class="flow" style="margin-top:var(--s-3)">
     <div class="node"><div class="box code" style="width:250px;height:230px;align-items:flex-start;padding:0 var(--s-8);font-size:var(--k-small)">x = 1,000,000<br>y = 1,000,000<br>seed</div></div>
     <svg class="arrow" viewBox="0 0 44 24" aria-hidden="true"><path d="M2 12h36m-9-9 9 9-9 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -90,7 +91,7 @@
 
 <!-- 5 -->
 <section class="slide">
-  <h2 style="margin-bottom:var(--s-7)">Seven materials, one network</h2>
+  <h2 style="margin-bottom:var(--s-7)">One network makes seven materials</h2>
   <figure><img src="assets/img/universal_gallery.jpg" alt="Top row generated, bottom row photos, for seven materials" style="border-radius:var(--r-m);border:var(--bw) solid var(--line)"></figure>
   <ul class="ticks points" style="margin-top:var(--s-9)">
     <li>All seven come from the same network</li>
@@ -105,7 +106,7 @@
 </section>
 
 <section class="slide bare" id="panSlide">
-  <h2 style="margin-bottom:var(--s-6)">Demo: moving around</h2>
+  <h2 style="margin-bottom:var(--s-6)">Texture demo</h2>
   <canvas id="tCanvas" width="1136" height="396" tabindex="0" aria-label="Generated texture. Drag, or use the arrow keys, to move over it."></canvas>
   <div class="tools" style="margin-top:var(--s-5)"><span id="tNames" class="tools" role="group" aria-label="Material"></span></div>
   <div class="tools" style="margin-top:var(--s-4)">
@@ -126,7 +127,7 @@
 
 <!-- height maps -->
 <section class="slide">
-  <h2>One photo in, height and normals out</h2>
+  <h2>Height and normals from one photo</h2>
   <div class="cols" style="gap:var(--s-7)">
     <figure style="width:269px;flex:none"><img src="assets/img/maps_brick_diff.jpg" alt="Generated brick wall color"></figure>
     <figure style="width:269px;flex:none"><img src="assets/img/maps_brick_disp.jpg" alt="Height map of the same wall: bricks light, mortar dark"></figure>

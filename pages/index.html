@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Infinite Texture Synthesis</title>
-<meta name="description" content="A class project in progress. Small neural networks make a game's textures when they are needed, and work out how things break where you hit them.">
+<meta name="description" content="A class project in progress. Small neural networks make a game's textures when they are needed, and work out how things break where they are hit.">
 <meta property="og:title" content="Infinite Texture Synthesis">
-<meta property="og:description" content="A class project in progress: textures that are made when they are needed, and walls that break where you hit them.">
+<meta property="og:description" content="A class project in progress. Small neural networks make a game's textures when they are needed, and work out how things break where they are hit.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/tokens.css?v=20261228b">
 <link rel="stylesheet" href="assets/style.css?v=20261228b">
@@ -31,8 +31,8 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
 
 <header class="hero" id="top">
   <div class="wrap">
-    <h1>Textures made when they are needed, and walls that break where you hit them</h1>
-    <p class="lede">This is a class project by two students. Games store their surfaces as pictures, called textures, and they fake the way things break. We tried to let small neural networks, programs that learn from examples, do both jobs at the moment they are needed, and built a small game around them.</p>
+    <h1>Small neural networks for game textures and breaking</h1>
+    <p class="lede">This is a class project by two students, Andre Qiu and Ronchen Luo. Games store their surfaces as pictures, called textures, and they fake the way things break. We tried to let small neural networks, programs that learn from examples, do both jobs at the moment they are needed, and built a small game around them.</p>
     <figure class="strip">
       <img src="assets/img/universal_gallery.jpg" width="1792" height="512" alt="Seven materials in two rows: soil, pine, dark rock, marble, chipboard, sand and carved stone. The upper row was generated, the lower row is photographs.">
       <figcaption class="rows"><span>Upper row: made by one of our networks</span><span>Lower row: the photographs it learned from</span></figcaption>
@@ -48,7 +48,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
       <div>
         <div class="n">Point 2</div>
         <h2>Realistic breaking is too slow</h2>
-        <p>Working out how a wall really cracks takes seconds, so games let it fall into pieces that were cut ahead of time, the same pieces wherever you hit. We trained networks on the slow calculation. They answer fast enough to play with.</p>
+        <p>Working out how a wall really cracks takes seconds, so games let it fall into pieces that were cut ahead of time, the same pieces wherever you hit. We trained networks on the slow calculation, and they answer fast enough for a game.</p>
         <p><a href="#breaking">Read about the breaking</a></p>
       </div>
     </div>
@@ -58,7 +58,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
 <section id="textures">
   <div class="wrap cols">
     <div>
-      <h2>A network that makes textures on the spot</h2>
+      <h2>Generated textures</h2>
       <p>A texture is the picture that covers a surface in a game: a wall, a road, a plank. A good one is really three pictures: one for color, one for height, and one that says which way each point of the surface faces, so that light falls on it properly (its normals). A game needs hundreds of them. They are stored as images, and each one is a fixed square. Lay the square again and again along a wall and you can see it repeat.</p>
       <p>We trained a small neural network on photographs of materials, and a game can ship it in place of the pictures. The network can make any piece of a surface that never ends. The same place always looks the same, and no part repeats.</p>
       <p>Our game uses part of this. Its network is a file of 4 MB and makes 12 of a village's 22 materials. The other 10, the brick and stone walls and the slates, are still laid from five photographs, which come with the game and take 28 MB. For every new village the game makes its textures on the player's own computer, in a minute or two, and every village gets its own. It does not use the endless surface yet: each material is one square that repeats about every two meters. The endless one runs in the demo below.</p>
@@ -85,8 +85,8 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
 
 <section id="universal" class="follows">
   <div class="wrap">
-    <h2>Try it: a surface without an end</h2>
-    <p class="lede">This runs a trained network in your browser. Pick a material and drag the picture. Each square is made at the moment it comes into view, and a jump of a million steps costs the same as staying where you are.</p>
+    <h2>Texture demo</h2>
+    <p class="lede">This runs a trained network in your browser. Pick a material and drag the picture. Each square is made at the moment it comes into view, and a square a million steps away costs the same to make as one nearby.</p>
 
     <div class="demo" id="uDemo">
       <div id="uGate" class="gate">
@@ -147,9 +147,9 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
 <section id="breaking">
   <div class="wrap cols">
     <div>
-      <h2>Networks that learned where things break</h2>
-      <p>When a wall breaks in most games, it falls into pieces that somebody cut ahead of time. Hit it anywhere, as hard as you like, and the same pieces come off. The honest way is to calculate where the material gives way: along a vein in the stone, with the grain of the wood, through the mortar between the bricks. That calculation takes seconds for a single crack, and a game has a few thousandths of a second.</p>
-      <p>So we ran the slow calculation ahead of time, thousands of times, on simulated stone, wood and walls, and trained small networks on the results. During play a network is asked one question: this material, hit here, this hard, where does it break? In the game a whole blow is worked out while the tool swings, in mostly 1 to 20 thousandths of a second on a laptop's processor, and the answer is different for every blow.</p>
+      <h2>Breaking learned from a simulation</h2>
+      <p>When a wall breaks in most games, it falls into pieces that somebody cut ahead of time. Hit it anywhere, as hard as you like, and the same pieces come off. For a realistic break, a game would have to calculate where the material gives way: along a vein in the stone, with the grain of the wood, through the mortar between the bricks. That calculation takes seconds for a single crack, and a game has a few thousandths of a second.</p>
+      <p>So we ran the slow calculation ahead of time, thousands of times, on simulated stone, wood and walls, and trained small networks on the results. During play a network is told the material, where it was hit and how hard, and says where it breaks. In the game a whole blow is worked out while the tool swings, in mostly 1 to 20 thousandths of a second on a laptop's processor, and the answer is different for every blow.</p>
       <p>In the block further down, the texture is solid: it has a color at every point inside. A vein on the outside runs on across every broken face.</p>
     </div>
     <div>
@@ -170,7 +170,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
 
 <section id="cut" class="follows">
   <div class="wrap">
-    <h2>Try it: hit a block</h2>
+    <h2>Block demo</h2>
     <p class="lede">Click the block to hit it. The cracks start where you hit and run out to the edges. Turn the block, hit harder or softer, and hit the pieces again. One network decides where the cracks go. In marble and dark rock, a second one shapes each broken face.</p>
 
     <div class="demo" id="cDemo">
@@ -240,7 +240,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
   <div class="wrap">
     <div class="cols even">
       <div>
-        <h2>Both ideas, in a small game</h2>
+        <h2>The game</h2>
         <p>Abandoned Village is where we try the two ideas together. Most of its surfaces get their textures from the network when a place is made (the brick and stone walls are still laid from photographs), and everything that stands in it can be broken with a hammer, a pickaxe or an axe.</p>
         <p>It is a test bed and not a finished game. There is a build for Windows.</p>
         <div class="btns" style="margin-top:var(--s-4)"><a class="btn primary" href="game.html">See the game</a></div>
@@ -255,7 +255,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
 
 <section id="how">
   <div class="wrap">
-    <h2>How it works, in short</h2>
+    <h2>How it works</h2>
     <div class="cols even" style="margin-top:var(--s-4)">
       <div>
         <h3>Textures</h3>
@@ -268,9 +268,9 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
       <div>
         <h3>Breaking</h3>
         <ol class="steps">
-          <li><div><b>A slow simulation, ahead of time</b><span>A physics calculation works out thousands of blows on simulated stone, wood and walls, with their veins, grain and joints.</span></div></li>
+          <li><div><b>A slow simulation runs ahead of time</b><span>A physics calculation works out thousands of blows on simulated stone, wood and walls, with their veins, grain and joints.</span></div></li>
           <li><div><b>Networks learn from it</b><span>One learns where the cracks run for a blow. Another learns the shape of a broken face.</span></div></li>
-          <li><div><b>A blow asks the networks</b><span>In the game, each blow gets its own answer. The pieces then fall and pile up by the ordinary physics of Unreal, the software the game is built on.</span></div></li>
+          <li><div><b>The game asks the networks</b><span>Each blow gets its own answer. The pieces then fall and pile up by the ordinary physics of Unreal, the software the game is built on.</span></div></li>
         </ol>
       </div>
     </div>
@@ -280,7 +280,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
 
 <section id="state">
   <div class="wrap">
-    <h2>What works, and what does not yet</h2>
+    <h2>Status</h2>
     <div class="yesno">
       <div>
         <h3>Works</h3>
@@ -311,7 +311,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
   <div class="wrap cols even">
     <div>
       <h2>Who made this</h2>
-      <p>There are two of us, and this is a class project. The code, <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">the plan</a> and our notes are public.</p>
+      <p>We are Andre Qiu and Ronchen Luo, and this is a class project. The code, <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">the plan</a> and our notes are public.</p>
     </div>
     <div>
       <h3>More to look at</h3>
@@ -331,7 +331,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project in progress.</p>
+    <p>Infinite Texture Synthesis, a class project in progress by Andre Qiu and Ronchen Luo.</p>
     <p>The photographed materials are CC0, from free libraries such as Poly Haven.</p>
   </div>
 </footer>
