@@ -83,6 +83,8 @@ svg text{font-family:var(--sans)}   /* lettering in a drawing is sans, as in the
 #count{font-variant-numeric:tabular-nums}   /* a number that changes keeps its width */
 .nav{position:fixed;top:0;bottom:0;width:16%;z-index:3;cursor:pointer;background:none;border:0}
 #prev{left:0}#next{right:0}
+/* On a slide with a link the two zones are narrower than the slide's edge, so that they do not lie over the link. */
+body:has(.slide.on a) .nav{width:5%}
 #notes{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--bg2);border-top:var(--bw) solid var(--line);padding:var(--s-6) var(--pad) var(--s-8);font:var(--t-panel)/var(--lh-ui) var(--sans);color:var(--ink);display:none;max-height:34vh;overflow:auto}
 #notes.on{display:block}
 #notes b{font:var(--w-strong) var(--t-tiny) var(--sans);color:var(--faint);display:block;margin-bottom:var(--s-3)}

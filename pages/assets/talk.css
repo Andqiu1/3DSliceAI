@@ -4,6 +4,8 @@
    the line height of the big number and the time of a fade. */
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--sans); overflow: hidden; }
+/* The body holds the stage and cuts off what stands out of it. Without this a phone takes the stage's full 1280 px for the width of the page and zooms out, and the slide is then scaled for a window that is not there. */
+body { position: relative; }
 #stage { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform-origin: 0 0; }
 .slide { position: absolute; inset: 0; padding: var(--s-11) var(--k-edge) 0; font-size: var(--k-body); line-height: var(--lh-snug); visibility: hidden; background: var(--bg); overflow: hidden; }
 .slide.on { visibility: visible; }
@@ -83,6 +85,7 @@ canvas.drag { cursor: grabbing; }
 /* the buttons at the foot of the window: they are not on the stage, so their size is a page size */
 #nav { position: fixed; left: 14px; bottom: 10px; display: flex; gap: var(--s-3); opacity: 0; transition: opacity .2s; z-index: 4; }
 #nav.show, #nav:focus-within { opacity: 1; }
+@media (hover: none) { #nav { opacity: 1; } }   /* a touch screen has no pointer to move and no keys, so the buttons stay */
 #nav button { font-size: var(--t-small); padding: var(--s-2) var(--s-5); background: var(--card); color: var(--ink); border: var(--bw) solid var(--line-strong); border-radius: var(--r-s); cursor: pointer; }
 body:has(.slide.dark.on) #nav button:focus-visible { outline-color: var(--on-stage); }   /* the ring shows on a dark slide too */
 @media (prefers-reduced-motion: reduce) { #nav { transition: none; } }

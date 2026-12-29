@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Infinite Texture Synthesis · Slides</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261228b">
-<link rel="stylesheet" href="assets/slides.css?v=20261228b">
+<link rel="stylesheet" href="assets/tokens.css?v=20261228c">
+<link rel="stylesheet" href="assets/slides.css?v=20261228c">
 <!-- without scripts the slides stand one under another, as in print, and the controls that need a script are left out -->
 <noscript><style>html,body{overflow:auto;height:auto}#viewport,#stage{position:static;transform:none;margin:0 auto;height:auto;overflow:visible}.slide{position:relative;height:720px;opacity:1;visibility:visible;transform:none}#hud button,#count,.nav,#bar{display:none}</style></noscript>
 </head>
@@ -239,7 +239,7 @@
         </div>
       </div>
     </div>
-    <aside class="notes"><p>Deterministic: integer hashing and 8-bit output quantization reduce floating-point drift, but bitwise equality across different GPUs and CPUs is not guaranteed, so the demo runs on one fixed runtime. Random access: cost depends on region size plus a fixed halo. Seamless: overlapping regions generated independently use the same noise and weights; the seam test runs on every change. Not tiled: there is no repeating tile; a repetition metric on a large render looks for periodic autocorrelation peaks. Right: the same area as a tiled exemplar crop and as generated output.</p></aside>
+    <aside class="notes"><p>Deterministic: integer hashing and 8-bit output quantization reduce floating-point drift, but bitwise equality across different GPUs and CPUs is not guaranteed, so the tests compare runs on one machine. Random access: cost depends on region size plus a fixed halo. Seamless: overlapping regions generated independently use the same noise and weights; the seam test runs on every change. Not tiled: there is no repeating tile; a repetition metric on a large render looks for periodic autocorrelation peaks. Right: the same area as a tiled exemplar crop and as generated output.</p></aside>
   </section>
 
   <!-- 10 · many materials -->
@@ -259,11 +259,11 @@
       <div class="row" style="gap:var(--s-7);margin-top:var(--s-3)">
         <div class="card kpi grow"><div class="n">1.42 M</div><div class="l">parameters, shared by all seven</div></div>
         <div class="card kpi grow"><div class="n">64</div><div class="l">numbers make one texture code</div></div>
-        <div class="card kpi grow"><div class="n">5.7 MB</div><div class="l">model, vs 11.5 MB for the 7 diffuse PNGs*</div></div>
+        <div class="card kpi grow"><div class="n">5.7 MB</div><div class="l">model, vs 11.5 MB for the 7 diffuse PNGs</div></div>
         <div class="card grow legend"><div class="chips"><span class="chip a">top: generated</span><span class="chip t">bottom: exemplar</span></div><div class="sm">step-8,500 checkpoint · x&nbsp;=&nbsp;1,000,000</div></div>
       </div>
     </div>
-    <aside class="notes"><p>Seven materials share one network; a learned code per texture modulates every layer. Checkpoint at step 8,500 (three training stages on an H100, stopped early). Top row of each pair: generated at x = 1,000,000. Bottom: the exemplar crop. Known problems, measured by scripts/repetition.py: crack and structure sizes still vary a little less than in the exemplars, most in dark rock, pine and desert sand, and long structures such as planks and rock ledges do not appear because the receptive field is 96 px. *Size is for 1k diffuse PNGs only, with no quality comparison yet: 5,705,044 bytes for the checkpoint against 11,473,851 bytes for the seven diffuse PNGs. A new texture adds a 64-number code, 256 bytes, once the generator is frozen.</p></aside>
+    <aside class="notes"><p>Seven materials share one network; a learned code per texture modulates every layer. Checkpoint at step 8,500 (three training stages on an H100, stopped early). Top row of each pair: generated at x = 1,000,000. Bottom: the exemplar crop. Known problems, measured by scripts/repetition.py: crack and structure sizes still vary a little less than in the exemplars, most in dark rock, pine and desert sand, and long structures such as planks and rock ledges do not appear because the receptive field is 96 px and the largest noise cell 256 px. Size is for 1k diffuse PNGs only, with no quality comparison yet: 5,705,044 bytes for the checkpoint against 11,473,851 bytes for the seven diffuse PNGs. A new texture adds a 64-number code, 256 bytes, once the generator is frozen.</p></aside>
   </section>
 
   <!-- 11 · maps and lighting -->
@@ -309,7 +309,7 @@
         <div class="tile"><div class="nm">Determinism</div><div><span class="chip t">target: identical</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot ok"></span>measured at 10⁶, 2⁴⁰</div></div>
         <div class="tile"><div class="nm">Repetition</div><div><span class="chip">target: no peaks</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot ok"></span>weave ≤ 1.3 on all 7</div></div>
         <div class="tile"><div class="nm">Size</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot ok"></span>5.7 vs 11.5 MB</div></div>
-        <div class="tile"><div class="nm">Speed</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot ok"></span>≈100 ms per 128 px tile in-browser</div></div>
+        <div class="tile"><div class="nm">Speed</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot ok"></span>≈100 ms per 128 px tile in-browser, on an Apple GPU</div></div>
         <div class="tile"><div class="nm">Fidelity</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot part"></span>VGG distance on held-out</div></div>
         <div class="tile"><div class="nm">Map consistency</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot part"></span>normals about half as steep</div></div>
         <div class="tile"><div class="nm">Held-out textures</div><div><span class="chip">target: report</span></div><div class="cap" style="font-size:var(--k-fine)"><span class="dot part"></span>16 held out, newest model</div></div>
@@ -352,7 +352,7 @@
         <g style="stroke:var(--faint)" stroke-width="2" marker-end="url(#ah3)"><path d="M254 79H335"/><path d="M593 79H674"/></g>
         <text x="0" y="190" style="fill:var(--accent2);font-size:var(--k-fine)">Built, in engine</text>
         <g style="fill:var(--ink);font-size:var(--k-note)" text-anchor="middle">
-          <rect x="0" y="206" width="250" height="90" rx="14" style="fill:var(--bg2);stroke:var(--line)" stroke-width="2"/><text x="125" y="244">ONNX export</text><text x="125" y="270" style="fill:var(--mute);font-size:var(--k-fine)">check every operator</text>
+          <rect x="0" y="206" width="250" height="90" rx="14" style="fill:var(--bg2);stroke:var(--line)" stroke-width="2"/><text x="125" y="244">ONNX export</text><text x="125" y="270" style="fill:var(--mute);font-size:var(--k-fine)">checked against PyTorch</text>
           <rect x="339" y="206" width="250" height="90" rx="14" style="fill:var(--bg2);stroke:var(--line)" stroke-width="2"/><text x="464" y="244">Neural Network Engine</text><text x="464" y="270" style="fill:var(--mute);font-size:var(--k-fine)">inference only</text>
           <rect x="678" y="206" width="450" height="90" rx="14" style="fill:var(--ok-soft);stroke:var(--accent2)" stroke-width="2"/><text x="903" y="244">Generated live around the camera</text><text x="903" y="270" style="fill:var(--accent2);font-size:var(--k-fine)">training stays in PyTorch</text>
         </g>
@@ -370,13 +370,13 @@
     <div class="body">
       <div style="display:grid;grid-template-columns:1fr 40px 1fr;row-gap:var(--s-6);align-items:center">
         <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Seams appear</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">Seam test on every change</div>
-        <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Float drift across GPUs</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">8-bit output, one fixed runtime</div>
+        <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Float drift across GPUs</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">8-bit output, checks run on one machine</div>
         <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Looks like plain noise</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">Coarse noise at several scales</div>
         <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Nanite unstable</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">Normal-map fallback, export images first</div>
         <div class="card" style="padding:var(--s-6) var(--s-7)"><span class="dot" style="background:var(--red)"></span><b>Encoder generalizes poorly</b></div><div class="arrow" style="font-size:var(--k-body)">→</div><div class="card" style="padding:var(--s-6) var(--s-7)">Fit one code per texture; report honestly</div>
       </div>
     </div>
-    <aside class="notes"><p>The main risk is the generalization of the encoder, not the core, so the core is built first. Normalization layers or stride misalignment would break the seam guarantee, which is why there are none and the seam test runs on every change. Floating-point differences across devices are limited by quantizing output and demoing on one runtime. Missing large-scale structure is addressed with coarse noise lattices. Too little GPU time is handled by small models and few textures first. For Unreal, the plan was to export images first and try in-engine NNE only if time remained; the in-engine route is the one that got built.</p></aside>
+    <aside class="notes"><p>The main risk is the generalization of the encoder, not the core, so the core is built first. Normalization layers or stride misalignment would break the seam guarantee, which is why there are none and the seam test runs on every change. Floating-point differences across devices are limited by quantizing output, and the tests compare runs on one machine. Missing large-scale structure is addressed with coarse noise lattices. Too little GPU time is handled by small models and few textures first. For Unreal, the plan was to export images first and try in-engine NNE only if time remained; the in-engine route is the one that got built.</p></aside>
   </section>
 
   <!-- 17 · uses + close -->

@@ -8,8 +8,8 @@
 <meta property="og:title" content="Architecture">
 <meta property="og:description" content="Exact layer tables, diagrams and checks for the texture generator, its encoder and the three breaking networks.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261228b">
-<link rel="stylesheet" href="assets/architecture.css?v=20261228b">
+<link rel="stylesheet" href="assets/tokens.css?v=20261228c">
+<link rel="stylesheet" href="assets/architecture.css?v=20261228c">
 </head>
 <body>
 
@@ -28,7 +28,7 @@
 <header class="hero" id="start"><div class="in">
   <div class="eyebrow">Technical reference · run L, <code>models/universal_height</code></div>
   <h1>Architecture</h1>
-  <p class="lede">How a hashed random field becomes color, height and normal maps, and how the three networks that break the blocks are built. Every number here is read from the checkpoints and the code in the repository, and the images are drawn by that code. This is a student project in progress, so the last section lists what does not work yet.</p>
+  <p class="lede">How a hashed random field becomes color, height and normal maps, and how the three networks that break the blocks of the <a href="index.html#cut">block demo</a> are built. The layer sizes and parameter counts here are read from the checkpoints and the code in the repository, the measurements from the checkpoints and the repository's notes, and the images are drawn by that code. This is a student project in progress, so the last section of the regular view lists what does not work yet.</p>
   <div class="mosaic" aria-hidden="true">
     <figure><img src="assets/img/arch_h1.jpg" alt="" width="192" height="192"><span>hashed noise</span></figure>
     <figure><img src="assets/img/arch_h2.jpg" alt="" width="192" height="192"><span>lattice</span></figure>
@@ -56,7 +56,7 @@
 <div id="regular">
 <div class="shell">
 <nav class="toc" aria-label="Contents">
-  <h4>Contents</h4>
+  <div class="toc-h">Contents</div>
   <ol>
     <li><a href="#overview"><i>01</i>Overview</a></li>
     <li><a href="#contract"><i>02</i>The contract</a></li>
@@ -88,7 +88,7 @@
 <section id="overview">
   <div class="sn">01 Overview</div>
   <h2>Fit once per texture, then draw any region from its coordinates</h2>
-  <p class="lead">A photo is turned into 83 numbers one time. After that, any part of the endless texture is drawn from those numbers and the coordinates of the region, and nothing else. No state is kept between regions.</p>
+  <p class="lead">A photo is turned into 83 numbers one time. After that, any part of the endless texture is drawn by the one shared generator from those numbers, a seed and the coordinates of the region, and nothing else. No state is kept between regions.</p>
 
   <figure>
     <div class="fig scroll"><svg viewBox="0 0 900 484" role="img" aria-label="System map. Once per texture, a photo goes through a structure estimate, an encoder and a color and relief fit, giving six lattice numbers, a 64 number code, a color map and a normal strength. For every region, the seed and coordinates give hashed fields, which the generator turns into color and height, which are then made into diffuse, height and normal maps.">
@@ -145,7 +145,7 @@
       <text class="t-s" x="28" y="426">A region is one forward pass over its noise window, then a crop.</text>
       <text class="t-s" x="28" y="444">Neighboring regions read the same hashed cells, so they agree exactly.</text>
     </svg></div>
-    <figcaption><span class="fn">Fig. 1</span><b>The whole system.</b> The top band runs when a texture is added, the bottom band every time a region is drawn. The photo is a dirt trail the model never trained on.</figcaption>
+    <figcaption><span class="fn">Fig. 1</span><b>The whole system.</b> The top band runs when a texture is added, the bottom band every time a region is drawn. The photo is a dirt trail the model never trained on. The photo and what the model makes of it are side by side on <a href="details.html#height">the details page</a>.</figcaption>
   </figure>
 
   <div class="cols">
@@ -197,14 +197,14 @@ hy    = mix(base + mix(y * GOLDEN + CY))
 cell  = mix(hy ^ (hx * CX))
 h     = mix(cell + (channel + 1) * GOLDEN)
 noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform on [-sqrt 3, sqrt 3): mean 0, variance 1</span></pre>
-  <p class="small"><code>mix</code> is the SplitMix64 finalizer. Only the top 24 bits are kept, which a float32 holds exactly, so the result is identical on a CPU, a GPU and in JavaScript.</p>
+  <p class="small"><code>mix</code> is the SplitMix64 finalizer, <code>GOLDEN</code> is 0x9E3779B97F4A7C15, <code>CX</code> is 0xD6E8FEB86659FD93 and <code>CY</code> is 0xA0761D6478BD642F. Only the top 24 bits are kept, which a float32 holds exactly, so the result is identical on a CPU, a GPU and in JavaScript.</p>
 
   <div class="tw"><table>
     <caption>The 62 channels that enter the first stage</caption>
     <thead><tr><th>Group</th><th class="n">Channels</th><th>Cell size</th><th>What it is</th></tr></thead>
     <tbody>
       <tr><td class="k"><i class="dot" style="background:var(--noise)"></i>Fine noise</td><td class="n">16</td><td>4 px</td><td>An independent value per cell (level 0).</td></tr>
-      <tr><td class="k"><i class="dot" style="background:var(--noise)"></i>Coarse noise</td><td class="n">6 × 6 = 36</td><td>8, 16, 32, 64, 128, 256 px</td><td>Six hashed lattices, blended with a smoothstep and rescaled to unit variance. Hard cells would print a grid into the texture.</td></tr>
+      <tr><td class="k"><i class="dot" style="background:var(--noise)"></i>Coarse noise</td><td class="n">6 × 6 = 36</td><td>8, 16, 32, 64, 128, 256 px</td><td>Six hashed lattices (levels 1 to 6), blended with a smoothstep and rescaled to unit variance by a factor that depends only on the blend weights. Hard cells would print a grid into the texture.</td></tr>
       <tr><td class="k"><i class="dot" style="background:var(--noise)"></i>Parametric lattice</td><td class="n">10</td><td>4 px</td><td>The texture's own regular structure, built from six numbers (§7).</td></tr>
       <tr class="tot"><td>Stage 0 input</td><td class="n">62</td><td colspan="2">at 4 px per cell</td></tr>
       <tr class="sub"><td colspan="4">Stages 1 and 2 each receive 18 more channels at their own resolution: the 10 lattice channels again, and 8 channels of white noise (levels 601 and 602), at 2 px and 1 px cells.</td></tr>
@@ -228,7 +228,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
         <span><b>Cell value</b>one per brick</span><span><b>Row value</b>one per course</span><span><b>Joint distance, x</b>shifts each course</span><span><b>Joint distance, y</b>across courses</span><span><b>Phase, x</b>sine</span><span><b>Phase, y</b>sine</span>
       </div>
     </div>
-    <figcaption><span class="fn">Fig. 3</span><b>Six of the 10 parametric-lattice channels</b> for a brick wall: 48 px wide bricks in 26 px courses, each course shifted by about half a brick.</figcaption>
+    <figcaption><span class="fn">Fig. 3</span><b>Six of the 10 parametric-lattice channels</b> for a brick wall: 48 px wide bricks in 26 px courses, each course shifted by about half a brick. The other four are the cosine of each phase and a second joint distance on each axis: of the two distances one is relative to the cell and one is in px, capped at 12 px.</figcaption>
   </figure>
 
   <figure>
@@ -238,7 +238,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
         <span><b>Joint distance</b>4 px cells, stage 0</span><span><b>Joint distance</b>2 px cells, stage 1</span><span><b>Joint distance</b>1 px cells, stage 2</span><span><b>White noise</b>1 px cells, stage 2</span>
       </div>
     </div>
-    <figcaption><span class="fn">Fig. 4</span><b>Inputs at later stages.</b> A 64 px square. At 4 px cells a brick course is only 5 or 6 cells tall and neighboring joints bleed together, so the lattice is supplied again at 2 px and 1 px. The white noise gives the last stage something to draw 1 px grain from.</figcaption>
+    <figcaption><span class="fn">Fig. 4</span><b>Inputs at later stages.</b> A 64 px square. At 4 px cells a brick course is only 6 or 7 cells tall and neighboring joints bleed together, so the lattice is supplied again at 2 px and 1 px. The white noise gives the last stage something to draw 1 px grain from.</figcaption>
   </figure>
 
   <div class="widget" id="hashw">
@@ -295,8 +295,8 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
         <rect x="318" y="140" width="46" height="44" rx="8" style="fill:var(--card);stroke:var(--line-strong)"/>
         <text class="t-m" x="341" y="159" text-anchor="middle" style="fill:var(--ink)">×2</text><text class="t-m" x="341" y="174" text-anchor="middle">+ blur</text>
         <text class="t-m" x="341" y="262" text-anchor="middle" style="fill:var(--faint)">±34</text>
-        <rect x="324" y="196" width="34" height="14" rx="4" style="fill:var(--violet-soft);stroke:var(--violet)"/><text class="t-m" x="341" y="207" text-anchor="middle" style="fill:var(--violet)">+18</text>
-        <path class="ln out" d="M341 196V188" marker-end="url(#aro)"/>
+        <rect x="324" y="196" width="34" height="14" rx="4" style="fill:var(--accent-soft);stroke:var(--accent)"/><text class="t-m" x="341" y="207" text-anchor="middle" style="fill:var(--accent)">+18</text>
+        <path class="ln noise" d="M341 196V188" marker-end="url(#arn)"/>
       </g>
       <path class="ln" d="M290 162H314" marker-end="url(#ar)"/>
       <!-- stage 1 -->
@@ -313,8 +313,8 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
         <rect x="558" y="140" width="46" height="44" rx="8" style="fill:var(--card);stroke:var(--line-strong)"/>
         <text class="t-m" x="581" y="159" text-anchor="middle" style="fill:var(--ink)">×2</text><text class="t-m" x="581" y="174" text-anchor="middle">+ blur</text>
         <text class="t-m" x="581" y="262" text-anchor="middle" style="fill:var(--faint)">±43</text>
-        <rect x="564" y="196" width="34" height="14" rx="4" style="fill:var(--violet-soft);stroke:var(--violet)"/><text class="t-m" x="581" y="207" text-anchor="middle" style="fill:var(--violet)">+18</text>
-        <path class="ln out" d="M581 196V188" marker-end="url(#aro)"/>
+        <rect x="564" y="196" width="34" height="14" rx="4" style="fill:var(--accent-soft);stroke:var(--accent)"/><text class="t-m" x="581" y="207" text-anchor="middle" style="fill:var(--accent)">+18</text>
+        <path class="ln noise" d="M581 196V188" marker-end="url(#arn)"/>
         <path class="ln" d="M606 162H636" marker-end="url(#ar)"/>
         <rect x="640" y="127" width="30" height="70" rx="3" style="fill:var(--accent2);fill-opacity:.22;stroke:var(--accent2)"/><rect x="686" y="127" width="30" height="70" rx="3" style="fill:var(--accent2);fill-opacity:.22;stroke:var(--accent2)"/>
         <g class="t-m" text-anchor="middle"><text x="655" y="76">d1</text><text x="701" y="76">d1</text>
@@ -334,7 +334,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <g fill="none" style="stroke:var(--line-strong)"><path d="M120 296V302H288V296"/><path d="M400 296V302H522V296"/><path d="M640 296V302H716V296"/></g>
       <g class="t-m" text-anchor="middle" style="fill:var(--mute)"><text x="204" y="320">stage 0 · 4 px cells</text><text x="461" y="320">stage 1 · 2 px cells</text><text x="678" y="320">stage 2 · 1 px cells</text></g>
     </svg></div>
-    <figcaption><span class="fn">Fig. 5</span><b>The generator, drawn to scale in channels.</b> Bar height is the number of channels. Above each bar is its dilation, below it the channel count and how far a pixel at that layer reaches back on each side, in output pixels. The violet boxes are the 18 channels joined at each upsampling. Hover a row of the table below to find its layers here.</figcaption>
+    <figcaption><span class="fn">Fig. 5</span><b>The generator, drawn to scale in channels.</b> Bar height is the number of channels. Above each bar is its dilation, below it the channel count and how far a pixel at that layer reaches back on each side, in output pixels. The blue boxes are the 18 hashed channels joined at each upsampling. The input bar is split into its 16 fine noise, 36 coarse noise and 10 lattice channels. The 4-channel output bar is drawn taller than its scale so that it can be seen. Hover a row of the table below to find its layers here.</figcaption>
   </figure>
 
   <div class="tw"><table id="genTable">
@@ -357,7 +357,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <tr class="tot"><td colspan="6">Total 3,286,884 = 3,061,728 convolution weights and biases + 224,640 FiLM + 452 output + 64 unused placeholder embedding</td><td class="n">3,062,180</td><td class="n">224,640</td></tr>
     </tbody>
   </table></div>
-  <p class="small">The placeholder embedding is a leftover of the earlier fixed-texture models. The universal model takes its code from the encoder instead. The input window of one pixel is 24 × 24 cells, which is 96 × 96 px: the ±45 px reach, rounded outwards to whole 4 px cells at each upsampling.</p>
+  <p class="small">The placeholder embedding is a leftover of the earlier fixed-texture models. The universal model takes its code from the encoder instead. The input window of one pixel is at most 24 × 24 cells, which is 96 × 96 px: the ±45 px reach, rounded outwards to whole 4 px cells at each upsampling.</p>
 
   <figure>
     <div class="strip">
@@ -374,9 +374,10 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <section id="locality">
   <div class="sn">05 Halo and random access</div>
   <h2>Any region is made from the region plus a halo</h2>
-  <p class="lead">Valid convolutions shrink the window by their dilation at every layer. Running that backwards from the region you want gives the noise window to hash, and its size depends only on the region's size.</p>
+  <p class="lead">Valid convolutions shrink the window by their dilation at every layer. Running that backwards from the region you want gives the noise window to hash. Its size depends on the region's size and, by one cell at most, on where the region's edges fall inside a 4 px cell. It does not depend on how far away the region is.</p>
   <div class="eq">
     <span class="c">conv, dilation d:</span> &nbsp;[a, b) &larr; [a − d, b + d)<br>
+    <span class="c">blur after ×2:</span> &nbsp;&nbsp;[a, b) &larr; [a − 1, b + 1), like a conv with d = 1<br>
     <span class="c">upsample ×2:</span> &nbsp;&nbsp;&nbsp;&nbsp;[a, b) &larr; [⌊a / 2⌋, ⌈b / 2⌉)
   </div>
 
@@ -401,7 +402,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <g style="fill:var(--mute);font-size:var(--t-tiny)"><text x="448" y="340">At 1024 × 1024 px the window is 280 × 280 cells,</text><text x="448" y="360">only 1.2 times the area, so large regions waste little.</text></g>
       <text x="24" y="424" style="fill:var(--faint);font-size:var(--t-micro)">brick wall at x = 1,000,000, region ± 96 px</text>
     </svg></div>
-    <figcaption><span class="fn">Fig. 7</span><b>Region, noise window and what one pixel sees.</b> To the left of and above the region, the image shows generated texture that the region itself does not contain. The pixel marked with the dot reads noise from inside the dashed window only.</figcaption>
+    <figcaption><span class="fn">Fig. 7</span><b>Region, noise window and what one pixel sees.</b> On all four sides of the region the image shows 96 px more of the generated texture, which the region itself does not contain. The pixel marked with the dot reads input values from inside the dashed window only. A coarse noise value is itself blended from the hashed corners of its cell, which for the largest cells lie up to 256 px away.</figcaption>
   </figure>
 
   <div class="widget" id="halow">
@@ -414,7 +415,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
         <label>Height (px)<input id="rH" value="256" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
       </div>
       <div class="out" id="rOut"><div><small>Result</small><span>Needs JavaScript in a current browser.</span></div></div>
-      <p class="small" style="margin:var(--s-6) 0 0">Try x = 1125899906842624 (2<sup>50</sup>). The window moves with the region and keeps its size: cost depends on how big the region is, not where it is.</p>
+      <p class="small" style="margin:var(--s-6) 0 0">Try x = 1125899906842624 (2<sup>50</sup>). The window moves with the region and keeps its size: cost depends on how big the region is, not where it is. With the starting values the window is 88 × 87 cells although the region is square, because y = -250 is not a multiple of 4.</p>
     </div>
   </div>
 </section>
@@ -455,7 +456,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
         <span><b>brick_wall_006</b></span><span><b>rusted_shutter</b></span><span><b>marble</b></span><span><b>wooden_floor_01</b></span><span><b>desert_sand</b></span><span><b>asphalt_snow</b></span>
       </div>
     </div>
-    <figcaption><span class="fn">Fig. 9</span><b>Six textures drawn from the same noise.</b> The same seed and the same 192 px at x = 1,000,000. Only the texture's numbers change: its code, and for textures with joints their six lattice numbers. The row below is the normal map.</figcaption>
+    <figcaption><span class="fn">Fig. 9</span><b>Six textures drawn from the same noise.</b> The same seed and the same 192 px at x = 1,000,000. Only the texture's numbers change: its code, and for textures with joints their six lattice numbers. The row below is the normal map. All six are training textures.</figcaption>
   </figure>
 
   <h3>The encoder: from a photo to a code</h3>
@@ -484,9 +485,9 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <text class="t-s" x="24" y="302">The code is the mean over the 8 crops.</text>
       <text class="t-s" x="24" y="320">Weights: 1.90 M + 0.26 M + 0.03 M in the MLP, plus LayerNorm: 2,203,968 parameters in all.</text>
     </svg></div>
-    <figcaption><span class="fn">Fig. 10</span><b>The exemplar encoder.</b> VGG-19 already describes texture well, so a small network on top of its statistics is enough to train on 135 textures. The autocorrelation profiles tell apart bricks of 60 px and 120 px, which VGG's averages cannot. The encoder sees color only: height comes from the generator.</figcaption>
+    <figcaption><span class="fn">Fig. 10</span><b>The exemplar encoder.</b> VGG-19 already describes texture well, so a small network on top of its statistics is enough to train on 135 textures. The autocorrelation profiles tell apart bricks of 60 px and 120 px, which VGG's averages cannot. The encoder sees color only: height comes from the generator. In training it sees one crop per step, and the mean over 8 crops is taken when a texture is added. The crops wrap around the edges of the photo, which assumes a photo that tiles, as the training photos do.</figcaption>
   </figure>
-  <p class="small">A new texture needs only a new code. <code>scripts/fit_code.py</code> can also fit a code by gradient descent with the generator frozen, which separates the limits of the encoder from those of the generator.</p>
+  <p class="small">A new texture needs no new weights, only its own numbers: a new code and the 19 measured numbers of §7 and §8. <code>scripts/fit_code.py</code> can also fit a code by gradient descent with the generator frozen, which separates the limits of the encoder from those of the generator.</p>
 </section>
 
 <!-- ============================================================ 07 -->
@@ -500,7 +501,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
     <tbody>
       <tr><td class="k"><code>px</code></td><td class="n">48.1</td><td>Spacing in px of the vertical lines (along x). 0 means none.</td></tr>
       <tr><td class="k"><code>py</code></td><td class="n">26.1</td><td>Spacing in px of the horizontal lines (along y). 0 means none.</td></tr>
-      <tr><td class="k"><code>bond</code></td><td class="n">0.49</td><td>How far each row is shifted against the last, as a fraction of a cell. Snapped to 0, ¼, ⅓ or ½. ½ is a running-bond brick wall.</td></tr>
+      <tr><td class="k"><code>bond</code></td><td class="n">0.49</td><td>How far each row is shifted against the last, as a fraction of a cell. Stored as measured, here 0.49. When the lattice is built it is snapped to 0, ¼, ⅓ or ½. ½ is a running-bond brick wall.</td></tr>
       <tr><td class="k"><code>vert</code></td><td class="n">0</td><td>0: rows run along x. 1: the same wall turned 90°.</td></tr>
       <tr><td class="k"><code>sx</code>, <code>sy</code></td><td class="n">1, 1</td><td>How clear the structure is on each axis (0 off, 0.5 weak, 1 clear). Scales those channels.</td></tr>
     </tbody>
@@ -513,7 +514,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
     <li>Brick length and stagger are searched course by course, because single pixel lines are too noisy on speckled bricks.</li>
     <li>A <b>joint-contrast test</b> removes weaves: denim and hessian repeat every 3 to 7 px with no joints, so they get no lattice rather than a false brick grid.</li>
   </ul>
-  <p>On the 16 held-out textures the spacing is found on 9 of 10 strong axes, and none is invented on plain textures. The lattice is exact at any distance: spacings are integers in 1/64 px, and cell, row and shift come from 64-bit integer division of absolute coordinates, so a joint is still in the right place after a billion rows (<code>test_param_lattice_pitch_is_exact_after_a_billion_rows</code>).</p>
+  <p>On the 16 held-out textures the spacing is found on 9 of 10 strong axes, and none is invented on plain textures. Found means that the same estimate, run on a 1024 px render, gives a spacing within 10% of the one it finds in the photo, on an axis where the photo's is strong. The one miss is a faint 309 px swell in a snow texture. The lattice is exact at any distance: spacings are integers in 1/64 px, and cell, row and shift come from 64-bit integer division of absolute coordinates, so a joint is still in the right place after a billion rows (<code>test_param_lattice_pitch_is_exact_after_a_billion_rows</code>).</p>
 </section>
 
 <!-- ============================================================ 08 -->
@@ -527,13 +528,13 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
     <div class="card"><span class="tag" style="color:var(--out)">Color map</span>
       <p>One 3×3 matrix and offset per texture, the closed-form optimal-transport map between two Gaussians, so the output's color mean and covariance match the photo's. It is fitted on a fixed 512 px sample at (2<sup>20</sup>, 2<sup>20</sup>) and applied pixel by pixel, so seams are unaffected. Gains are capped at 1.5.</p></div>
     <div class="card"><span class="tag" style="color:var(--out)">Normals</span>
-      <p>A central difference of the height. The region is generated 1 px larger on every side so edge pixels have neighbors, and since height is crop-exact the normals are too. OpenGL convention: +Y up.</p></div>
+      <p>A central difference of the height. The region is generated 1 px larger on every side so edge pixels have neighbors, and since height is crop-exact the normals are too. OpenGL convention: +Y up, so y in the equation below points up the image, against the row count.</p></div>
   </div>
   <div class="eq">
     n = normalize( −s · ∂h/∂x , −s · ∂h/∂y , 1 ) &nbsp;&nbsp;<span class="c">stored as n · 0.5 + 0.5</span><br>
     s = 4.53 · mean|∇ luminance of photo| / mean|∇ h| &nbsp;&nbsp;<span class="c">on the fixed sample region</span>
   </div>
-  <p class="small"><b>s</b> is how many pixels of relief a height of 1 stands for. Poly Haven height maps share no physical scale, so it is estimated from the photo's shading. Leave-one-out, the estimate is off by a factor of about 1.9, against 2.5 for a fixed constant of 8. It is measured on a fixed region, never on the one being drawn, or neighboring tiles would get different normals.</p>
+  <p class="small"><b>s</b> is how many pixels of relief a height of 1 stands for. Poly Haven height maps share no physical scale, so it is estimated from the photo's shading. The constant 4.53 was fitted on 18 textures that have a normal map made from their own height map. Leave-one-out on those 18, the estimate is off by a factor of about 1.9, against 2.5 for a fixed constant of 8. It is measured on a fixed region, never on the one being drawn, or neighboring tiles would get different normals.</p>
 
   <figure>
     <div class="cols four">
@@ -552,13 +553,13 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
   <h2>Trained on photos, with no paired examples</h2>
   <p class="lead">The generator and the encoder are trained together. Nothing says what a correct output looks like pixel by pixel, only that its statistics should match a crop of the photo.</p>
   <div class="cols three">
-    <div class="card"><span class="tag">Data</span><p><b>135 textures</b>: 128 from Poly Haven (CC0) and seven of our own. <b>16 more</b> are held out and never trained on. Color comes from the photo, height from its displacement map.</p></div>
-    <div class="card"><span class="tag">One step</span><p>Pick textures. For each, take one crop as the target and another crop of the same photo for the encoder. The code is the encoder's output; the generator draws from hashed noise at a random place. The same flip, rotation and color change is applied to both crops.</p></div>
+    <div class="card"><span class="tag">Data</span><p><b>135 textures</b>: 128 from Poly Haven (CC0) and seven of our own, all 1024 × 1024 px. Every px figure on this page is in pixels of such a photo. <b>16 more</b> are held out and never trained on. Color comes from the photo, height from its displacement map.</p></div>
+    <div class="card"><span class="tag">One step</span><p>Pick textures. For each, take one crop as the target and another crop of the same photo, 512 px, for the encoder. The code is the encoder's output; the generator draws from hashed noise at a random place. The same flip, rotation and color change is applied to both crops.</p></div>
     <div class="card"><span class="tag">Budget</span><p><b>9,000 steps in 2.6 hours</b> on one H100. Batch 16, 384 px crops, sizes rescaled by up to 2×. Adam with cosine decay and gradient clipping at 1.</p></div>
   </div>
   <div class="tw"><table>
     <caption>The loss terms, in <code>texsynth/loss.py</code></caption>
-    <thead><tr><th>Term</th><th>What it compares</th><th>What it fixes</th></tr></thead>
+    <thead><tr><th>Term</th><th>What it compares</th><th>What it is for</th></tr></thead>
     <tbody>
       <tr><td class="k">VGG sliced Wasserstein</td><td>Distributions of VGG-19 features at five layers, by random 1-D projections</td><td>Looks like the photo without copying it.</td></tr>
       <tr><td class="k">… on height, and joint</td><td>The same on height, and on color and height stacked</td><td>A bright stone must also be a high one, not only look right alone.</td></tr>
@@ -570,7 +571,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <tr><td class="k">Height slope</td><td>Mean slope at 1, 2 and 4 px</td><td>Height that is too smooth in small shapes gives normals that are too flat.</td></tr>
     </tbody>
   </table></div>
-  <p class="small">Weights of the terms are command-line options of <code>scripts/train_universal.py</code>. VGG uses average pooling instead of max pooling, because max-pool aliasing prints a periodic grid at strides of 2, 4 and 8 px into the output.</p>
+  <p class="small">Weights of the terms are command-line options of <code>scripts/train_universal.py</code>. The last two terms reach their aim only in part: see the known limits (§13). VGG uses average pooling instead of max pooling, because max-pool aliasing prints a periodic grid at strides of 2, 4 and 8 px into the output.</p>
 </section>
 
 <!-- ============================================================ 10 -->
@@ -592,14 +593,14 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <tr><td class="k">Code</td><td>A texture code changes the texture and leaves locality unchanged</td><td><code>test_code_is_spatially_constant_so_locality_is_unchanged</code></td></tr>
     </tbody>
   </table></div>
-  <p class="small">In the browser, the same checks are repeated against PyTorch: color, height and normals differ by at most 1/255 on five regions, one of them at 2<sup>40</sup>, and the <b>Check that the squares fit</b> button of the live viewer on the project page re-makes a region from pieces and compares.</p>
+  <p class="small">All of these tests pass. They run in float32 on the CPU with random weights, because the properties must hold for any weights. Exactly means to float precision: overlapping regions may differ by less than 0.00001 before the output is rounded to 8 bits, and after rounding a stitched render may differ from a single one by one 8-bit step in fewer than 0.1% of its values. In the browser, the same checks are repeated against PyTorch: color, height and normals differ by at most 1/255 on five regions, one of them at 2<sup>40</sup>, and the <b>Check that the squares fit</b> button of the live viewer on the project page re-makes a region from pieces and compares.</p>
 </section>
 
 <!-- ============================================================ 11 -->
 <section id="breaking">
   <div class="sn">11 Breaking networks</div>
-  <h2>Three small networks that each replace something slow</h2>
-  <p class="lead">The block demo splits one question in three. One network says where the cracks go, one says what each broken surface looks like, and one says what the block is made of at every point. Each imitates something that is too slow to run on every hammer blow.</p>
+  <h2>Three small networks, two of which replace something slow</h2>
+  <p class="lead">In the <a href="index.html#cut">block demo</a> on the project page a visitor hits a block of marble, dark rock or pine, and it breaks into pieces. The demo splits one question, what a blow does to the block, in three. One network says where the cracks go, one says what each broken surface looks like, and one says what the block is made of at every point. The first two imitate simulations that are too slow to run on every hammer blow. The third imitates a photo of the material in 3D, so that the block has an inside.</p>
 
   <figure>
     <div class="fig scroll"><svg viewBox="0 0 900 224" role="img" aria-label="Pipeline of the breaking demo: a blow goes to the crack network, which gives cracks; each crack goes to the fracture network, which gives a break surface; the split model gives color and height at every point of the block.">
@@ -619,18 +620,18 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <text x="358" y="176">a least-energy surface solver,</text><text x="358" y="192">5,600 steps</text><text x="358" y="208" style="font-family:var(--mono)">fracture.py</text>
       <text x="562" y="176">the photo of the material,</text><text x="562" y="192">sliced in x, y and z</text><text x="562" y="208" style="font-family:var(--mono)">train_solid.py</text></g>
     </svg></div>
-    <figcaption><span class="fn">Fig. 12</span><b>Who decides what.</b> A blow starts cracks; each crack is a cut through the point that was hit; the faces it exposes read their color from the one 3D texture, so a vein on the outside carries on into every crack.</figcaption>
+    <figcaption><span class="fn">Fig. 12</span><b>Who decides what.</b> A blow starts cracks; each crack is a cut through the point that was hit; the faces it exposes read their color from the one 3D texture, so a vein on the outside carries on into every crack. In the demo on the project page the block was made by the split model ahead of time and is downloaded, so the split model itself does not run in the browser.</figcaption>
   </figure>
 
   <div class="cols three">
     <div class="card"><span class="tag" style="color:var(--cut)">Crack network</span>
       <h3>Where the cracks go</h3>
-      <p>A map of the piece around the blow, in polar form: 128 directions by 64 distances that grow by a constant factor, so turning the piece only shifts the map sideways. It outputs the chance of a crack at each place.</p>
+      <p>A map of the piece around the blow, in polar form: 128 directions by 64 distances that grow by a constant factor, so turning the piece only shifts the map sideways. The map is a section of the piece across the blow, so the direction of the blow chooses the section and needs no channel of its own. For a chisel the section runs along the chisel's edge. It outputs the chance of a crack at each place. A path search then reads the cracks off the map as the likeliest paths from the point to the edge of the piece, at most 8 of them, kept 8 directions apart. A path that does not reach the edge is no crack.</p>
       <dl><dt>input</dt><dd>6 × 64 × 128: log toughness, material present, log energy, distance, fiber direction (cos, sin)</dd>
       <dt>layers</dt><dd>11 convolutions, widths 32, 64, 96, skip connections; circular padding across directions</dd>
       <dt>size</dt><dd>487,233 parameters</dd>
-      <dt>trained</dt><dd>10,165 simulated blows</dd>
-      <dt>held out</dt><dd>Hammer and chisel blows together: 78% of cracks found, 78% of drawn cracks real, 97% right on break or hold, median angle error 3.2°. A rule of the darkest direction finds 42%.</dd></dl></div>
+      <dt>trained</dt><dd>10,165 simulated blows on pieces of marble, dark rock and pine</dd>
+      <dt>held out</dt><dd>1,152 simulated blows, 768 with a hammer and 384 with a chisel, scored against the simulation and not against real stone: 78% of the simulation's cracks found (one of the network's within 15 degrees on average), 78% of drawn cracks also in the simulation, 97% right on break or hold, median angle error 3.2°. A rule of the darkest direction finds 42% and is right on break or hold 84% of the time.</dd></dl></div>
     <div class="card"><span class="tag" style="color:var(--cut)">Fracture network</span>
       <h3>The shape of each break</h3>
       <p>Reads the toughness of the slab around a cut, 32 layers deep as channels, and writes the height of the break at every pixel. A 50-step polish in the same energy then settles it into the weak layers.</p>
@@ -638,16 +639,17 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
       <dt>layers</dt><dd>U-shaped: 64, 96, 128 channels; 9 residual dilated convolutions (1, 2, 4, 8, 16, 8, 4, 2, 1) in the middle</dd>
       <dt>size</dt><dd>1,882,337 parameters</dd>
       <dt>trained</dt><dd>on solver surfaces, and on the break's own energy, which needs no solved examples</dd>
-      <dt>held out</dt><dd>energy 1.03× the solver's, 0.92× after polish. 0.19 s against 3.2 s.</dd></dl></div>
+      <dt>held out</dt><dd>Four slabs kept out of training, two marble and two dark rock, each a 256 px face on an H100: energy 1.03× the solver's, 0.92× after the polish. The polish lowers any surface: the solver's own surface, polished the same way, comes to 0.91. Time: 0.19 s with the polish, 0.003 s of it the network, against 3.2 s for the solver.</dd></dl></div>
     <div class="card"><span class="tag" style="color:var(--cut)">Split model</span>
       <h3>Color and height in 3D</h3>
       <p>The 2D idea in 3D: hashed noise on a 3D lattice feeds valid 3×3×3 convolutions, giving color and height at every voxel. A cut face and the outside are both slices of the same field, so two cuts that cross agree along their shared line.</p>
       <dl><dt>input</dt><dd>16 channels: 8 fine, 2 × 4 coarse at 16 and 64 voxels</dd>
       <dt>layers</dt><dd>7 convolutions, widths 96, 64, 48; dilations (1, 2, 1), (1, 1), (1, 1)</dd>
-      <dt>size</dt><dd>961,476 parameters, reach 56 voxels (default configuration)</dd>
+      <dt>size</dt><dd>961,476 parameters, receptive field 56 voxels (the default configuration, which the demo's three blocks were made with)</dd>
       <dt>trained</dt><dd>one per material, on slices in x, y and z against crops of the photo</dd></dl></div>
   </div>
-  <p class="small">Breaks from the fracture model are about three times steeper than six scanned breaks of real stone, while the mix of large and small bumps is right, so an object keeps only a third of the height. That number is measured, not learned. The marble split model carries its veins through depth as far as across a slice, but lacks large veins. The comparison with scans is in the repository's <code>README.md</code>, the marble check in <code>docs/marble-splits-and-cube-corners.md</code>.</p>
+  <p class="small">Toughness is computed, not learned. For the crack network it is read from the block's generated colors along the line of the blow, 8 layers deep: dark is weak, by up to 80% in stone and 30% in pine, and hashed flaws that no color shows are added. For the fracture network it comes from the color of the cut face alone: its dark veins are weak and are carried straight through the slab, which is then filled with hashed grains and flaws (<code>texsynth/toughness.py</code>). The crack network was trained on marble, dark rock and pine, the fracture network on marble and dark rock.</p>
+  <p class="small">Breaks from the fracture model are about three times steeper than six scanned breaks of real stone, while the mix of large and small bumps is right, so an object keeps only a third of the height. That number is measured, not learned. The marble split model carries its veins through depth as far as across a slice, but lacks large veins. The comparison with scans is in the repository's <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/README.md"><code>README.md</code></a>, the marble check in <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/docs/marble-splits-and-cube-corners.md"><code>docs/marble-splits-and-cube-corners.md</code></a>.</p>
 </section>
 
 <!-- ============================================================ 12 -->
@@ -683,15 +685,15 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
     <thead><tr><th>Limit</th><th>Detail</th></tr></thead>
     <tbody>
       <tr><td class="k">Normals too flat</td><td>On unseen textures they are about half as steep as real ones, and the steepness estimate is off by a factor of about 2 for a single texture.</td></tr>
-      <tr><td class="k">Relief upside down</td><td>The relief is the right way up under the colors in 6 of 9 clear cases, not all.</td></tr>
+      <tr><td class="k">Relief upside down</td><td>The relief is the right way up under the colors in 6 of 9 clear cases, not all. A case is clear when brightness and height are correlated beyond ±0.2 in the real maps, and right when the generated maps have the same sign.</td></tr>
       <tr><td class="k">Sharp weaves</td><td>Fabrics such as denim get blotchy, nearly flat height. No training fabric has that relief.</td></tr>
-      <tr><td class="k">Nested layers</td><td>The carved stone comes out as two or three height levels instead of a dozen nested steps. Nothing in the loss rewards putting levels in order. This is our reading and is not yet tested.</td></tr>
-      <tr><td class="k">Large structure</td><td>A pixel sees 96 px, and coarse noise reaches 256 px. Structure larger than that has to come from the noise.</td></tr>
+      <tr><td class="k">Nested layers</td><td>The carved stone, a training texture (<code>carved_layer_stack</code>), comes out as two or three height levels instead of a dozen nested steps. Nothing in the loss rewards putting levels in order. This is our reading and is not yet tested.</td></tr>
+      <tr><td class="k">Large structure</td><td>A pixel sees 96 px. Structure larger than that has to come from the coarse noise, whose largest cells are 256 px, or from the lattice.</td></tr>
       <tr><td class="k">Color</td><td>The encoder often gets a cast slightly wrong, so a per-texture color map is fitted. That needs the photo again.</td></tr>
       <tr><td class="k">Breaks</td><td>Break relief is three times too steep and is scaled down by a measured constant. The marble split model lacks large veins.</td></tr>
     </tbody>
   </table></div>
-  <p class="small">Run-by-run results and the other attempts are in <code>docs/height-and-normals.md</code> and <code>docs/history/universal-lattice-layout-changes.md</code>.</p>
+  <p class="small">Run-by-run results and the other attempts are in <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/docs/height-and-normals.md"><code>docs/height-and-normals.md</code></a> and <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/docs/history/universal-lattice-layout-changes.md"><code>docs/history/universal-lattice-layout-changes.md</code></a>.</p>
 </section>
 </main>
 </div>
@@ -869,7 +871,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <path class="ln code" d="M796.0 122.0V792.0"/>
 <text class="c-in" x="796.0" y="112.0" text-anchor="middle" style="fill:var(--warn)">z</text>
 <text class="c-title" x="999.0" y="28.0" text-anchor="middle" style="fill:var(--red)">Physics networks  P</text>
-<text class="c-sub" x="999.0" y="50.0" text-anchor="middle" >replace slow simulations · 3,331,046 parameters</text>
+<text class="c-sub" x="999.0" y="50.0" text-anchor="middle" >two of them replace slow simulations · 3,331,046 parameters</text>
 <text class="c-sub" x="999.0" y="104.0" text-anchor="middle" >a blow: point, energy, direction</text>
 <text class="c-sub" x="999.0" y="120.0" text-anchor="middle" >on a block of marble, dark rock or pine</text>
 <text class="c-name" x="999.0" y="170.0" text-anchor="middle" style="fill:var(--red)">Crack network</text>
@@ -897,7 +899,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <path class="dash" d="M822.0 366.0H1176.0"/>
 <path class="ln " d="M999.0 308.0V324.0" marker-end="url(#m1g)"/>
 <text class="c-name" x="999.0" y="394.0" text-anchor="middle" style="fill:var(--red)">Split model (3D generator)</text>
-<text class="c-lsub" x="999.0" y="409.0" text-anchor="middle" >7 Conv3d + 1×1, reach 56 voxels · 961,476</text>
+<text class="c-lsub" x="999.0" y="409.0" text-anchor="middle" >7 Conv3d + 1×1, receptive field 56 voxels · 961,476</text>
 <rect x="1003.0" y="416.0" width="100.3" height="12" class="sheet-bg2"/>
 <text class="c-shape" x="1006.0" y="425.0" text-anchor="start" >16×30³ → 4×70³</text>
 <path class="dash" d="M822.0 422.0H1176.0"/>
@@ -1127,11 +1129,11 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <text class="c-in" x="999.0" y="844.0" text-anchor="middle" style="fill:var(--violet)">R, G, B, height at every voxel</text>
 <text class="c-sub" x="999.0" y="860.0" text-anchor="middle" >crop 64³ of the 70³ result</text>
 <title id="sheet2-title">The three physics networks, layer by layer</title></svg></div>
-    <figcaption><span class="fn">Sheet 2</span><b>The physics networks, layer by layer.</b> Crack network: a 64 &times; 128 polar map. Fracture network: a face of H &times; W pixels, any multiple of 4. Split model: a 64&sup3; block (a 70&sup3; result is cropped). Lines on the left are skip connections.</figcaption>
+    <figcaption><span class="fn">Sheet 2</span><b>The physics networks, layer by layer.</b> Crack network: a 64 &times; 128 polar map. Fracture network: a face of H &times; W pixels, any multiple of 4. Split model: a 64&sup3; block (a 70&sup3; result is cropped). Lines on the left are skip connections. In the crack and fracture networks every convolution except the last is followed by SiLU, also where the label does not say so. The last convolution of the fracture network gives an offset from the middle of the slab: the depth / 2 it adds is 16.</figcaption>
     <aside class="pnotes "><span class="ptag">Presenter notes · sheet 2</span>
     <p><b>1.5 minutes. Say the idea of each network in one sentence, then point at its skip lines or dilations.</b></p>
     <p><b>Crack network.</b> It does not look at the block in x and y. It looks at a map drawn around the blow: 128 directions, and 64 distances that grow by a constant factor. Turning the piece only shifts that map sideways, which is why the convolutions wrap around in that direction. The three skip lines on the left carry detail from early layers to late ones. Its output is the chance of a crack at each place, and a path search reads the cracks off.</p>
-    <p><b>On hammer and chisel blows it never saw:</b> 78% of the real cracks are found and 78% of the cracks it draws are real. It says correctly whether the block breaks or holds 97% of the time. The rule it replaces, &ldquo;cracks run along the darkest directions&rdquo;, finds 42%.</p>
+    <p><b>On simulated hammer and chisel blows it never saw:</b> 78% of the simulation's cracks are found and 78% of the cracks it draws are in the simulation too. It says correctly whether the block breaks or holds 97% of the time. The rule it replaces, &ldquo;cracks run along the darkest directions&rdquo;, finds 42%.</p>
     <p><b>Fracture network.</b> The slab under a cut is 32 layers deep. We give the layers as channels and ask for the height of the break at every pixel. The nine residual blocks in the middle use growing dilations, 1 up to 16 and back, so they can see the whole slab, which is what a break needs. Then 50 small steps in the same energy settle it into the weak layers. On four slabs kept out of training that takes 0.19 s against 3.2 s for the solver.</p>
     <p><b>Split model.</b> This is the 2D generator moved to 3D: hashed noise in, valid 3&times;3&times;3 convolutions, color and height at every voxel. There is no code; there is one model per material. That is how a vein on the outside carries on into every crack. A known gap: the marble one lacks large veins.</p>
     <p><b>Honest caveats:</b> the crack network was trained on marble, dark rock and pine, the fracture network on marble and dark rock. Its breaks are about three times too steep compared with six scanned real breaks, so an object keeps a third of the height. That number is measured, not learned.</p>
@@ -1248,7 +1250,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <path class="dash" d="M74.0 254.0H428.0"/>
 <path class="ln " d="M251.0 196.0V212.0" marker-end="url(#m4g)"/>
 <text class="c-name" x="251.0" y="282.0" text-anchor="middle" style="fill:var(--red)">SiLU</text>
-<text class="c-lsub" x="251.0" y="297.0" text-anchor="middle" >added to its input in 4 of the 11</text>
+<text class="c-lsub" x="251.0" y="297.0" text-anchor="middle" >after 10 of the 11, added to the input in 4</text>
 <path class="dash" d="M74.0 310.0H428.0"/>
 <path class="ln " d="M251.0 252.0V268.0" marker-end="url(#m4g)"/>
 <text class="c-name" x="251.0" y="338.0" text-anchor="middle" style="fill:var(--red)">×2 nearest, concat skip</text>
@@ -1314,7 +1316,7 @@ noise = ((h >> 40) / 2**24 * 2 - 1) * sqrt(3)        <span class="c"># uniform o
 <!-- COMPACT:END -->
 
 <footer><div class="in">
-  <span>A student project in progress by Andre Qiu and Ronchen Luo <a href="index.html">The project</a> <a href="presentation.html">Presentation</a></span>
+  <span>A student project in progress by Andre Qiu and Ronchen Luo <a href="index.html">The project</a> <a href="details.html">Details</a> <a href="presentation.html">Presentation</a></span>
   <span><a href="https://github.com/Andqiu1/3DSliceAI">Source code</a> <a href="https://github.com/Andqiu1/3DSliceAI/tree/main/models/universal_height">Model card</a></span>
 </div></footer>
 

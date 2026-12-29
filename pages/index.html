@@ -8,8 +8,8 @@
 <meta property="og:title" content="Infinite Texture Synthesis">
 <meta property="og:description" content="A class project in progress. Small neural networks make a game's textures when they are needed, and work out how things break where they are hit.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261228b">
-<link rel="stylesheet" href="assets/style.css?v=20261228b">
+<link rel="stylesheet" href="assets/tokens.css?v=20261228c">
+<link rel="stylesheet" href="assets/style.css?v=20261228c">
 <script>/* Sections that moved to the Details page: an old link to one of them goes on to it. */
 if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(location.hash)) location.replace("details.html" + location.hash);</script>
 </head>
@@ -34,7 +34,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
     <h1>Small neural networks for game textures and breaking</h1>
     <p class="lede">This is a class project by two students, Andre Qiu and Ronchen Luo. Games store their surfaces as pictures, called textures, and they fake the way things break. We tried to let small neural networks, programs that learn from examples, do both jobs at the moment they are needed, and built a small game around them.</p>
     <figure class="strip">
-      <img src="assets/img/universal_gallery.jpg" width="1792" height="512" alt="Seven materials in two rows: soil, pine, dark rock, marble, chipboard, sand and carved stone. The upper row was generated, the lower row is photographs.">
+      <img src="assets/img/universal_gallery.jpg" width="1792" height="512" alt="Seven materials in two rows: soil, pine, dark rock, marble, wood board, sand and carved stone. The upper row was generated, the lower row is photographs.">
       <figcaption class="rows"><span>Upper row: made by one of our networks</span><span>Lower row: the photographs it learned from</span></figcaption>
     </figure>
 
@@ -48,7 +48,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
       <div>
         <div class="n">Point 2</div>
         <h2>Realistic breaking is too slow</h2>
-        <p>Working out how a wall really cracks takes seconds, so games let it fall into pieces that were cut ahead of time, the same pieces wherever you hit. We trained networks on the slow calculation, and they answer fast enough for a game.</p>
+        <p>Working out how a wall really cracks takes seconds, so games let it fall into pieces that were cut ahead of time, the same pieces wherever you hit. We trained networks on the slow calculation. Those that say where the cracks run answer fast enough for a game. The one that shapes each broken face is still too slow for one.</p>
         <p><a href="#breaking">Read about the breaking</a></p>
       </div>
     </div>
@@ -61,7 +61,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
       <h2>Generated textures</h2>
       <p>A texture is the picture that covers a surface in a game: a wall, a road, a plank. A good one is really three pictures: one for color, one for height, and one that says which way each point of the surface faces, so that light falls on it properly (its normals). A game needs hundreds of them. They are stored as images, and each one is a fixed square. Lay the square again and again along a wall and you can see it repeat.</p>
       <p>We trained a small neural network on photographs of materials, and a game can ship it in place of the pictures. The network can make any piece of a surface that never ends. The same place always looks the same, and no part repeats.</p>
-      <p>Our game uses part of this. Its network is a file of 4 MB and makes 12 of a village's 22 materials. The other 10, the brick and stone walls and the slates, are still laid from five photographs, which come with the game and take 28 MB. For every new village the game makes its textures on the player's own computer, in a minute or two, and every village gets its own. It does not use the endless surface yet: each material is one square that repeats about every two meters. The endless one runs in the demo below.</p>
+      <p>Our game uses part of this. Its network is a file of 4 MB and makes 12 of a village's 22 materials. The other 10, the brick and stone walls and the slates, are still laid from five photographs, which come with the game and take 28 MB. For every new village the game makes its textures on the player's own computer, in a minute or two, and every village gets its own. The game then keeps them on the disk, about 60 MB for a village, so that each village is made only once. On the disk a finished village takes as much room as it would with stored pictures. It does not use the endless surface yet: each material is one square that repeats about every two meters. The endless one runs in the demo below.</p>
     </div>
     <figure class="fig">
       <div class="scale">
@@ -78,7 +78,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
           <p class="say"><b>The network in our game.</b> It makes 12 materials.</p>
         </div>
       </div>
-      <figcaption>The areas of the two squares are drawn to scale by file size, both measured on our own files. The images are 1024 by 1024 pixels, three pictures for each material, saved as PNG. Games compress their images, which narrows the gap. Compressed or not, a stored image is one fixed square, and the network can make as much surface as it is asked for.</figcaption>
+      <figcaption>The areas of the two squares are drawn to scale by file size, both measured on our own files. The images are 1024 by 1024 pixels, three pictures for each material, saved as PNG. The two squares hold different materials: the eight are examples of ours and not the twelve that the game's network makes. With the 28 MB of photographs it still needs, the game takes 32 MB for the 22 materials of a village. Games compress their images, which narrows the gap. Compressed or not, a stored image is one fixed square, and the network can make as much surface as it is asked for.</figcaption>
     </figure>
   </div>
 </section>
@@ -86,7 +86,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
 <section id="universal" class="follows">
   <div class="wrap">
     <h2>Texture demo</h2>
-    <p class="lede">This runs a trained network in your browser. Pick a material and drag the picture. Each square is made at the moment it comes into view, and a square a million steps away costs the same to make as one nearby.</p>
+    <p class="lede">This runs a trained network in your browser. Pick a material and drag the picture. Each square is made at the moment it comes into view, so a new view starts dark and fills in square by square, which can take several seconds. A square a million steps away costs the same to make as one nearby.</p>
 
     <div class="demo" id="uDemo">
       <div id="uGate" class="gate">
@@ -110,11 +110,11 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
               <button type="button" data-umodel="maps" aria-pressed="false">With height</button>
             </div></div>
         </div>
-        <div class="lbl">Material</div>
+        <div class="lbl">Materials of the chosen network</div>
         <div class="texrow" id="uTex" role="group" aria-label="Material"></div>
         <canvas id="uCanvas" tabindex="0" aria-label="An endless texture made by the network. Drag it or use the arrow keys to move."></canvas>
         <div class="controls">
-          <div><div class="lbl">Jump to</div>
+          <div><div class="lbl">Jump to x, in pixels</div>
             <div class="seg" role="group" aria-label="Jump to coordinate">
               <button data-ujump="0,0">0</button>
               <button data-ujump="1000000,-2000">1,000,000</button>
@@ -149,8 +149,8 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
     <div>
       <h2>Breaking learned from a simulation</h2>
       <p>When a wall breaks in most games, it falls into pieces that somebody cut ahead of time. Hit it anywhere, as hard as you like, and the same pieces come off. For a realistic break, a game would have to calculate where the material gives way: along a vein in the stone, with the grain of the wood, through the mortar between the bricks. That calculation takes seconds for a single crack, and a game has a few thousandths of a second.</p>
-      <p>So we ran the slow calculation ahead of time, thousands of times, on simulated stone, wood and walls, and trained small networks on the results. During play a network is told the material, where it was hit and how hard, and says where it breaks. In the game a whole blow is worked out while the tool swings, in mostly 1 to 20 thousandths of a second on a laptop's processor, and the answer is different for every blow.</p>
-      <p>In the block further down, the texture is solid: it has a color at every point inside. A vein on the outside runs on across every broken face.</p>
+      <p>So we ran the slow calculation ahead of time, thousands of times, on simulated stone, wood and walls, and trained small networks on the results. During play a network is told the material, where it was hit and how hard, and says where it breaks. In the game a blow is worked out in the background while the tool swings, and a swing takes two thirds of a second or more. The working out takes mostly 1 to 20 thousandths of a second on a laptop's processor, and the answer is different for every blow.</p>
+      
     </div>
     <div>
       <figure class="fig">
@@ -219,6 +219,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
           <summary>The saw</summary>
           <div class="controls">
             <button class="btn small" id="cSaw" type="button">Saw the biggest piece</button>
+            <span class="small">The three sliders move the cut once it is made.</span>
           </div>
           <div class="sliders">
             <div class="slider"><span class="row"><label class="lbl" for="cTilt">Saw tilt</label><output id="cTiltV" for="cTilt"></output></span>
@@ -231,7 +232,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
         </details>
         <div hidden><!-- cut.js writes into these --><span id="cSize"></span><span id="cGen"></span><span id="cBlockNote"></span></div>
       </div>
-      <p class="note">The block itself was made ahead of time and is downloaded. Where the cracks go is worked out here, anew for every blow. The red ring marks the last blow. In marble and dark rock this page also shapes every broken face, which the game does not do, so a blow takes longer here than in the game. The broken faces of pine take the shape that is stored in the block. What is simulated and what is learned, and where this differs from real broken stone, is under <a href="details.html#block">Details</a>.</p>
+      <p class="note">The block itself was made ahead of time and is downloaded. Its texture is solid, with a color at every point inside, so a vein on the outside runs on across every broken face. Where the cracks go is worked out here, anew for every blow. The red ring marks the last blow. In marble and dark rock this page also shapes every broken face, which the game does not do, so a blow takes longer here than in the game. On a laptop without a separate graphics card it can take several seconds. The 0.19 seconds in the bars above were measured on a graphics card in a data center. The broken faces of pine take the shape that is stored in the block. What is simulated and what is learned, and where this differs from real broken stone, is under <a href="details.html#block">Details</a>.</p>
     </div>
   </div>
 </section>
@@ -270,7 +271,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
         <ol class="steps">
           <li><div><b>A slow simulation runs ahead of time</b><span>A physics calculation works out thousands of blows on simulated stone, wood and walls, with their veins, grain and joints.</span></div></li>
           <li><div><b>Networks learn from it</b><span>One learns where the cracks run for a blow. Another learns the shape of a broken face.</span></div></li>
-          <li><div><b>The game asks the networks</b><span>Each blow gets its own answer. The pieces then fall and pile up by the ordinary physics of Unreal, the software the game is built on.</span></div></li>
+          <li><div><b>The game asks a network at every blow</b><span>Each blow gets its own answer. The game asks only where the cracks run and leaves the shape of the broken faces out. The pieces then fall and pile up by the ordinary physics of Unreal, the software the game is built on.</span></div></li>
         </ol>
       </div>
     </div>
@@ -286,7 +287,7 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
         <h3>Works</h3>
         <ul>
           <li>Pieces of a texture that are made separately fit exactly. A test checks this after every change.</li>
-          <li>The same place gives the same texture every time, even a million steps away.</li>
+          <li>On one computer the same place gives the same texture every time, even a million steps away. On other hardware a color can differ by one step of 255, the most we have measured.</li>
           <li>One network makes many materials. The one in the game makes 12.</li>
           <li>A break depends on the material, on where you hit and on how hard.</li>
           <li>Both run together in a game that can be played on Windows.</li>
@@ -296,10 +297,10 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
         <h3>Not yet</h3>
         <ul>
           <li>Generated textures are softer than photographs. Long shapes, such as a whole plank or a long crack, come out short.</li>
-          <li>Regular patterns are hard. In the game, the brick and stone walls and the slates, 10 of a village's 22 materials, are still laid from five photographs.</li>
+          <li>Regular patterns are hard. The network mostly gets the rows and the spacing of bricks right, but single bricks can run into each other. In the game, the brick and stone walls and the slates, 10 of a village's 22 materials, are still laid from five photographs.</li>
           <li>The game does not use the endless surface yet. Each material there is one square that repeats about every two meters.</li>
           <li>The breaks were learned from a simulation and not from real broken things. Against scans of six real broken rocks, our broken faces were about three times too steep, and we flatten them to match.</li>
-          <li>Where the cracks go has not been compared with real blows.</li>
+          <li>The network for the block finds about three of four cracks of the simulation it learned from, on blows it had not seen. Where the cracks go has not been compared with real blows.</li>
           <li>The current game has only been built and tried on Windows. An earlier version was also built on a Mac.</li>
         </ul>
       </div>

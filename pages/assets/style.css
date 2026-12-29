@@ -178,6 +178,8 @@ details.more[open] > summary{margin-bottom:var(--s-4)}
 .readout .ok{color:var(--accent2)}
 .check{display:inline-flex;align-items:center;gap:var(--s-4);font-size:var(--t-small);color:var(--mute)}
 input[type=checkbox],input[type=range]{accent-color:var(--accent)}
+/* On a phone the buttons and check boxes of the demos are as high as a finger needs. */
+@media(max-width:640px){.seg button,button.btn,.check{min-height:var(--touch)}}
 .note{color:var(--mute);font:var(--t-ui)/var(--lh-text) var(--sans);margin-top:var(--s-7);max-width:var(--measure-note)}
 
 /* the materials with their three maps */

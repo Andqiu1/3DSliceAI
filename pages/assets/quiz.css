@@ -52,6 +52,8 @@ button:focus-visible { outline: var(--bw-3) solid var(--ink); outline-offset: va
 @media (max-width: 520px) { .pair { gap: var(--s-4); } .panel { padding: var(--s-6); } }
 @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 [hidden] { display: none !important; }
+/* The bar keeps its place while it is hidden, so the Start button does not move when the pictures are ready. */
+#qBar[hidden] { display: block !important; visibility: hidden; }
 
 .dur { border: 0; padding: 0; margin: var(--s-2) 0 var(--s-4); display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: center; }
 .dur legend { padding: 0; margin-bottom: var(--s-4); color: var(--mute); font-family: var(--sans); font-size: var(--t-panel); }

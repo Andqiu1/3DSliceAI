@@ -8,8 +8,8 @@
 <meta property="og:title" content="Abandoned Village, the project's game">
 <meta property="og:description" content="A small test game: most of its textures are made by a network, and everything that stands in it can be broken.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261228b">
-<link rel="stylesheet" href="assets/style.css?v=20261228b">
+<link rel="stylesheet" href="assets/tokens.css?v=20261228c">
+<link rel="stylesheet" href="assets/style.css?v=20261228c">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
@@ -30,7 +30,7 @@
 <header class="pagehead">
   <div class="wrap">
     <h1>Abandoned Village, the game we test in</h1>
-    <p class="lede">A small first-person game in which everything that stands can be broken. We built it to see whether <a href="index.html">the project's two ideas</a> hold up together, at the speed a game needs. It is a test bed and not a finished game.</p>
+    <p class="lede">A small first-person game in which everything that stands can be broken. We built it to see whether <a href="index.html">the project's two ideas</a> hold up together, at the speed a game needs. It is a test bed and not a finished game. You can <a href="#get">download a build for Windows</a>.</p>
     <figure class="shot" style="margin-top:var(--s-10)">
       <img src="assets/game/village.jpg" width="1280" height="720" alt="The square of a village in the game: plastered and stone houses with tiled roofs, a well on the cobbles, and a hammer in the player's hand">
       <figcaption>A village in the game. Its plaster, roof tiles, cobbles and wood were made by a neural network.</figcaption>
@@ -46,7 +46,7 @@
         <h3>Textures</h3>
         <p>The game comes with a neural network, a program that learned from examples, in place of most of its textures, the pictures that cover its surfaces. The first time a place is opened, a loading screen shows for a minute or two while the textures of that place are made. They are kept on your disk, about 60 MB for a village and about 110 MB for an office park (the game's other kind of place), so each place does this once.</p>
         <p>One number decides a whole place: its map, its houses, how far each has decayed, and every texture. The same number gives the same place again.</p>
-        <p class="small">The brick and stone walls and the slates, 10 of a village's 22 materials, are the exception. They are still laid from five photographs, because the network is not good enough at regular patterns yet. And each material is one square that repeats on a wall about every two meters: the endless surface, which the <a href="index.html#universal">texture demo on the first page</a> shows, is not in the game yet.</p>
+        <p class="small">The brick and stone walls and the slates, 10 of a village's 22 materials, are the exception. They are still laid from five photographs, because the network gets the rows of a wall right but not yet every single brick and stone. And each material is one square that repeats on a wall about every two meters: the endless surface, which the <a href="index.html#universal">texture demo on the first page</a> shows, is not in the game yet.</p>
       </div>
       <div>
         <h3>Breaking</h3>
@@ -97,14 +97,14 @@
     <div>
       <h3>Keys</h3>
       <div class="tw" style="margin-top:var(--s-4)"><table class="keys">
-        <tr><td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, mouse</td><td>walk and look</td></tr>
+        <tr><td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, mouse, <kbd>Space</kbd></td><td>walk, look and jump</td></tr>
         <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td>hammer, pickaxe, axe, hands</td></tr>
         <tr><td>Left and right button</td><td>a quick blow, a heavy blow</td></tr>
         <tr><td><kbd>F</kbd></td><td>salvage a loose piece into the bank</td></tr>
         <tr><td><kbd>B</kbd></td><td>the bank: make golems</td></tr>
         <tr><td><kbd>5</kbd></td><td>build with what is in the bank</td></tr>
         <tr><td><kbd>G</kbd></td><td>the golems come along, or stay</td></tr>
-        <tr><td><kbd>E</kbd></td><td>the menu: way to play, another place, settings, all keys</td></tr>
+        <tr><td><kbd>Q</kbd> <kbd>X</kbd></td><td>on a wrecking day, at the higher levels: throw a crate of powder, call a boulder</td></tr> <tr><td><kbd>E</kbd></td><td>the menu: way to play, another place, settings, all keys</td></tr>
       </table></div>
     </div>
   </div>
@@ -119,7 +119,7 @@
         <ul>
           <li>The texture network and the breaking run inside Unreal 5.9, the software the game is built on, on a laptop without a separate graphics card.</li>
           <li>A place can be made from one number, textures included, and comes out the same again.</li>
-          <li>A village has 22 materials and an office park adds 18. They fall into seven families that break differently, among them brick, stone, plaster, roof tiles and wood.</li>
+          <li>A village has 22 materials and an office park adds 18, of which a second network makes 17 (the game draws the glass itself). They fall into seven families that break differently, among them brick, stone, plaster, roof tiles and wood.</li>
         </ul>
       </div>
       <div>
