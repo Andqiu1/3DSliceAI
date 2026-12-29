@@ -4,29 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Photo or generated? quiz</title>
-<meta name="description" content="Seven pairs of textures: one is a photo, one was just made on your computer by our network. Which is which?">
+<meta name="description" content="Seven pairs of pictures. In each pair one is a photo and the other was made by our network on your computer.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261228c">
-<link rel="stylesheet" href="assets/style.css?v=20261228c">
-<link rel="stylesheet" href="assets/quiz.css?v=20261228c">
+<link rel="stylesheet" href="assets/tokens.css?v=20261229a">
+<link rel="stylesheet" href="assets/style.css?v=20261229a">
+<link rel="stylesheet" href="assets/quiz.css?v=20261229a">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
 
 <nav aria-label="Pages">
   <div class="wrap">
-    <a class="brand" href="index.html">Infinite Texture Synthesis</a>
-    <a class="l" href="index.html">The project</a>
-    <a class="l" href="game.html">The game</a>
-    <a class="l" href="real.html">Real or game?</a>
-    <a class="l" href="details.html">Details</a>
-    <a class="cta" href="https://github.com/Andqiu1/3DSliceAI">Source</a>
+    <a href="index.html">The project</a>
+    <a href="demos.html">Demos</a>
+    <a href="game.html">The game</a>
+    <a href="real.html">Real or game?</a>
+    <a href="details.html">Details</a>
+    <a href="https://github.com/Andqiu1/3DSliceAI">Source</a>
   </div>
 </nav>
 
 <main class="wrap quiz" id="main">
   <h1>Photo or generated?</h1>
-  <p class="lede" id="intro">Seven pairs, one for each material. In each pair one picture is a piece of the photo our network learned from, and the other was made a moment ago on your computer by the network. Each round counts down 3, 2, 1, flashes the pictures for as long as you choose, and then asks which one was the real photo. The pictures are new every time you play.</p>
+  <p id="intro">There are seven pairs, one for each material. One picture is a piece of the photo that our network learned from, and the other was made by the network a moment ago on your computer. After a countdown you see them for as long as you choose here, and then you say which was the photo.</p>
 
   <!-- loading / start -->
   <section id="qStart" class="panel">
@@ -34,7 +34,7 @@
     <noscript><p class="small">This needs JavaScript, which is switched off in this browser.</p></noscript>
     <div class="bar" id="qBar" hidden><i id="qBarFill"></i></div>
     <fieldset class="dur">
-      <legend>How long is each picture shown?</legend>
+      <legend>Time for each picture</legend>
       <label><input type="radio" name="qDur" value="100"><span>0.1 s</span></label>
       <label><input type="radio" name="qDur" value="200" checked><span>0.2 s</span></label>
       <label><input type="radio" name="qDur" value="500"><span>0.5 s</span></label>
@@ -42,7 +42,7 @@
       <label><input type="radio" name="qDur" value="2000"><span>2 s</span></label>
       <label><input type="radio" name="qDur" value="5000"><span>5 s</span></label>
     </fieldset>
-    <p class="small">Up to 0.5 s the two pictures appear one after the other. From 1 s up they appear together, side by side.</p>
+    <p class="small">Up to 0.5 s you see one picture after the other, and from 1 s on both at once.</p>
     <p><button type="button" class="btn primary" id="qGo" disabled>Start</button></p>
   </section>
 
@@ -60,28 +60,29 @@
     </div>
     <p class="verdict" id="qVerdict" aria-live="polite"></p>
     <p><button type="button" class="btn primary" id="qNext" hidden>Next</button></p>
-    <p class="small">Keys: left arrow for the first (left) picture, right arrow for the second (right), Enter for the next round.</p>
+    <p class="small">Keys: left arrow, right arrow, and Enter for the next round.</p>
   </section>
 
   <!-- results -->
   <section id="qEnd" class="panel" hidden aria-labelledby="qScoreH">
     <h2 id="qScoreH"><span id="qScore"></span></h2>
     <p class="small mono" id="qSetting"></p>
-    <p class="lede" id="qMeaning"></p>
+    <p id="qMeaning"></p>
     <div class="review" id="qReview"></div>
-    <p class="btns"><button type="button" class="btn primary" id="qAgain">Play again with new pictures</button> <a class="btn" href="index.html#universal">Open the texture demo</a></p>
-    <p class="note">Seven rounds is a small sample. Someone guessing at random gets 5 or more right about 1 time in 4, and 6 or more about 1 time in 16. The generated pictures are shown as they come out of the network, at random places, with nothing picked out or touched up, so some are better than others. All seven are materials the network was trained on, and it was not tried here on one that is new to it. This is a game, not a measurement.</p>
+    <p><button type="button" class="btn primary" id="qAgain">Play again</button></p>
+    <p>In the photos, a dark line between two pine boards or a ledge in dark rock can run across the whole picture. The network does not draw such long shapes, because each point it makes depends on an area only 96 pixels wide, and these pictures are 256 pixels wide.</p>
+    <p>The generated pictures come from random places in seven endless textures, which you can also look at in the <a href="demos.html#universal">texture viewer</a>.</p>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project in progress by Andre Qiu and Ronchen Luo.</p>
-    <p>The photographs are CC0. See also <a href="real.html">Real or game?</a> It has no end and no clock, and some of its pictures are walls from the game.</p>
+    <p>Infinite Texture Synthesis, a class project by Andre Qiu and Ronchen Luo. Last updated December 29, 2026.</p>
+    <p>The photos are CC0. <a href="real.html">Real or game?</a> is a longer game of the same kind, without a clock and with walls from our game.</p>
   </div>
 </footer>
 
 <script src="assets/universal.js"></script>
-<script src="assets/quiz.js"></script>
+<script src="assets/quiz.js?v=20261229a"></script>
 </body>
 </html>

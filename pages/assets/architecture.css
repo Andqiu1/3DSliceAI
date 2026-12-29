@@ -17,11 +17,10 @@ a:hover{border-bottom-color:var(--accent)}
 code,.mono{font-family:var(--mono);font-size:.88em}
 code{background:var(--bg2);border:var(--bw) solid var(--line);padding:.08em .38em;border-radius:var(--r-m);color:var(--ink)}
 img,svg{display:block;max-width:100%}
-h1,h2,h3,h4{color:var(--ink);margin:0;font-family:var(--serif);font-weight:var(--w-strong);letter-spacing:-.012em}
+h1,h2,h3,h4{color:var(--ink);margin:0;font-family:var(--sans);font-weight:var(--w-strong);letter-spacing:-.012em}
 p{margin:0 0 var(--s-6)}
 b,strong{color:var(--ink);font-weight:var(--w-strong)}
 sup{font-size:.7em;line-height:0}
-.num{font-variant-numeric:tabular-nums}
 .skip{position:absolute;left:-9999px}
 .skip:focus{left:var(--s-5);top:var(--s-5);z-index:50;background:var(--bg);padding:var(--s-4) var(--s-5);border:var(--bw) solid var(--line)}
 
@@ -39,18 +38,7 @@ sup{font-size:.7em;line-height:0}
 /* hero */
 .hero{position:relative;border-bottom:var(--bw) solid var(--line);overflow:hidden}
 .hero .in{position:relative;max-width:var(--maxw-wide);margin:0 auto;padding:var(--s-13) var(--pad) var(--s-11)}
-.eyebrow{font:var(--w-strong) var(--t-ui) var(--sans);color:var(--faint);margin-bottom:var(--s-7)}
-.eyebrow code{font-size:inherit;background:none;border:0;padding:0;color:inherit}
-.hero h1{font-size:var(--t-h1-page);line-height:var(--lh-head);letter-spacing:-.02em;margin-bottom:var(--s-8)}
-.hero .lede{font-family:var(--serif);font-size:var(--t-lede);color:var(--mute);max-width:var(--measure-short);line-height:var(--lh-ui);margin-bottom:var(--s-9)}
-.spec{display:grid;grid-template-columns:repeat(6,1fr);border:var(--bw) solid var(--line);border-radius:var(--r-m);background:var(--bg2);overflow:hidden}
-.spec div{padding:var(--s-7) var(--s-7) var(--s-6);border-right:var(--bw) solid var(--line)}
-.spec div:last-child{border-right:0}
-.spec b{display:block;font:var(--w-strong) var(--t-stat)/var(--lh-head) var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--ink)}
-.spec b small{font-size:.5em;color:var(--mute);font-weight:var(--w-strong);letter-spacing:0;margin-left:var(--s-2)}
-.spec span{display:block;font-size:var(--t-tiny);line-height:var(--lh-ui);color:var(--mute);margin-top:var(--s-3)}
-@media(max-width:1000px){.spec{grid-template-columns:repeat(3,1fr)}.spec div:nth-child(3){border-right:0}.spec div:nth-child(-n+3){border-bottom:var(--bw) solid var(--line)}}
-@media(max-width:560px){.spec{grid-template-columns:repeat(2,1fr)}.spec div{border-right:var(--bw) solid var(--line)!important;border-bottom:var(--bw) solid var(--line)}.spec div:nth-child(2n){border-right:0!important}.spec div:nth-last-child(-n+2){border-bottom:0}}
+.hero h1{font-size:var(--t-h1);line-height:var(--lh-head);letter-spacing:-.02em;margin-bottom:var(--s-8)}
 .legend{display:flex;flex-wrap:wrap;gap:var(--s-4) var(--s-7);margin-top:var(--s-8);font:var(--t-micro) var(--sans);color:var(--mute)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:var(--r-s);margin-right:var(--s-4);vertical-align:-1px}
 
@@ -77,16 +65,14 @@ main{min-width:0}
 section{padding:var(--s-12) 0;border-top:var(--bw) solid var(--line)}
 section:first-of-type{border-top:0;padding-top:var(--s-11)}
 section>:last-child{margin-bottom:0}
-.sn{font:var(--w-strong) var(--t-ui) var(--sans);color:var(--faint);margin-bottom:var(--s-5)}
 h2{font-size:var(--t-h2);line-height:var(--lh-head);margin-bottom:var(--s-6);max-width:760px}
 h3{font-size:var(--t-h3);letter-spacing:0;margin:var(--s-9) 0 var(--s-5)}
-/* Running text is in the serif at the body size and stops at the measure, as on the other pages. Cards, tables,
-   captions, notes and the two tools stay in the sans. */
-.lead{font-family:var(--serif);font-size:var(--t-body);color:var(--ink);max-width:var(--measure);line-height:var(--lh-text)}
-main section>p:not(.small),ul.t{font-family:var(--serif);font-size:var(--t-body);max-width:var(--measure)}
+/* Running text has the body size and stops at the measure, as on the other pages. */
+.lead{font-family:var(--sans);font-size:var(--t-body);color:var(--ink);max-width:var(--measure);line-height:var(--lh-text)}
+main section>p:not(.small),ul.t{font-family:var(--sans);font-size:var(--t-body);max-width:var(--measure)}
 .muted{color:var(--mute)}
 .small{font-size:var(--t-small);color:var(--mute);max-width:var(--measure-note)}
-/* a note under a table, a code block, an equation, a row of cards or a figure */
+/* a note under a table, a code block, an equation, two columns or a figure */
 .tw+.small,pre+.small,.eq+.small,.cols+.small,figure+.small{margin-top:var(--s-5)}
 ul.t{margin:0 0 var(--s-6);padding-left:var(--s-7)}
 ul.t li{margin:var(--s-3) 0;color:var(--ink)}
@@ -126,7 +112,6 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 td.n{font-family:var(--mono);font-size:var(--t-tiny)}
 td.k{font-weight:var(--w-strong);color:var(--ink);white-space:nowrap}
 td code{white-space:nowrap}
-tr.hl td{background:var(--warn-soft)}
 tr.sub td{background:var(--bg2);color:var(--mute);font-size:var(--t-tiny)}
 tr.tot td{background:var(--bg2);color:var(--ink);font-weight:var(--w-strong);border-top:var(--bw) solid var(--line-strong)}
 tbody tr[data-b]{cursor:default}
@@ -144,24 +129,13 @@ pre .c{color:var(--faint)} pre .k{color:var(--accent)} pre .v{color:var(--warn)}
 .eq{margin:var(--s-8) 0 0;padding:var(--s-6) var(--s-7);border:var(--bw) solid var(--line);border-radius:var(--r-m);background:var(--bg2);font:var(--t-ui)/var(--lh-text) var(--mono);color:var(--ink);overflow-x:auto;white-space:nowrap}
 .eq .c{color:var(--faint)}
 
-/* two-up cards */
+/* two columns */
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:var(--s-6);margin-top:var(--s-8)}
-.cols.three{grid-template-columns:repeat(3,1fr)}
-@media(max-width:860px){.cols,.cols.three{grid-template-columns:1fr}}
+@media(max-width:860px){.cols{grid-template-columns:1fr}}
 /* four pictures in a row inside a figure, two by two on a phone */
 .cols.four{grid-template-columns:repeat(4,1fr);gap:var(--s-5);margin-top:0}
 @media(max-width:700px){.cols.four{grid-template-columns:repeat(2,1fr)}}
-.card{background:var(--card);border:var(--bw) solid var(--line);border-radius:var(--r-m);padding:var(--s-7) var(--s-8)}
-.card h3{margin:0 0 var(--s-2);font-family:var(--sans);font-size:var(--t-list);font-weight:var(--w-heavy)}
 /* A tag is gray. Where it names one of the five parts of the legend, the page gives it that part's color. */
-.card .tag{font:var(--w-strong) var(--t-micro) var(--sans);color:var(--faint);margin-bottom:var(--s-5);display:block}
-.card p,.card li{font-size:var(--t-ui)}
-.card ul{margin:var(--s-4) 0 0;padding-left:var(--s-7)}
-.card dl{margin:var(--s-5) 0 0;display:grid;grid-template-columns:auto 1fr;gap:var(--s-3) var(--s-6);font-size:var(--t-small)}
-.card dt{color:var(--faint);font-family:var(--sans);font-size:var(--t-micro);padding-top:var(--s-1)}
-.card dd{margin:0;color:var(--ink)}
-/* Where three cards stand side by side each is narrow, so a value goes under its name and takes the card's width. */
-@media(min-width:861px){.cols.three .card dl{grid-template-columns:1fr;gap:0}.cols.three .card dt{margin-top:var(--s-4)}}
 
 /* widgets */
 .widget{margin-top:var(--s-8);border:var(--bw) solid var(--line);border-radius:var(--r-m);background:var(--bg2);overflow:hidden}
@@ -241,9 +215,8 @@ p code,li code,figcaption code{white-space:normal;overflow-wrap:anywhere}
 body[data-mode="compact"] .nbtn{display:inline-block}
 body[data-mode="regular"] #compact,body:not([data-mode]) #compact{display:none}
 body[data-mode="compact"] #regular{display:none}
-body[data-mode="compact"] .mosaic,body[data-mode="compact"] .hero .spec{display:none}
+body[data-mode="compact"] .mosaic{display:none}
 body[data-mode="compact"] .hero .in{padding-top:var(--s-11);padding-bottom:var(--s-9)}
-body[data-mode="compact"] .hero .lede{margin-bottom:var(--s-8)}
 @media(max-width:720px){.bar .in{gap:var(--s-4)}.seg button{padding:var(--s-3) var(--s-4)}}
 
 /* compact view */

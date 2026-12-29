@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Demos: Infinite Texture Synthesis</title>
+<meta name="description" content="The texture networks and the breakable block of the project, with all their settings, running in the browser.">
+<meta property="og:title" content="Demos: Infinite Texture Synthesis">
+<meta property="og:description" content="The texture networks and the breakable block of the project, with all their settings, running in the browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/tokens.css?v=20261229a">
+<link rel="stylesheet" href="assets/style.css?v=20261229a">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+
+<nav aria-label="Pages">
+  <div class="wrap">
+    <a href="index.html">The project</a>
+    <a href="demos.html" aria-current="page">Demos</a>
+    <a href="game.html">The game</a>
+    <a href="real.html">Real or game?</a>
+    <a href="details.html">Details</a>
+    <a href="https://github.com/Andqiu1/3DSliceAI">Source</a>
+  </div>
+</nav>
+
+<main id="main">
+
+<header class="pagehead">
+  <div class="wrap">
+    <h1>Demos</h1>
+    <p>Two of our texture networks, and the breakable block we made before the <a href="index.html#breaking">brick wall</a>. They run on your graphics card through WebGL2, which most desktop browsers and recent phones have.</p>
+  </div>
+</header>
+
+<section id="universal">
+  <div class="wrap">
+    <h2>Texture viewer</h2>
+    <p>Pick a material and drag the picture. The network fills it in square by square as you move, and makes each square without looking at the ones next to it. If two of them didn't match you would see a seam, so turn on the square borders to know where to look. A square a million pixels away takes just as long to make as one nearby.</p>
+    <div class="demo" id="uDemo">
+      <div id="uGate" class="gate">
+        <p>The color network is a 2.8&nbsp;MB download. The one with height is another 6.6&nbsp;MB and only loads if you pick it.</p>
+        <noscript><p class="small">This demo needs JavaScript.</p></noscript>
+        <button class="btn primary" id="uLoad">Load the network</button>
+        <p class="small" id="uErr" role="alert"></p>
+      </div>
+      <div id="uApp" hidden>
+        <div class="controls">
+          <div><div class="lbl">Show</div>
+            <div class="seg" role="group" aria-label="What to show">
+              <button type="button" data-uview="color" aria-pressed="true">Color</button>
+              <button type="button" data-uview="height" aria-pressed="false">Height</button>
+              <button type="button" data-uview="normal" aria-pressed="false">Normals</button>
+              <button type="button" data-uview="lit" aria-pressed="false">Lit</button>
+            </div></div>
+          <div><div class="lbl">Network</div>
+            <div class="seg" role="group" aria-label="Network">
+              <button type="button" data-umodel="color" aria-pressed="true">Color only</button>
+              <button type="button" data-umodel="maps" aria-pressed="false">With height</button>
+            </div></div>
+        </div>
+        <div class="lbl">Material</div>
+        <div class="texrow" id="uTex" role="group" aria-label="Material"></div>
+        <canvas id="uCanvas" tabindex="0" aria-label="An endless texture made by the network. Drag it or use the arrow keys to move."></canvas>
+        <div class="controls">
+          <div><div class="lbl">Jump sideways, in pixels</div>
+            <div class="seg" role="group" aria-label="Jump to coordinate">
+              <button data-ujump="0,0">0</button>
+              <button data-ujump="1000000,-2000">1,000,000</button>
+              <button data-ujump="1099511627776,77">1,099,511,627,776</button>
+              <button data-ujump="-987654321,123456">−987,654,321</button>
+            </div></div>
+        </div>
+        <div class="controls">
+          <label class="check"><input type="checkbox" id="uAuto"> Auto-scroll</label>
+          <label class="check"><input type="checkbox" id="uGrid"> Show square borders</label>
+          <button class="btn small" id="uSeed">New random pattern</button>
+          <span class="small" id="uModelNote" aria-live="polite"></span>
+        </div>
+        <div class="readout">
+          <div><div class="lbl">Position</div><div class="v">x <span id="uX">0</span>, y <span id="uY">0</span></div></div>
+          <div><div class="lbl">Squares made, time for the last one</div><div class="v"><span id="uTiles">0</span>, <span id="uLast">–</span></div></div>
+          <div><div class="lbl">Graphics card</div><div class="v fine" id="uGpu">–</div></div>
+        </div>
+        <div class="controls">
+          <button class="btn small" id="uVerify">Check the seams</button>
+          <span class="small" id="uVerifyOut" aria-live="polite">Makes the same area once in one piece and once in six pieces, and compares them.</span>
+        </div>
+        <div hidden><!-- universal-ui.js writes into these --><span id="uParams"></span><span id="uShared"></span><span id="uRf"></span><span id="uNoise"></span><span id="uStep"></span><span id="uStepNote"></span><span id="uMs"></span><span id="uMsNote"></span></div>
+      </div>
+    </div>
+    <p>Height, Normals and Lit switch to the newer network, which knows different materials, so the row of materials changes too. Normals show which way each point of the surface faces, and Lit uses them to shade it under a lamp that follows your pointer. Materials marked (new) weren't among the 135 it was trained on. It makes them from a single photo, and they often come out too flat. The <a href="details.html#guarantees">details page</a> explains how the squares match without looking at each other.</p>
+  </div>
+</section>
+
+<section id="cut">
+  <div class="wrap">
+    <h2>Breakable block</h2>
+    <p>Click the block to hit it, and drag to turn it. You can hit the pieces too, or knock chips off them with the chisel. The block has a color at every point, inside and out, so a vein on the outside continues across the break.</p>
+    <div class="demo" id="cDemo">
+      <div id="cGate" class="gate">
+        <p>Each block is a 2 to 3&nbsp;MB download, plus 5&nbsp;MB for the two networks.</p>
+        <noscript><p class="small">This demo needs JavaScript.</p></noscript>
+        <button class="btn primary" id="cLoad">Load a block</button>
+        <p class="small" id="cErr" role="alert"></p>
+      </div>
+      <div id="cApp" hidden>
+        <div class="controls">
+          <div><div class="lbl">Material</div>
+            <div class="seg" id="cBlocks" role="group" aria-label="Material"></div></div>
+          <div><div class="lbl">What a click does</div>
+            <div class="seg" role="group" aria-label="What a click does">
+              <button type="button" data-ctool="hit" aria-pressed="true">Hit</button>
+              <button type="button" data-ctool="chisel" aria-pressed="false">Chisel</button>
+              <button type="button" data-ctool="pick" aria-pressed="false">Pick a piece</button>
+            </div></div>
+          <div><div class="lbl">Show</div>
+            <div class="seg" role="group" aria-label="What to show">
+              <button type="button" data-cview="0" aria-pressed="true">Lit</button>
+              <button type="button" data-cview="1" aria-pressed="false">Color</button>
+              <button type="button" data-cview="2" aria-pressed="false">Height</button>
+              <button type="button" data-cview="3" aria-pressed="false">Normals</button>
+            </div></div>
+        </div>
+        <canvas id="cCanvas" tabindex="0" aria-label="A block of stone or wood. Click it to hit it at that point or to pick a piece, or press Enter to do that in the middle of the view. Press Delete to delete the picked piece. Drag or use the arrow keys to turn it."></canvas>
+        <p class="small" id="cStatus" aria-live="polite"></p>
+        <div class="controls">
+          <button class="btn small" id="cUndo" type="button">Undo</button>
+          <button class="btn small" id="cClose" type="button">Close or open the gaps</button>
+          <button class="btn small" id="cReset" type="button">Start over</button>
+          <span><span class="lbl">Picked piece</span>
+            <button class="btn small" id="cZoom" type="button" disabled style="margin-left:var(--s-3)">Zoom in on it</button>
+            <button class="btn small" id="cDelete" type="button" disabled>Delete it</button></span>
+        </div>
+        <p class="small" id="cCutInfo" aria-live="polite"></p>
+        <div class="sliders two">
+          <div class="slider"><span class="row"><label class="lbl" for="cPower">Hammer force</label><output id="cPowerV" for="cPower"></output></span>
+            <input type="range" id="cPower" min="0.4" max="2" step="0.1" value="1.5"></div>
+          <div class="slider"><span class="row"><label class="lbl" for="cOpen">Gap between pieces</label><output id="cOpenV" for="cOpen"></output></span>
+            <input type="range" id="cOpen" min="0" max="100" step="1" value="60"></div>
+        </div>
+        <details class="more">
+          <summary>The saw</summary>
+          <div class="controls">
+            <button class="btn small" id="cSaw" type="button">Saw the biggest piece</button>
+            <span class="small">The three sliders move the cut once it is made.</span>
+          </div>
+          <div class="sliders">
+            <div class="slider"><span class="row"><label class="lbl" for="cTilt">Saw tilt</label><output id="cTiltV" for="cTilt"></output></span>
+              <input type="range" id="cTilt" min="-75" max="75" step="1" value="0"></div>
+            <div class="slider"><span class="row"><label class="lbl" for="cTurn">Saw turn</label><output id="cTurnV" for="cTurn"></output></span>
+              <input type="range" id="cTurn" min="-90" max="90" step="1" value="0"></div>
+            <div class="slider"><span class="row"><label class="lbl" for="cPos">Saw position</label><output id="cPosV" for="cPos"></output></span>
+              <input type="range" id="cPos" min="-100" max="100" step="1" value="0"></div>
+          </div>
+        </details>
+        <div hidden><!-- cut.js writes into these --><span id="cSize"></span><span id="cGen"></span><span id="cBlockNote"></span></div>
+      </div>
+    </div>
+    <p>One network predicts where the cracks go. For marble and dark rock a second one predicts the shape of each broken surface, and your browser has to work that out for every piece, so one hit can take ten seconds or more on a laptop without a separate graphics card. Pine uses a shape that was saved with the block. The cracks always go straight through, because <a href="details.html#block">the simulation behind them</a> was two-dimensional, and when a crack forks only one branch is drawn.</p>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Infinite Texture Synthesis, a class project by Andre Qiu and Ronchen Luo. Last updated December 29, 2026.</p>
+  </div>
+</footer>
+
+<script src="assets/universal.js?v=20261223"></script>
+<script src="assets/universal-ui.js?v=20261229a"></script>
+<script src="assets/fracture.js?v=20261221p"></script>
+<script src="assets/cracks.js?v=20261220"></script>
+<script src="assets/cut.js?v=20261229a"></script>
+</body>
+</html>

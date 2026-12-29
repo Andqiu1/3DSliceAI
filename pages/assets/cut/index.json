@@ -2,7 +2,7 @@
  "blocks": [
   {
    "name": "marble",
-   "label": "Marble cliff",
+   "label": "Marble",
    "size": [
     224,
     160,
@@ -56,7 +56,7 @@
   },
   {
    "name": "pine",
-   "label": "Coated pine",
+   "label": "Pine",
    "size": [
     224,
     160,

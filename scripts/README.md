@@ -63,6 +63,8 @@ They stay in one folder because several import each other and the tests and Unre
 | `export_block.py` | Generate a block of a trained solid texture for the cutting demo on the page |
 | `export_fracture_web.py` | Export the fracture network for the page's cutting demo (pages/assets/fracture.js) |
 | `export_cracks_web.py` | Export the crack network for the page's cutting demo (pages/assets/cracks.js) |
+| `make_figures_web.py` | The pictures of the texture figures on the first page (pages/assets/figures.js) |
+| `make_wall_web.py` | The brick wall on the first page and the network that breaks it (pages/assets/wall.js) |
 | `make_real_or_game.py` | What the "Real or game?" page needs |
 | `make_slide_images.py` | Render the example images used in pages/slides.html from a shared model checkpoint |
 | `make_talk_images.py` | Render the pictures used in pages/presentation.html from a shared model checkpoint |

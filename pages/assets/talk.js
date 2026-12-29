@@ -47,7 +47,7 @@
   addEventListener("hashchange", () => show((parseInt(location.hash.slice(1), 10) || 1) - 1));
 
   /* ---- the pan demo: squares of 128 pixels, each generated on its own when it comes into view ---- */
-  const T = 128, NAMES = { soil: "Soil", pine: "Pine", dark_rock: "Dark rock", marble: "Marble", osb: "Wood board", desert_sand: "Sand", carved_layer_stack: "Carved stone" };
+  const T = 128, NAMES = { soil: "Soil", pine: "Pine", dark_rock: "Dark rock", marble: "Marble", osb: "Strand board", desert_sand: "Sand", carved_layer_stack: "Carved stone" };
   const canvas = $("tCanvas"), ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
   const token = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();   // the colors are the page's, from tokens.css
   const GROUND = token("--bg2"), GRID = token("--card");

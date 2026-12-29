@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Infinite textures and breakable blocks</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261228c">
-<link rel="stylesheet" href="assets/talk.css?v=20261228c">
+<link rel="stylesheet" href="assets/tokens.css?v=20261229a">
+<link rel="stylesheet" href="assets/talk.css?v=20261229a">
 <!-- without scripts the slides stand one under another, as in print. The buttons and the two demo slides, which need a script, are left out -->
 <noscript><style>html,body{overflow:auto;height:auto}#stage{position:static;transform:none;margin:0 auto;height:auto}.slide{position:relative;height:720px;visibility:visible}#nav,#panSlide,#cutSlide{display:none}</style></noscript>
 </head>
@@ -18,37 +18,37 @@
   <h1 style="margin-top:calc(var(--s-13) + var(--s-10))">Infinite textures<br>and breakable blocks</h1>
   <p class="small">Andre Qiu and Ronchen Luo</p>
   <figure style="position:absolute;left:0;right:0;bottom:0">
-    <img src="assets/talk/strip.jpg" alt="Seven generated materials side by side: soil, pine, dark rock, marble, wood board, sand and carved stone">
+    <img src="assets/talk/strip.jpg" alt="Seven generated materials side by side: soil, pine, dark rock, marble, strand board, sand and carved stone">
   </figure>
   <aside class="notes">
-    <p><b>30 seconds.</b> Our project makes textures with a small neural network. You can ask for any part of a surface and it makes that part on the spot, and it never repeats. Then we used the same idea for the inside of a block and for how the block breaks.</p>
-    <p>The strip at the bottom is seven materials. None of them are photos. One network made all seven.</p>
-    <p>It's still in progress. Some parts work and some don't, and we'll say which.</p>
+    <p><b>30 seconds.</b> Our project makes textures, the pictures of a surface that games put on things, with a small neural network. You can ask for any part of a surface and the network makes that part, without repeating. Later we used the same idea for the inside of a block, and trained two more networks on how the block breaks.</p>
+    <p>The strip at the bottom shows seven materials, all made by one network.</p>
+    <p>It's still in progress.</p>
   </aside>
 </section>
 
 <!-- 2 -->
 <section class="slide">
-  <h2>A repeated photo repeats</h2>
+  <h2>Repeating a photo</h2>
   <div class="cols" style="gap:var(--s-10)">
     <figure style="width:520px;flex:none"><img src="assets/talk/tiled_desert_sand.jpg" alt="Sand made by repeating one photo"></figure>
     <figure style="width:520px;flex:none"><img src="assets/talk/ours_desert_sand.jpg" alt="Sand made by our network"></figure>
   </div>
   <ul class="ticks points" style="margin-top:var(--s-9)">
-    <li>Repeating a photo is cheap, but you see the pattern</li>
-    <li>Ours never repeats, but the big ridges come out short</li>
+    <li>The dark ridges in the photo come back in every copy</li>
+    <li>Our sand does not repeat, but its long ridges come out short</li>
   </ul>
   <aside class="notes">
-    <p><b>1 minute.</b> Left is one photo of sand, repeated. That's what most games do because it's cheap. Look for the dark ridge: you'll see it again and again.</p>
-    <p>Right is our network over the same area. Nothing repeats. But the long ridges in the photo come out short in ours. We come back to that on the problems slide.</p>
-    <p>The other options are storing one huge picture for every surface, which takes gigabytes, or procedural noise, which is cheap but doesn't look like a real material.</p>
+    <p><b>1 minute.</b> Left is one photo of sand, repeated, which games often do because it's cheap. Point at one dark ridge and then at its copies.</p>
+    <p>Right is our network over an area of the same size. It doesn't repeat, but the long ridges in the photo come out short. We come back to that on the problems slide.</p>
+    <p>The other options are one huge picture for every surface, which takes gigabytes, or a pattern computed from a formula (procedural noise), which is cheap but doesn't look like one particular material.</p>
     <p><b>If asked why not use a bigger photo:</b> that's the gigabyte option, and it still repeats in the end.</p>
   </aside>
 </section>
 
 <!-- 3 -->
 <section class="slide">
-  <h2>A network turns noise into a texture</h2>
+  <h2>How the texture is made</h2>
   <div class="flow" style="margin-top:var(--s-3)">
     <div class="node"><div class="box code" style="width:250px;height:230px;align-items:flex-start;padding:0 var(--s-8);font-size:var(--k-small)">x = 1,000,000<br>y = 1,000,000<br>seed</div></div>
     <svg class="arrow" viewBox="0 0 44 24" aria-hidden="true"><path d="M2 12h36m-9-9 9 9-9 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -59,21 +59,21 @@
     <div class="node"><img src="assets/talk/noise_out.jpg" alt="Generated marble" style="width:230px"></div>
   </div>
   <ul class="ticks points" style="margin-top:var(--s-12)">
-    <li>The same place always gets the same random numbers, so nothing is stored</li>
-    <li>A 1024 &times; 1024 square takes 0.09 s on an H100 GPU, at 0 or at a million</li>
+    <li>The same place always gets the same random numbers, so no picture is stored</li>
+    <li>A square a million pixels away takes as long to make as one at 0</li>
   </ul>
   <aside class="notes">
-    <p><b>1.5 minutes. This is the main idea, so go slowly.</b> Start on the left. We take the x and y of a spot and a seed, and turn them into random numbers with a hash. The same spot always gets the same numbers, so there's no picture to store.</p>
-    <p>Then a small network, 1.4 million weights, turns those numbers into color. The noise picture and the marble picture are the same spot, before and after.</p>
+    <p><b>1.5 minutes. Go slowly here.</b> Start on the left. We take the x and y of a spot and a seed, and turn them into random numbers with a hash, a fixed calculation. The same spot always gets the same numbers, so there's no picture to store.</p>
+    <p>Then a small network, 1.4 million weights, turns those numbers into color. The noise picture and the marble picture show the same spot.</p>
     <p>The noise comes at a fine level plus coarser cells of 16, 64 and 256 pixels, so the network gets hints about big shapes without looking far.</p>
-    <p>Because it's all just a function of position, it costs the same at 0 or at a million, and you get the same answer every time. We use 64-bit integers for the coordinates, so even 2 to the 40 is exact.</p>
-    <p>The 0.09 s is on the rented H100. In the browser demo a 128 pixel square takes about 100 ms on a laptop.</p>
+    <p>Everything is computed from the position, so a square at a million costs the same as one at 0, and you get the same answer every time. The coordinates are 64-bit integers, so even 2 to the 40 is exact.</p>
+    <p>In the browser demo a 128 pixel square takes about 100 ms on an Apple GPU. The newer network makes color, height and normals for a 1024 by 1024 square in 0.53 s on an Apple M6 GPU.</p>
   </aside>
 </section>
 
 <!-- 4 -->
 <section class="slide">
-  <h2>Squares made separately agree</h2>
+  <h2>Overlapping squares</h2>
   <div class="cols mid" style="gap:var(--s-12)">
     <figure style="width:520px;flex:none"><img src="assets/talk/seam.jpg" alt="Two overlapping squares of marble, one outlined in blue and one in red"></figure>
     <div style="flex:1">
@@ -82,26 +82,26 @@
     </div>
   </div>
   <aside class="notes">
-    <p><b>1.5 minutes.</b> This is what makes it useful. We made the blue square and the red square separately, then compared the part where they overlap. Not one pixel is different.</p>
-    <p>How: each output pixel only depends on a patch of noise 96 pixels wide around it. So we make each square with a border of 48 pixels on every side, run the network and cut the border off. We don't use padding, because it makes up values at the edge, and we don't use layers that look at the whole picture.</p>
-    <p>We check this on every code change. You'll see it again in the demo with the &ldquo;Check seams&rdquo; button.</p>
-    <p><b>If asked whether it's the same on every GPU:</b> not bit for bit. The noise is exact because it's integers, but floating point can round a little differently on another card. We round the output to 8 bits, which hides almost all of it.</p>
+    <p><b>1.5 minutes.</b> We made the blue square and the red square separately, then compared the part where they overlap. No pixel is different.</p>
+    <p>Each output pixel depends only on a patch of noise 96 pixels wide around it. So we make each square with a border of 48 pixels on every side, run the network and cut the border off. Padding would make up values at the edge, so we left it out, along with any layer that looks at the whole picture.</p>
+    <p>Our tests check this too, and you'll see it in the demo with the &ldquo;Check seams&rdquo; button.</p>
+    <p><b>If asked whether it's the same on every GPU:</b> no. The noise is exact because it's integers, but another card can round the network's sums a little differently, so a color value can be off by one step out of 255.</p>
   </aside>
 </section>
 
 <!-- 5 -->
 <section class="slide">
-  <h2 style="margin-bottom:var(--s-7)">One network makes seven materials</h2>
+  <h2 style="margin-bottom:var(--s-7)">Seven materials</h2>
   <figure><img src="assets/img/universal_gallery.jpg" alt="Top row generated, bottom row photos, for seven materials" style="border-radius:var(--r-m);border:var(--bw) solid var(--line)"></figure>
   <ul class="ticks points" style="margin-top:var(--s-9)">
-    <li>All seven come from the same network</li>
-    <li>Each material is just 64 numbers</li>
+    <li>One network makes all seven</li>
+    <li>A material is a list of 64 numbers</li>
   </ul>
   <aside class="notes">
-    <p><b>1 minute.</b> Top row is ours, bottom row is the photo each one learned from. From left: soil, pine, dark rock, marble, wood board, sand and carved stone. They aren't copies. It learned the grain, the cracks and the color, and makes new patches.</p>
-    <p>All seven use the same weights. A material is just a list of 64 numbers that steers every layer.</p>
-    <p>So a new material only needs a new list of 64 numbers, not a new network. A newer model gets those numbers from a photo, which is coming up after the demo.</p>
-    <p>What's missing: this network only makes color. And crack sizes vary a bit less than in the photos.</p>
+    <p><b>1 minute.</b> Top row is ours, bottom row is the photo each one learned from. From left: soil, pine, dark rock, marble, strand board, sand and carved stone. The network learned the grain, the cracks and the color from them and makes new patches, so the two rows don't match spot for spot.</p>
+    <p>All seven use the same weights. A material is a list of 64 numbers that steers every layer.</p>
+    <p>So a new material needs only a new list of numbers. A newer model reads that list from a photo, which comes up after the demo.</p>
+    <p>This network only makes color, and its crack sizes vary a bit less than in the photos.</p>
   </aside>
 </section>
 
@@ -116,10 +116,10 @@
     <button type="button" id="tCheck">Check seams</button>
     <label><input type="checkbox" id="tGrid"> show the squares</label>
   </div>
-  <p id="tInfo" class="small" style="margin:var(--s-4) 0 0" aria-live="polite">Drag the picture. It's being made on this computer.</p>
+  <p id="tInfo" class="small" style="margin:var(--s-4) 0 0" aria-live="polite">Drag the picture to move over it.</p>
   <aside class="notes">
     <p><b>2 minutes. Open this slide before the talk so the model is already loaded.</b> Everything here is being made live on this laptop, one 128 pixel square at a time.</p>
-    <p><b>Run:</b> (1) Drag around and tick &ldquo;show the squares&rdquo; so people see it's built from separate squares. (2) Click &ldquo;Go to 1,000,000&rdquo; and then &ldquo;Go to 2 to the 40&rdquo;. Same look, same speed, nothing made ahead of time. (3) Click &ldquo;Check seams&rdquo;. It makes one area in one go and again as six separate pieces, and counts the pixels that differ. It should say 0. (4) Switch materials.</p>
+    <p><b>Run:</b> (1) Drag around and tick &ldquo;show the squares&rdquo; so people see it's built from separate squares. (2) Click &ldquo;Go to 1,000,000&rdquo; and then &ldquo;Go to 2 to the 40&rdquo;. The look and the speed stay the same, because each square is made only when it comes into view. (3) Click &ldquo;Check seams&rdquo;. It makes one area in one go and again as six separate pieces, and counts the pixels that differ. It should say 0. (4) Switch materials.</p>
     <p>Point at the time per square. It doesn't change with distance.</p>
     <p><b>If it fails:</b> the browser may not support WebGL2. Say so and move on. Chrome is the safest.</p>
   </aside>
@@ -135,34 +135,34 @@
     <figure style="width:269px;flex:none"><img src="assets/img/maps_brick_lit.jpg" alt="The wall lit from one side"></figure>
   </div>
   <ul class="ticks points" style="margin-top:var(--s-11)">
-    <li>A newer network takes a photo it never saw and makes all three maps</li>
-    <li>The relief is often too soft, about half as steep as real</li>
+    <li>A newer network makes color, height and normals from a photo it never saw</li>
+    <li>On new photos the relief is too flat, with slopes of 10 degrees instead of 16</li>
   </ul>
   <aside class="notes">
     <p><b>1 minute.</b> From left: color, height, normals, and the color lit from one side. This brick wall was held out of training. The network only got one color photo of it.</p>
-    <p>Height is what a game needs to make bumps real. We never predict normals: we compute them from the height, so the two can't disagree, and squares still join exactly.</p>
+    <p>A game can use the height to raise real bumps. Normals say which way each point of the surface faces. We compute them from the height, so the two can't disagree, and squares still join exactly.</p>
     <p>It was trained on 135 textures, and it reads brick and tile spacing from the photo.</p>
-    <p>What's wrong: on new photos the normals are about half as steep as the real ones, the relief is sometimes upside down, and sharp fabric like denim comes out blotchy. These pictures were made ahead of time. To show it live, open the project page, load the viewer and pick Normals or Lit.</p>
+    <p>On new photos the surface typically leans 10 degrees where the real one leans 16, the relief is sometimes upside down, and sharp fabric like denim comes out blotchy. These pictures were made ahead of time. To show it live, open the demos page, press &ldquo;Load the network&rdquo; and pick Normals or Lit.</p>
   </aside>
 </section>
 
 <!-- 7 -->
 <section class="slide">
-  <h2>Cut a block open and the inside is new</h2>
+  <h2>Inside a block</h2>
   <div class="cols mid" style="gap:var(--s-11)">
     <figure style="width:620px;flex:none"><img src="assets/talk/cut.jpg" alt="A marble block sawn in two, showing the inside"></figure>
     <div style="flex:1">
       <ul class="ticks points">
-    <li>A second network fills the whole block in 3D</li>
-    <li>It only saw flat photos: we train it on slices</li>
+    <li>A 3D network makes the whole block, inside and outside</li>
+    <li>We trained it by comparing its slices with flat photos</li>
   </ul>
     </div>
   </div>
   <aside class="notes">
-    <p><b>1.5 minutes. This is where the second half starts.</b> Same idea, one dimension up. We hash x, y, z and a seed, run a 3D network, and get a color at every point inside the block. A cut is just a slice through it.</p>
-    <p>We don't have 3D photos of marble, only flat ones. So during training we make a small block, cut flat slices out of it, and train until each slice looks like the photo. It never sees 3D data.</p>
+    <p><b>1.5 minutes. The second half starts here.</b> We use the same idea in 3D. We hash x, y, z and a seed, run a 3D network, and get a color at every point inside the block. A cut is a slice through it.</p>
+    <p>We only have flat photos of marble, so during training we make a small block, cut flat slices out of it, and compare them with the photo.</p>
     <p>This network also makes the outside of the block. So a vein on the outside carries on around the edges and into every cut, and two cuts that cross agree where they meet.</p>
-    <p>There was no photo of the end of a pine board, so we made one from the board's colors and drew the rings ourselves. Say that it's a stand-in.</p>
+    <p>There was no photo of the end of a pine board, so we built one from the board's colors and added the rings. Say that it's a stand-in.</p>
   </aside>
 </section>
 
@@ -175,16 +175,16 @@
     <figure style="flex:1"><img src="assets/talk/break_net.jpg" alt="The same break predicted by the network"></figure>
   </div>
   <ul class="ticks points" style="margin-top:var(--s-9)">
-    <li>Cracks follow dark veins and the edges of grains</li>
-    <li>Our solver takes 3 s, the network copies it in 0.2 s</li>
+    <li>In our model, dark veins and the edges of grains are weak</li>
+    <li>On an H100 graphics card, our solver takes 3.2 s and the network 0.19 s</li>
   </ul>
   <aside class="notes">
     <p><b>1.5 minutes.</b> A saw makes a flat cut, but a hammer breaks stone along a rough surface. We want that surface to follow the weak parts of the stone.</p>
-    <p>Left is what the network gets: how weak the stone is around the break. Dark is weak. It comes from the colors, since dark veins are weak, plus random grains whose edges are weak too.</p>
-    <p>Middle is our solver. It finds the easiest surface through the stone, but it takes about 3 seconds per face on the H100, too slow for a browser. Right is the network we trained on 48 of those solved breaks. Same face, 0.2 seconds on the same H100, and it also runs in the browser.</p>
-    <p>This is a piece of stone the network never saw. They look almost the same: on four new pieces it was 1.8 pixels off on average, where the breaks themselves have a standard deviation of 7.7.</p>
+    <p>Left is what the network gets: how weak the stone is around the break. Dark is weak. We take that from the colors, with dark veins weak, and add random grains whose edges are weak too. The break mostly follows the grains, and the veins move it only a little.</p>
+    <p>Middle is our solver. It finds the easiest surface through the stone, but it takes about 3 seconds per face on the H100, a data-center graphics card that we rented, and that is too slow to run at every hit. Right is the network we trained on 48 of those solved breaks. It takes 0.2 seconds for the same face on the same H100, and it also runs in the browser.</p>
+    <p>This is a piece of stone the network never saw. On four new pieces it was 1.8 pixels off the solver on average, where the breaks themselves have a standard deviation of 7.7.</p>
     <p>Both are drawn at a third of their height. The problems slide explains why.</p>
-    <p><b>Careful:</b> this compares the network with our own solver, not with real broken stone.</p>
+    <p><b>Careful:</b> this compares the network with our own solver. The comparison with real stone is on the problems slide.</p>
   </aside>
 </section>
 
@@ -195,18 +195,18 @@
     <figure style="width:640px;flex:none"><img src="assets/talk/cracks.jpg" alt="Four hammer hits seen from above. Top row: the cracks in the simulation. Bottom row: the cracks our network drew."></figure>
     <div style="flex:1">
       <ul class="ticks points">
-    <li>We simulated 10,000 hits and trained a network on them</li>
-    <li>It finds 78% of the cracks. Our old rule found 42%</li>
+    <li>We simulated about 10,000 hits and trained a network on them</li>
+    <li>It finds 78% of the simulated cracks, and the rule we wrote first found 42%</li>
   </ul>
     </div>
   </div>
   <aside class="notes">
     <p><b>1 minute.</b> The last slide was the shape of one crack. This one is how many cracks a hit makes and which way they go.</p>
-    <p>Our first try was a rule we wrote: cracks go where the stone is darkest. Now we simulate the hit. Waves go out from the hammer, and the stone cracks where it's pulled too hard. Nobody tells it how many cracks to make.</p>
-    <p>The simulation takes seconds on the H100, so we trained a small network (half a million weights) on about 10,000 hits: 8,300 with the hammer, the rest with the chisel. That runs in the browser.</p>
-    <p>The picture is four hits from above. Top row is the simulation, bottom row is our network. It doesn't find every crack. On the far left it missed the long one to the left edge, and on the far right the one to the right edge and a fork.</p>
+    <p>At first we wrote a rule that sent the cracks where the stone is darkest. Then we simulated the hit instead. Waves go out from the hammer, and the stone cracks where it's pulled too hard, so the number of cracks comes out of the simulation.</p>
+    <p>The simulation takes thousands of small time steps, so we trained a small network (half a million weights) on about 10,000 simulated hits, 8,300 with the hammer and the rest with the chisel. The network runs in the browser.</p>
+    <p>The picture is four hits from above. Top row is the simulation, bottom row is our network. On the far left our network missed the long crack to the left edge. In the third block it missed a thin one to the right edge, and on the far right one to the right edge and a fork.</p>
     <p>Numbers are on 768 hits it hadn't seen, half of them at a slant. A crack counts as found if ours is within 15 degrees. 78% found, against 42% for the old rule. It also gets right whether the block breaks or holds 96% of the time (old rule: 77%).</p>
-    <p><b>If asked if this is real physics:</b> the simulation is, but it's flat. It squashes the block along the direction of the hit. We haven't checked it against real hits.</p>
+    <p><b>If asked if this is real physics:</b> the simulation uses a known method for fracture (a phase field), but it's flat. It squashes the block along the direction of the hit. We haven't checked it against real hits.</p>
   </aside>
 </section>
 
@@ -236,7 +236,7 @@
   <aside class="notes">
     <p><b>2 minutes.</b> The block loads when this slide comes up. The block itself was made ahead of time. The hits are worked out live in the browser: one network picks where the cracks go and another shapes the broken faces.</p>
     <p><b>Run:</b> (1) On marble, drag to turn the block, then click to hit it. The cracks start where you click and spread. The hammer goes in the direction you're looking, so press Undo, turn the block and hit the same spot: it breaks differently. From a flat angle the hammer slips. (2) Drag &ldquo;Open&rdquo; to pull the pieces apart and look at the broken faces. (3) Press &ldquo;Pick a piece&rdquo;, click one, then &ldquo;Zoom in on it&rdquo;. Hit it more, pick what breaks off and delete it, like chiseling. (4) Press &ldquo;Saw it instead&rdquo; and move the saw sliders, for a flat cut to compare. (5) Switch to dark rock. Wood uses an older break method.</p>
-    <p>Point out that the veins on the outside carry on into the broken faces. A light tap in the middle can also hold, which is right.</p>
+    <p>Point out that the veins on the outside carry on into the broken faces. A light tap in the middle can leave the block whole.</p>
     <p><b>If it fails:</b> press &ldquo;Start over&rdquo;, or move on.</p>
   </aside>
 </section>
@@ -245,10 +245,10 @@
 <section class="slide">
   <h2>Problems we ran into</h2>
   <aside class="notes">
-    <p><b>1.5 minutes. Don't skip this one.</b></p>
-    <p><b>Long cracks come out short.</b> From far away, the marble photo has long cracks across it. Ours is an even scatter of short ones. The network only sees about 96 pixels at a time, so it can't learn anything longer. Coarser noise helped a bit, but it isn't solved. Same with the sand ridges.</p>
-    <p><b>Too rough.</b> We compared our broken faces with 3D scans of six real broken rocks. Ours were about 3 times too steep, so now we flatten them to a third of their height. That's a number we measured, not something the network learned, and every stone gets the same one. There was no marble scan, so limestone was the closest.</p>
-    <p><b>If there's time, a third one:</b> we scored breaks by how much energy they take. One version beat the solver by 20% but looked like sandpaper. It had found tiny zigzags our formula couldn't see. We fixed the formula and retrained. A good number isn't the same as a good result, so we look at the pictures too.</p>
+    <p><b>1.5 minutes.</b></p>
+    <p><b>Long cracks come out short.</b> From far away, the marble photo has long cracks across it. Ours is an even scatter of short ones. Each pixel depends on a patch of noise only 96 pixels wide, so the network has no way to keep a crack going for much longer than that. Coarser noise helped a bit, but it isn't solved. The sand ridges have the same problem.</p>
+    <p><b>Too rough.</b> We compared our broken faces with 3D scans of six real broken rocks. Ours were about 3 times too steep, so now we flatten them to a third of their height. We measured that factor from the scans, and every stone gets the same one. There was no marble scan, so limestone was the closest.</p>
+    <p><b>If there's time, a third one:</b> we scored breaks by how much energy they take. One version beat the solver by 20% but looked like sandpaper, because it had found tiny zigzags our formula couldn't see. We fixed the formula and trained the network again.</p>
   </aside>
 </section>
 
@@ -260,16 +260,16 @@
     <figure style="width:461px;flex:none"><img src="assets/slides/cut_marble.jpg" alt="A marble block hit with a hammer and broken into four pieces"></figure>
   </div>
   <ul class="ticks points" style="margin-top:var(--s-9)">
-    <li>Endless surfaces: the 2D texture network</li>
-    <li>Breakable blocks: a 3D network for the color, two more for cracks and breaks</li>
+    <li>The 2D texture network makes the endless surfaces</li>
+    <li>A 3D network colors the blocks, and two more make the cracks and breaks</li>
   </ul>
   <aside class="notes">
     <p><b>1 minute. This answers &ldquo;is this one project or two?&rdquo;</b></p>
-    <p><b>Surfaces:</b> the 2D texture network is my partner&rsquo;s model. It makes the surfaces: the endless ground in the first demo, and what a game would put on terrain, roads and cliffs. One network for all seven materials.</p>
+    <p><b>Surfaces:</b> the 2D texture network makes the endless ground in the first demo, and what a game would put on terrain, roads and cliffs. One network makes all seven materials.</p>
     <p><b>Blocks:</b> the color of the block, outside and inside, comes from one 3D network per material. A vein on the outside carries on around the edges and into the cracks. Before, the outside came from the 2D network, one picture per face, and veins stopped at every edge.</p>
     <p>Where the cracks go comes from the crack network, and the shape of a break from the fracture network. They have their own weights.</p>
-    <p>What they share is the idea: every value is worked out from hashed noise around that point, so any piece can be made on its own and the pieces line up.</p>
-    <p>Height: the newer 2D model makes height and normals for surfaces. The live viewer on the project page runs both.</p>
+    <p>The 2D and the 3D texture networks share one idea. Every value is worked out from hashed noise around that point, so any piece can be made on its own and the pieces line up.</p>
+    <p>Height: the newer 2D model makes height and normals for surfaces. The live viewer on the demos page runs both.</p>
   </aside>
 </section>
 
@@ -277,21 +277,21 @@
 <section class="slide">
   <h2>Where we are</h2>
   <ul class="ticks points big">
-    <li>Working: seams, height maps, cutting and breaking in the browser and in Unreal</li>
+    <li>Working: squares that join exactly, height maps, breaking in the browser and in Unreal</li>
     <li>Not yet: long cracks, sharp relief on new photos, our height maps on an Unreal landscape</li>
   </ul>
   <aside class="notes">
     <p><b>1 minute.</b></p>
     <p>Working: squares line up exactly, checked out to 2 to the 40. Seven materials in one color network, and a newer one with height and normals. Cutting and breaking marble and dark rock, in the browser and as a plugin in Unreal. Wood still uses an older break method.</p>
-    <p>Partly: a material from a new photo. Brick and tile carry over well. Fine detail often doesn't.</p>
+    <p>Partly: a material from a new photo. The spacing of brick and tile carries over, but fine detail often doesn't.</p>
     <p>Not yet: long cracks and ridges, and our height maps on an Unreal landscape.</p>
-    <p><b>If asked about Unreal:</b> we have plugins that run the breaking demo and an endless ground inside it. Shaping a landscape with our height maps is the next step, and we haven't done it.</p>
+    <p><b>If asked about Unreal:</b> we have plugins that run the breaking demo and an endless ground inside it. We haven't shaped a landscape with our height maps yet.</p>
   </aside>
 </section>
 
 <!-- games -->
 <section class="slide">
-  <h2>In games, and in Unreal Engine</h2>
+  <h2>Use in games</h2>
   <div class="flow" style="margin-top:var(--s-3)">
     <div class="node"><div class="box net" style="width:230px;height:200px"><strong>Our network</strong></div></div>
     <svg class="arrow" viewBox="0 0 44 24" aria-hidden="true"><path d="M2 12h36m-9-9 9 9-9 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -300,15 +300,15 @@
     <div class="node"><div class="box" style="width:230px;height:200px"><strong>Unreal Engine</strong></div></div>
   </div>
   <ul class="ticks points" style="margin-top:var(--s-12)">
-    <li>Games could get ground that never repeats, and rocks you can break open</li>
-    <li>Unreal: breaking and ground from our squares already run there</li>
+    <li>A game could use this for ground that does not repeat and rocks that break</li>
+    <li>The breaking and the endless ground already run in Unreal Engine</li>
   </ul>
   <aside class="notes">
-    <p><b>1 minute.</b> Who would use this: games. Open-world games cover huge areas of ground, roads and cliffs with a few small textures, and you can see them repeat. Our network is about 6 MB and makes any part of the ground when it's needed. It never repeats, and the same seed always gives the same world, so a game can load the world in pieces in any order and the pieces still line up.</p>
-    <p>Breaking: in most games a rock or a wall that breaks was split into pieces ahead of time, and the inside is a plain texture. In ours the inside is made ahead of time too, but it matches the outside, and where it cracks and the shape of the break are worked out when you hit it.</p>
-    <p>Unreal, done so far: a plugin runs the breaking demo in a level, with pieces that fall. A second plugin runs the texture network inside Unreal with its Neural Network Engine, so squares of ground are made around the camera as it moves. Training stays in PyTorch.</p>
-    <p>Next: make squares in Python and save them as pictures (color, height and normals), which the newer model can now do. Put them on a landscape. The height map moves the surface in and out with Nanite tessellation, so the bumps are real shape, not just lighting. Nanite tessellation has had bugs on landscapes in some versions, so we test it first and keep a version that only uses normal maps.</p>
-    <p>How we'll know it worked: a landscape in Unreal with real bumps and no visible edges between squares.</p>
+    <p><b>1 minute.</b> Open-world games cover huge areas of ground, roads and cliffs with a few small textures, and you can see them repeat. Our color network is about 6 MB and makes any part of the ground when it's needed. The ground doesn't repeat, and the same seed always gives the same world, so a game can load the world in pieces in any order and the pieces still line up.</p>
+    <p>Unreal's own tool splits a rock or a wall into pieces ahead of time, in the editor, and gives the new faces a separate material. In ours the inside is made ahead of time too, but it matches the outside, and where it cracks and the shape of the break are worked out when you hit it.</p>
+    <p>In Unreal, one plugin runs the breaking demo in a level, with pieces that fall. A second plugin runs the texture network inside Unreal with its Neural Network Engine, so squares of ground are made around the camera as it moves. Training stays in PyTorch.</p>
+    <p>Next: make squares in Python and save them as pictures (color, height and normals), which the newer model can now do, and put them on a landscape. The height map then moves the surface in and out through Nanite tessellation, so the ground itself has the bumps. Nanite tessellation has had bugs on landscapes in some versions, so we test it first and keep a version that only uses normal maps.</p>
+    <p>We'll count it as done when a landscape in Unreal has real bumps and no visible edges between squares.</p>
   </aside>
 </section>
 
@@ -318,14 +318,14 @@
   <p class="small" style="position:absolute;left:var(--k-edge);right:var(--k-edge);bottom:58px;margin:0">Photos: CC0, from Poly Haven and ambientCG. Rock scans: Kristofer Marsch, TU Berlin (<a href="https://doi.org/10.14279/depositonce-9592.3">CC BY 4.0</a>).</p>
   <aside class="notes">
     <p><b>Leave this slide up for questions.</b> Below is everything about the networks, to look things up while answering.</p>
-    <p><b>What all of them share.</b> Every value is worked out from random numbers made by hashing the position (x, y, and z for 3D) with a seed. Each network only looks at a fixed area around the point, so any piece can be made on its own and the pieces line up exactly. Same seed, same result, every time.</p>
-    <p><b>1. Texture network (2D, the first demo).</b> Makes the color of a surface for seven materials: soil, pine, dark rock, marble, wood board, sand and carved stone. 1.42 million weights, a 5.7 MB file. Input: hashed noise at a fine level plus coarser cells of 16, 64 and 256 pixels, and a list of 64 numbers that picks the material. Each pixel depends on a patch of noise 96 pixels wide. No padding, no normalization, no attention. Trained for 8,500 steps on random patches against random crops of the seven photos, scored with a sliced Wasserstein distance on the colors and on VGG features. No matched pairs. Speed: 0.09 s for 1024 by 1024 on the H100, about 100 ms per 128 pixel square in the browser. Seam check: 0 pixels differ. Missing: color only (see 5 for height), long cracks and ridges come out short.</p>
-    <p><b>2. 3D network (the inside, and now the outside too).</b> One per material: marble, dark rock and pine. 0.96 million weights each. Same design in 3D: hashed noise from x, y, z and the seed, 3D convolutions, each point depends on a block of noise 56 voxels wide. Never sees 3D data: trained for 5,000 steps by cutting flat slices out of what it makes and comparing them with the photo (color, VGG features and normals). For stone, the height of a slice is trained to match a simulated break. Pine end grain was trained on an end-grain face we built from the board's colors. The demo loads a block of 224 by 160 by 160 made ahead of time. The outside faces and every cut are slices of that one block, so veins carry on around edges and into cracks.</p>
-    <p><b>3. Fracture network (shape of a break, marble and dark rock).</b> 1.88 million weights. Input: a slab 32 deep around the break showing how weak the stone is: dark veins from the colors are weak, plus hashed grains at three sizes with weak edges, smooth flaws, and the point that was hit. Output: the height of the break at every pixel. Trained for 12,000 steps on 48 breaks from our solver, plus a term for the energy the break costs. After it predicts, 50 small steps lower that energy a little more. On 4 slabs it never saw: 1.8 pixels from the solver on average, measured at full height, where the breaks have a standard deviation of 7.7. Speed: 0.2 s for a 256 by 256 face on the H100, those 50 steps included, against 3 s for the solver. Runs in the browser. The solver finds the least-energy surface through the slab. Its breaks were about 3 times steeper than 3D scans of six real broken rocks, so we draw every break at a third of its height. Wood still uses an older break method.</p>
-    <p><b>4. Crack network (how many cracks and where).</b> 0.49 million weights. Input: a map around the hit, 64 distances by 128 directions, with how weak the stone is (from the colors), the outline of the piece, the direction of the grain in wood, and how hard the hit was. A slanted hit is read along the hammer's path, so the cracks go in the way the hammer went. Output: the chance of a crack at each place. We then trace the cracks from the hit to the edge. Trained for 12,000 steps on 8,302 simulated hits, some at a slant, then 12,000 more with 1,920 chisel hits added (a hit just inside a face, where a crack that comes back out takes a chip off). The simulation is phase-field fracture: waves go out from the hammer and the stone cracks where it is pulled too hard. It is flat, it squashes the block along the hit, and takes seconds per hit on the H100. On 768 new hits, half slanted: 78% of the simulation's cracks found within 15 degrees, 72% of its own cracks match one in the simulation, crack count right 60% of the time, break or hold right 96% of the time, median angle error 4 degrees. On 384 new chisel hits: 78% found, 89% of its own match one, median angle error 2 degrees. The old darkest-direction rule: 42%, 33%, 35% and 77%, 17 degrees.</p>
-    <p><b>5. Newer 2D texture model with height (in the project page viewer).</b> A generator of 3.29 million weights and an encoder of 2.2 million on top of the public VGG-19. The encoder turns any color photo into the texture code. The generator outputs color and height, and normals are computed from the height. Extra inputs: brick and plank lattices whose spacing is read from the photo, and fine noise for detail. Trained on 135 textures for 9,000 steps in 2.6 hours on the H100, with 16 held out. On those 16: height beats using brightness as height on 15, the relief is the right way up in 6 of 9 clear cases, spacing is found on 9 of 10 strong directions, and normals are about half as steep as real. 0.53 s for all three maps at 1024 by 1024 on an Apple M6.</p>
-    <p><b>Where each runs in the demos.</b> Texture network, fracture network and crack network: live in the browser. 3D network: ahead of time, and the page slices the stored block. Newer texture model: live in the project page viewer; its encoder runs in Python only. Training was on a rented H100.</p>
-    <p><b>Likely questions.</b> <b>Why not a bigger photo, or a procedural tool?</b> A bigger photo takes gigabytes and still repeats. Procedural noise is cheap but doesn&rsquo;t look like a specific real material. <b>Is the break physically correct?</b> No. It&rsquo;s a believable surface that follows weak veins, flattened to match real scans, and the crack simulation is flat and not checked against real hits. <b>Is it the same every time?</b> Yes for the noise, since it&rsquo;s integers. The output is rounded to 8 bits, but it isn&rsquo;t guaranteed to match bit for bit on a different GPU. <b>Can I try it?</b> Yes, both demos run in the browser: andqiu1.github.io/3DSliceAI/pages/presentation.html. The code is at github.com/Andqiu1/3DSliceAI.</p>
+    <p><b>What the texture networks share (1, 2 and 5).</b> Every value is worked out from random numbers made by hashing the position (x, y, and z for 3D) with a seed. Each network only looks at a fixed area around the point, so any piece can be made on its own and the pieces line up exactly. On one machine the same seed gives the same result every time.</p>
+    <p><b>1. Texture network (2D, the first demo).</b> Makes the color of a surface for seven materials: soil, pine, dark rock, marble, strand board, sand and carved stone. 1.42 million weights, a 5.7 MB file. Input: hashed noise at a fine level plus coarser cells of 16, 64 and 256 pixels, and a list of 64 numbers that picks the material. Each pixel depends on a patch of noise 96 pixels wide. No padding, no normalization, no attention. Trained for 8,500 steps on random patches against random crops of the seven photos, scored with a sliced Wasserstein distance on the colors and on VGG features. No matched pairs. Speed: about 100 ms per 128 pixel square in the browser, on an Apple GPU. Seam check: 0 pixels differ. Missing: color only (see 5 for height), long cracks and ridges come out short.</p>
+    <p><b>2. 3D network (the inside and the outside of a block).</b> One per material: marble, dark rock and pine. 0.96 million weights each. Same design in 3D: hashed noise from x, y, z and the seed, 3D convolutions, each point depends on a block of noise 56 voxels wide. Never sees 3D data: trained for 5,000 steps by cutting flat slices out of what it makes and comparing them with the photo (color, VGG features and normals). For stone, the height of a slice is trained to match a simulated break. Pine end grain was trained on an end-grain face we built from the board's colors. The demo loads a block of 224 by 160 by 160 made ahead of time. The outside faces and every cut are slices of that one block, so veins carry on around edges and into cracks.</p>
+    <p><b>3. Fracture network (shape of a break, marble and dark rock).</b> 1.88 million weights. Input: a slab 32 deep around the break showing how weak the stone is: dark veins from the colors are weak, plus hashed grains at three sizes with weak edges, smooth flaws, and the point that was hit. Output: the height of the break at every pixel. Trained for 12,000 steps on 48 breaks from our solver, plus a term for the energy the break costs. After it predicts, 50 small steps lower that energy a little more. On 4 slabs it never saw: 1.8 pixels from the solver on average, measured at full height, where the breaks have a standard deviation of 7.7. Speed: 0.2 s for a 256 by 256 face on the H100, those 50 steps included, against 3 s for the solver. Runs in the browser. The solver finds the least-energy surface through the slab. Its breaks were about 3 times steeper than 3D scans of six real broken rocks, so we draw every break in stone at a third of its height. Wood still uses an older break method.</p>
+    <p><b>4. Crack network (how many cracks and where).</b> 0.49 million weights. Input: a map around the hit, 64 distances by 128 directions, with how weak the stone is (from the colors), the outline of the piece, the direction of the grain in wood, and how hard the hit was. A slanted hit is read along the hammer's path, so the cracks go in the way the hammer went. Output: the chance of a crack at each place. We then trace the cracks from the hit to the edge. Trained for 12,000 steps on 8,302 simulated hits, some at a slant, then again with 1,920 chisel hits added (a hit just inside a face, where a crack that comes back out takes a chip off). The simulation is phase-field fracture: waves go out from the hammer and the stone cracks where it is pulled too hard. It is flat, it squashes the block along the hit, and it takes thousands of small time steps. On 768 new hits, half slanted: 78% of the simulation's cracks found within 15 degrees, 72% of its own cracks match one in the simulation, crack count right 60% of the time, break or hold right 96% of the time, median angle error 4 degrees. On 384 new chisel hits: 78% found, 89% of its own match one, median angle error 2 degrees. The old darkest-direction rule: 42%, 33%, 35% and 77%, 17 degrees.</p>
+    <p><b>5. Newer 2D texture model with height (in the viewer on the demos page).</b> A generator of 3.29 million weights and an encoder of 2.2 million on top of the public VGG-19. The encoder turns any color photo into the texture code. The generator outputs color and height, and normals are computed from the height. Extra inputs: brick and plank lattices whose spacing is read from the photo, and fine noise for detail. Trained on 135 textures for 9,000 steps in 2.6 hours on the H100, with 16 held out. On those 16: height beats using brightness as height on 15, the relief is the right way up in 6 of 9 clear cases, spacing is found on 9 of 10 strong directions, and normals lean 9.8 degrees where the real ones lean 15.8 (medians). 0.53 s for all three maps at 1024 by 1024 on an Apple M6.</p>
+    <p><b>Where each runs in the demos.</b> Texture network, fracture network and crack network: live in the browser. 3D network: ahead of time, and the page slices the stored block. Newer texture model: live in the viewer on the demos page. Its encoder runs in Python only. Training was on a rented H100.</p>
+    <p><b>Likely questions.</b> <b>Why not a bigger photo, or a procedural tool?</b> A bigger photo takes gigabytes and still repeats. Procedural noise is cheap but doesn&rsquo;t look like one particular material. <b>Is the break physically correct?</b> No. The broken face follows weak spots in the stone and is flattened to match real scans on average. The crack simulation is flat, and we haven&rsquo;t checked it against real hits. <b>Is it the same every time?</b> Yes for the noise, since it&rsquo;s integers. The output is rounded to 8 bits, but it isn&rsquo;t guaranteed to match bit for bit on a different GPU. <b>Can I try it?</b> Yes, both demos run in the browser: andqiu1.github.io/3DSliceAI/pages/presentation.html. The code is at github.com/Andqiu1/3DSliceAI.</p>
   </aside>
 </section>
 
@@ -335,7 +335,7 @@
 <script src="assets/universal.js?v=20261223"></script>
 <script src="assets/fracture.js?v=20261221p"></script>
 <script src="assets/cracks.js?v=20261220"></script>
-<script src="assets/cut.js?v=20261221p"></script>
-<script src="assets/talk.js?v=20261224"></script>
+<script src="assets/cut.js?v=20261229a"></script>
+<script src="assets/talk.js?v=20261229a"></script>
 </body>
 </html>

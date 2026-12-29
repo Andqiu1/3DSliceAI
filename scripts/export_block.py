@@ -54,8 +54,8 @@ from texsynth.normals import angle_between, decode_normals, fit_normal_strength,
 from texsynth.objects import FaceSource, new_object
 from texsynth.solid import load_solid, solid_block
 
-LABELS = {"soil": "Soil", "pine": "Coated pine", "dark_rock": "Dark rock", "marble": "Marble cliff", "osb": "OSB",
-          "desert_sand": "Desert sand", "carved_layer_stack": "Carved layers", "trail": "Trail"}
+LABELS = {"soil": "Soil", "pine": "Pine", "dark_rock": "Dark rock", "marble": "Marble", "osb": "Strand board",
+          "desert_sand": "Sand", "carved_layer_stack": "Carved stone", "trail": "Trail"}
 MAX_ATLAS = 4096                 # widest image every WebGL2 device is sure to accept
 
 

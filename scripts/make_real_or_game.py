@@ -51,7 +51,7 @@ PAIRS = {
 LIVE = [("brick", "model_village", "random_bricks_thick", POLY + "random_bricks_thick", None, False), ("clay roof tiles", "model_village", "clay_roof_tiles_02", POLY + "clay_roof_tiles_02", None, False),
         ("cobblestones", "model_village", "cobblestone_floor_08", POLY + "cobblestone_floor_08", None, True), ("rock", "model_village", "dark_rock", "assets/dark_rock", None, True),
         ("soil", "model_village", "soil", "assets/soil", None, True), ("trail", "model_village", "trail", "assets/trail", None, True), ("pine", "model_village", "pine", "assets/pine", None, False),
-        ("marble", "model_height", "marble", "assets/marble", 7, True), ("wood board", "model_height", "osb", "assets/osb", 4, True)]
+        ("marble", "model_height", "marble", "assets/marble", 7, True), ("strand board", "model_height", "osb", "assets/osb", 4, True)]
 VIEW, FAR = 82.0, 210.0                                                          # degrees across and centimetres to the wall, in -VillageFaces
 
 def load(name):

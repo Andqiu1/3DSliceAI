@@ -1113,7 +1113,7 @@ void main() {
     const made = (tool) => ops.filter((k) => k.tool === tool).length, blows = made("hammer"), cuts = made("saw"), gone = made("delete"), chips = made("chip");
     const left = alive().length;
     const many = (n, word) => n + " " + word + (n === 1 ? "" : "s");
-    $("cCutInfo").textContent = ops.length ? [blows && many(blows, "blow"), chips && many(chips, "chip"), cuts && many(cuts, "saw cut"), gone && many(gone, "piece") + " deleted"].filter(Boolean).join(", ") + ", " + many(left, "piece") + " left" : "The block is whole";
+    $("cCutInfo").textContent = ops.length ? [blows && many(blows, "hit"), chips && many(chips, "chip"), cuts && many(cuts, "saw cut"), gone && many(gone, "piece") + " deleted"].filter(Boolean).join(", ") + ", " + many(left, "piece") + " left" : "The block is whole";
     document.querySelectorAll("[data-ctool]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.ctool === st.tool); b.disabled = b.dataset.ctool === "pick" && left < 2; });
     canvas.style.cursor = st.tool === "pick" ? "pointer" : "";
     const alone = picked >= 0 && focus && focus.size === 1;

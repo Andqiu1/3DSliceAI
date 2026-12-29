@@ -10,9 +10,9 @@ body { position: relative; }
 .slide { position: absolute; inset: 0; padding: var(--s-11) var(--k-edge) 0; font-size: var(--k-body); line-height: var(--lh-snug); visibility: hidden; background: var(--bg); overflow: hidden; }
 .slide.on { visibility: visible; }
 
-/* headings: in the serif and at the weight of the headings of the site's pages */
-h1 { font-family: var(--serif); font-size: var(--k-hero); line-height: var(--lh-head); margin: 0; font-weight: var(--w-strong); letter-spacing: -0.025em; }
-h2 { font-family: var(--serif); font-size: var(--k-title); line-height: var(--lh-head); margin: 0 0 var(--s-8); font-weight: var(--w-strong); letter-spacing: -0.02em; }
+/* headings: at the weight of the headings of the site's pages */
+h1 { font-family: var(--sans); font-size: var(--k-hero); line-height: var(--lh-head); margin: 0; font-weight: var(--w-strong); letter-spacing: -0.025em; }
+h2 { font-family: var(--sans); font-size: var(--k-title); line-height: var(--lh-head); margin: 0 0 var(--s-8); font-weight: var(--w-strong); letter-spacing: -0.02em; }
 p { margin: 0 0 var(--s-6); }
 a { color: var(--accent); }
 .small { font-size: var(--k-note); line-height: var(--lh-ui); color: var(--mute); }

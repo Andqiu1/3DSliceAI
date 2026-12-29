@@ -70,39 +70,12 @@
 
   function fmt(n) { return Math.round(n).toLocaleString("en-US"); }
 
-  /* ---------- hero: slow drift over a far-away region ---------- */
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const hero = document.getElementById("heroCanvas");
-  if (hero) {
-    const W = 360, H = 200, ctx = hero.getContext("2d");
-    hero.width = W; hero.height = H;
-    const ticker = document.getElementById("ticker");
-    let x = 1000000, shown = null;
-    const draw = () => {
-      if (Math.floor(x) === shown) return;                 // the picture only changes with a whole pixel
-      shown = Math.floor(x);
-      const img = new ImageData(genRegion(shown, 4096, W, H, 7), W, H);
-      ctx.putImageData(img, 0, 0);
-      if (ticker) ticker.textContent = "x = " + fmt(x) + "  ·  y = 4,096  ·  seed 7";
-    };
-    draw();
-    if (!reduce) {
-      let last = 0, onScreen = true;                       // nothing is generated while the strip is scrolled away
-      new IntersectionObserver((en) => { onScreen = en[0].isIntersecting; }).observe(hero);
-      const loop = (now) => {
-        if (document.hidden || !onScreen || now - last < 50) return requestAnimationFrame(loop);
-        x += Math.min(100, now - (last || now)) * 0.012; last = now; draw(); requestAnimationFrame(loop);
-      };
-      requestAnimationFrame(loop);
-    }
-  }
-
   /* ---------- concept demo ---------- */
   const cv = document.getElementById("demoCanvas");
   if (cv) {
     const W = 640, H = 360, ctx = cv.getContext("2d");
     cv.width = W; cv.height = H;
-    const S = { mode: "infinite", x: 0, y: 0, seed: 7, grid: true };
+    const S = { mode: "chunked", x: 0, y: 0, seed: 7, grid: true };
     const $ = (id) => document.getElementById(id);
     let anim = 0;
 
@@ -246,12 +219,12 @@
   const gcv = document.getElementById("galCanvas");
   if (gcv) {
     const MATS = [
-      ["soil", "Soil"], ["marble", "Marble cliff"], ["osb", "OSB"], ["pine", "Coated pine"],
-      ["trail", "Rocky trail"], ["dark_rock", "Dark rock"], ["desert_sand", "Desert sand"], ["carved_layer_stack", "Carved layer stack"],
+      ["soil", "Soil"], ["marble", "Marble"], ["osb", "Strand board"], ["pine", "Pine"],
+      ["trail", "Rocky trail"], ["dark_rock", "Dark rock"], ["desert_sand", "Sand"], ["carved_layer_stack", "Carved stone"],
     ];
     const N = 512, ctx = gcv.getContext("2d", { willReadFrequently: true });
     gcv.width = N; gcv.height = N;
-    const st = { mat: "soil", view: "lit", lx: 0.35, ly: -0.45, auto: true };
+    const st = { mat: "soil", view: "lit", lx: 0.35, ly: -0.45 };
     const cache = {};
     const load = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
     const px = (img) => { const c = document.createElement("canvas"); c.width = c.height = N; const x = c.getContext("2d"); x.drawImage(img, 0, 0, N, N); return x.getImageData(0, 0, N, N).data; };
@@ -318,15 +291,9 @@
     }));
     const move = (e) => {
       const r = gcv.getBoundingClientRect();
-      st.lx = ((e.clientX - r.left) / r.width - 0.5) * 2; st.ly = ((e.clientY - r.top) / r.height - 0.5) * 2; st.auto = false; sched();
+      st.lx = ((e.clientX - r.left) / r.width - 0.5) * 2; st.ly = ((e.clientY - r.top) / r.height - 0.5) * 2; sched();
     };
     gcv.addEventListener("pointermove", move); gcv.addEventListener("pointerdown", move);
-    if (!reduce) {
-      let a = 0, onScreen = true;
-      new IntersectionObserver((en) => { onScreen = en[0].isIntersecting; }).observe(gcv);
-      const spin = () => { if (st.auto && st.view === "lit" && onScreen && !document.hidden) { a += 0.02; st.lx = Math.cos(a) * 0.8; st.ly = Math.sin(a) * 0.8; sched(); } requestAnimationFrame(spin); };
-      spin();
-    }
     setMat("soil");
   }
 })();

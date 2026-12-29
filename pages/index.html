@@ -4,327 +4,116 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Infinite Texture Synthesis</title>
-<meta name="description" content="A class project in progress. Small neural networks make a game's textures when they are needed, and work out how things break where they are hit.">
+<meta name="description" content="A class project. Neural networks make the textures of a game and predict where its walls crack when you hit them.">
 <meta property="og:title" content="Infinite Texture Synthesis">
-<meta property="og:description" content="A class project in progress. Small neural networks make a game's textures when they are needed, and work out how things break where they are hit.">
+<meta property="og:description" content="A class project. Neural networks make the textures of a game and predict where its walls crack when you hit them.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261228c">
-<link rel="stylesheet" href="assets/style.css?v=20261228c">
-<script>/* Sections that moved to the Details page: an old link to one of them goes on to it. */
-if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(location.hash)) location.replace("details.html" + location.hash);</script>
+<link rel="stylesheet" href="assets/tokens.css?v=20261229a">
+<link rel="stylesheet" href="assets/style.css?v=20261229a">
+<script>/* Old links: some sections are now on the Details page, and the two large demos on a page of their own. */
+if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(location.hash)) location.replace("details.html" + location.hash);
+if (/^#(universal|cut)$/.test(location.hash)) location.replace("demos.html" + location.hash);</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
 
 <nav aria-label="Pages">
   <div class="wrap">
-    <a class="brand" href="index.html">Infinite Texture Synthesis</a>
-    <a class="l" href="index.html" aria-current="page">The project</a>
-    <a class="l" href="game.html">The game</a>
-    <a class="l" href="real.html">Real or game?</a>
-    <a class="l" href="details.html">Details</a>
-    <a class="cta" href="https://github.com/Andqiu1/3DSliceAI">Source</a>
+    <a href="index.html" aria-current="page">The project</a>
+    <a href="demos.html">Demos</a>
+    <a href="game.html">The game</a>
+    <a href="real.html">Real or game?</a>
+    <a href="details.html">Details</a>
+    <a href="https://github.com/Andqiu1/3DSliceAI">Source</a>
   </div>
 </nav>
 
 <main id="main">
 
-<header class="hero" id="top">
+<header class="pagehead" id="top">
   <div class="wrap">
-    <h1>Small neural networks for game textures and breaking</h1>
-    <p class="lede">This is a class project by two students, Andre Qiu and Ronchen Luo. Games store their surfaces as pictures, called textures, and they fake the way things break. We tried to let small neural networks, programs that learn from examples, do both jobs at the moment they are needed, and built a small game around them.</p>
-    <figure class="strip">
-      <img src="assets/img/universal_gallery.jpg" width="1792" height="512" alt="Seven materials in two rows: soil, pine, dark rock, marble, wood board, sand and carved stone. The upper row was generated, the lower row is photographs.">
-      <figcaption class="rows"><span>Upper row: made by one of our networks</span><span>Lower row: the photographs it learned from</span></figcaption>
+    <h1>Infinite Texture Synthesis</h1>
+    <p class="byline">A class project by Andre Qiu and Ronchen Luo, started December 19, 2026</p>
+    <p>The walls and floors in a video game are covered with pictures of brick, wood or soil, which are called textures. A big game can have thousands of them, and they take up a lot of disk space. We trained neural networks on photos of these materials, so that a game can store one small network and have it make the pictures. Our largest one makes 135 materials and is a 6.6&nbsp;MB file.</p>
+    <p>The other half of the project is breaking things. Simulating how a brick wall cracks under one hit of a hammer takes about 12 seconds on our laptop, which is far too slow for a game. We trained another network on thousands of those simulations, and it predicts the cracks in about 0.04 seconds. Both halves are in <a href="game.html">a small game</a> we made.</p>
+    <p>Here is a photo of marble, and the marble our network makes after training on it.<span data-js="pair" hidden> Drag either picture, or use the buttons:</span></p>
+    <figure class="fig side" id="pair">
+      <div><div class="view photo"><img src="assets/made/marble_photo.jpg?v=20261229a" width="1024" height="1024" alt="Photo of gray marble with long thin cracks and rust-colored streaks"></div><span class="lab">Photo</span></div>
+      <div><div class="view made"><img src="assets/made/marble.jpg?v=20261229a" width="1280" height="512" alt="Marble made by the network: gray plates with short cracks around them"></div><span class="lab">Made by the network</span></div>
     </figure>
-
-    <div class="points">
-      <div>
-        <div class="n">Point 1</div>
-        <h2>Textures take a lot of space</h2>
-        <p>Every surface in a game is covered with stored pictures, and they are the heavy part of a game. We store a small network in their place. It makes each surface when the game asks for it.</p>
-        <p><a href="#textures">Read about the textures</a></p>
-      </div>
-      <div>
-        <div class="n">Point 2</div>
-        <h2>Realistic breaking is too slow</h2>
-        <p>Working out how a wall really cracks takes seconds, so games let it fall into pieces that were cut ahead of time, the same pieces wherever you hit. We trained networks on the slow calculation. Those that say where the cracks run answer fast enough for a game. The one that shapes each broken face is still too slow for one.</p>
-        <p><a href="#breaking">Read about the breaking</a></p>
-      </div>
-    </div>
+    <p>The photo is 1,024 pixels wide, so if you drag further than that you get the same photo again. The network keeps making new marble however far you go. It starts from random-looking numbers that are computed from each spot's position. That's why it never reaches an edge, and why you find the same marble when you drag back.</p>
+    <p>It is bad at anything long, because the color of each pixel depends on an area only 96 pixels wide. The <span data-pair="pine">pine</span> has grain and knots but no whole planks, and in the <span data-pair="osb">strand board</span> the strands run into each other.</p>
   </div>
 </header>
 
 <section id="textures">
-  <div class="wrap cols">
-    <div>
-      <h2>Generated textures</h2>
-      <p>A texture is the picture that covers a surface in a game: a wall, a road, a plank. A good one is really three pictures: one for color, one for height, and one that says which way each point of the surface faces, so that light falls on it properly (its normals). A game needs hundreds of them. They are stored as images, and each one is a fixed square. Lay the square again and again along a wall and you can see it repeat.</p>
-      <p>We trained a small neural network on photographs of materials, and a game can ship it in place of the pictures. The network can make any piece of a surface that never ends. The same place always looks the same, and no part repeats.</p>
-      <p>Our game uses part of this. Its network is a file of 4 MB and makes 12 of a village's 22 materials. The other 10, the brick and stone walls and the slates, are still laid from five photographs, which come with the game and take 28 MB. For every new village the game makes its textures on the player's own computer, in a minute or two, and every village gets its own. The game then keeps them on the disk, about 60 MB for a village, so that each village is made only once. On the disk a finished village takes as much room as it would with stored pictures. It does not use the endless surface yet: each material is one square that repeats about every two meters. The endless one runs in the demo below.</p>
-    </div>
-    <figure class="fig">
-      <div class="scale">
-        <div class="one">
-          <div class="big" role="img" aria-label="A large square made of eight photographed materials, marked 54 MB">
-            <img src="assets/materials/soil_diff.jpg" alt="" loading="lazy"><img src="assets/materials/pine_diff.jpg" alt="" loading="lazy"><img src="assets/materials/dark_rock_diff.jpg" alt="" loading="lazy">
-            <img src="assets/materials/marble_diff.jpg" alt="" loading="lazy"><b>54 MB</b><img src="assets/materials/osb_diff.jpg" alt="" loading="lazy">
-            <img src="assets/materials/desert_sand_diff.jpg" alt="" loading="lazy"><img src="assets/materials/trail_diff.jpg" alt="" loading="lazy"><img src="assets/materials/carved_layer_stack_diff.jpg" alt="" loading="lazy">
-          </div>
-          <p class="say"><b>Eight photographed materials</b> stored as images</p>
-        </div>
-        <div class="one">
-          <div class="net" role="img" aria-label="A small square marked 4 MB">4 MB</div>
-          <p class="say"><b>The network in our game.</b> It makes 12 materials.</p>
-        </div>
-      </div>
-      <figcaption>The areas of the two squares are drawn to scale by file size, both measured on our own files. The images are 1024 by 1024 pixels, three pictures for each material, saved as PNG. The two squares hold different materials: the eight are examples of ours and not the twelve that the game's network makes. With the 28 MB of photographs it still needs, the game takes 32 MB for the 22 materials of a village. Games compress their images, which narrows the gap. Compressed or not, a stored image is one fixed square, and the network can make as much surface as it is asked for.</figcaption>
+  <div class="wrap">
+    <h2>Textures</h2>
+    <p>We started with soil. We trained the first version by comparing small patches of its output with patches of the photo, and by 3:30 on the first afternoon it had the colors right and not much else:</p>
+    <figure class="fig row close">
+      <div><img src="assets/made/soil_photo_part.jpg?v=20261229a" width="512" height="512" alt="Photo of brown soil with small stones, clods and bits of straw" loading="lazy"><span class="lab">Photo</span></div>
+      <div><img src="assets/made/soil_first.jpg?v=20261229a" width="512" height="512" alt="Blurred brown spots without stones" loading="lazy"><span class="lab">Dec. 19, 3:30&nbsp;pm</span></div>
+      <div><img src="assets/made/soil_now.jpg?v=20261229a" width="512" height="512" alt="Brown soil with clods and small stones, made by the present network" loading="lazy"><span class="lab">Now</span></div>
     </figure>
+    <p>Half an hour later we switched to a method from <a href="https://arxiv.org/abs/2006.07229">a 2021 paper by Heitz and others</a>. It runs our picture and the photo through VGG-19, a large public network trained to recognize objects in photos, and trains our network until VGG-19 responds to both in the same way.</p>
+    <p>By that evening one network could make seven materials, but its pictures had a fine weave in them that repeated every 4 pixels and showed most on the pine. It took another round of training to get rid of it.</p>
+    <p>To cover a wall, a game repeats the same photo over and over. The edges are made to line up, so up close you don't notice where one copy ends.<span data-js="far" hidden> Move the slider to get closer:</span></p>
+    <figure class="fig side" id="far">
+      <div><div class="view fill"><img src="assets/made/far_tiled.jpg?v=20261229a" width="1088" height="816" alt="The photo of marble repeated many times. The same rust-colored patch comes back in every copy, in rows." loading="lazy"></div><span class="lab">Photo, repeated</span></div>
+      <div><div class="view fill"><img src="assets/made/far_wide.jpg?v=20261229a" width="1088" height="816" alt="A large piece of marble made by the network, evenly covered with small plates and cracks" loading="lazy"></div><span class="lab">Made by the network</span></div>
+    </figure>
+    <p>From <span data-far="6">six times the distance</span> you can see the same rust-colored patch in the photo again and again, in straight rows. The network's marble has no rows, but it looks the same everywhere, because the long rust-colored streaks are gone and so are the smooth areas between the cracks.</p>
   </div>
 </section>
 
-<section id="universal" class="follows">
+<section id="materials">
   <div class="wrap">
-    <h2>Texture demo</h2>
-    <p class="lede">This runs a trained network in your browser. Pick a material and drag the picture. Each square is made at the moment it comes into view, so a new view starts dark and fills in square by square, which can take several seconds. A square a million steps away costs the same to make as one nearby.</p>
-
-    <div class="demo" id="uDemo">
-      <div id="uGate" class="gate">
-        <p class="muted">Downloads the network (2.8 MB, and 6.6 MB more if you ask for height) and runs it on your graphics card. Most desktop browsers and recent phones can do this (it needs WebGL2). If yours cannot, a message appears here.</p>
-        <noscript><p class="small">This needs JavaScript, which is switched off in this browser.</p></noscript>
-        <button class="btn primary" id="uLoad">Load the network and start</button>
-        <p class="small" id="uErr" role="alert"></p>
-      </div>
-      <div id="uApp" hidden>
-        <div class="controls">
-          <div><div class="lbl">Show</div>
-            <div class="seg" role="group" aria-label="What to show">
-              <button type="button" data-uview="color" aria-pressed="true">Color</button>
-              <button type="button" data-uview="height" aria-pressed="false">Height</button>
-              <button type="button" data-uview="normal" aria-pressed="false">Normals</button>
-              <button type="button" data-uview="lit" aria-pressed="false">Lit</button>
-            </div></div>
-          <div><div class="lbl">Network</div>
-            <div class="seg" role="group" aria-label="Network">
-              <button type="button" data-umodel="color" aria-pressed="true">Color only</button>
-              <button type="button" data-umodel="maps" aria-pressed="false">With height</button>
-            </div></div>
-        </div>
-        <div class="lbl">Materials of the chosen network</div>
-        <div class="texrow" id="uTex" role="group" aria-label="Material"></div>
-        <canvas id="uCanvas" tabindex="0" aria-label="An endless texture made by the network. Drag it or use the arrow keys to move."></canvas>
-        <div class="controls">
-          <div><div class="lbl">Jump to x, in pixels</div>
-            <div class="seg" role="group" aria-label="Jump to coordinate">
-              <button data-ujump="0,0">0</button>
-              <button data-ujump="1000000,-2000">1,000,000</button>
-              <button data-ujump="1099511627776,77">1,099,511,627,776</button>
-              <button data-ujump="-987654321,123456">−987,654,321</button>
-            </div></div>
-        </div>
-        <div class="controls">
-          <label class="check"><input type="checkbox" id="uAuto"> Scroll by itself</label>
-          <label class="check"><input type="checkbox" id="uGrid"> Show the borders of the squares</label>
-          <button class="btn small" id="uSeed">Another version of this surface</button>
-          <span class="small" id="uModelNote" aria-live="polite"></span>
-        </div>
-        <div class="readout">
-          <div><div class="lbl">Where you are</div><div class="v">x <span id="uX">0</span> · y <span id="uY">0</span></div></div>
-          <div><div class="lbl">Squares made, and the time for the last one</div><div class="v"><span id="uTiles">0</span> · <span id="uLast">–</span></div></div>
-          <div><div class="lbl">Graphics card</div><div class="v fine" id="uGpu">–</div></div>
-        </div>
-        <div class="controls">
-          <button class="btn small" id="uVerify">Check that the squares fit</button>
-          <span class="small" id="uVerifyOut" aria-live="polite">Makes one stretch of surface in a single go and again as six separate pieces, then compares the two.</span>
-        </div>
-        <div hidden><!-- universal-ui.js writes into these --><span id="uParams"></span><span id="uShared"></span><span id="uRf"></span><span id="uNoise"></span><span id="uStep"></span><span id="uStepNote"></span><span id="uMs"></span><span id="uMsNote"></span></div>
-        <p class="note">Every square is made alone and never sees its neighbors, so a bad fit would show as an edge. <a href="details.html#viewer">Details</a> says more about how this is checked. Height, Normals and Lit use a second, newer network, so the row of materials changes when you choose them. The ones marked (new) are materials it never saw while it was trained. It makes each of them from one photo. Another version of a surface starts from other random numbers: the same material, laid out differently.</p>
-      </div>
-    </div>
+    <h2>135 materials</h2>
+    <p>That network only makes color. To light a surface correctly a game also needs its height at every point, so we trained a second network that makes both. It learned 135 materials in 2.6 hours on a rented graphics card. Here is one sample of each, straight from the network.<span data-js="all" hidden> Click one to see it larger:</span></p>
+    <figure class="fig all" id="all">
+      <div class="sheet"><img src="assets/made/all.jpg?v=20261229a" width="1440" height="864" alt="135 small squares of material in nine rows: asphalt, bricks, planks, gravel, leather, metal, rock, roof tiles, soil and others" loading="lazy"></div>
+      <div class="large"><img src="assets/made/all/factory_brick.jpg?v=20261229a" width="384" height="384" alt="Factory brick, made by the network" loading="lazy"><span class="lab">Factory brick</span></div>
+    </figure>
+    <p>The photos and height maps it learned from are more than 450&nbsp;MB as PNG files, and the network is 6.6&nbsp;MB. <span data-all="gravel_floor">Gravel</span> and <span data-all="factory_brick">factory brick</span> came out well. The <span data-all="diagonal_parquet">diagonal parquet</span> lost its boards, and the stones of the <span data-all="cobblestone_floor_01">cobblestone floor</span> run into each other. Early versions often got the height upside down, with bricks sitting lower than the mortar around them. That still happens when we give the network a photo of a new material.</p>
+    <p>Our game has its own networks, one for villages and one for office parks, 4&nbsp;MB each. At first the village one made all 22 materials of a village. It got the rows of a wall right but not every single brick and stone, so we went back to photos for brick, stone and slate, which is ten of the 22. Those photos take 28&nbsp;MB in the game. The first time you open a village, the game makes the rest, and then it keeps all the finished textures of that village on your disk, about 60&nbsp;MB. So the game itself doesn't save any disk space.</p>
+    <p>The network with seven materials and the one with 135 are both on the <a href="demos.html#universal">demos page</a>, where you can also look at the height. In <a href="real.html">Real or game?</a> you see two pictures and pick out the photo.</p>
   </div>
 </section>
 
 <section id="breaking">
-  <div class="wrap cols">
-    <div>
-      <h2>Breaking learned from a simulation</h2>
-      <p>When a wall breaks in most games, it falls into pieces that somebody cut ahead of time. Hit it anywhere, as hard as you like, and the same pieces come off. For a realistic break, a game would have to calculate where the material gives way: along a vein in the stone, with the grain of the wood, through the mortar between the bricks. That calculation takes seconds for a single crack, and a game has a few thousandths of a second.</p>
-      <p>So we ran the slow calculation ahead of time, thousands of times, on simulated stone, wood and walls, and trained small networks on the results. During play a network is told the material, where it was hit and how hard, and says where it breaks. In the game a blow is worked out in the background while the tool swings, and a swing takes two thirds of a second or more. The working out takes mostly 1 to 20 thousandths of a second on a laptop's processor, and the answer is different for every blow.</p>
-      
-    </div>
-    <div>
-      <figure class="fig">
-        <div class="bars">
-          <div class="bar"><span><b>The physics calculation:</b> 3.2 seconds</span><i style="width:100%"></i></div>
-          <div class="bar ours"><span><b>With our network:</b> 0.19 seconds</span><i style="width:5.9%"></i></div>
-        </div>
-        <figcaption>The time to work out the shape of one broken face of stone, as in the block below, drawn to scale. Both ran on the same graphics card in a data center, on four slabs the network had not seen in training. That is about 17 times faster, and still too slow for a game. The game leaves this step out and only asks a network where the cracks run.</figcaption>
-      </figure>
-      <figure class="shot gap">
-        <img src="assets/game/break-brick.jpg" width="1280" height="720" alt="A red brick wall in the game after two blows of a hammer: a hole beside a door, with single bricks falling out of it" loading="lazy">
-        <figcaption>A wall in our game after two blows. The walls of the game are thin, and the network that says where they crack was trained for walls, roofs and floors.</figcaption>
-      </figure>
-    </div>
-  </div>
-</section>
-
-<section id="cut" class="follows">
   <div class="wrap">
-    <h2>Block demo</h2>
-    <p class="lede">Click the block to hit it. The cracks start where you hit and run out to the edges. Turn the block, hit harder or softer, and hit the pieces again. One network decides where the cracks go. In marble and dark rock, a second one shapes each broken face.</p>
-
-    <div class="demo" id="cDemo">
-      <div id="cGate" class="gate">
-        <p class="muted">Downloads one block (a few MB) and two networks (5 MB together) and runs them on your computer. It needs WebGL2, which most desktop browsers and recent phones have.</p>
-        <noscript><p class="small">This needs JavaScript, which is switched off in this browser.</p></noscript>
-        <button class="btn primary" id="cLoad">Load a block and start</button>
-        <p class="small" id="cErr" role="alert"></p>
-      </div>
-      <div id="cApp" hidden>
-        <div class="controls">
-          <div><div class="lbl">Material</div>
-            <div class="seg" id="cBlocks" role="group" aria-label="Material"></div></div>
-          <div><div class="lbl">What a click does</div>
-            <div class="seg" role="group" aria-label="What a click does">
-              <button type="button" data-ctool="hit" aria-pressed="true">Hit</button>
-              <button type="button" data-ctool="chisel" aria-pressed="false">Chisel</button>
-              <button type="button" data-ctool="pick" aria-pressed="false">Pick a piece</button>
-            </div></div>
-          <div><div class="lbl">Show</div>
-            <div class="seg" role="group" aria-label="What to show">
-              <button type="button" data-cview="0" aria-pressed="true">Lit</button>
-              <button type="button" data-cview="1" aria-pressed="false">Color</button>
-              <button type="button" data-cview="2" aria-pressed="false">Height</button>
-              <button type="button" data-cview="3" aria-pressed="false">Normals</button>
-            </div></div>
-        </div>
-        <canvas id="cCanvas" tabindex="0" aria-label="A block of stone or wood. Click it to hit it at that point or to pick a piece, or press Enter to do that in the middle of the view. Press Delete to delete the picked piece. Drag or use the arrow keys to turn it."></canvas>
-        <p class="small" id="cStatus" aria-live="polite"></p>
-        <div class="controls">
-          <button class="btn small" id="cUndo" type="button">Undo</button>
-          <button class="btn small" id="cClose" type="button">Push the pieces together or apart</button>
-          <button class="btn small" id="cReset" type="button">Start over</button>
-          <span><span class="lbl">The picked piece</span>
-            <button class="btn small" id="cZoom" type="button" disabled style="margin-left:var(--s-3)">Zoom in on it</button>
-            <button class="btn small" id="cDelete" type="button" disabled>Delete it</button></span>
-        </div>
-        <p class="small" id="cCutInfo" aria-live="polite"></p>
-        <div class="sliders two">
-          <div class="slider"><span class="row"><label class="lbl" for="cPower">How hard you hit</label><output id="cPowerV" for="cPower"></output></span>
-            <input type="range" id="cPower" min="0.4" max="2" step="0.1" value="1.5"></div>
-          <div class="slider"><span class="row"><label class="lbl" for="cOpen">How far it opens</label><output id="cOpenV" for="cOpen"></output></span>
-            <input type="range" id="cOpen" min="0" max="100" step="1" value="60"></div>
-        </div>
-        <details class="more">
-          <summary>The saw</summary>
-          <div class="controls">
-            <button class="btn small" id="cSaw" type="button">Saw the biggest piece</button>
-            <span class="small">The three sliders move the cut once it is made.</span>
-          </div>
-          <div class="sliders">
-            <div class="slider"><span class="row"><label class="lbl" for="cTilt">Saw tilt</label><output id="cTiltV" for="cTilt"></output></span>
-              <input type="range" id="cTilt" min="-75" max="75" step="1" value="0"></div>
-            <div class="slider"><span class="row"><label class="lbl" for="cTurn">Saw turn</label><output id="cTurnV" for="cTurn"></output></span>
-              <input type="range" id="cTurn" min="-90" max="90" step="1" value="0"></div>
-            <div class="slider"><span class="row"><label class="lbl" for="cPos">Saw position</label><output id="cPosV" for="cPos"></output></span>
-              <input type="range" id="cPos" min="-100" max="100" step="1" value="0"></div>
-          </div>
-        </details>
-        <div hidden><!-- cut.js writes into these --><span id="cSize"></span><span id="cGen"></span><span id="cBlockNote"></span></div>
-      </div>
-      <p class="note">The block itself was made ahead of time and is downloaded. Its texture is solid, with a color at every point inside, so a vein on the outside runs on across every broken face. Where the cracks go is worked out here, anew for every blow. The red ring marks the last blow. In marble and dark rock this page also shapes every broken face, which the game does not do, so a blow takes longer here than in the game. On a laptop without a separate graphics card it can take several seconds. The 0.19 seconds in the bars above were measured on a graphics card in a data center. The broken faces of pine take the shape that is stored in the block. What is simulated and what is learned, and where this differs from real broken stone, is under <a href="details.html#block">Details</a>.</p>
-    </div>
+    <h2>Breaking</h2>
+    <p>In most games, walls that can break are cut into pieces ahead of time, and hitting one just makes the pieces fall. We wanted ours to break where you hit it. This wall has been hit once, at the red circle.<span data-js="wall" hidden> Click anywhere on it to hit it again:</span></p>
+    <figure class="fig" id="wall"><img src="assets/wall/wall_first.jpg?v=20261229a" width="1440" height="886" alt="A brick wall with a hole in the middle where it was hit. Around the hole single bricks are missing in steps along the mortar, and a heap of bricks lies on the ground in front of it." loading="lazy"></figure>
+    <p>We split the wall around the hit into squares of 4&nbsp;cm. For each border between two squares, the network gets the strength of the wall and the force of the hammer there, and predicts whether that border cracks. Mortar is only about a fifth as strong as brick, so the cracks mostly follow the mortar. A small rule of ours then takes most loose bricks out whole and snaps a few. <span data-js="wall" hidden>Switch to <span data-wall="cut">pre-cut pieces</span> and you can see the outlines before you click. You get the same piece no matter where on it you hit. The falling bricks here are a simple animation. In the game, the physics of Unreal Engine moves them. The network also takes longer here, about a second, because this page runs it in plain JavaScript.</span></p>
+    <p>To get training data we wrote a simulation that treats a wall as a sheet of points 2&nbsp;cm apart, connected by small beams that snap when they are strained too far. We've compared the results with photos of real cracks, but not with measurements of a real wall.</p>
+    <p>Before the walls we worked on blocks of stone, where a network also has to predict the shape of the broken surface. It learned from a slow calculation that searches for the surface that takes the least energy to break. One version found surfaces that took 20 percent less energy than the calculated ones, but its stone looked like sandpaper. Our energy formula couldn't see zigzags one pixel wide, so the network had filled the surface with them. We changed the formula and trained again. Here is the same broken piece of marble from the calculation and from the current network.<span data-js="faces" hidden> Switch between them to see where they differ:</span></p>
+    <figure class="fig row two" id="faces">
+      <div><img src="assets/talk/break_solver.jpg" width="384" height="384" alt="A broken face of marble with sharp steps along dark cracks" loading="lazy"><span class="lab">Calculated</span></div>
+      <div><img src="assets/talk/break_net.jpg" width="384" height="384" alt="The same face from the network, with the same large steps and more small dents between them" loading="lazy"><span class="lab">From the network</span></div>
+    </figure>
+    <p>The network's version is a little rougher. For a surface of 256 by 256 pixels the calculation takes 3.2 seconds and the network 0.19, both on a graphics card for data centers. When we compared our stone with <a href="https://doi.org/10.14279/depositonce-9592.3">scans of six broken rocks</a> by Kristofer Marsch of TU Berlin, ours was about three times too steep, so we now use only a third of the height. You can <a href="demos.html#cut">break a block</a> of marble, dark rock or pine on the demos page.</p>
   </div>
 </section>
 
 <section id="game">
   <div class="wrap">
-    <div class="cols even">
-      <div>
-        <h2>The game</h2>
-        <p>Abandoned Village is where we try the two ideas together. Most of its surfaces get their textures from the network when a place is made (the brick and stone walls are still laid from photographs), and everything that stands in it can be broken with a hammer, a pickaxe or an axe.</p>
-        <p>It is a test bed and not a finished game. There is a build for Windows.</p>
-        <div class="btns" style="margin-top:var(--s-4)"><a class="btn primary" href="game.html">See the game</a></div>
-      </div>
-      <figure class="shot">
-        <img src="assets/game/village.jpg" width="1280" height="720" alt="A square in a village of the game: plastered and stone houses with tiled roofs around a cobbled square with a well, and a hammer in the player's hand" loading="lazy">
-        <figcaption>A village in the game. Its plaster, roof tiles, cobbles and wood were made by the network the first time this place was opened.</figcaption>
-      </figure>
-    </div>
-  </div>
-</section>
-
-<section id="how">
-  <div class="wrap">
-    <h2>How it works</h2>
-    <div class="cols even" style="margin-top:var(--s-4)">
-      <div>
-        <h3>Textures</h3>
-        <ol class="steps">
-          <li><div><b>Random numbers for every spot</b><span>Each spot of the world gets random numbers worked out from its position. The same spot always gets the same numbers, so nothing has to be stored.</span></div></li>
-          <li><div><b>A network turns them into a material</b><span>It looks at the numbers around a spot and gives that spot a color and a height. It learned from photographs what soil, wood or stone look like.</span></div></li>
-          <li><div><b>Pieces fit without a seam</b><span>A piece depends only on the numbers near it. Two pieces made at different times, on different sides of a border, agree at the border exactly.</span></div></li>
-        </ol>
-      </div>
-      <div>
-        <h3>Breaking</h3>
-        <ol class="steps">
-          <li><div><b>A slow simulation runs ahead of time</b><span>A physics calculation works out thousands of blows on simulated stone, wood and walls, with their veins, grain and joints.</span></div></li>
-          <li><div><b>Networks learn from it</b><span>One learns where the cracks run for a blow. Another learns the shape of a broken face.</span></div></li>
-          <li><div><b>The game asks a network at every blow</b><span>Each blow gets its own answer. The game asks only where the cracks run and leaves the shape of the broken faces out. The pieces then fall and pile up by the ordinary physics of Unreal, the software the game is built on.</span></div></li>
-        </ol>
-      </div>
-    </div>
-    <p class="note">For the numbers, the tests and the plan, see <a href="details.html">Details</a>. Every layer of the texture network is drawn on the <a href="architecture.html">architecture page</a>.</p>
-  </div>
-</section>
-
-<section id="state">
-  <div class="wrap">
-    <h2>Status</h2>
-    <div class="yesno">
-      <div>
-        <h3>Works</h3>
-        <ul>
-          <li>Pieces of a texture that are made separately fit exactly. A test checks this after every change.</li>
-          <li>On one computer the same place gives the same texture every time, even a million steps away. On other hardware a color can differ by one step of 255, the most we have measured.</li>
-          <li>One network makes many materials. The one in the game makes 12.</li>
-          <li>A break depends on the material, on where you hit and on how hard.</li>
-          <li>Both run together in a game that can be played on Windows.</li>
-        </ul>
-      </div>
-      <div>
-        <h3>Not yet</h3>
-        <ul>
-          <li>Generated textures are softer than photographs. Long shapes, such as a whole plank or a long crack, come out short.</li>
-          <li>Regular patterns are hard. The network mostly gets the rows and the spacing of bricks right, but single bricks can run into each other. In the game, the brick and stone walls and the slates, 10 of a village's 22 materials, are still laid from five photographs.</li>
-          <li>The game does not use the endless surface yet. Each material there is one square that repeats about every two meters.</li>
-          <li>The breaks were learned from a simulation and not from real broken things. Against scans of six real broken rocks, our broken faces were about three times too steep, and we flatten them to match.</li>
-          <li>The network for the block finds about three of four cracks of the simulation it learned from, on blows it had not seen. Where the cracks go has not been compared with real blows.</li>
-          <li>The current game has only been built and tried on Windows. An earlier version was also built on a Mac.</li>
-        </ul>
-      </div>
-    </div>
+    <h2>The game</h2>
+    <p>In <a href="game.html">Abandoned Village</a> you walk around an empty village or office park and can break almost anything in it with a hammer, a pickaxe or an axe. On our laptop, which has no separate graphics card, it ran at 49 frames per second at 1280 x 720 while walls were breaking. You can download it for Windows, and there is an older version for the Mac.</p>
+    <figure class="fig"><a href="game.html"><img src="assets/game/village.jpg" width="1280" height="720" alt="A square in the village: plastered and stone houses with tiled roofs, a well on the cobbles, and the player's hammer at the right" loading="lazy"></a></figure>
   </div>
 </section>
 
 <section id="about">
-  <div class="wrap cols even">
-    <div>
-      <h2>Who made this</h2>
-      <p>We are Andre Qiu and Ronchen Luo, and this is a class project. The code, <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">the plan</a> and our notes are public.</p>
-    </div>
-    <div>
-      <h3>More to look at</h3>
-      <ul class="clean plain">
-        <li><a href="game.html">The game</a>: what it is, pictures and where to get it</li>
-        <li><a href="real.html">Real or game?</a> Pick the photograph out of two pictures</li>
-        <li><a href="quiz.html">Photo or generated?</a> A shorter quiz, seven pairs of textures</li>
-        <li><a href="details.html">Details</a>: numbers, tests, the plan and what is still open</li>
-        <li><a href="presentation.html">The class presentation</a>, with two live demos</li>
-        <li><a href="https://github.com/Andqiu1/3DSliceAI">The source code</a></li>
-      </ul>
-    </div>
+  <div class="wrap">
+    <h2>Code and sources</h2>
+    <ul>
+      <li><a href="https://github.com/Andqiu1/3DSliceAI">Code on GitHub</a>, <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">our original plan</a>, and <a href="details.html">measurements and tests</a></li>
+      <li><a href="architecture.html">Diagrams of the texture network</a>, layer by layer</li>
+      <li><a href="presentation.html">Slides</a> from our class presentation, and <a href="quiz.html">a quiz</a> with seven pairs of textures</li>
+      <li>Photos (CC0): <a href="https://polyhaven.com">Poly Haven</a>, for the walls in the game and at least 128 of the 135 materials</li>
+      <li>Rock scans: Kristofer Marsch, TU Berlin (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)</li>
+    </ul>
   </div>
 </section>
 
@@ -332,15 +121,12 @@ if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(locatio
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project in progress by Andre Qiu and Ronchen Luo.</p>
-    <p>The photographed materials are CC0, from free libraries such as Poly Haven.</p>
+    <p>Last updated December 29, 2026.</p>
   </div>
 </footer>
 
 <script src="assets/universal.js?v=20261223"></script>
-<script src="assets/universal-ui.js?v=20261221p"></script>
-<script src="assets/fracture.js?v=20261221p"></script>
-<script src="assets/cracks.js?v=20261220"></script>
-<script src="assets/cut.js?v=20261221p"></script>
+<script src="assets/figures.js?v=20261229a"></script>
+<script src="assets/wall.js?v=20261229a"></script>
 </body>
 </html>

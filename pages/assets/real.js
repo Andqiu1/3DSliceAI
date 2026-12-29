@@ -1,5 +1,5 @@
-/* "Real or game?": a photograph beside a picture that was made. Which one is real? It goes on for as long as one likes.
- * Most pairs are new: real-worker.js cuts a piece out of a scanned photograph, has a network make a piece of the same
+/* "Real or game?": a photo beside a picture that was made. Which one is real? It goes on for as long as one likes.
+ * Most pairs are new: real-worker.js cuts a piece out of a scanned photo, has a network make a piece of the same
  * material, and lights both from the same side. About every fourth pair shows a wall of the village game from
  * scripts/make_real_or_game.py instead, each of them once and never again. Where the network cannot run, there are only those.
  * The next pair follows by itself. Every answer is stored in this browser with how both pictures were made, for training later. */
@@ -64,12 +64,12 @@
     }
     return "scan~" + scan + "~" + [best.x, best.y, best.zoom, best.way].join("~");
   }
-  /* A new pair: another place in the photograph, a random seed and place for the network, one zoom and one sun for both. */
+  /* A new pair: another place in the photo, a random seed and place for the network, one zoom and one sun for both. */
   function fresh(m) {
     const sun = "~" + (any(131) - 65) + "~" + (30 + any(26)), zoom = 75 + any(26);
     return { material: m.name, live: true, real: cut(m.scan, zoom, m.free) + sun, made: "net." + m.model + "~" + m.net + "~" + (1 + any(9999)) + "~" + 4 * any(25000) + "~" + 4 * any(25000) + "~" + zoom + sun };
   }
-  /* A wall of the game that was not shown yet; sun: whether the photograph beside it is a new piece, lit here, or one that lies ready.
+  /* A wall of the game that was not shown yet; sun: whether the photo beside it is a new piece, lit here, or one that lies ready.
    * Without the network the walls come again, the least shown first. */
   function wall(sun) {
     const all = shuffle(pairs.flatMap((p) => p.game.map((game) => ({ material: p.material, made: "game~" + game, real: p.real })))), cost = (w) => count(w.made) + (now && now.material === w.material ? 0.5 : 0);
@@ -115,7 +115,7 @@
     phase = "load";
     const r = next();
     if (!r) {
-      if (nothing) $("rTitle").textContent = "The pictures could not be loaded. Please reload the page.";
+      if (nothing) $("rTitle").textContent = "The pictures could not be loaded. Reload the page to try again.";
       else { $("rTitle").textContent = "Starting the network"; phase = "wait"; }
       return;
     }
@@ -126,7 +126,7 @@
       clearTimeout(slow);
       console.warn("A pair could not be made.", e);
       if (r.live) without(e);
-      if (++failed > 5) { $("rTitle").textContent = "The pictures could not be loaded. Please reload the page."; return; }
+      if (++failed > 5) { $("rTitle").textContent = "The pictures could not be loaded. Reload the page to try again."; return; }
       return show();
     }
     clearTimeout(slow);
@@ -134,7 +134,7 @@
     r.left = Math.random() < 0.5 ? "real" : "made";
     now = r;
     refill();
-    $("rTitle").textContent = r.material[0].toUpperCase() + r.material.slice(1) + ": which one is real?";
+    $("rTitle").textContent = r.material[0].toUpperCase() + r.material.slice(1) + ": which one is the photo?";
     for (const s of ["L", "R"]) {
       $("r" + s + "img").src = (s === "L") === (r.left === "real") ? real : made;
       $("r" + s).className = "pick shown"; $("r" + s).disabled = false;
@@ -155,7 +155,7 @@
       const b = $("r" + s), t = $("r" + s + "tag");
       b.disabled = true;
       if (s === real) b.classList.add("right"); else if (s === side) b.classList.add("wrong");
-      t.textContent = s === real ? "photograph" : r.live ? "made by the network" : "from the game"; t.className = "tag " + (s === real ? "photo" : "gen"); t.style.display = "";
+      t.textContent = s === real ? "photo" : r.live ? "made by the network" : "from the game"; t.className = "tag " + (s === real ? "photo" : "gen"); t.style.display = "";
     }
     $("rVerdict").textContent = ok ? "Right." : r.live ? "No, the network made that one." : "No, that one is from the game."; $("rVerdict").className = "verdict " + (ok ? "ok" : "no");
     drawn().then(() => { stats(""); setTimeout(() => {
@@ -194,7 +194,7 @@
     }
     $("sNone").hidden = !none;
     const left = all.length - kept().sent;
-    $("rStored").textContent = none ? "Nothing stored yet." : all.length + " stored in this browser, " + left + " not sent yet.";
+    $("rStored").textContent = none ? "" : all.length + " stored in this browser, " + left + " not sent yet.";
     $("rSend").disabled = left <= 0; $("rSave").disabled = $("rForget").disabled = none;
     $("rSaid").textContent = stored ? said : "This browser does not let the page store anything. Save your answers as a file before you close it.";
   }

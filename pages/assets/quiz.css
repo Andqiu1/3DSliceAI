@@ -1,6 +1,6 @@
 /* The two quiz pages, on top of style.css. Every value is a token of tokens.css, apart from the sizes of single things. */
 .quiz { padding-top: var(--s-12); padding-bottom: var(--s-13); }
-.quiz h1 { font-size: var(--t-h1-page); margin-bottom: var(--s-5); }
+.quiz h1 { margin-bottom: var(--s-5); }
 .panel { margin-top: var(--s-9); padding: var(--s-8); background: var(--card); border: var(--bw) solid var(--line); border-radius: var(--r-m); font-family: var(--sans); font-size: var(--t-panel); line-height: var(--lh-ui); }
 .panel[hidden] { display: none; }
 .panel h2 { margin: 0; font-size: var(--t-figure); font-family: var(--sans); font-weight: var(--w-heavy); }
@@ -26,7 +26,7 @@ button:focus-visible { outline: var(--bw-3) solid var(--ink); outline-offset: va
 .pick:disabled { cursor: default; }
 .pick.right { border-color: var(--accent2); }
 .pick.wrong { border-color: var(--warn); }
-/* style.css has a .tag and a .pair of its own (the status tables, the captions under a picture): what they set is taken back here. */
+/* style.css has a .pair of its own, the line under the materials on the details page: what it sets is taken back here. */
 .tag { position: absolute; left: var(--s-4); top: var(--s-4); max-width: calc(100% - 2 * var(--s-4)); padding: var(--s-1) var(--s-4); font: var(--w-strong) var(--t-tiny)/var(--lh-ui) var(--mono); border-radius: var(--r-s); color: var(--on-accent); white-space: normal; display: none; }
 .pair .pick .tag { text-align: left; }
 .pick.shown .tag { display: block; }

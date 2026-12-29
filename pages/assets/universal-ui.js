@@ -7,7 +7,7 @@
   const gate = $("uGate");
   if (!gate) return;
 
-  const LABEL = { soil: "Soil", pine: "Coated pine", dark_rock: "Dark rock", marble: "Marble cliff", osb: "OSB", desert_sand: "Desert sand", carved_layer_stack: "Carved layers" };
+  const LABEL = { soil: "Soil", pine: "Pine", dark_rock: "Dark rock", marble: "Marble", osb: "Strand board", desert_sand: "Sand", carved_layer_stack: "Carved stone" };
   // the newer model's textures; "new" ones were never part of its training
   const LABEL_MAPS = { brick_wall_006: "Brick wall", castle_brick_broken_06: "Broken brick (new)", whitewashed_brick: "Painted brick (new)",
     cobblestone_floor_01: "Cobbles", rock_wall_10: "Rock wall", trail: "Dirt trail (new)" };
@@ -164,7 +164,7 @@
   }
   function setView(v) {
     st.view = v; pressed("data-uview", v);
-    $("uModelNote").textContent = v === "lit" ? "Move the pointer over the picture to move the light." : "";
+    $("uModelNote").textContent = v === "lit" ? "Move your pointer over the picture to move the light." : "";
     draw();
   }
   let loading = false;
@@ -175,7 +175,7 @@
     const note = $("uModelNote");
     try {
       if (!MODELS[kind].model) {
-        note.textContent = "Loading the newer model (6.6 MB)…";
+        note.textContent = "Loading the network with height (6.6 MB)…";
         MODELS[kind].model = await UniversalModel.load(MODELS[kind].base);
       }
       const name = model.names[st.a];
@@ -187,7 +187,7 @@
       cache = new Map(); applyCode(); stale = new Map(); draw();
     } catch (e) {
       console.error(e);
-      note.textContent = "Could not load the newer model: " + (e && e.message ? e.message : e);
+      note.textContent = "Could not load the network with height: " + (e && e.message ? e.message : e);
     } finally { loading = false; }
   }
 
@@ -257,9 +257,8 @@
       if (differs(stitched)) diff++;
       if (differs(again)) rep++;
     }
-    out.textContent = "Region at x = 1,000,003, y = −2,001 (" + w + "×" + h + "), current texture" + (names.length > 1 ? " (color, height and normals)" : "") +
-      ": six independent pieces vs one shot: " + fmt(diff) + " of " + fmt(w * h) + " px differ. Repeat run: " + fmt(rep) +
-      " differ. (" + (performance.now() - t0).toFixed(0) + " ms)";
+    out.textContent = "One piece against six" + (names.length > 1 ? ", with height and normals" : "") + ": " + fmt(diff) + " of " + fmt(w * h) + " pixels differ. Making it a second time changed " + fmt(rep) +
+      ". All of it took " + ((performance.now() - t0) / 1000).toFixed(1) + " s, at x = 1,000,003.";
     model.clearPool();
     out.style.color = diff === 0 && rep === 0 ? "var(--accent2)" : "var(--warn)";
   }
@@ -267,7 +266,7 @@
   function fail(e) {
     console.error(e);
     $("uApp").hidden = true; gate.hidden = false; $("uLoad").disabled = false; $("uLoad").textContent = "Try again";
-    $("uErr").textContent = "Could not run the model here: " + (e && e.message ? e.message : e) + ". The gallery above shows what it produces.";
+    $("uErr").textContent = "Could not run the network here: " + (e && e.message ? e.message : e) + ". The first page has pictures of what it makes.";
   }
 
   let built = false;                   // the controls are wired once, also when "Try again" loads the model again

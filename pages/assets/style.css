@@ -1,162 +1,132 @@
-/* The look of the five pages of the site proper: index.html, game.html, details.html, real.html and quiz.html.
+/* The look of the six pages of the site proper: index.html, demos.html, game.html, details.html, real.html and quiz.html.
+   The text stands in one column at the left and the figures may be wider than it.  One typeface, one color for everything to
+   read, and three sizes: the title, the headings, the text.  Only what can be operated has a frame.
    Every color, font, type size, distance, border and corner is a token of tokens.css, which each page links first.
    Written out here are only the sizes of single drawings, the columns of grids and the breakpoints. */
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;scroll-padding-top:calc(var(--nav-h) + var(--s-6))}
-body{margin:0;background:var(--bg);color:var(--ink);font:var(--t-body)/var(--lh-text) var(--serif);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+body{margin:0;background:var(--bg);color:var(--ink);font:var(--t-body)/var(--lh-text) var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 a{color:var(--accent);text-decoration:underline;text-decoration-thickness:var(--bw);text-underline-offset:.18em}
 a:hover{text-decoration-thickness:var(--bw-2)}
 code,.mono{font-family:var(--mono);font-size:.86em}
 code{background:var(--bg2);padding:.1em .35em;border-radius:var(--r-s)}
 img,canvas{display:block;max-width:100%}
 img{height:auto}
-h1,h2,h3{margin:0;font-family:var(--serif);font-weight:var(--w-strong);line-height:var(--lh-head);letter-spacing:-.012em;text-wrap:balance}
-h1{font-size:var(--t-h1);letter-spacing:-.02em}
-h2{font-size:var(--t-h2);margin-bottom:var(--s-6)}
-h3{font-size:var(--t-h3);line-height:var(--lh-snug);margin-bottom:var(--s-4);letter-spacing:0}
+h1,h2,h3{margin:0;font-weight:var(--w-strong);line-height:var(--lh-head)}
+h1{font-size:var(--t-h1)}
+h2{font-size:var(--t-h2);margin-bottom:var(--s-5)}
+h3{font-size:var(--t-h3);line-height:var(--lh-snug);margin-bottom:var(--s-3)}
 p{margin:0 0 var(--s-6);max-width:var(--measure)}
 .wrap{max-width:var(--maxw);margin:0 auto;padding:0 var(--pad)}
-section{padding:var(--sec) 0}
-section + section{border-top:var(--bw) solid var(--line)}
-/* A section that shows what the one above it says: no line between the two, and half the distance. */
-section.follows{border-top:0;padding-top:0}
+section{padding:var(--sec) 0 0}
+main{padding-bottom:var(--sec)}
 /* A heading in the middle of a section's text stands off from what came before it. */
-.wrap > :is(p,ul,ol,figure) + h3{margin-top:var(--s-9)}
-.eyebrow{font:var(--w-strong) var(--t-ui) var(--sans);color:var(--faint);margin:0 0 var(--s-4)}
-.lede{font-size:var(--t-lede);line-height:var(--lh-ui);color:var(--mute);max-width:var(--measure-short)}
+.wrap > :is(p,ul,ol,figure,.tw) + h3{margin-top:var(--s-9)}
 .muted{color:var(--mute)}
-.small{font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute)}
+.small{font:var(--t-small)/var(--lh-ui) var(--sans)}
 :focus-visible{outline:var(--bw-2) solid var(--accent);outline-offset:var(--bw-2)}
 .skip{position:absolute;left:-9999px}
 .skip:focus{left:var(--s-5);top:var(--s-5);z-index:50;background:var(--bg);padding:var(--s-4) var(--s-5);border:var(--bw) solid var(--line)}
 
-/* the tabs at the top of every page */
-nav{position:sticky;top:0;z-index:20;background:var(--nav-bg);backdrop-filter:blur(10px);border-bottom:var(--bw) solid var(--line);font-family:var(--sans)}
-nav .wrap{display:flex;align-items:stretch;gap:var(--s-2);min-height:var(--nav-h);overflow-x:auto;scrollbar-width:none}
-nav .wrap::-webkit-scrollbar{display:none}
-nav a{display:flex;align-items:center;white-space:nowrap;text-decoration:none}
-nav .brand{font-weight:var(--w-heavy);font-size:var(--t-ui);color:var(--ink);margin-right:auto;padding-right:var(--s-7)}
-nav a.l{font-size:var(--t-ui);color:var(--mute);padding:0 var(--s-5);border-bottom:var(--bw-3) solid transparent;border-top:var(--bw-3) solid transparent}
-nav a.l:hover{color:var(--ink)}
-nav a.l[aria-current=page]{color:var(--ink);font-weight:var(--w-strong);border-bottom-color:var(--ink)}
-nav a.cta{font-size:var(--t-ui);color:var(--mute);padding:0 0 0 var(--s-5)}
-nav a.cta:hover{color:var(--ink)}
-nav a:focus-visible{outline-offset:calc(-1 * var(--bw-3))}
-/* Where the name and the five tabs do not fit one line, the name goes. */
-@media(max-width:720px){nav .brand{display:none}}
-/* On a phone the tabs alone do not fit either: they take two lines, all in view, and the bar no longer follows down the page. */
-@media(max-width:640px){
-  nav{position:static}
-  nav .wrap{flex-wrap:wrap;overflow-x:visible;min-height:0;gap:0 var(--s-1);padding-left:var(--s-5)}
-  nav a{min-height:var(--touch)}
-  nav a.l{padding:0 var(--s-4)}
-  nav a.cta{padding-left:var(--s-4)}
-  html{scroll-padding-top:var(--s-5)}
-}
-/* Below this width four tabs fit a line and the fifth would stand alone: three and two, each as wide as its word. */
-@media(max-width:442px){nav .wrap{display:grid;grid-template-columns:repeat(3,max-content);justify-content:start;justify-items:start}}
+/* the pages of the site, at the top of each */
+nav{padding-top:var(--s-7);font-size:var(--t-panel)}
+nav .wrap{display:flex;flex-wrap:wrap;gap:0 var(--s-8)}
+nav a{display:flex;align-items:center;min-height:var(--s-9);white-space:nowrap;color:var(--ink);text-decoration-color:var(--line-strong)}
+nav a:hover{text-decoration-color:var(--ink)}
+nav a[aria-current=page]{font-weight:var(--w-heavy);text-decoration:none}
+@media(max-width:640px){nav .wrap{column-gap:var(--s-7)}nav a{min-height:var(--touch)}}
 
-/* the head of a page */
-.hero{padding:var(--s-12) 0 0}
-.hero h1{max-width:17ch}
-.hero .lede{margin-top:var(--s-8)}
-.pagehead{padding:var(--s-12) 0 var(--s-4)}
-.pagehead h1{font-size:var(--t-h1-page);max-width:20ch}
-.pagehead .lede{margin-top:var(--s-7)}
-.strip{margin:var(--s-11) 0 0}
-.strip img{width:100%;border-radius:var(--r-m)}
-.strip .rows{font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute);margin-top:var(--s-4)}
-.strip .rows span{display:block}
+/* the head of a page: its title, then who and when, then the text */
+.pagehead{padding:var(--s-10) 0 0}
+.pagehead h1{margin-bottom:var(--s-4);max-width:26ch}
+.byline{color:var(--mute);margin-bottom:var(--s-7)}
 
 /* buttons */
-.btns{display:flex;gap:var(--s-5);flex-wrap:wrap;margin-top:var(--s-8)}
 .btn{display:inline-block;padding:var(--s-4) var(--s-7);border-radius:var(--r-s);font:var(--w-strong) var(--t-ui) var(--sans);border:var(--bw) solid var(--line-strong);color:var(--ink);background:var(--card);text-decoration:none;cursor:pointer}
 .btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
 .btn:hover{border-color:var(--ink)}
 .btn.primary:hover{background:var(--accent-dark);border-color:var(--accent-dark)}
 .btn:disabled{opacity:.45;cursor:default;border-color:var(--line)}
-.btn.small{padding:var(--s-3) var(--s-5);font-size:var(--t-tiny)}
+.btn.small{padding:var(--s-3) var(--s-5);font-size:var(--t-small)}
 
-/* the two points, side by side */
-.points{display:grid;grid-template-columns:1fr 1fr;gap:0;margin:var(--s-11) 0 0;border-top:var(--bw-2) solid var(--ink)}
-.points > div{padding:var(--s-8) calc(var(--gutter) / 2) var(--s-3) 0}
-.points > div + div{padding-left:calc(var(--gutter) / 2);padding-right:0;border-left:var(--bw) solid var(--line)}
-.points .n{font:var(--w-strong) var(--t-ui) var(--sans);color:var(--faint);margin-bottom:var(--s-3)}
-.points h2{font-size:var(--t-h2-point);margin-bottom:var(--s-4)}
-.points p{color:var(--mute);margin-bottom:var(--s-4)}
-@media(max-width:760px){.points{grid-template-columns:1fr}.points > div{padding-right:0}.points > div + div{padding-left:0;border-left:0;border-top:var(--bw) solid var(--line)}}
+/* A figure.  The sentence that says what to do with it stands before it, what one has seen after it. */
+.fig{margin:var(--s-7) 0 var(--s-8)}
+.fig.small{max-width:var(--measure)}
+.fig img,.fig canvas{width:100%}
+.fig figcaption,.lab{display:block;font:var(--t-panel)/var(--lh-ui) var(--sans);margin-top:var(--s-3);max-width:var(--measure-note)}
+.fig canvas{touch-action:pan-y pinch-zoom}
+.fig .controls{margin:var(--s-5) 0 0;font-size:var(--t-panel)}
+/* two pictures to compare */
+.side{display:grid;grid-template-columns:1fr 1fr;gap:var(--s-5) var(--s-6)}
+.side > .controls,.side > .swatches,.side > .slide{grid-column:1/-1;margin:0}
+.side .view{aspect-ratio:5/4;overflow:hidden;background:var(--bg2)}
+.side .view img{width:100%;height:100%;object-fit:none;object-position:0 0}
+.side .view canvas{width:100%;height:100%}
+.side .view.fill img{object-fit:cover}
+#pair canvas{cursor:grab}
+#pair canvas.drag{cursor:grabbing}
+@media(max-width:640px){.side{grid-template-columns:1fr}.side .view{aspect-ratio:8/5}}
+/* a row of small pictures with a word under each */
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s-5) var(--s-6)}
+.row > div > img{aspect-ratio:1;object-fit:cover}
+/* the middle of each picture at its own size, so that small stones can be seen */
+@media(min-width:641px){.row.close > div > img{object-fit:none}}
+@media(max-width:640px){.row{gap:var(--s-4)}}
+.lamp{display:block;width:100%;height:auto;cursor:crosshair;touch-action:pan-y pinch-zoom}
+.row.two{grid-template-columns:repeat(2,minmax(0,384px))}
+.row.one{grid-template-columns:minmax(0,384px)}
+.row > .controls{margin-top:0}
+.fig [hidden]{display:none}
+/* the materials to choose from */
+.swatches{display:flex;flex-wrap:wrap;gap:var(--s-4)}
+.swatches button{display:grid;align-content:start;gap:var(--s-2);padding:0;border:0;background:none;color:var(--ink);font:var(--t-small) var(--sans);text-align:left;cursor:pointer}
+.swatches i{display:block;width:88px;height:56px;background-size:700% auto;border:var(--bw-3) solid transparent;background-clip:content-box}
+.swatches button:hover i{border-color:var(--line-strong)}
+.swatches button[aria-pressed=true] i{border-color:var(--ink)}
+.swatches button[aria-pressed=true]{font-weight:var(--w-strong)}
+@media(max-width:640px){.swatches{display:grid;grid-template-columns:repeat(4,1fr)}.swatches i{width:100%}}
+.slide{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-3) var(--s-6);font-size:var(--t-panel)}
+.slide input{flex:1 1 160px;max-width:480px;min-height:var(--s-9)}
+.slide output{font-variant-numeric:tabular-nums}
+/* A word in the text that puts the figure into the state it names. */
+.say{padding:0;border:0;background:none;color:inherit;font:inherit;text-decoration:underline dotted var(--accent) var(--bw-2);text-underline-offset:.2em;cursor:pointer}
+.say:hover{color:var(--accent)}
+/* 135 materials and one of them large */
+.all{display:grid;grid-template-columns:minmax(0,1fr) 288px;gap:var(--s-6);align-items:start}
+.grid135{display:grid;grid-template-columns:repeat(15,1fr);gap:var(--bw)}
+.grid135 button{aspect-ratio:1;padding:0;border:0;cursor:pointer;position:relative}
+.grid135 button:hover{outline:var(--bw-2) solid var(--line-strong);z-index:1}
+.grid135 button[aria-current=true]{outline:var(--bw-3) solid var(--ink);z-index:2}
+.grid135 button:focus-visible{outline:var(--bw-3) solid var(--accent);z-index:3}
+@media(max-width:860px){.all{grid-template-columns:1fr}.all .large img{max-width:288px}}
+/* On a phone the squares are small, so that they and the large picture fit on one screen. */
+@media(max-width:560px){.grid135{grid-template-columns:repeat(12,1fr)}.all .large img{max-width:240px}}
+#wall canvas{cursor:crosshair}
+#wall{margin-bottom:var(--s-5)}
+#wall p.small{min-height:calc(var(--lh-ui) * var(--t-panel));margin:var(--s-3) 0 0;font-size:var(--t-panel)}
 
-/* text beside a figure */
-.cols{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:var(--gutter);align-items:start}
-.cols.even{grid-template-columns:1fr 1fr}
-@media(max-width:860px){.cols,.cols.even{grid-template-columns:1fr;gap:var(--s-9)}}
-.fig{margin:0;font-family:var(--sans)}
-.fig figcaption,.figure figcaption{font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute);margin-top:var(--s-5);max-width:var(--measure-short)}
-
-/* sizes drawn to scale: the areas are in proportion to the megabytes. Both squares stand on one line, and both captions start on one line under them. */
-.scale{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s-4) var(--s-8);align-items:start}
-.scale .one{display:contents}
-.scale .big,.scale .net{grid-row:1;align-self:end}
-.scale .say{grid-row:2}
-.scale .big{width:264px;height:264px;display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s-1);background:var(--line);border:var(--bw-2) solid var(--line);border-radius:var(--r-s);overflow:hidden}
-.scale .big img{width:100%;height:100%;object-fit:cover}
-.scale .big b{display:grid;place-items:center;background:var(--card);font:var(--w-heavy) var(--t-figure) var(--sans);color:var(--ink)}
-.scale .net{width:72px;height:72px;background:var(--accent);border-radius:var(--r-s);display:grid;place-items:center;color:var(--on-accent);font:var(--w-heavy) var(--t-panel) var(--sans)}
-.scale .say{font:var(--t-ui)/var(--lh-ui) var(--sans);color:var(--mute);max-width:24ch;margin:0}
-.scale .say b{display:block;color:var(--ink)}
-.scale .one + .one .say{max-width:15ch}
-@media(max-width:420px){.scale{column-gap:var(--s-6)}.scale .big{width:198px;height:198px}.scale .big b{font-size:var(--t-panel);white-space:nowrap}.scale .net{width:54px;height:54px;font-size:var(--t-tiny)}}
-/* Just above the width at which the figure goes under the text, its column is narrow: the smaller pair of squares, so that the second caption keeps room. */
-@media(min-width:861px) and (max-width:960px){.scale .big{width:198px;height:198px}.scale .big b{font-size:var(--t-panel);white-space:nowrap}.scale .net{width:54px;height:54px;font-size:var(--t-tiny)}}
-
-/* times drawn to scale */
-.bars{display:grid;gap:var(--s-5);font-family:var(--sans)}
-.bars .bar{display:grid;gap:var(--s-3)}
-.bars .bar span{font-size:var(--t-ui);color:var(--mute)}
-.bars .bar span b{color:var(--ink)}
-.bars .bar i{display:block;height:var(--s-8);border-radius:var(--r-s);background:var(--bar);min-width:var(--bw-3)}
-.bars .bar.ours i{background:var(--accent)}
-
-/* grids and cards */
+/* grids */
 .grid{display:grid;gap:var(--gap)}
-.g2{grid-template-columns:repeat(2,1fr)}.g3{grid-template-columns:repeat(3,1fr)}
+.g3{grid-template-columns:repeat(3,1fr)}
 @media(max-width:900px){.g3{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:620px){.g2,.g3{grid-template-columns:1fr}}
-.card{background:var(--card);border:var(--bw) solid var(--line);border-radius:var(--r-m);padding:var(--s-7) var(--s-8);font-family:var(--sans);font-size:var(--t-panel);line-height:var(--lh-ui)}
-.card h3{margin-bottom:var(--s-3);font-family:var(--sans);font-size:var(--t-list);font-weight:var(--w-heavy)}
-.card p{max-width:none}
-.card p:last-child{margin:0}
-.card .k{font:var(--w-strong) var(--t-small) var(--sans);color:var(--faint);margin-bottom:var(--s-4)}
-.stat{font:var(--w-heavy) var(--t-stat) var(--sans);letter-spacing:-.02em}
-details.more{margin-top:var(--s-7);font-family:var(--sans)}
+@media(max-width:620px){.g3{grid-template-columns:1fr}}
+details.more{margin-top:var(--s-7)}
 details.more > summary{cursor:pointer;font:var(--w-strong) var(--t-ui) var(--sans);color:var(--accent);padding:var(--s-3) 0}
 details.more[open] > summary{margin-bottom:var(--s-4)}
 
-/* Steps that follow each other. With "plain" they are parts that have no order, so they get no numbers. */
-.steps{counter-reset:s;list-style:none;margin:var(--s-7) 0 0;padding:0;display:grid;gap:0;max-width:var(--measure)}
-.steps li{counter-increment:s;display:grid;grid-template-columns:var(--s-9) 1fr;gap:var(--s-5);padding:var(--s-5) 0;border-top:var(--bw) solid var(--line)}
-.steps li::before{content:counter(s);font:var(--w-heavy) var(--t-ui) var(--sans);color:var(--ink);border:var(--bw-2) solid var(--ink);width:var(--s-8);height:var(--s-8);border-radius:50%;display:grid;place-items:center;margin-top:var(--s-1)}
-.steps b{display:block;margin-bottom:var(--s-1);font-family:var(--sans);font-size:var(--t-panel)}
-.steps span{color:var(--mute);font-size:var(--t-panel);line-height:var(--lh-text);display:block}
-.steps.plain li{grid-template-columns:1fr}
-.steps.plain li::before{content:none}
-
 /* drawings */
 /* On a phone a drawing keeps a width at which its lettering can be read, and is moved sideways. */
-.diagram{background:var(--bg2);border:var(--bw) solid var(--line);border-radius:var(--r-m);padding:var(--s-7);margin-top:var(--s-9);overflow-x:auto}
-.diagram svg{width:100%;min-width:720px;height:auto;display:block}
+.diagram{margin:var(--s-7) 0 var(--s-8);overflow-x:auto}
+.diagram svg{width:100%;min-width:560px;max-width:720px;height:auto;display:block}
 .diagram text{font-family:var(--sans)}
-.diagram text.code{font-family:var(--mono)}
 
 /* a live demo */
-.demo{background:var(--bg2);border:var(--bw) solid var(--line);border-radius:var(--r-m);padding:var(--s-7);margin-top:var(--s-9);font-family:var(--sans);font-size:var(--t-panel);line-height:var(--lh-ui)}
+.demo{background:var(--bg2);border:var(--bw) solid var(--line);border-radius:var(--r-m);padding:var(--s-7);margin:var(--s-7) 0 var(--s-8);font-size:var(--t-panel);line-height:var(--lh-ui)}
 .demo p{max-width:none}
-.demo .note{max-width:var(--measure-note)}
 .demo canvas{width:100%;aspect-ratio:16/9;border-radius:var(--r-s);background:var(--stage);cursor:grab;touch-action:none;image-rendering:auto}
 .demo canvas.drag{cursor:grabbing}
-.gate{text-align:center;padding:var(--s-9) var(--s-4)}
-.gate p{max-width:56ch;margin:0 auto var(--s-6)}
-.gate [role=alert]{margin:var(--s-5) auto 0;color:var(--warn)}
+.gate p{margin:0 0 var(--s-6)}
+.gate [role=alert]{margin:var(--s-5) 0 0;color:var(--warn)}
 .gate [role=alert]:empty{margin:0}
 .controls{display:flex;flex-wrap:wrap;gap:var(--s-5) var(--s-8);align-items:center;margin-bottom:var(--s-5)}
 .controls > div > .lbl{margin-bottom:var(--s-3)}
@@ -165,6 +135,8 @@ details.more[open] > summary{margin-bottom:var(--s-4)}
 .seg button{flex:1 1 auto;background:var(--card);color:var(--mute);border:0;padding:var(--s-3) var(--s-5);font:var(--w-strong) var(--t-small) var(--sans);cursor:pointer}
 .seg button:hover{color:var(--ink)}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--on-accent)}
+/* A button that does something, and does not choose, is not grey. */
+.seg button:not([aria-pressed]){color:var(--ink)}
 /* A choice that cannot be made yet stays white, with pale lettering. */
 .seg button:disabled,.seg button:disabled:hover{color:var(--line-strong);cursor:default}
 .seg button:focus-visible{outline-offset:calc(-1 * var(--bw-3))}
@@ -172,7 +144,6 @@ details.more[open] > summary{margin-bottom:var(--s-4)}
 .lbl{font:var(--w-strong) var(--t-tiny) var(--sans);color:var(--faint)}
 .readout{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--s-5);margin-top:var(--s-5)}
 @media(max-width:700px){.readout{grid-template-columns:1fr}}
-.readout>div{background:var(--card);border:var(--bw) solid var(--line);border-radius:var(--r-s);padding:var(--s-4) var(--s-5)}
 .readout .v{font:var(--w-strong) var(--t-ui) var(--mono);color:var(--ink);overflow-wrap:anywhere}
 .readout .v.fine{font-size:var(--t-tiny)}
 .readout .ok{color:var(--accent2)}
@@ -180,93 +151,51 @@ details.more[open] > summary{margin-bottom:var(--s-4)}
 input[type=checkbox],input[type=range]{accent-color:var(--accent)}
 /* On a phone the buttons and check boxes of the demos are as high as a finger needs. */
 @media(max-width:640px){.seg button,button.btn,.check{min-height:var(--touch)}}
-.note{color:var(--mute);font:var(--t-ui)/var(--lh-text) var(--sans);margin-top:var(--s-7);max-width:var(--measure-note)}
 
 /* the materials with their three maps */
-.gal{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:var(--s-8);margin-top:var(--s-9);align-items:start;font-family:var(--sans)}
+.gal{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:var(--s-8);margin:var(--s-7) 0 var(--s-8);align-items:start}
 @media(max-width:860px){.gal{grid-template-columns:1fr}}
 .gal .seg{display:flex}
-.gal canvas{width:100%;aspect-ratio:1;border-radius:var(--r-m);border:var(--bw) solid var(--line);background:var(--stage)}
+.gal canvas{width:100%;aspect-ratio:1;background:var(--stage)}
 .thumbs{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s-4);margin-top:var(--s-5)}
 .thumb{padding:0;border:var(--bw-2) solid transparent;border-radius:var(--r-s);overflow:hidden;background:none;cursor:pointer;aspect-ratio:1}
 .thumb img{width:100%;height:100%;object-fit:cover}
 .thumb[aria-pressed=true]{border-color:var(--accent)}
 
 /* tables */
-.tw{overflow-x:auto;margin-top:var(--s-8);border:var(--bw) solid var(--line);border-radius:var(--r-m);font-family:var(--sans)}
-table{border-collapse:collapse;width:100%;font-size:var(--t-ui);line-height:var(--lh-ui)}
-th,td{padding:var(--s-5) var(--s-6);text-align:left;vertical-align:top;border-bottom:var(--bw) solid var(--line)}
-th{font:var(--w-strong) var(--t-small) var(--sans);color:var(--faint);background:var(--bg2)}
-tr:last-child td{border-bottom:0}
-td:first-child{font-weight:var(--w-strong)}
-.tag{display:inline-block;font:var(--w-strong) var(--t-tiny) var(--sans);padding:var(--s-1) var(--s-4);border-radius:var(--r-s);white-space:nowrap}
-.t-ok{background:var(--ok-soft);color:var(--accent2)}
-.t-part{background:var(--warn-soft);color:var(--warn)}
+.tw{overflow-x:auto;margin:var(--s-6) 0 var(--s-8)}
+.tw.small{max-width:var(--measure)}
+table{border-collapse:collapse;width:100%;font-size:var(--t-panel);line-height:var(--lh-ui)}
+th,td{padding:var(--s-4) var(--s-7) var(--s-4) 0;text-align:left;vertical-align:top;border-bottom:var(--bw) solid var(--line)}
+th{font-weight:var(--w-strong);border-bottom-color:var(--line-strong)}
 kbd{font:var(--w-strong) var(--t-tiny) var(--sans);border:var(--bw) solid var(--line-strong);border-bottom-width:var(--bw-2);border-radius:var(--r-s);padding:var(--s-1) var(--s-3);background:var(--card);white-space:nowrap}
-.keys td:first-child{white-space:nowrap}
+.keys td:first-child{width:40%}
 /* On a phone a table with short cells keeps a width at which it can be read, and is moved sideways. */
 .tw.wide table{min-width:680px}
-/* The status table has long cells. On a phone each goal stands with its state on one line, and the detail under them at full width. */
-.status td:first-child{width:22%}
-@media(max-width:620px){
-  .status table,.status tbody{display:block}
-  .status tr{display:grid;grid-template-columns:minmax(0,1fr) auto;border-bottom:var(--bw) solid var(--line)}
-  .status tr:last-child{border-bottom:0}
-  .status th,.status td{border-bottom:0}
-  .status td:first-child{width:auto}
-  .status tr > :last-child{grid-column:1/-1;padding-top:0}
-  .status th:last-child{display:none}
-}
-
 /* pictures */
-.figure{margin:var(--s-9) 0 0}
-.figure img{border-radius:var(--r-m);border:var(--bw) solid var(--line);width:100%}
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:0;font:var(--t-tiny) var(--sans);color:var(--faint);margin-top:var(--s-3)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:0;font:var(--t-small) var(--sans);color:var(--mute);margin-top:var(--s-3)}
 .pair span:last-child{text-align:right}
-.figure .pair{grid-template-columns:1fr;font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute)}
-.figure .pair span:last-child{text-align:left}
-.shots{display:grid;grid-template-columns:repeat(2,1fr);gap:var(--s-8) var(--gutter);margin-top:var(--s-8)}
+.shots{display:grid;grid-template-columns:repeat(2,1fr);gap:var(--s-6)}
 .shots figure{margin:0}
-.shots img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:var(--r-m);border:var(--bw) solid var(--line)}
-.shots figcaption{font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute);margin-top:var(--s-4)}
 @media(max-width:620px){.shots{grid-template-columns:1fr}}
-.shot{margin:0}
-.shot img{width:100%;border-radius:var(--r-m);border:var(--bw) solid var(--line)}
-.shot figcaption{font:var(--t-small)/var(--lh-ui) var(--sans);color:var(--mute);margin-top:var(--s-4)}
-.shot.gap{margin-top:var(--s-8)}
-
 /* lists */
-ul.clean,ol.clean{margin:0;padding-left:var(--s-7);color:var(--mute)}
-ul.clean li,ol.clean li{margin:var(--s-3) 0}
-ul.clean b{color:var(--ink)}
-ul.clean.plain{font-family:var(--sans);font-size:var(--t-list)}
-.toc{list-style:none;margin:var(--s-7) 0 0;padding:0;columns:3;column-gap:var(--s-9);max-width:var(--measure);font:var(--t-ui)/var(--lh-ui) var(--sans)}
-.toc li{break-inside:avoid;padding:var(--s-2) 0}
-@media(max-width:620px){.toc{columns:2}}
-.toc + p{margin-top:var(--s-7)}
-.yesno{display:grid;grid-template-columns:1fr 1fr;gap:var(--gutter);margin-top:var(--s-4)}
-.yesno h3{font-family:var(--sans);font-size:var(--t-list);font-weight:var(--w-heavy);padding-bottom:var(--s-4);border-bottom:var(--bw-2) solid var(--accent2);margin-bottom:var(--s-3)}
-.yesno div + div h3{border-bottom-color:var(--warn)}
-.yesno ul{list-style:none;margin:0;padding:0}
-.yesno li{padding:var(--s-5) 0;border-bottom:var(--bw) solid var(--line);font-size:var(--t-list);line-height:var(--lh-ui)}
-@media(max-width:760px){.yesno{grid-template-columns:1fr;gap:var(--s-9)}}
+ul{margin:0 0 var(--s-6);padding-left:var(--s-7);max-width:var(--measure)}
+li{margin:var(--s-3) 0}
 
-footer{border-top:var(--bw) solid var(--line);padding:var(--s-10) 0 var(--s-12);color:var(--mute);font:var(--t-small)/var(--lh-text) var(--sans)}
-footer .wrap{display:flex;justify-content:space-between;gap:var(--s-7);flex-wrap:wrap}
-footer p{margin:0;max-width:none}
-footer .links{display:flex;gap:var(--s-3) var(--s-7);flex-wrap:wrap}
+footer{padding:0 0 var(--s-11);color:var(--mute);font:var(--t-small)/var(--lh-text) var(--sans)}
+footer p{margin:0 0 var(--s-3)}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 
 /* the texture viewer */
 .texrow{display:grid;grid-template-columns:repeat(7,1fr);gap:var(--s-4)}
 @media(max-width:760px){.texrow{grid-template-columns:repeat(4,1fr)}}
-.tex{background:var(--card);border:var(--bw-2) solid transparent;border-radius:var(--r-s);padding:0;cursor:pointer;color:var(--mute);font:var(--w-strong) var(--t-micro) var(--sans);overflow:hidden;text-align:center}
+.tex{background:var(--card);border:var(--bw-2) solid transparent;border-radius:var(--r-s);padding:0;cursor:pointer;color:var(--mute);font:var(--t-small) var(--sans);overflow:hidden;text-align:left}
 .tex img{width:100%;aspect-ratio:1;object-fit:cover}
-.tex span{display:block;padding:var(--s-2) var(--s-1) var(--s-3)}
-.tex[aria-pressed=true]{border-color:var(--accent);color:var(--ink)}
+.tex span{display:block;padding:var(--s-2) var(--s-3) var(--s-3)}
+.tex[aria-pressed=true]{border-color:var(--ink);color:var(--ink);font-weight:var(--w-strong)}
 .texrow.six{grid-template-columns:repeat(6,1fr)}
 @media(max-width:760px){.texrow.six{grid-template-columns:repeat(4,1fr)}}
-/* In the demos of the first page the picture comes before most of its controls: the distances between the rows in that order.
+/* On the demos page the picture comes before most of its controls: the distances between the rows in that order.
    What to show and which network stand above the row of materials, because they change that row. */
 .lbl + .texrow{margin-top:var(--s-4)}
 .texrow + canvas,.demo canvas + .controls{margin-top:var(--s-6)}
@@ -286,15 +215,15 @@ footer .links{display:flex;gap:var(--s-3) var(--s-7);flex-wrap:wrap}
 #cStatus{margin-top:var(--s-4)}
 @media(max-width:760px){#cStatus{min-height:calc(2 * var(--lh-ui) * var(--t-small))}}
 @media(max-width:620px){#cut .demo canvas{aspect-ratio:4/3}}
+/* A sideways drag turns the block, so a thumb that moves up or down may scroll the page. */
+#cut .demo canvas{touch-action:pan-y pinch-zoom}
 
 /* four maps side by side */
 .grid.maps{grid-template-columns:repeat(4,1fr);gap:var(--s-5)}
 .grid.maps img{width:100%;display:block}
 @media (max-width:720px){.grid.maps{grid-template-columns:repeat(2,1fr)}}
 
-/* on paper: no tabs, and the two figures drawn to scale keep their filled shapes */
 @media print{
   nav,.skip{display:none}
-  .scale .net,.scale .big,.bars .bar i{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  figure,.card,.demo{break-inside:avoid}
+  figure,.demo{break-inside:avoid}
 }

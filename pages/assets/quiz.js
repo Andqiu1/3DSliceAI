@@ -7,7 +7,7 @@
   const STEP = 800, GAP = 300;                 // ms: each countdown number, the blank between two pictures shown one after the other
   const TOGETHER_FROM = 1000;                  // from 1 s up, both pictures are shown at once; below that, one after the other
   const FILES = { soil: "soil", pine: "pine", dark_rock: "dark_rock", marble: "marble", osb: "osb", desert_sand: "desert_sand", carved_layer_stack: "carved_layer_stack" };
-  const LABEL = { soil: "soil", pine: "pine", dark_rock: "dark rock", marble: "marble", osb: "wood board", desert_sand: "sand", carved_layer_stack: "carved stone" };
+  const LABEL = { soil: "soil", pine: "pine", dark_rock: "dark rock", marble: "marble", osb: "strand board", desert_sand: "sand", carved_layer_stack: "carved stone" };
 
   const ROUNDS = Object.keys(FILES).length;   // one round per material, so nothing repeats
   let model = null, photos = {}, rounds = [], at = 0, score = 0, answered = false, phase = "idle", timers = [];
@@ -39,7 +39,7 @@
   const pickMaterials = () => shuffle(Object.keys(FILES));
 
   async function prepare() {
-    $("qStartMsg").textContent = "Making " + ROUNDS + " pictures on your computer…";
+    $("qStartMsg").textContent = "Making " + ROUNDS + " pictures…";
     $("qBar").hidden = false; $("qBarFill").style.width = "0";
     $("qGo").disabled = true;
     rounds = []; at = 0; score = 0;
@@ -76,7 +76,7 @@
     }
     $("qVerdict").textContent = ""; $("qVerdict").className = "verdict";
     $("qNext").hidden = true;
-    $("qAsk").textContent = "Get ready. A " + LABEL[r.mat] + " pair is coming, " + (together ? "both pictures for " : "each picture for ") + seconds(dur) + ".";
+    $("qAsk").textContent = "The material is " + LABEL[r.mat] + ". You see " + (together ? "both pictures for " : "each picture for ") + seconds(dur) + ".";
     let t = 0;
     for (const n of [3, 2, 1]) { const k = t; later(k, () => { $("qCount").textContent = n; }); t += STEP; }
     later(t, () => { $("qCount").textContent = ""; $("qAsk").textContent = "Look."; $("qL").classList.add("lit"); if (together) $("qR").classList.add("lit"); });
@@ -90,7 +90,7 @@
     }
     later(end, () => {
       phase = "ask";
-      $("qAsk").textContent = "Which one was the real photo, the " + a + " or the " + b + "? (" + LABEL[r.mat] + ")";
+      $("qAsk").textContent = "Which one was the photo, the " + a + " or the " + b + "? (" + LABEL[r.mat] + ")";
       $("qL").disabled = $("qR").disabled = false; $("qL").focus({ preventScroll: true });
     });
   }
@@ -106,11 +106,11 @@
       if (isPhoto) b.classList.add("right"); else if (s === side) b.classList.add("wrong");
       const t = $("q" + s + "tag"); t.textContent = isPhoto ? "photo" : "generated"; t.className = "tag " + (isPhoto ? "photo" : "gen");
     }
-    $("qAsk").textContent = rounds[at].dur >= TOGETHER_FROM ? "The pair, as you saw it." : "The pair, in the order you saw them.";
-    $("qVerdict").textContent = ok ? "Correct." : "Not quite. You picked the generated one.";
+    $("qAsk").textContent = rounds[at].dur >= TOGETHER_FROM ? "Here they are again." : "Here they are again. The left one came first.";
+    $("qVerdict").textContent = ok ? "Right." : "No, the network made that one.";
     $("qVerdict").className = "verdict " + (ok ? "ok" : "no");
     $("qTally").textContent = score + " of " + (at + 1);
-    $("qNext").textContent = at + 1 < ROUNDS ? "Next round" : "See your score";
+    $("qNext").textContent = at + 1 < ROUNDS ? "Next round" : "Show the result";
     $("qNext").hidden = false; $("qNext").focus();
   }
 
@@ -123,13 +123,13 @@
   function showEnd() {
     $("qRound").hidden = true; $("qEnd").hidden = false;
     const pct = Math.round(score / ROUNDS * 100);
-    $("qScore").textContent = score + " of " + ROUNDS + " correct (" + pct + "%)";
+    $("qScore").textContent = score + " of " + ROUNDS + " right (" + pct + "%)";
     $("qSetting").textContent = "Pictures shown for " + seconds(rounds[0].dur) + (rounds[0].dur >= TOGETHER_FROM ? ", both together." : " each, one after the other.");
     $("qMeaning").textContent =
-      score >= 6 ? "You can tell them apart. Look at the ones you got wrong, and at what gave the generated ones away." :
-      score === 5 ? "A little better than guessing, which gives 3 or 4 of 7, but that can happen by luck." :
-      score >= 2 ? "That is about what guessing gives, which is 3 or 4 of 7. On these pictures the two were hard to tell apart." :
-      "Fewer than chance would give. The generated pictures looked more like photos to you than the photos did.";
+      score >= 6 ? "Someone who only guesses gets 6 or more right about 1 time in 16." :
+      score === 5 ? "Someone who only guesses gets 5 or more right about 1 time in 4." :
+      score >= 2 ? "Someone who only guesses gets 3 or 4 right on average." :
+      "Someone who only guesses gets 1 or none right about 1 time in 16.";
     const box = $("qReview"); box.textContent = "";
     rounds.forEach((r, i) => {
       const f = document.createElement("figure"); f.className = r.ok ? "right" : "wrong";

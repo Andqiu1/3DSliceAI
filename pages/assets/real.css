@@ -1,10 +1,7 @@
 /* "Real or game?" page: what it needs beyond quiz.css. Every value is a token of tokens.css, apart from the sizes of single things. */
 .quiz { padding-top: var(--s-9); max-width: var(--maxw-wide); }
-/* The pictures may be wider than a page. The words above and below them begin where the tabs begin. */
-.quiz > h1, .quiz > .lede, .quiz > .note { margin-left: max(0px, calc((100% - (var(--maxw) - 2 * var(--pad))) / 2)); }
-.quiz h1 { font-size: var(--t-h2); margin-bottom: var(--s-4); }
-.quiz .lede { font-size: var(--t-list); line-height: var(--lh-ui); max-width: 90ch; }
-.quiz .note { max-width: 90ch; }
+/* The pictures may be wider than a page. The words above and below them begin where the menu begins. */
+.quiz > h1, .quiz > .text { margin-left: max(0px, calc((100% - (var(--maxw) - 2 * var(--pad))) / 2)); }
 .play { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--s-7); align-items: start; margin: var(--s-7) 0 var(--s-8); }
 .play .panel { margin-top: 0; }
 /* The two pictures and the line under them fit in the window together. */
@@ -33,7 +30,7 @@
 
 @media (max-width: 960px) {
   .quiz { padding-left: var(--s-5); padding-right: var(--s-5); }
-  .quiz > h1, .quiz > .lede, .quiz > .note { margin-left: var(--s-5); }
+  .quiz > h1, .quiz > .text { margin-left: var(--s-5); }
   .play { grid-template-columns: minmax(0, 1fr) 210px; gap: var(--s-5); }
   .play .panel { padding: var(--s-5); }
   .play h2 { font-size: var(--t-h3); }
