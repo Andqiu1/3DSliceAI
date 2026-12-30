@@ -426,6 +426,7 @@ void main() {
     worker = null; alone = true; waiting.clear();
   }
   const ask = (which, what) => new Promise((yes, no) => { waiting.set(++calls, { yes, no }); worker.postMessage({ id: calls, which, what }); });
+  const painted = () => (alone ? new Promise((r) => setTimeout(r, 20)) : null);   // let the page show its message before it stands still
   async function predict(which, ...what) {
     if (worker) { try { return await ask(which, what); } catch (e) { stopWorker(e); } }
     if (which === "cracks") return cracks.predict(...what);
@@ -903,7 +904,7 @@ void main() {
     let spent = found.ms;
     for (let k = 0; k < op.cracks.length; k++) {
       const g = op.cracks[k], on = k ? points.filter((p) => (g.part === 0 ? offsetAt(op.cracks[0], p) < 0 : offsetAt(op.cracks[0], p) >= 0) || g.part > 1) : points;
-      if (predicts()) status("Working out broken face " + (k + 1) + " of " + op.cracks.length + "\u2026");
+      if (predicts()) { status("Working out broken face " + (k + 1) + " of " + op.cracks.length + "\u2026"); await painted(); }
       spent += await breakAlong(op, g, on.concat([op.point, op.far]), (op.seed + 977 * k) >>> 0);
       await new Promise((r) => setTimeout(r));
       if (turn !== loadToken) return;
@@ -1006,8 +1007,9 @@ void main() {
     if (MAXP - alive().length < 1 || room() < 1) { status("That is as many pieces as this demo can draw. Delete some, undo, or start over."); return; }
     busy = true; labels();
     const turn = loadToken;
-    status("Working out the chip\u2026");
+    status("Working out the chip\u2026"); await painted();
     const learned = await chipShape(target, point, into, lean, power, radius);
+    if (turn !== loadToken) return;
     const drawn = learned && await makeChip(target, point, into, power, learned), made = drawn || await makeChip(target, point, into, power, bowl(into, radius, lean));
     if (turn !== loadToken) return;
     busy = false;
@@ -1224,7 +1226,10 @@ void main() {
       if (busy || loading) return;
       const at = pick(x, y);
       if (st.tool === "pick") choose(at ? at.piece : -1);
-      else if (at) (st.tool === "chisel" ? chisel : strike)(at.piece, at.point, at.inward, at.ray).catch((e) => {
+      if (st.tool === "pick" || !at) return;
+      const turn = loadToken;
+      (st.tool === "chisel" ? chisel : strike)(at.piece, at.point, at.inward, at.ray).catch((e) => {
+        if (turn !== loadToken) return;                                  // the block was loaded anew meanwhile
         console.error(e); busy = false; labels(); status("This hit could not be worked out: " + (e && e.message ? e.message : e) + ".");
       });
     };
@@ -1257,7 +1262,7 @@ void main() {
 
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); status("The browser took the graphics context away. Waiting for it to come back\u2026"); });
     canvas.addEventListener("webglcontextrestored", () => {
-      try { initGL(); } catch (e) { fail(e.message); return; }
+      try { initGL(); } catch (e) { loadToken++; loading = null; busy = false; gl = null; fail(e.message); return; }
       const again = block; block = null; busy = false;
       if (again) loadBlock(again);
     });
