@@ -273,10 +273,8 @@ def pieces_from_joints(joint, a, b, min_bins=4, min_thick=3.0):
     remap = -np.ones(n, np.int64)
     remap[keep] = np.arange(len(keep))
     lab = np.where(joint, -1, remap[np.maximum(lab, 0)])
-    thru_new = np.array([through[i] for i in keep], bool)
-    zero = (lab >= 0) & thru_new[np.maximum(lab, 0)]
-    offu[zero] = 0
-    offv[zero] = 0
+    if any(through[i] for i in keep):
+        return None      # a ground that runs on through the repeats is no piece: the map cannot give it one value
     # joint bins: nearest labelled bin in px (over the 3 x 3 neighbouring repeats), with that bin's offset adjusted
     known = lab >= 0
     pk = P[known]
@@ -294,9 +292,6 @@ def pieces_from_joints(joint, a, b, min_bins=4, min_thick=3.0):
         lab[jv[s0:s0 + 512], ju[s0:s0 + 512]] = cl[k]
         offu[jv[s0:s0 + 512], ju[s0:s0 + 512]] = cu_[k]
         offv[jv[s0:s0 + 512], ju[s0:s0 + 512]] = cv_[k]
-    zero = thru_new[lab]
-    offu[zero] = 0
-    offv[zero] = 0
     if np.abs(offu).max() > N_OFF or np.abs(offv).max() > N_OFF:
         return None
     return lab, offu, offv, *_dist_rel(lab, offu, offv, a, b)

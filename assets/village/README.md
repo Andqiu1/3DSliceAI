@@ -5,4 +5,4 @@ licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), downlo
 
 What we changed: the scan of 400,000 points was thinned to 8,000, given bones and bent into four poses (open, loose,
 holding, a fist), enlarged by 10 percent, and coloured from its shape, since it comes without colours. The right hand is
-its mirror image. `scripts/make_village_hands.py` and `scripts/slim_mesh.cpp` do this.
+its mirror image. `scripts/art/make_village_hands.py` and `scripts/art/slim_mesh.cpp` do this.

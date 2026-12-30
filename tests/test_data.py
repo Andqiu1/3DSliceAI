@@ -9,7 +9,7 @@ CHANNELS = {"diff": 3, "disp": 1, "nor": 3}
 
 
 def test_materials_are_present():
-    assert MATERIALS, "no <material>_diff.png files found in assets/"
+    assert MATERIALS, "no <material>_diff.png files found in assets/materials/"
 
 
 @pytest.mark.parametrize("kind", MAP_KINDS)
@@ -81,9 +81,10 @@ def test_color_and_break_stack_reads_the_simulated_maps(tmp_path):
     from PIL import Image
     from texsynth.data import has_end_grain, load_color_and_break
     rng = np.random.default_rng(0)
-    folder = tmp_path / "fracture"
+    photos, folder = tmp_path / "materials", tmp_path / "fracture"
+    photos.mkdir()
     folder.mkdir()
-    Image.fromarray(rng.integers(0, 256, (8, 12, 3), dtype=np.uint8)).save(tmp_path / "oak_diff.png")
+    Image.fromarray(rng.integers(0, 256, (8, 12, 3), dtype=np.uint8)).save(photos / "oak_diff.png")
     Image.fromarray(rng.integers(0, 65536, (8, 12), dtype=np.uint16)).save(folder / "oak_frac.png")
     Image.fromarray(rng.integers(0, 256, (8, 12, 3), dtype=np.uint8)).save(folder / "oak_end_diff.png")
     Image.fromarray(rng.integers(0, 65536, (8, 12), dtype=np.uint16)).save(folder / "oak_end_frac.png")

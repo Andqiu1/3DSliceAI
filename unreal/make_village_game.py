@@ -275,15 +275,15 @@ def data(a):
     out = a.project / "VillageData"
     env = dict(os.environ, PYTHONPATH=str(REPO / "src"), PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
     town = ["--town", TOWN] if TOWN.exists() else []
-    run([sys.executable, REPO / "scripts/export_unreal_village.py", "--textures", REPO / "models/village/textures.pt", *town, "--panel", REPO / "models/village/panel.pt", "--out", out], a.work / "networks.log", cwd=REPO, env=env)
-    run([sys.executable, REPO / "scripts/export_village_photos.py", "--out", out], a.work / "photos.log", cwd=REPO, env=env)
+    run([sys.executable, REPO / "scripts/unreal/export_unreal_village.py", "--textures", REPO / "models/village/textures.pt", *town, "--panel", REPO / "models/village/panel.pt", "--out", out], a.work / "networks.log", cwd=REPO, env=env)
+    run([sys.executable, REPO / "scripts/unreal/export_village_photos.py", "--out", out], a.work / "photos.log", cwd=REPO, env=env)
     if town:
         check_town(out)
     else:
         earlier = all((out / n).exists() for n in ("town.onnx", "town.json"))
         print(f"  There is no {TOWN}, so no network for the stuffs of office parks was written.  " +
               ("The one written earlier stays in use." if earlier else "Without it the game makes villages only, and does not ask for the kind of place.") +
-              "\n  scripts/train_village.py --names town trains it.")
+              "\n  scripts/train/train_village.py --names town trains it.")
 
 
 def check_town(out):
@@ -293,7 +293,7 @@ def check_town(out):
     alike = all(town.get(k) == v for k, v in village.items() if k not in ("format", "materials"))
     if town.get("format") != "VillageTown/1" or not alike or [m.get("slice") for m in town["materials"]] != list(range(first, first + len(town["materials"]))):
         stop(f"{out / 'town.json'} does not go with textures.json beside it, so the game would leave the stuffs of office parks plain.\n"
-             f"Train {TOWN} like models/village/textures.pt (scripts/train_village.py --names town) and run the step data again.")
+             f"Train {TOWN} like models/village/textures.pt (scripts/train/train_village.py --names town) and run the step data again.")
     if not (out / "town.onnx").exists():
         stop(f"there is no town.onnx in {out}.  Run the step data again.")
 

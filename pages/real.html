@@ -6,9 +6,9 @@
 <title>Real or game?</title>
 <meta name="description" content="Two pictures of one material: one is a photo, one was made by a neural network. Click the real one.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261229a">
-<link rel="stylesheet" href="assets/style.css?v=20261229a">
-<link rel="stylesheet" href="assets/quiz.css?v=20261229a">
+<link rel="stylesheet" href="assets/tokens.css?v=20261230a">
+<link rel="stylesheet" href="assets/style.css?v=20261230a">
+<link rel="stylesheet" href="assets/quiz.css?v=20261230a">
 <link rel="stylesheet" href="assets/real.css?v=20261229a">
 </head>
 <body>
@@ -16,7 +16,7 @@
 
 <nav aria-label="Pages">
   <div class="wrap">
-    <a href="index.html">The project</a>
+    <a href="../">The project</a>
     <a href="demos.html">Demos</a>
     <a href="game.html">The game</a>
     <a href="real.html" aria-current="page">Real or game?</a>
@@ -27,7 +27,7 @@
 
 <main class="wrap quiz" id="main">
   <h1>Real or game?</h1>
-  <p class="text">One of the two pictures is a photo of a real surface. The other was made by our network, or it shows a wall or a roof in <a href="game.html">our game</a>. Click the photo, and the next pair follows. Your answers stay in this browser until you send them to us. They are meant for training the network later.</p>
+  <p class="text">One of the two pictures is a photo of a real surface. The other was made by our network, or it shows a wall or a roof in <a href="game.html">our game</a>. Click the photo, and the next pair follows. After a wrong pick the pair stays for a few seconds, or until you click again. Your answers stay in this browser until you send them to us. They are meant for training the network later.</p>
 
   <div class="play">
     <section class="panel" aria-labelledby="rTitle">
@@ -38,7 +38,7 @@
         <button type="button" class="pick" id="rR" aria-label="Right picture" disabled><img alt="" id="rRimg"><span class="tag" id="rRtag"></span></button>
       </div>
       <p class="verdict" id="rVerdict" aria-live="polite">&nbsp;</p>
-      <p class="small">Keys: left and right arrow.</p>
+      <p class="small keyhint">Keys: left and right arrow.</p>
     </section>
 
     <aside class="panel stats" aria-label="Your answers">
@@ -55,14 +55,14 @@
       <p class="small" id="sNone">No answers yet.</p>
       <ul id="sMaterials"></ul>
       <p class="small" id="rStored"></p>
-      <p class="acts"><button type="button" class="btn primary" id="rSend">Send my answers</button> <button type="button" class="btn" id="rSave">Save as a file</button> <button type="button" class="btn" id="rForget">Delete all</button></p>
+      <p class="acts"><button type="button" class="btn primary" id="rSend">Send my answers</button> <button type="button" class="btn" id="rAgain" hidden>Fill the last ones in again</button> <button type="button" class="btn" id="rSave">Save as a file</button> <button type="button" class="btn" id="rForget">Delete all</button></p>
       <p class="small">Sending opens a public issue on GitHub, under your own account there, and it is posted when you submit it. It lists how each picture was made, which one you picked, when, and after how long, with a random word that stands for this browser.</p> <p class="small" id="rSaid" aria-live="polite"></p>
     </aside>
   </div>
 
   <div class="text">
     <p>Each photo is a piece, cut at a random place, of a scan that also records how high every point of the surface is. For the other picture one of our networks makes the color and the height of the same material. Your browser then lights both with the same sun, because otherwise the light alone would tell them apart, and it puts the sun somewhere else for every pair.</p>
-    <p>About every fourth pair shows a wall or a roof from the game. There are 25 of these pictures, and each comes up once. The network made the clay roof tiles in them. The brick, stone and slate were laid stone by stone from the same photos that the pictures beside them show, so there you compare only how the stones were laid, weathered and lit. The sun in the game and the sun on the photo do not match exactly in these pairs.</p>
+    <p>About every fourth pair shows a wall or a roof from the game, and more of them do while your computer is still busy with the next pair. There are 25 of these pictures, and each comes up once. The network made the clay roof tiles in them. The brick, stone and slate were cut out of photos and laid stone by stone. Often it is the photo you see beside them, so there you compare mainly how the stones were laid, weathered and lit. The sun in the game and the sun on the photo do not match exactly in these pairs.</p>
     <details class="more">
       <summary>What gives the network away</summary>
       <p>The photos of marble and rock have thin cracks that run a long way. The network draws white patches in the marble, and in the rock short, light smears. Its bricks are nearly all of one length, and red and gray run into each other within one brick, while the photographed ones differ in length and mostly have one color each. We left sand out of this game because the network gives it upright stripes at even distances.</p>
@@ -72,11 +72,11 @@
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project by Andre Qiu and Ronchen Luo. Last updated December 29, 2026.</p>
+    <p>Infinite Texture Synthesis, a class project by Andre Qiu and Ronchen Luo. Last updated December 30, 2026.</p>
     <p>The photos are CC0, most of them from <a href="https://polyhaven.com">Poly Haven</a>. <a href="quiz.html">Photo or generated?</a> is a shorter quiz with seven pairs, each shown for a moment.</p>
   </div>
 </footer>
 
-<script src="assets/real.js?v=7"></script>
+<script src="assets/real.js?v=20261230a"></script>
 </body>
 </html>

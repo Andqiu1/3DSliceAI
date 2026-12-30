@@ -47,7 +47,7 @@ void SliceHash::NoiseVolume(int64 Seed, int64 X0, int64 Y0, int64 Z0, int32 W, i
 	Axis(Z0, D, HashZ, true, Zs);
 
 	Out.SetNumZeroed((int64)D * H * W * 4);
-	const double Sqrt3 = FMath::Sqrt(3.0);
+	const double Sqrt3 = (double)(float)FMath::Sqrt(3.0);          // float32, as noise.py's
 	for (int32 J = 0; J < H; ++J)
 	{
 		for (int32 I = 0; I < W; ++I)

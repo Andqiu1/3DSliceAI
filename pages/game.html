@@ -8,15 +8,15 @@
 <meta property="og:title" content="Abandoned Village">
 <meta property="og:description" content="A first-person game for Windows in which the player breaks the houses of an empty village, made for a class project on textures and breaking.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261229a">
-<link rel="stylesheet" href="assets/style.css?v=20261229a">
+<link rel="stylesheet" href="assets/tokens.css?v=20261230a">
+<link rel="stylesheet" href="assets/style.css?v=20261230a">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
 
 <nav aria-label="Pages">
   <div class="wrap">
-    <a href="index.html">The project</a>
+    <a href="../">The project</a>
     <a href="demos.html">Demos</a>
     <a href="game.html" aria-current="page">The game</a>
     <a href="real.html">Real or game?</a>
@@ -31,7 +31,7 @@
   <div class="wrap">
     <h1>Abandoned Village</h1>
     <p class="byline">Andre Qiu and Ronchen Luo, December 2026</p>
-    <p>In this first-person game you walk through an empty village, or an abandoned office park, and take it apart with a hammer, a pickaxe, an axe or your hands. Everything breaks except the earth. We made it to try the two parts of <a href="index.html">our class project</a> in one place: textures, which are the pictures on every surface, and walls that break where they are hit. The current build runs <a href="#get">on Windows</a>, and it has little sound and no story.</p>
+    <p>In this first-person game you walk through an empty village, or an abandoned office park, and take it apart with a hammer, a pickaxe, an axe or your hands. Everything breaks except the earth. We made it to try the two parts of <a href="../">our class project</a> in one place: textures, which are the pictures on every surface, and walls that break where they are hit. The current build runs <a href="#get">on Windows</a>, and it has little sound and no story.</p>
     <figure class="fig">
       <a href="assets/game/village.jpg"><img src="assets/game/village.jpg" width="1280" height="720" alt="The square of a village in the game: plastered and stone houses with tiled roofs, a well on the cobbles, and a hammer in the player's hand"></a>
       <figcaption>The plaster, roof tiles, cobbles and wood were made by a neural network, a program that learned from example pictures. The stones of the chimneys and the well come from photos.</figcaption>
@@ -42,11 +42,11 @@
 <section id="do">
   <div class="wrap">
     <h2>Free village</h2>
-    <p>The game makes each village from a number, and the same number always gives the same village and the same textures. In the free village you have no task and no clock. A piece that has come loose can be salvaged into a bank, and from the bank you can build walls, doorways, floors and steps, which break like the rest of the village.</p>
+    <p>The game makes each village from a number, and the same number always gives the same village and the same textures. Village 1 is the one made from the number 1. In the free village you have no task and no clock. A piece that has come loose can be salvaged into a bank, and from the bank you can build walls, doorways, floors and steps, which break like the rest of the village.</p>
     <figure class="fig small">
       <a href="assets/game/build.jpg"><img src="assets/game/build.jpg" width="1280" height="720" alt="A small house that the player has built on the village square, with walls of brick, cut stone and plaster and a floor of slabs and planks on top" loading="lazy"></a>
     </figure>
-    <p>For 100 kg of one material you can also make a golem about 80 cm tall that follows you around, and for 500 kg a worker that fetches more of it. What a golem does is decided by a small network of its own. In a village where nothing was broken yet the golems never spoke, because they can only tell each other news and there was none. The game now scatters spots around the village that count as news and that only the golems notice.</p>
+    <p>For 100 kg of one material you can also make a golem about 80 cm tall that follows you around, and for 500 kg a worker that fetches more of it. What a golem does is decided by a small network of its own. The golems can tell each other news, such as a danger or a stone that one of them found. In a village where nothing was broken yet they never spoke, because nothing had happened, so the game now scatters spots around the village that only the golems notice and can tell the others about.</p>
     <figure class="fig">
       <a href="assets/game/golems.jpg"><img src="assets/game/golems.jpg" width="1280" height="720" alt="A crowd of small golems made of brick, stone and wood standing on a cobbled square" loading="lazy"></a>
       <figcaption>One golem of each of the eleven materials that the bank counts.</figcaption>
@@ -61,7 +61,7 @@
     <figure class="fig">
       <a href="assets/game/day.jpg"><img src="assets/game/day.jpg" width="1280" height="720" alt="The wrecking day: a list of jobs with their clocks at the left of the screen and a collapsed house in front" loading="lazy"></a>
     </figure>
-    <p>Three or four jobs are open at a time, each with its own clock, and finishing one adds 15 seconds to the day. In village 1 the program that plays the game in our tests finished 15 of 52 jobs.</p>
+    <p>Three or four jobs are open at a time, each with its own clock, and finishing one adds 15 seconds to the day. To test this we have a program that plays the game by itself. In its ten minutes it finished 15 of the 52 jobs that came up.</p>
   </div>
 </section>
 
@@ -100,7 +100,7 @@
 <section id="get">
   <div class="wrap">
     <h2>Download</h2>
-    <p>Take the newest build from the <a href="https://github.com/Andqiu1/3DSliceAI/releases">releases page</a> on GitHub, unzip it and start <code>Play village.bat</code>. If your PC lacks Microsoft's Visual C++ files, the game offers to install them when it starts. The office park comes with the build named <code>village-v3</code>, and older ones do not have it.</p>
+    <p>Take the newest build from the <a href="https://github.com/Andqiu1/3DSliceAI/releases">releases page</a> on GitHub, unzip it and start <code>Play village.bat</code>. The zip is about 800&nbsp;MB and takes 1.2&nbsp;GB when unpacked. If your PC lacks Microsoft's Visual C++ files, the game offers to install them when it starts. The office park comes with the build named <code>village-v3</code>, and older ones do not have it.</p>
     <p>The game needs no separate graphics card. On our laptop, which has none (Core i7-1360P), it ran at 49 frames a second at 1280 x 720 while walls broke. Up to <code>village-v2</code> there are builds for the Mac too. The present version has only been tried on Windows. One script makes the game from <a href="https://github.com/Andqiu1/3DSliceAI/tree/main/unreal/Village">the source</a>.</p>
     <h3 id="keys">Keys</h3>
     <div class="tw small"><table class="keys">
@@ -132,7 +132,7 @@
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project by Andre Qiu and Ronchen Luo. Last updated December 29, 2026.</p>
+    <p>Infinite Texture Synthesis, a class project by Andre Qiu and Ronchen Luo. Last updated December 30, 2026.</p>
   </div>
 </footer>
 

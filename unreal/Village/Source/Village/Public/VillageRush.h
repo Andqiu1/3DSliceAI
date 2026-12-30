@@ -95,6 +95,7 @@ private:
 	TArray<int32> Gifts;                                        // the three on offer
 	int32 GiftsDue = 0;
 	bool bQuick = false, bStrong = false, bSwift = false, bWide = false;
+	double Skipped = 0.0;                                       // kg that had come off before the day, or while the menu was open
 	double BrokenKg = 0.0, CrateClock = 0.0, BoulderClock = 0.0, OfferClock = 1.0, ChainClock = 0.0, Clock = 0.0, LevelUpAt = -99.0, Added = 0.0;
 	EJob Last = EJob::Count;
 	FVector Person = FVector::ZeroVector, Looks = FVector::ForwardVector;

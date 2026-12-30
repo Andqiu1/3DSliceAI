@@ -50,7 +50,7 @@ public:
 	/** Reads model.json from WebDirectory and the network from OnnxPath.  Call on the game thread. */
 	bool Load(const FString& WebDirectory, const FString& OnnxPath, FString& OutError);
 	bool IsLoaded() const { return Instance.IsValid(); }
-	/** Loads a preview network (scripts/train_fracture_fast.py), which coarse breaks then go to: it reads the slab
+	/** Loads a preview network (scripts/train/train_fracture_fast.py), which coarse breaks then go to: it reads the slab
 	 * sampled at the middle pixel of every 2 x 2 or 4 x 4 block, so only that much of the slab is built.  With
 	 * OnlyStep 4 it is the one for breaks at a quarter of the resolution (big faces), and the other one keeps the
 	 * breaks at half. */

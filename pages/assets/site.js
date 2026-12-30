@@ -175,9 +175,11 @@
 
     function seamTest() {
       const a = whole(S.x, S.y);
-      const c = chunked(S.x, S.y, shuffle); c.cells.forEach(c.paint);
+      let shown;                                            // what the picture shows; in one go it is compared with squares
+      if (S.mode === "tiled") shown = tiled(S.x, S.y);
+      else { const c = chunked(S.x, S.y, shuffle); c.cells.forEach(c.paint); shown = c.out; }
       let diff = 0;
-      for (let i = 0; i < a.length; i += 4) if (a[i] !== c.out[i] || a[i + 1] !== c.out[i + 1] || a[i + 2] !== c.out[i + 2]) diff++;
+      for (let i = 0; i < a.length; i += 4) if (a[i] !== shown[i] || a[i + 1] !== shown[i + 1] || a[i + 2] !== shown[i + 2]) diff++;
       const el = $("rdSeam");
       el.textContent = fmt(diff) + " of " + fmt(W * H) + " px differ";
       el.className = "v " + (diff === 0 ? "ok" : "");
@@ -220,7 +222,7 @@
   if (gcv) {
     const MATS = [
       ["soil", "Soil"], ["marble", "Marble"], ["osb", "Strand board"], ["pine", "Pine"],
-      ["trail", "Rocky trail"], ["dark_rock", "Dark rock"], ["desert_sand", "Sand"], ["carved_layer_stack", "Carved stone"],
+      ["trail", "Dirt trail"], ["dark_rock", "Dark rock"], ["desert_sand", "Sand"], ["carved_layer_stack", "Carved stone"],
     ];
     const N = 512, ctx = gcv.getContext("2d", { willReadFrequently: true });
     gcv.width = N; gcv.height = N;
@@ -274,15 +276,17 @@
     async function setMat(m) {
       st.mat = m;
       document.querySelectorAll(".thumb").forEach((t) => t.setAttribute("aria-pressed", t.dataset.m === m));
-      const mat = await getMat(m);
+      let mat;
+      try { mat = await getMat(m); }
+      catch (e) { if (st.mat === m) document.getElementById("galName").textContent = "This material could not be loaded. Click it again to retry."; return; }
       if (st.mat !== m) return;                            // another material was picked while this one loaded
       cur = mat; sched();
       const name = MATS.find((x) => x[0] === m)[1]; document.getElementById("galName").textContent = name;
     }
     const tw = document.getElementById("thumbs");
     MATS.forEach(([id, name]) => {
-      const b = document.createElement("button"); b.className = "thumb"; b.dataset.m = id; b.title = name; b.setAttribute("aria-label", name); b.setAttribute("aria-pressed", id === "soil");
-      const im = new Image(); im.src = "assets/materials/" + id + "_diff.jpg"; im.alt = ""; im.loading = "lazy"; b.appendChild(im);
+      const b = document.createElement("button"); b.className = "thumb"; b.dataset.m = id; b.title = name; b.setAttribute("aria-pressed", id === "soil");
+      const im = new Image(); im.src = "assets/materials/" + id + "_diff.jpg"; im.alt = ""; im.loading = "lazy"; const lab = document.createElement("span"); lab.textContent = name; b.append(im, lab);
       b.addEventListener("click", () => setMat(id)); tw.appendChild(b);
     });
     document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {

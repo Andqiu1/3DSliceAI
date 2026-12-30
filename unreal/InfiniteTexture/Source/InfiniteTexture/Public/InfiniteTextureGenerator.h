@@ -1,4 +1,4 @@
-// Generates any region of an endless texture: loads a model folder written by scripts/export_unreal_texture.py
+// Generates any region of an endless texture: loads a model folder written by scripts/unreal/export_unreal_texture.py
 // (model.json + model.onnx) and runs it through NNE, as src/texsynth/region.py and maps.py do in Python.
 
 #pragma once

@@ -3,7 +3,7 @@
 Status: design notes. Idea A (the outside from the solid, snapped faces, edge gutters) is implemented: see
 "Implemented" at the end. Ideas B and C are not. They are written to settle the approach before
 building. "Today" below means the code when this was written (`src/texsynth/objects.py`, `slicing.py`,
-`solid.py`, `toughness.py`, `scripts/cut_object.py`, `scripts/export_block.py`).
+`solid.py`, `toughness.py`, `scripts/render/cut_object.py`, `scripts/web/export_block.py`).
 
 Two questions:
 
@@ -138,9 +138,9 @@ Idea A, step 1 of the order above:
 - `tests/test_cube.py`: all 12 edges and 8 corners agree (for boxes that round up, down and are whole), the outside
   equals `solid_block` voxels, veins match between an outer face and a saw cut, gutters unfold correctly.
 
-- The page: `scripts/export_block.py --solid-outside` (default: marble) leaves the 2D skin out and records
+- The page: `scripts/web/export_block.py --solid-outside` (default: marble, dark rock and pine) leaves the 2D skin out and records
   `"outside": "solid"`; `cut.js` then shows the block's own voxels on the six faces, one 3D texture, so edges and
-  corners agree and no gutter is needed. Dark rock and pine keep the 2D skin (pine has a grain).
+  corners agree and no gutter is needed. All three blocks on the page are made this way.
   `padded_outer_faces` is for atlas consumers.
 
 Not done: Ideas B and C.

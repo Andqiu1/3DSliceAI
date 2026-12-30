@@ -10,7 +10,7 @@
  * turn and rise: where the sun stands, in degrees. Answers from before 22 December 2026, 13:00 (Pacific), have no zoom and no way: 100 and 0,
  * and their photographs are called photo instead of scan. */
 "use strict";
-importScripts("universal.js?v=20261223");
+importScripts("universal.js?v=20261230a");
 const SIZE = 480, RIM = 48, N = SIZE + 2 * RIM;      // the rim lets shadows fall in from outside the picture
 const PART = 288;                                    // the network always makes parts of this size, so that the card needs one set of buffers
 let list = null, queue = Promise.resolve();

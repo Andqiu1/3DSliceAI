@@ -23,7 +23,8 @@
     if (slides[at].id === "cutSlide" && !$("cGate").hidden && !$("cLoad").disabled) $("cLoad").click();
   }
   addEventListener("keydown", (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest("input, canvas")) return;   // those use the keys themselves
+    if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest("input")) return;           // it uses the keys itself
+    if (e.target.closest("canvas") && !["PageDown", "PageUp", "n", "f"].includes(e.key)) return;   // so does a demo, except for these
     const onButton = e.target.closest("button, a");
     if (["ArrowRight", "PageDown"].includes(e.key) || (e.key === " " && !onButton)) { e.preventDefault(); show(at + 1); }
     else if (["ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); show(at - 1); }
@@ -39,6 +40,7 @@
   $("full").addEventListener("click", full);
   function toggleNotes() { const on = $("notes").classList.toggle("on"); $("notesBtn").setAttribute("aria-pressed", on); fit(); }
   $("notesBtn").addEventListener("click", toggleNotes);
+  $("nav").querySelectorAll("button").forEach((b) => b.addEventListener("click", (e) => { if (e.detail) b.blur(); }));   // so that Space turns the page again
   let hide = 0;
   const wake = () => { $("nav").classList.add("show"); clearTimeout(hide); hide = setTimeout(() => $("nav").classList.remove("show"), 2500); };
   addEventListener("pointermove", wake); addEventListener("pointerdown", wake);
@@ -59,7 +61,7 @@
     started = true;
     $("tInfo").textContent = "Loading the network…";
     try { model = await UniversalModel.load("assets/model/"); }
-    catch (e) { $("tInfo").textContent = "This browser cannot run the network: " + e.message; return; }
+    catch (e) { started = false; $("tInfo").textContent = "The network could not be loaded: " + e.message + ". Open this slide again to retry."; return; }
     for (const n of model.names) {
       const b = document.createElement("button");
       b.type = "button"; b.textContent = NAMES[n] || n; b.setAttribute("aria-pressed", n === name);
@@ -114,6 +116,12 @@
   /* seam check: one region in one go, and again as six pieces made on their own */
   $("tCheck").addEventListener("click", () => {
     if (!model) return;
+    note = "Checking the seams."; paint();
+    setTimeout(() => {                                               // after the browser has drawn that
+      try { checkSeams(); } catch (e) { note = "The seam check stopped: " + (e && e.message ? e.message : e); paint(); }
+    }, 60);
+  });
+  function checkSeams() {
     const x0 = 1000003, y0 = -2001, w = 160, h = 96, xs = [0, 53, 107, 160], ys = [0, 37, 96];
     const whole = model.region(x0, y0, w, h), mosaic = new Uint8ClampedArray(w * h * 4);
     for (let j = 0; j < 2; j++) for (let i = 0; i < 3; i++) {
@@ -124,7 +132,7 @@
     model.clearPool(); setCode();
     note = "Seam check: one region in one go against six pieces made on their own: " + diff + " of " + (w * h).toLocaleString("en-US") + " pixels differ.";
     paint();
-  });
+  }
 
   fit();
   show((parseInt(location.hash.slice(1), 10) || 1) - 1);

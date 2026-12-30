@@ -1,4 +1,7 @@
-"""The pitch estimator finds brick, tile and plank spacing, and does not invent it in noise."""
+"""The pitch estimator finds brick, tile and plank spacing, and does not invent it in noise.
+
+Five tests read photographs that are not in git, and are skipped without them.
+"""
 import numpy as np
 import pytest
 
@@ -120,7 +123,7 @@ def _exemplar(name):
     from PIL import Image
     p = os.path.join(POLYHAVEN, f"{name}_diff.png")
     if not os.path.exists(p):
-        pytest.skip(f"{name} not downloaded (scripts/fetch_polyhaven.py)")
+        pytest.skip(f"{name}_diff.png is not in git: run scripts/train/fetch_polyhaven.py --out <another folder> --add {name} and copy it to assets/polyhaven")
     return np.asarray(Image.open(p).convert("RGB")).astype(np.float64) / 255
 
 
@@ -130,6 +133,15 @@ def test_fine_weaves_get_no_lattice(name):
     nearly flat.  Given to the generator such a lattice draws bricks instead of tiny dots, so it must be dropped."""
     from texsynth.pitch import lattice_params
     assert lattice_params(_exemplar(name))[4:] == (0.0, 0.0)
+
+
+def test_a_drawn_fine_weave_gets_no_lattice():
+    """The same for a weave drawn here, with threads 4 px wide, which needs no photo."""
+    from texsynth.pitch import lattice_params
+    yy, xx = np.mgrid[0:512, 0:512]
+    across = np.where((xx // 4 + yy // 4) % 2, xx % 4, yy % 4) - 1.5              # from the middle of the thread that lies on top
+    g = 0.45 + 0.18 * np.cos(np.pi * across / 4) + 0.05 * np.random.RandomState(0).randn(512, 512)
+    assert lattice_params(np.repeat(np.clip(g, 0, 1)[..., None], 3, axis=2))[4:] == (0.0, 0.0)
 
 
 @pytest.mark.parametrize("name,length", [("factory_brick", 190), ("brick_wall_12", 126)])

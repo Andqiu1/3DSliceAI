@@ -1,21 +1,23 @@
 # Scripts
 
-Run them from the root of the repository, for example `python scripts/render.py --help`. Most take `--device auto|cpu|gpu`.
+Run them from the root of the repository, for example `python scripts/render/render.py --help`. Most take `--device auto|cpu|gpu`.
 
-They stay in one folder because several import each other and the tests and Unreal scripts call them by path.
+Each section below is one folder. A few scripts import another one; those that need one from another folder add that folder to their path at the top.
 
-## Train
+## train/
+
+Train the networks, fit codes, and fetch or make what they learn from.
 
 | Script | What it does |
 |---|---|
 | `train.py` | Train one shared model on several textures (diffuse), one learned code per texture |
-| `train_universal.py` | Train ONE generator plus an exemplar encoder on many textures, so any new texture can be encoded in a single step (and then optionally refined with scripts/fit_texture.py) |
+| `train_universal.py` | Train ONE generator plus an exemplar encoder on many textures, so any new texture can be encoded in a single step (and then optionally refined: `render_maps.py --exemplar --normal --fit-steps N`; `fit_code.py` measures what refining gains) |
 | `train_maps.py` | Train color and height together on one material's real maps |
 | `train_solid.py` | Train a 3D solid texture from a material's 2D maps, with no 3D data |
 | `fit_code.py` | Fit one texture's code with the universal generator frozen, starting from the encoder's guess |
 | `fit_texture.py` | Add a new texture to a trained shared model by fitting only its code (generator frozen) |
 | `train_refine.py` | Train the clean-up network on top of the exemplar patches (texsynth.refine) for regular and semi-regular textures |
-| `fit_texture_kind.py` | Fit the regular / irregular detector (texsynth.texture_kind) on the labels in assets/texture_kind.json; pass `--out models/texture_kind/texture_kind.pt`, where `extend_auto.py` reads it |
+| `fit_texture_kind.py` | Fit the regular / irregular detector (texsynth.texture_kind) on the labels in assets/labels/texture_kind.json, and save it where `extend_auto.py` reads it |
 | `make_fracture_maps.py` | Simulate how each material breaks, and save the break as a new map aligned with its photo |
 | `train_fracture.py` | Train the fracture network: a network that predicts how a slab of stone breaks |
 | `train_fracture_fast.py` | Train small, fast fracture networks that copy a big one: one for whole faces, one for quick previews |
@@ -27,7 +29,9 @@ They stay in one folder because several import each other and the tests and Unre
 | `fetch_vgg.py` | One-time download of the VGG-19 ImageNet weights used by the training loss |
 | `fetch_polyhaven.py` | Download a varied set of CC0 diffuse maps from Poly Haven (https://polyhaven.com) as training textures |
 
-## Render and cut
+## render/
+
+Make textures and cut objects.
 
 | Script | What it does |
 |---|---|
@@ -38,7 +42,7 @@ They stay in one folder because several import each other and the tests and Unre
 | `slice_demo.py` | Cut an object with a plane and export the exposed face for both halves |
 | `cut_object.py` | Make an object, cut it several times with a saw or a hammer, and export every piece |
 
-## Measure
+## measure/
 
 | Script | What it does |
 |---|---|
@@ -52,10 +56,13 @@ They stay in one folder because several import each other and the tests and Unre
 | `realism_check.py` | How easily a small network tells a model's output from the photo: a check that shares nothing with the training loss |
 | `bump_check.py` | How noisy or bumpy renders are against their photo: the energy of the luminance in two detail bands |
 | `compare_breaks.py` | Compare our broken stone faces with 3D scans of real ones |
+| `time_wall_blow.py` | How long one hammer blow on a brick wall takes to simulate, and how long the network needs for the same wall |
 | `contact_sheets.py` | Contact sheets: for every texture with a height map, the original and its normals next to the generated texture and its normals |
 | `time_village_networks.py` | The village game's two networks on the processor and on a graphics card: how long they take, and whether both give the same |
 
-## Export to the web pages
+## web/
+
+What the project page loads.
 
 | Script | What it does |
 |---|---|
@@ -69,7 +76,9 @@ They stay in one folder because several import each other and the tests and Unre
 | `make_slide_images.py` | Render the example images used in pages/slides.html from a shared model checkpoint |
 | `make_talk_images.py` | Render the pictures used in pages/presentation.html from a shared model checkpoint |
 
-## Export to Unreal
+## unreal/
+
+What the Unreal projects read. The scripts that build the game and the SDK are in the folder [unreal](../unreal/README.md) at the root.
 
 | Script | What it does |
 |---|---|
@@ -80,7 +89,9 @@ They stay in one folder because several import each other and the tests and Unre
 | `export_village_photos.py` | Pack the five real photographs of old walls and roofs for the village game (unreal/Village) |
 | `export_unreal.py` | Export what an Unreal Engine test project needs: networks as ONNX, ground pictures, blocks as volume slices |
 
-## Make art for the village and the statue
+## art/
+
+Hands, plants and paint of the village game, and the statue's shape.
 
 | Script | What it does |
 |---|---|

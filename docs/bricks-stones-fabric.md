@@ -1,6 +1,6 @@
 # Bricks, stones, fabric and artifacts (2026-12-21)
 
-These problems came from the contact sheets of all 144 textures (run L, `scripts/contact_sheets.py`):
+These problems came from the contact sheets of all 144 textures (run L, `scripts/measure/contact_sheets.py`):
 
 1. **Bricks and rocks**
    - Pavers that are one colour each (`brick_pavement_03`) come out as several blotches per paver, on straight
@@ -26,7 +26,7 @@ These problems came from the contact sheets of all 144 textures (run L, `scripts
 - **Copying patches of the photo on a hashed grid fixes most of the list.** This is the "exemplar as memory" of
   `docs/next-steps.md`, section 11.9, without its clean-up network (next section).
 
-## Exemplar patches (`texsynth.patches`, `scripts/extend_texture.py`)
+## Exemplar patches (`texsynth.patches`, `scripts/render/extend_texture.py`)
 
 The plane is cut into rows of cells, 128 to 256 px. Each row is shifted by a hashed amount, so seams do not line up.
 Each cell copies the photo, colour and height together, from a position hashed from the cell and the seed.
@@ -66,7 +66,7 @@ every brick or paver is a real one:
   layers blend by height. A stone then lies on top of its neighbour instead of the two showing through each other,
   as they did with Heitz and Neyret's variance-preserving blend (still available as `preserve=1`).
 - **One entry point**, `patches.extend(rgb, height, seed, x0, y0, w, h)`, holds these settings. It is used by
-  `scripts/extend_texture.py`, `scripts/contact_sheets.py` and `scripts/pitch_check.py` (pass `patches` in place
+  `scripts/render/extend_texture.py`, `scripts/measure/contact_sheets.py` and `scripts/measure/pitch_check.py` (pass `patches` in place
   of a checkpoint).
 
 **Long lines** (`find_lines`, `layout_for`). A seam, a crack, a streak or a formwork joint that runs across the
@@ -103,7 +103,7 @@ cell). Otherwise every patch sits at its own level and the normals draw a ridge 
 normal map and leans the normals as much as the given map does on average (15.5 degrees given, 14.1 generated, on
 `brick_wall_006`).
 
-**Guarantees.** Each pixel depends only on its position and on the hashed choices of at most four cells. 34 tests in
+**Guarantees.** Each pixel depends only on its position and on the hashed choices of at most four cells. The tests in
 `tests/test_patches.py` check that:
 - overlapping regions agree exactly, at 0 and at 2^40
 - the output is deterministic
@@ -118,7 +118,7 @@ normal map and leans the normals as much as the given map does on average (15.5 
 
 A 2048 x 2048 region takes 1.5 s on the CPU.
 
-**Results** (`scripts/contact_sheets.py models/universal_height/model.pt patches`, on all 144 textures):
+**Results** (`scripts/measure/contact_sheets.py models/universal_height/model.pt patches`, on all 144 textures):
 
 | Problem | Patches |
 |---|---|
@@ -135,7 +135,7 @@ A 2048 x 2048 region takes 1.5 s on the CPU.
 | Blending | Only in the cross-fades. Free copies blend by height, so stones overlap rather than show through |
 | Rocks and needles on the ground | Real ones, copied |
 
-**Measured** with `scripts/pitch_check.py models/universal_height/model.pt patches --vgg --color-match`, on 55
+**Measured** with `scripts/measure/pitch_check.py models/universal_height/model.pt patches --vgg --color-match`, on 55
 textures with a pitch and 8 without, held-out and training alike:
 
 | Check | Run L | Patches |
@@ -165,8 +165,8 @@ textures with a pitch and 8 without, held-out and training alike:
 - Seams can show where the cross-fade mixes unrelated patches.
 - Not wired into the web demo or the Unreal plugin.
 
-**Next.** Section 11.9 adds one small network, shared by all textures, trained to clean up the cross-fades. Another
-option is to feed the copied patches to the generator as an input, so it learns to keep their shapes.
+**Done since.** A small network, shared by all textures, cleans up the cross-fades (see "Regular and semi-regular
+textures" below). Another option is to feed the copied patches to the generator as an input, so it learns to keep their shapes.
 
 ## Why
 
@@ -203,7 +203,7 @@ The model draws them from the texture's code alone.
 - **Starting from a trained model** (`train_universal.py --init-from`, `checkpoint.expand_state`). A model with new
   inputs starts from a trained model's weights. The new inputs' weights start at zero, so it computes exactly what
   the old model did, or at random with `--init-new-scale`.
-- **Comparing models** (`scripts/contact_sheets.py`). It now takes several models and `--names`, and puts their
+- **Comparing models** (`scripts/measure/contact_sheets.py`). It now takes several models and `--names`, and puts their
   generated colour and normals side by side for chosen textures.
 
 ## Runs M and M2
@@ -299,7 +299,7 @@ uses the VGG statistics the models are trained to match, so a model can match th
 vertical lines in O2's sand in the first sheets were a bug in the comparison script, which drew every model with
 run L's false sand lattice.)
 
-`scripts/realism_check.py` shares nothing with the training losses. Per texture and model, it trains a small CNN
+`scripts/measure/realism_check.py` shares nothing with the training losses. Per texture and model, it trains a small CNN
 from scratch to tell crops of the photo from crops of the output: trained on the top halves, tested on the bottom
 halves, at full size and at 1/4 size, with no flips or colour changes. Detectability = 2 x (accuracy - 0.5): 0 means
 the CNN can't tell them apart. The control is the photo's left half against its right half. Mean of 2 seeds:
@@ -421,7 +421,7 @@ steps, c 1,400, against H7's 3,000.
 New tests: `tests/test_flow.py` (crops of larger windows, seams and determinism at offsets up to 2^50, the identity
 case, the direction under turns and flips, the inputs reaching the output) and `tests/test_adversarial.py`.
 
-Detectability from `scripts/realism_check.py` (0 = the detector can't tell the photo from the render, 1 = always can;
+Detectability from `scripts/measure/realism_check.py` (0 = the detector can't tell the photo from the render, 1 = always can;
 mean of scales 1 and 4 and two seeds), all on the H100. The specialized model scores 0.78 here against 0.71 on the
 Mac: the detector trains a little differently on each machine, so only numbers from one machine compare.
 
@@ -438,7 +438,7 @@ Mac: the detector trains a little differently on each machine, so only numbers f
 
 (control: the photo's left half against its right half.)
 
-![tests a to c](../runs/originals/flow_tests.jpg) (not committed: `runs/` is local; columns: photo, specialized,
+Tests a to c are in the picture `runs/originals/flow_tests.jpg` (not committed: `runs/` is local; columns: photo, specialized,
 H7, a, b, c, U)
 
 What the sheet and the scores show:
@@ -482,7 +482,7 @@ universal recipe without height) and in Fref (the specialized model's own script
 (`runs/originals/bumps_cause.jpg`), and E2 (real relief, no coupling for flat textures) still has them at 1,000
 steps. They are what all these networks draw early in training. The specialized model lost them over a far longer
 schedule, about 9 times more training per texture: 5,000 steps at batch 32, then fine-tunes on 384 and 512 px
-crops. Simple statistics do not see the difference: `scripts/bump_check.py` measures the fine (1 px) and mid (2-8 px)
+crops. Simple statistics do not see the difference: `scripts/measure/bump_check.py` measures the fine (1 px) and mid (2-8 px)
 detail and how line-like it is, and every model is within 0.8 to 1.1 of its photo on all three.
 
 ### Round E: direction, real relief and a longer schedule (2026-12-22 night)
@@ -565,19 +565,16 @@ seams and planks are things the list above says are already missing, so the rule
 
 ## Still open
 
-For the generator (the network), all of the original list is still open:
+For the generator (the network), still open:
 - **Training with the new inputs from the start, to the end.** Run N leans on them but stopped at step 1,000.
-- **Diagonal bricks and planks.** The generator's lattice is axis-aligned. The patches' `find_lattice` already finds
-  diagonal vectors. The generator would need a lattice from two vectors, exact at any distance with integer cross
-  products.
-- **Basketweave and other layouts** where the joint inside each cell turns from cell to cell. This needs a layout type
-  in the lattice parameters.
+- **Diagonal bricks, herringbone, basketweave and other layouts.** The lattice inputs can describe them since
+  2026-12-22 (layout types in `noise.py`, any periodic tiling in `texsynth.tiling`), but `models/universal_height` was
+  not trained with them.
 - **Objects lying on a surface** (rocks, needles, leaves) are drawn as textures, not as objects. Patches copy them.
 - **Large planks and long structures** are limited by the 96 px receptive field and the coarsest noise.
 - **Invented bricks on rocky ground** come from the model, not from a false lattice (see "Why").
 
 For the patches:
-- **The clean-up network** of section 11.9, for the cross-fades.
 - **Lattices dominated by grain** (`brown_planks_04`): weight the joints more than the grain inside a plank.
 - **Spacing of lines that repeat fewer than 5 times** (formwork panels, wall boards): the lines are whole, the
   spacing random. Keeping it would leave only two or three sources per strip.
@@ -642,7 +639,7 @@ The piece losses were zero on about half the logged steps: brick and tile photos
 180 textures, with 30 % of it going to the seven originals. The chips come with run D's settings (`--height-scale real`,
 `--no-fine`, layout inputs): run U (zoom loss, stretched height) and `models/universal_height` have none.
 
-### Regular and semi-regular textures: the patches and a clean-up network (`texsynth.refine`, `scripts/train_refine.py`)
+### Regular and semi-regular textures: the patches and a clean-up network (`texsynth.refine`, `scripts/train/train_refine.py`)
 
 The patch method copies real pieces of the photo along its lattice; what gives it away is its cross-fades (two bricks
 showing through each other, soft bands between cells). A network on top, made of unpadded convolutions with no
@@ -670,13 +667,13 @@ smeared stones stay. `models/shared_7tex` remains the closest network on marble 
 Also fixed in the patch method itself: a chequerboard (floor_tiles_06) repeats its colours every two tiles, not one,
 so copies one tile apart swapped light and dark tiles; `patches._chequer` copies along the diagonals instead.
 
-### Which extender: `texsynth.texture_kind`, `scripts/fit_texture_kind.py`, `scripts/extend_auto.py`
+### Which extender: `texsynth.texture_kind`, `scripts/train/fit_texture_kind.py`, `scripts/render/extend_auto.py`
 
-A logistic regression on pooled VGG features and the patch method's layout finder, fitted on `assets/texture_kind.json`
+A logistic regression on pooled VGG features and the patch method's layout finder, fitted on `assets/labels/texture_kind.json`
 (92 regular or semi-regular, 90 irregular): 80 % cross-validated, the same as the layout finder alone. About half of
 its errors are labels that are themselves wrong (castle_brick_broken_06, cobblestone_floor_001, marble_mosaic_tiles,
 mixed_stone_tiles and diagonal_parquet labelled irregular; snow_04, lacquered_cherry_wood and blue_plaster_wall labelled
-regular). `scripts/extend_auto.py` runs it and sends a regular photo to the patches with `models/refine`, and an
+regular). `scripts/render/extend_auto.py` runs it and sends a regular photo to the patches with `models/refine`, and an
 irregular one to the patches alone (decided for the demo: on marble, dark_rock, rock_wall_14, rocky_trail and bark
 they look more like the photo than any of the networks; `--irregular universal` still gives the universal generator).
 Sheet: `runs/refine/combined.jpg`.

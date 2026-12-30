@@ -35,8 +35,8 @@ On the Mac both networks run on the processor, because Unreal's way to run them 
 In a C++ project with this folder copied to `Plugins/Village` and the engine plugin `NNERuntimeORT` turned on:
 
 ```
-python scripts/export_unreal_village.py --textures models/village/textures.pt --town models/village/town.pt --panel models/village/panel.pt --out <project>/VillageData
-python scripts/export_village_photos.py --out <project>/VillageData
+python scripts/unreal/export_unreal_village.py --textures models/village/textures.pt --town models/village/town.pt --panel models/village/panel.pt --out <project>/VillageData
+python scripts/unreal/export_village_photos.py --out <project>/VillageData
 ```
 
 `--town` writes the second network, for the office park; without it the game makes villages only.
@@ -102,7 +102,7 @@ Glass does not chip: a tap leaves a pane whole, and a firm blow takes all of it,
 
 What carries a block was cast thick, with steel in it (`Slab::cast`: a column, a wall of concrete from 24 cm, a beam of the frame). A blow takes a bowl out of the near half of such a part and no more, the bowl growing with the blow, and a crack does not part it. So a column takes a pickaxe some twenty hard blows and a hammer far more, a beam about ten, and a light blow hardly marks either; powder cuts either at once. The panels between the columns, the slabs, the partitions, a kerb and the rim of the basin are thin or carry nothing, and break like any wall.
 
-The park has 18 materials of its own after the village's 22: concrete in three states, asphalt, paving, plaster, carpet, linoleum, terrazzo, floor tiles, laminate, two veneers, leather, three kinds of sheet metal, and glass. A second texture network makes 17 of them (`models/village/town.pt`, trained by `scripts/train_village.py --names town`); the game draws the glass itself. A village never makes them, and its texture arrays have 22 slices as before; a park's have 40. Where `town.onnx` is not in `VillageData`, the game does not ask for the kind of place and makes villages.
+The park has 18 materials of its own after the village's 22: concrete in three states, asphalt, paving, plaster, carpet, linoleum, terrazzo, floor tiles, laminate, two veneers, leather, three kinds of sheet metal, and glass. A second texture network makes 17 of them (`models/village/town.pt`, trained by `scripts/train/train_village.py --names town`); the game draws the glass itself. A village never makes them, and its texture arrays have 22 slices as before; a park's have 40. Where `town.onnx` is not in `VillageData`, the game does not ask for the kind of place and makes villages.
 
 ## How things break
 
@@ -126,7 +126,7 @@ What a break lays open is not the weathered outside again. A brick is baked clay
 
 **Trees** (`VillageTree.cpp`) have a trunk of tapering rings with limbs on it. Each blow with the axe cuts a notch as deep as its force allows, and an axe fells an ordinary tree in three to five heavy blows. The part above the cut then turns about it, away from whoever struck and to the side the tree leans to. Its boxes follow the trunk and the limbs, so it lands on its branches. Lying trunks can be cut up, limbs cut off, and bushes cut down. Whatever weighs more than 55 kg and lands hard strikes what it lands on, so a tree goes through a fence or a roof.
 
-**The hands** pull a brick or stone out where the joints around it are open enough, near an edge of a hole or in a dry wall. How much holds it is the same sum that decides which bricks stay up after a blow (`Structure::pull`). They lift up to 120 kg, and what is heavy slows you down. They are a 3D scan of a real hand, ["Hand"](https://www.artec3d.com/3d-models/hand) by Artec 3D ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), which we thinned, bent into poses and coloured (`scripts/make_village_hands.py`, `assets/village/README.md`). They are seen only while the hands are chosen, not on the tools.
+**The hands** pull a brick or stone out where the joints around it are open enough, near an edge of a hole or in a dry wall. How much holds it is the same sum that decides which bricks stay up after a blow (`Structure::pull`). They lift up to 120 kg, and what is heavy slows you down. They are a 3D scan of a real hand, ["Hand"](https://www.artec3d.com/3d-models/hand) by Artec 3D ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), which we thinned, bent into poses and coloured (`scripts/art/make_village_hands.py`, `assets/village/README.md`). They are seen only while the hands are chosen, not on the tools.
 
 **Rubble from long ago** is as real as what you break yourself. What fell while the village decayed is drawn house by house, since most of it is never touched, but each piece has its weight and its shape. The first time you take, push, kick or strike one it becomes a loose piece like any other (`WakeRest` in `VillageActor.cpp`).
 
@@ -152,14 +152,14 @@ Walls of brick and stone and slate roofs come from five scans by [Poly Haven](ht
 
 The stones of a wall differ in length and its rows in height, as real ones do: a joint moves by up to a quarter of a stone, by its number in the texture. The breaking code, the laying of the stones and the material work it out alike (`jointShift` in `VillageBreak.h`). At a corner the stones of the front go on round it, and rows are level through the whole village, so the joints of two walls meet.
 
-A bare wall and a mossy one are the same stones. For the bare one, `scripts/export_village_photos.py` takes the moss out of the photograph: the joints get the colour of lime mortar and a stone gets the colour of the rest of it. Red brick is the exception. The bare one uses the red bricks of `random_bricks_thick`, and the mossy one `mossy_brick`.
+A bare wall and a mossy one are the same stones. For the bare one, `scripts/unreal/export_village_photos.py` takes the moss out of the photograph: the joints get the colour of lime mortar and a stone gets the colour of the rest of it. Red brick is the exception. The bare one uses the red bricks of `random_bricks_thick`, and the mossy one `mossy_brick`.
 
 ### Height and normals
 
 The generator makes a colour and a height for every point. Both are used:
 
 - **Normals** come from the height, so light falls on the side of a stone that faces the sun.
-- **Depth.** The material follows the line of sight into the height map until it meets the surface (parallax occlusion mapping). Seen aslant, stones cover the joints behind them. From the place it finds, a second line runs towards the sun, and a stone in its way throws a shadow there. How deep each material goes is `RELIEF` in `scripts/export_unreal_village.py`, the same number its normals are made with.
+- **Depth.** The material follows the line of sight into the height map until it meets the surface (parallax occlusion mapping). Seen aslant, stones cover the joints behind them. From the place it finds, a second line runs towards the sun, and a stone in its way throws a shadow there. How deep each material goes is `RELIEF` in `scripts/unreal/export_unreal_village.py`, the same number its normals are made with.
 - **Hollows** get less light from the sky than what stands out around them.
 
 Within 11 m the stones also stand out as real shapes: every whole stone, brick and tile gets a raised face with rounded edges, one to three centimetres in front of its joint (`Slab::raise`). So the edge of a wall is no straight line, and corners show single bricks. `Village.Stones 0` in the console turns this off. Unreal's own way to do this, Nanite tessellation, needs a graphics card the laptop we test on does not have.
@@ -184,7 +184,7 @@ Red brick, old brick, grey stone and cut stone each have a mossy double with its
 
 ### Plants
 
-Grass and leaves stand on cards of two triangles. Each card shows one of eight tufts or eight twigs from one picture, `Art/plants.png`, which `scripts/make_village_plants.py` draws by sums, not from photographs. The picture says how light a place is, how withered, and where there is nothing; the colour comes from the plant itself. That looks fuller than single blades and needs fewer triangles.
+Grass and leaves stand on cards of two triangles. Each card shows one of eight tufts or eight twigs from one picture, `Art/plants.png`, which `scripts/art/make_village_plants.py` draws by sums, not from photographs. The picture says how light a place is, how withered, and where there is nothing; the colour comes from the plant itself. That looks fuller than single blades and needs fewer triangles.
 
 ### On the graphics card
 
@@ -192,7 +192,7 @@ Both networks, the one for textures and the one for breaks, can run on the graph
 
 | Same weights, same input | Processor | Graphics card |
 |---|---|---|
-| Nvidia H100 server (PyTorch, `scripts/time_village_networks.py`): a quarter of a texture | 467 to 526 ms on 8 threads | 12 to 14 ms |
+| Nvidia H100 server (PyTorch, `scripts/measure/time_village_networks.py`): a quarter of a texture | 467 to 526 ms on 8 threads | 12 to 14 ms |
 | The same server: one break | 82 to 147 ms | 1.2 ms |
 | Largest difference between the two | | 1 of 255 in the textures, 0 of 8,192 crack points |
 

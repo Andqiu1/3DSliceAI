@@ -4,5 +4,5 @@
 CC0. The two files are the 1k glTF and its geometry buffer as downloaded on 2026-12-21. Its textures were not
 downloaded, since only the shape is used: the statue in the Unreal sim is made of the block's own stone.
 
-`scripts/make_statue_shape.py` turns the mesh into the voxel shape the Unreal sim starts from (see "A statue in
+`scripts/art/make_statue_shape.py` turns the mesh into the voxel shape the Unreal sim starts from (see "A statue in
 place of the block" in `docs/unreal-engine.md`).

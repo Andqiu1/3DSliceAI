@@ -4,7 +4,7 @@ Status: the three routes below were written as an exploration, and each lists wh
 texture (`unreal/InfiniteTexture`) and the crack and fracture networks (in `unreal/SliceSim`) have been ported to C++. The breaking sim further down
 (the plugin `unreal/SliceSim`) is built and runs in the editor.
 
-The files named below come from `python scripts/export_unreal.py --out <a folder outside the repo>`.
+The files named below come from `python scripts/unreal/export_unreal.py --out <a folder outside the repo>`.
 
 ## The machine
 
@@ -105,15 +105,15 @@ and falls under gravity (below).
 Install into a project, build, then set up the level:
 
 ```
-python scripts/export_unreal_sim.py --project C:/Users/me/UnrealProjects/MyProject --add-code
+python scripts/unreal/export_unreal_sim.py --project C:/Users/me/UnrealProjects/MyProject --add-code
 "C:/Users/me/Epic Games/UE_5.9/Engine/Build/BatchFiles/Build.bat" MyProjectEditor Win64 Development -Project="C:/Users/me/UnrealProjects/MyProject/MyProject.uproject" -WaitMutex
 ```
 
-For the fast networks (below), export them over that, from the folder `scripts/train_fracture_fast.py` wrote
+For the fast networks (below), export them over that, from the folder `scripts/train/train_fracture_fast.py` wrote
 (`<run>`):
 
 ```
-python scripts/export_unreal_fast.py --project C:/Users/me/UnrealProjects/MyProject --fracture <run>/full_32_64_96/model.pt --preview <run>/preview/model.pt [--preview4 <run2>/preview/model.pt]
+python scripts/unreal/export_unreal_fast.py --project C:/Users/me/UnrealProjects/MyProject --fracture <run>/full_32_64_96/model.pt --preview <run>/preview/model.pt [--preview4 <run2>/preview/model.pt]
 ```
 
 `--preview4` adds a second preview network that breaks at a quarter of the resolution go to (big faces); the
@@ -181,7 +181,7 @@ worse (1.78 against 1.33 voxels on 128-pixel slabs): the mean blurs away the wea
 
 What made it fast:
 
-- **Smaller networks, trained on the GPU.** `scripts/train_fracture_fast.py` labels thousands of random slabs with
+- **Smaller networks, trained on the GPU.** `scripts/train/train_fracture_fast.py` labels thousands of random slabs with
   the fracture network plus 50 to 100 polish steps and trains smaller networks to copy those breaks: a full one
   (widths 32, 64, 96: 0.99M parameters against 1.88M, half the time) and the preview network. On slabs they never
   saw, the full one plus 20 polish steps lands 0.70 voxels from the labels (the old network alone: 0.83), and the
@@ -190,7 +190,7 @@ What made it fast:
   slabs read from a block's toughness grid as the plugin reads them. On 128 slabs read from blocks the third
   (`ffgrid`) is 0.65 voxels from the labels after 20 polish steps and its preview 1.33, against 0.68 and 1.39 for
   the second. Its networks are the ones exported now.
-- **8-bit networks.** `scripts/export_unreal_fast.py` quantizes `fracture.onnx` to 8 bits (static, per channel,
+- **8-bit networks.** `scripts/unreal/export_unreal_fast.py` quantizes `fracture.onnx` to 8 bits (static, per channel,
   calibrated on 16 stone slabs, half of them read from a block, with ranges from the 99.999th percentile; the last
   layer, the height, stays in 32 bits). On 128 slabs read from blocks the 8-bit breaks after the polish are 0.015
   voxel further from the labels than the 32-bit ones, and the 8-bit preview 0.024 further. A network can lose
@@ -260,7 +260,7 @@ than two cracks, and the chisel always takes a chip. A chip is one more surface 
 keeps its number, the chip becomes a piece of its own, lifts off and falls away. This is what makes chiselling and
 sculpting possible.
 
-The shape of a chip comes from the crack network itself. `scripts/train_cracks.py --edge` simulates chisel blows:
+The shape of a chip comes from the crack network itself. `scripts/train/train_cracks.py --edge` simulates chisel blows:
 the same phase-field simulation of a blow (`texsynth.blow`), but in the section along the blow, with the point on
 the struck face. In that section cracks come back to the face (a chip) or run on to the far side (a split). The
 current crack network was fine-tuned from its weights on those blows together with its earlier examples. For a
@@ -269,7 +269,7 @@ ones that come back as the chip's outline and depth along the chisel. Across the
 The fracture network roughens the chip's face like any break. Where the network finds no crack that comes back, a
 bowl under the point stands in. A chip is kept within a few times the tool's size.
 
-Fine-tuning (H100, 1,920 simulated chisel blows plus the 8,302 earlier blows, 12,000 steps from the earlier
+Fine-tuning (H100, 1,863 simulated chisel blows plus the 8,302 earlier blows, 12,000 steps from the earlier
 weights; the network's size is unchanged at 487,233 parameters), measured on held-out blows against the simulation:
 
 | Held-out blows | Network | Cracks found | Cracks that are real | Count right | Median angle off |
@@ -477,7 +477,7 @@ B (or "A statue" in the menu) starts from a statue in place of the whole block, 
 block. The statue is made of the block's own stone: the same voxels, cut to a shape. It is sawn, struck,
 chiselled and scored as the block is, and it can be walked around.
 
-The shape comes from a mesh. `scripts/make_statue_shape.py` reads `assets/statue/marble_bust_01` (Poly Haven's
+The shape comes from a mesh. `scripts/art/make_statue_shape.py` reads `assets/statue/marble_bust_01` (Poly Haven's
 "Marble Bust 01", CC0; only its shape is used, not its textures) and writes `SliceData/statue/statue.shape`: for
 every voxel of a grid around the statue, how deep inside the statue it is, up to 6 voxels either way, one byte
 each. A voxel is inside when lines through it along the three axes cross the mesh an odd number of times, and two
@@ -699,7 +699,7 @@ port of `noise.py` (fine and coarse noise, the parametric lattice, per-stage noi
 Install into a project, build, then set up the level:
 
 ```
-python scripts/export_unreal_texture.py --project C:/Users/me/UnrealProjects/MyProject --add-code
+python scripts/unreal/export_unreal_texture.py --project C:/Users/me/UnrealProjects/MyProject --add-code
 ```
 
 That copies the plugin to `Plugins/InfiniteTexture`, writes `models/universal_height` (with the texture code as an

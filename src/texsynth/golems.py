@@ -12,7 +12,7 @@ comes of it follows from where hands and bodies are, twenty-five times a second 
     what is said is understood if the other turns to the speaker, listens, and does not talk itself.
 
 So sparring, conversations, dancing and working together are not states: they are what networks have found out that they like, each for
-its own temperament (`TRAITS`, and for workers `WORKER_TRAITS`).  They are trained together by scripts/train_golems.py.
+its own temperament (`TRAITS`, and for workers `WORKER_TRAITS`).  They are trained together by scripts/train/train_golems.py.
 
 The game applies the same rules (unreal/Village/Source/Village/Private/VillageGolemMind.cpp), and tests/test_golems.py checks that both
 come to the same: change them together.

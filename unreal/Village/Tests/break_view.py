@@ -4,6 +4,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 src, dst, sheet = sys.argv[1], sys.argv[2], sys.argv[3]      # sheet: folder with tex_<k>.png (colour) and hgt_<k>.png
 COL = [(140,120,100),(160,80,60),(150,130,100),(170,140,120),(150,150,145),(190,90,50),(130,140,110),(140,140,140),(180,140,90),(130,140,130),(190,130,60),(90,45,30),(150,120,90),(100,80,60),(170,150,120),(130,122,112)]
+INSIDE = {253: (205,180,135), 254: (175,95,65), 255: (150,148,142)}      # ShownSandstone and the two after it, in VillageBreak.h
 TEX = {}
 def tex(k):
     if k not in TEX:
@@ -48,7 +49,7 @@ def draw(meshes):
                 c = tx[0][v, u]; h = tx[1]
                 g = (h[v, (u + 1) % N] - h[v, u - 1]) / 60 + (h[(v + 1) % N, u] - h[v - 1, u]) / 60
                 c = c * np.clip(1 + g, .6, 1.4)[:, None]
-            else: c = np.array(COL[k], np.float32)[None].repeat(m.sum(), 0)
+            else: c = np.array(COL[k] if k < len(COL) else INSIDE.get(k, (150,150,150)), np.float32)[None].repeat(m.sum(), 0)
             if br > 200: c = c * 1.12 + 8
             lit = 0.42 + 0.68 * max(0.0, float(n @ L))
             c = c * lit if not crack else c * 0 + 25

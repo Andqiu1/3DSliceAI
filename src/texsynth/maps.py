@@ -24,7 +24,7 @@ SHADING_K = 4.53
 
 
 def generate_maps(model, seed, x0, y0, w, h, device="cpu", code=None, lattice_params=None, color=None,
-                  normal_strength=DEFAULT_STRENGTH, height_transform=None, tile=512):
+                  normal_strength=DEFAULT_STRENGTH, height_transform=None, tile=512, flow_params=None):
     """{"diffuse": uint8 (h, w, 3), "height": uint16 (h, w), "normal": uint8 (h, w, 3) OpenGL} for pixels
     [x0, x0+w) x [y0, y0+h).  Large regions are made in tiles; each tile is exact, so the result equals one shot.
     `color` is the per-texture colour correction of `color.color_transform` (diffuse only).  `height_transform`
@@ -39,7 +39,7 @@ def generate_maps(model, seed, x0, y0, w, h, device="cpu", code=None, lattice_pa
         for tx in range(0, w, tile):
             tw, th = min(tile, w - tx), min(tile, h - ty)
             f = generate_region_float(model, seed, x0 + tx - 1, y0 + ty - 1, tw + 2, th + 2, device=device, code=code,
-                                      lattice_params=lattice_params, color=color)
+                                      lattice_params=lattice_params, color=color, flow_params=flow_params)
             diffuse[ty:ty + th, tx:tx + tw] = quantize(f[:3, 1:-1, 1:-1])
             hf = f[3].double()
             if height_transform is not None:
@@ -102,13 +102,13 @@ def estimate_strength(rgb, height):
     return float(SHADING_K * _mean_slope(lum) / max(_mean_slope(height), 1e-6))
 
 
-def texture_strength(model, seed, rgb=None, device="cpu", code=None, lattice_params=None, color=None):
+def texture_strength(model, seed, rgb=None, device="cpu", code=None, lattice_params=None, color=None, flow_params=None):
     """`estimate_strength` for one texture, from the generated maps of the fixed sample region of `color.py`
     (STATS_ORIGIN, STATS_SIZE) and from `rgb`, the texture's photo, or else the generated colour there.  The same
     for every region drawn, so normals stay seamless."""
     from .color import STATS_ORIGIN, STATS_SIZE
     f = generate_region_float(model, seed, STATS_ORIGIN, STATS_ORIGIN, STATS_SIZE, STATS_SIZE, device=device,
-                              code=code, lattice_params=lattice_params, color=color)
+                              code=code, lattice_params=lattice_params, color=color, flow_params=flow_params)
     photo = f[:3].permute(1, 2, 0).clamp(0, 1).numpy() if rgb is None else rgb
     return estimate_strength(photo, f[3].clamp(0, 1).numpy())
 
@@ -186,7 +186,7 @@ def _pooled_corr(rgb, height, pool=4):
 
 
 def normal_guide(model, seed, rgb, normal_map, height=None, device="cpu", code=None, lattice_params=None, color=None,
-                 min_r=0.1):
+                 min_r=0.1, flow_params=None):
     """How to draw a texture whose example normal map (and colour photo `rgb`, or None) is known.  `height` is the example's
     own height map if there is one; otherwise it is rebuilt from the normal map.  Returns a dict:
       height_transform  (a, b): generated height h becomes a * h + b.  Its mean and spread match the example's
@@ -201,7 +201,7 @@ def normal_guide(model, seed, rgb, normal_map, height=None, device="cpu", code=N
     from .color import STATS_ORIGIN, STATS_SIZE
     ex_h = exemplar_height(height_from_normal(normal_map) if height is None else height).numpy()
     f = generate_region_float(model, seed, STATS_ORIGIN, STATS_ORIGIN, STATS_SIZE, STATS_SIZE, device=device,
-                              code=code, lattice_params=lattice_params, color=color)
+                              code=code, lattice_params=lattice_params, color=color, flow_params=flow_params)
     gh = f[3].double().numpy()
     r_gen = _pooled_corr(f[:3].permute(1, 2, 0).clamp(0, 1).numpy(), gh)
     r_ex = 0.0 if rgb is None else _pooled_corr(rgb, resize_height(ex_h, np.asarray(rgb).shape[:2]))

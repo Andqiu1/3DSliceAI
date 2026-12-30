@@ -150,7 +150,7 @@ static int moves(const char* bodyPath)
 				if (steps) { V3 n; ground(in.p, in.p.z, n); }
 				in.holds = run == 10 || move == (int)Move::Bear;
 				if (move >= 0) now = t > 1 && t < 4 ? move : 0;
-				if (mixes && r.chance(dt / 0.6)) now = r.pick(NumMoves - (worker ? 0 : 0));
+				if (mixes && r.chance(dt / 0.6)) now = r.pick(NumMoves);
 				if (!worker && now == (int)Move::Swing) now = 0;
 				if (run == 10) now = (int)Move::Bear;
 				for (int m = 0; m < NumMoves; ++m) in.wants.words[m] += ((m == now) - in.wants.words[m]) * (1 - std::exp(-dt / 0.13));

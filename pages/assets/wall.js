@@ -100,7 +100,7 @@
         if (cutD[d] && !off[d + W]) this.below[d] = 1;
       }
       const late = this.unheld();
-      return { pieces, late: this.lumps(late, 0.55, salt + 1000, true) };
+      return { pieces, late: this.lumps(late, 0.55, salt + 1000) };
     }
 
     /* A brick goes when most of it is loose; some snap in two, and what hangs on by a corner comes along. */
@@ -189,14 +189,15 @@
   if (typeof document === "undefined") return;
   const box = document.getElementById("wall");
   if (!box || !window.WallModel || !window.Worker || !window.fetch) return;              // the still picture stays
-  const V = "?v=20261229a", C = 16, SKY = 22, GROUND = 128, EYE = 400, THICK = 11.5;       // 16 px a cell, 4 px a centimeter
+  const HERE = document.currentScript.src.replace(/[^/]*$/, "");
+  const V = "?v=20261230a", C = 16, SKY = 22, GROUND = 128, EYE = 400, THICK = 11.5;       // 16 px a cell, 4 px a centimeter
   const hash = WallModel.hash, calm = matchMedia("(prefers-reduced-motion: reduce)");
   const token = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const make = (w, h) => { const c = document.createElement("canvas"); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
   const picture = (src) => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error(src)); im.src = src; });
 
   let wall, art, ground, canvas, g, say, worker, W, H, view, front, base, floor, mode = "net", power = "heavy", ring = null, aim = null;
-  let flying = [], heap, busy = false, frame = 0, last = 0, jobs = new Map(), job = 0, ready = null, cut = null;
+  let flying = [], heap, busy = false, frame = 0, last = 0, jobs = new Map(), job = 0, ready = null, cut = null, round = 0, later = null;
 
   /* The edge of a set of cells, as a path.  Along a joint it is straight; through a brick it is ragged, the same from both sides. */
   function ragged(p, cells, inSet, ox, oy) {
@@ -350,32 +351,40 @@
 
   function net() {
     if (!ready) ready = new Promise((ok, no) => {
-      worker = new Worker("assets/wall-net.js" + V);
+      worker = new Worker(HERE + "wall-net.js" + V);
       worker.onmessage = (e) => { if (e.data.ready) ok(); else if (e.data.id === undefined) no(new Error(e.data.error)); else { const f = jobs.get(e.data.id); jobs.delete(e.data.id); f && f(e.data); } };
       worker.onerror = (e) => no(new Error(e.message || "worker")); worker.postMessage({ load: "wall/" });
     });
+    ready.catch(() => { worker.terminate(); ready = null; });       // the next hit tries again
     return ready;
   }
   async function hit(x, y) {
-    if (busy || y > H || y < 0) return;
+    if (y > H) say.textContent = "Only the wall breaks here, not the ground.";
+    if (y > H || y < 0) return;
+    if (busy) { later = [x, y]; return; }                            // it comes next, when the hit before it is worked out
     ring = { x, y }; job++; const force = WallModel.HAMMER[power];
     if (mode === "cut") { const r = hitCut(x, y, force); say.textContent = r.pieces.length ? count(r.pieces.length + r.late.length) + ", cut in advance." : "That piece is already gone."; fall(r.pieces, r.late, x, y, force); return; }
-    busy = true; paint();
+    busy = true; paint(); const mine = round;                       // whole() begins a new round, and what comes in for an old one is dropped
     try {
-      let slow = setTimeout(() => { say.textContent = "Loading the network (1.1 MB)."; }, 250); await net(); clearTimeout(slow);
+      const slow = setTimeout(() => { if (mine === round) say.textContent = "Loading the network (1.1 MB)."; }, 250);
+      try { await net(); } finally { clearTimeout(slow); }
+      if (mine !== round) return;
       const seen = wall.features(x / C, y / C, force), id = ++job, input = seen.input.slice();
       const a = await new Promise((ok) => { jobs.set(id, ok); worker.postMessage({ id, input }, [input.buffer]); });
+      if (mine !== round) return;
       if (a.error) throw new Error(a.error);
       const r = wall.apply(x / C, y / C, force, seen, a.out);
       const now = r.pieces.map(lift), late = r.late.map(lift); crack();
       say.textContent = count(now.length + late.length) + ". The network took " + (a.ms / 1000).toFixed(2) + " s in this browser.";
       fall(now, late, x, y, force);
-    } catch (e) { say.textContent = "The network could not be loaded (" + e.message + ")."; }
+    } catch (e) { if (mine === round) later = null; if (mine === round) say.textContent = "The network could not be loaded (" + e.message + "). Hit the wall again to retry."; }
+    if (mine !== round) return;
     busy = false;
+    if (later) { const [a, b] = later; later = null; hit(a, b); }
   }
 
   function whole() {
-    cancelAnimationFrame(frame); frame = 0; flying = []; heap = new Float32Array(Math.ceil(W / C)); ring = null; wall.reset(); cut = precut();
+    round++; busy = false; later = null; cancelAnimationFrame(frame); frame = 0; flying = []; heap = new Float32Array(Math.ceil(W / C)); ring = null; wall.reset(); cut = precut();
     front = make(W, H); front.getContext("2d").drawImage(art, 0, 0); base = make(W, H); floor = make(W, SKY + H + GROUND); stand();
   }
   function fit() {
@@ -391,12 +400,12 @@
   };
 
   async function start() {
-    const [data, a, b] = await Promise.all([fetch("assets/wall/wall.json" + V).then((r) => { if (!r.ok) throw new Error("wall.json"); return r.json(); }), picture("assets/wall/wall.jpg" + V), picture("assets/wall/ground.jpg" + V)]);
+    const [data, a, b] = await Promise.all([fetch(HERE + "wall/wall.json" + V).then((r) => { if (!r.ok) throw new Error("wall.json"); return r.json(); }), picture(HERE + "wall/wall.jpg" + V), picture(HERE + "wall/ground.jpg" + V)]);
     wall = new WallModel(data); art = a; ground = b; W = wall.w * C; H = wall.h * C;
     canvas = document.createElement("canvas"); canvas.tabIndex = 0; canvas.setAttribute("aria-label", "A brick wall. Click it to hit it there, or move the cross with the arrow keys and press Enter."); g = canvas.getContext("2d");
     say = document.createElement("p"); say.className = "small"; say.setAttribute("aria-live", "polite");
     const row = document.createElement("div"); row.className = "controls";
-    const again = document.createElement("button"); again.type = "button"; again.className = "btn small"; again.textContent = "Put the wall back"; again.onclick = () => { if (busy) return; whole(); if (mode === "cut") cutLines(); paint(); say.textContent = ""; };
+    const again = document.createElement("button"); again.type = "button"; again.className = "btn small"; again.textContent = "Put the wall back"; again.onclick = () => { whole(); if (mode === "cut") cutLines(); paint(); say.textContent = ""; };
     row.append(seg("How the wall breaks", [["net", "Our network"], ["cut", "Pre-cut pieces"]], mode, (k) => { mode = k; whole(); if (k === "cut") cutLines(); paint(); say.textContent = ""; }), seg("How hard", [["light", "Light hit"], ["heavy", "Hard hit"]], power, (k) => { power = k; }), again);
     fit(); whole();
     if (data.first) { const f = data.first, off = f.pieces.map(lift); wall.solid.forEach((_, d) => { if (f.gone.includes(d)) wall.solid[d] = 0; }); f.right.forEach((d) => { wall.right[d] = 1; }); f.below.forEach((d) => { wall.below[d] = 1; }); crack(); stand(); ring = { x: f.x * C, y: f.y * C }; job = 1; off.forEach((p) => { launch(p, ring.x, ring.y, f.power, 0); }); while (flying.length) { const p = flying.shift(); p.x += p.vx * 0.32; p.a = p.lie + (p.va > 0 ? 0 : Math.PI); rest(p); } }

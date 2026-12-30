@@ -1,6 +1,6 @@
 """Exemplar loading and random crop sampling.
 
-Assets are stored flat as ``assets/<material>_<kind>.png`` where ``kind`` is
+The exemplars are stored as ``assets/materials/<material>_<kind>.png`` where ``kind`` is
 ``diff`` (color), ``disp`` (height) or ``nor`` (OpenGL normal map).
 """
 
@@ -21,14 +21,14 @@ _FULL_RANGE = {np.dtype(np.uint8): 255.0, np.dtype(np.uint16): 65535.0}
 
 def list_materials(root: Path | str = ASSETS_DIR) -> list[str]:
     """Return the names of materials that have a color map, sorted."""
-    return sorted(p.name.removesuffix("_diff.png") for p in Path(root).glob("*_diff.png"))
+    return sorted(p.name.removesuffix("_diff.png") for p in (Path(root) / "materials").glob("*_diff.png"))
 
 
 def map_path(material: str, kind: str = "diff", root: Path | str = ASSETS_DIR) -> Path:
     """Return the path of one map of one material."""
     if kind not in MAP_KINDS:
         raise ValueError(f"unknown map kind {kind!r}, expected one of {MAP_KINDS}")
-    return Path(root) / f"{material}_{kind}.png"
+    return Path(root) / "materials" / f"{material}_{kind}.png"
 
 
 def load_exemplar(path: Path | str) -> torch.Tensor:
@@ -97,7 +97,7 @@ def load_color_and_height(
 
 
 def has_end_grain(material: str, root: Path | str = ASSETS_DIR) -> bool:
-    """True if scripts/make_fracture_maps.py made an end-grain face for this material (wood)."""
+    """True if scripts/train/make_fracture_maps.py made an end-grain face for this material (wood)."""
     return (Path(root) / "fracture" / f"{material}_end_diff.png").is_file()
 
 
@@ -106,7 +106,7 @@ def load_color_and_break(
 ) -> tuple[torch.Tensor, float]:
     """Load a material's color with its simulated break height as one (4, H, W) tensor.
 
-    The break height comes from scripts/make_fracture_maps.py (a fracture
+    The break height comes from scripts/train/make_fracture_maps.py (a fracture
     model, not a photo) and is pixel-aligned with the photographed color.
     With ``end_grain`` the color is the end-grain face that script built for
     wood, with its own break.  Also returns how many voxels of depth a height
@@ -116,7 +116,7 @@ def load_color_and_break(
     name = f"{material}_end" if end_grain else material
     index_path = folder / "index.json"
     if not index_path.is_file():
-        raise FileNotFoundError(f"{index_path} is missing: run scripts/make_fracture_maps.py first")
+        raise FileNotFoundError(f"{index_path} is missing: run scripts/train/make_fracture_maps.py first")
     voxels = float(json.loads(index_path.read_text(encoding="utf-8"))[name]["voxels_per_unit"])
     color = load_exemplar(folder / f"{name}_diff.png" if end_grain else map_path(material, "diff", root))
     height = load_exemplar(folder / f"{name}_frac.png")

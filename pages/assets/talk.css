@@ -23,7 +23,7 @@ a { color: var(--accent); }
 .mid { align-items: center; }
 figure { margin: 0; position: relative; }
 img { display: block; width: 100%; }
-figure > img, .pic { border-radius: var(--r-m); border: var(--bw) solid var(--line); }
+figure > img { border-radius: var(--r-m); border: var(--bw) solid var(--line); }
 
 /* footer: project name left, number right (the number is added by talk.js) */
 .slide::after { content: "Infinite textures and breakable blocks"; position: absolute; left: var(--k-edge); bottom: 20px; font-size: var(--k-fine); letter-spacing: .02em; color: var(--faint); }
@@ -58,7 +58,7 @@ figure > img, .pic { border-radius: var(--r-m); border: var(--bw) solid var(--li
 .slide.dark figure > img { border-radius: 0; border: 0; }
 
 /* demos */
-button, input, select { font: inherit; }
+button, input { font: inherit; }
 input { accent-color: var(--accent); }
 .tools { display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: center; font-size: var(--k-note); }
 .tools button { font-size: var(--k-note); padding: var(--s-3) var(--s-6); background: var(--card); color: var(--ink); border: var(--bw) solid var(--line-strong); border-radius: var(--r-s); cursor: pointer; }
@@ -67,7 +67,7 @@ input { accent-color: var(--accent); }
 .tools button:disabled { color: var(--faint); border-color: var(--line); background: var(--bg2); cursor: default; }
 #cLoad { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 #cErr { color: var(--warn); }
-button:focus-visible, canvas:focus-visible, #cCanvas:focus-visible, input:focus-visible, select:focus-visible { outline: var(--bw-3) solid var(--accent); outline-offset: var(--s-1); }
+button:focus-visible, canvas:focus-visible, #cCanvas:focus-visible, input:focus-visible { outline: var(--bw-3) solid var(--accent); outline-offset: var(--s-1); }
 canvas { display: block; touch-action: none; cursor: grab; border-radius: var(--r-m); }
 canvas.drag { cursor: grabbing; }
 /* Both demos draw on a light ground of their own (talk.js fills the first with --bg2, cut.js draws the second on white).
@@ -83,11 +83,12 @@ canvas.drag { cursor: grabbing; }
 [hidden] { display: none !important; }
 
 /* the buttons at the foot of the window: they are not on the stage, so their size is a page size */
-#nav { position: fixed; left: 14px; bottom: 10px; display: flex; gap: var(--s-3); opacity: 0; transition: opacity .2s; z-index: 4; }
+#nav { position: fixed; left: 14px; bottom: 10px; display: flex; flex-wrap: wrap; gap: var(--s-3); opacity: 0; transition: opacity .2s; z-index: 4; }
 #nav.show, #nav:focus-within { opacity: 1; }
+@media (orientation: portrait) and (max-width: 700px) { body::before { content: "Turn the phone sideways to read the slides."; position: fixed; left: 0; right: 0; top: var(--s-9); text-align: center; font-size: var(--t-small); color: var(--mute); } }
 @media (hover: none) { #nav { opacity: 1; } }   /* a touch screen has no pointer to move and no keys, so the buttons stay */
-#nav button { font-size: var(--t-small); padding: var(--s-2) var(--s-5); background: var(--card); color: var(--ink); border: var(--bw) solid var(--line-strong); border-radius: var(--r-s); cursor: pointer; }
-body:has(.slide.dark.on) #nav button:focus-visible { outline-color: var(--on-stage); }   /* the ring shows on a dark slide too */
+#nav button, #nav a { font-size: var(--t-small); padding: var(--s-2) var(--s-5); background: var(--card); color: var(--ink); border: var(--bw) solid var(--line-strong); border-radius: var(--r-s); cursor: pointer; white-space: nowrap; text-decoration: none; }
+body:has(.slide.dark.on) #nav :focus-visible { outline-color: var(--on-stage); }   /* the ring shows on a dark slide too */
 @media (prefers-reduced-motion: reduce) { #nav { transition: none; } }
 @media print {
   @page { size: 1280px 720px; margin: 0; }
@@ -101,6 +102,7 @@ body:has(.slide.dark.on) #nav button:focus-visible { outline-color: var(--on-sta
 .notes { display: none; }
 #notes { position: fixed; left: 0; right: 0; bottom: 0; height: 32vh; overflow: auto; padding: var(--s-6) var(--s-9) var(--s-8); background: var(--bg2); border-top: var(--bw) solid var(--line); color: var(--mute); font-size: var(--t-list); line-height: var(--lh-ui); display: none; z-index: 5; }
 #notes.on { display: block; }
+#notes.on ~ #nav { bottom: calc(32vh + 10px); }   /* above the notes, or a touch screen could not close them */
 #notes h3 { margin: 0 0 var(--s-4); font-size: var(--t-tiny); color: var(--faint); font-weight: var(--w-strong); }
 #notes p { margin: 0 0 var(--s-5); }
 #notes b { color: var(--ink); }

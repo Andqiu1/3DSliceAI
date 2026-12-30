@@ -79,6 +79,16 @@ bool UBreakerComponent::ThrowOrPush(float Speed)
 	return At && At->Shove(Eyes, Way, Reach);
 }
 
+void UBreakerComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+	// Whoever goes puts down what they carry, or nobody else could take anything of this structure.
+	if (IsCarrying()) Carried->LetGo(FVector::ZeroVector);
+	Carried.Reset();
+	if (Aimed.IsValid()) Aimed->DropAim();
+	Aimed.Reset();
+	Super::EndPlay(Reason);
+}
+
 void UBreakerComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);

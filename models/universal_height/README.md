@@ -11,8 +11,8 @@ VGG-19 features.
 | Preview | `samples.png`: two held-out textures (`whitewashed_brick`, `castle_brick_broken_06`) at x = 10^6, y = -3 x 10^6, diffuse and normals |
 
 ```bash
-python scripts/render_maps.py models/universal_height/model.pt --exemplar path/to/photo.png --x 1000000 --y 0 --w 1024 --h 1024 --lit -o out/photo
-python scripts/render_maps.py models/universal_height/model.pt --texture marble --w 1024 --h 1024 -o out/marble
+python scripts/render/render_maps.py models/universal_height/model.pt --exemplar path/to/photo.png --x 1000000 --y 0 --w 1024 --h 1024 --lit -o out/photo
+python scripts/render/render_maps.py models/universal_height/model.pt --texture marble --w 1024 --h 1024 -o out/marble
 ```
 
 With `--normal path/to/normal.png` (the photo's OpenGL normal map) the relief is turned the right way up and the normals
@@ -21,8 +21,8 @@ colours. Outputs: `_diff.png` (8-bit RGB), `_disp.png` (16-bit), `_nor.png` (Ope
 
 ## How it was trained (H100, 2.6 hours)
 
-`scripts/train_universal.py` with `--height --plattice --plattice-stages --noise-stages 8 --rescale 2`, coarse noise at
-2 to 64 px, batch 16, 384 px crops, 9,000 steps (2,000 on a 14,000-step schedule, then `--reschedule` onto a 9,000-step
+`scripts/train/train_universal.py` with `--height --plattice --plattice-stages --noise-stages 8 --rescale 2`, coarse noise at
+8 to 256 px, batch 16, 384 px crops, 9,000 steps (2,000 on a 14,000-step schedule, then `--reschedule` onto a 9,000-step
 cosine). Losses: VGG sliced Wasserstein on colour, on height and on both together, colour statistics, spectrum,
 patchiness, autocorrelation, colour-height correlation and height slope.
 
@@ -38,7 +38,7 @@ See `docs/height-and-normals.md` for the table and the comparison with earlier r
 
 ## Known problems
 
-- Normals on unseen textures are about half as steep as the real ones, and the steepness estimate is off by about a
+- Normals on unseen textures typically lean 10 degrees where the real ones lean 16, and the steepness estimate is off by about a
   factor of 2 for a single texture.
 - The relief is the right way up under the colours (bricks high, mortar low) in 6 of 9 clear cases, not all.
 - Fabrics with a sharp weave (`denim_fabric_06`) get blotchy, nearly flat height: no training fabric has that relief.

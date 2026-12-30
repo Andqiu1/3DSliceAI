@@ -187,6 +187,7 @@ private:
 	bool bCanGrip = false;
 	void UseHands(const FVector& Eyes, const FVector& Way);
 	void PushOrThrow(const FVector& Eyes, const FVector& Way);
+	bool IsKept(const FVector& Eyes, const FVector& Way, double Far);
 	void HoldHands(float DeltaTime);
 	void FeelAhead(const FVector& Eyes, const FVector& Way);
 

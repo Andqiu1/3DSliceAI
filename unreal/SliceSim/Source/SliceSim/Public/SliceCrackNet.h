@@ -1,7 +1,7 @@
 // The crack network, which decides how many cracks a hammer blow makes and where they go.
 // Mirrors pages/assets/cracks.js (and src/texsynth/cracks.py) and reads the same weights:
-// model.json and model.bin from scripts/export_cracks_web.py.  With cracks.onnx beside them
-// (scripts/export_unreal_fast.py) the network runs through Unreal's NNE instead of the loops here.
+// model.json and model.bin from scripts/web/export_cracks_web.py.  With cracks.onnx beside them
+// (scripts/unreal/export_unreal_fast.py) the network runs through Unreal's NNE instead of the loops here.
 #pragma once
 
 #include "CoreMinimal.h"

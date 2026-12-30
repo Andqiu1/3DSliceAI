@@ -1,6 +1,7 @@
 # Next steps: how to fix the open problems
 
-Written 2026-12-20. Status: a plan. Nothing here is implemented or run. Items marked **to check** are
+Written 2026-12-20 as a plan. Done since then: the exemplar patches, the pitch estimate, a lattice per texture, and
+height. Items marked **to check** are
 guesses from reading the code, to be confirmed before building on them.
 
 The goal is one model that extends any texture. The open problems, and where each is handled below:
@@ -99,7 +100,7 @@ and E with that in mind: no gain there does not show the layout idea is wrong.
 1. **Larger crops.** `--patch 512 --enc-crop 512 --ac-lag 224 --w-ac <as in the lattice run>`. A 512 px patch
    costs 4 times a 256 px one, so drop the batch to about 8, or alternate: even steps at 256 px with batch
    24, odd steps at 512 px with batch 6.
-2. **VGG loss at coarse scale.** In `scripts/train_universal.py`, next to `l_vgg = vgg(gen, ref)`:
+2. **VGG loss at coarse scale.** In `scripts/train/train_universal.py`, next to `l_vgg = vgg(gen, ref)`:
 
    ```python
    l_vgg = l_vgg + sum(vgg(F.avg_pool2d(gen, s), F.avg_pool2d(ref, s)) for s in (2, 4))
@@ -122,15 +123,15 @@ change 1 also switches those on.
 **First find which part is weak.** For each held-out texture, start from the encoder's code and fit only the
 code with the generator frozen, then evaluate with `eval_universal.py --code`.
 
-- `scripts/fit_texture.py` needs three small changes first: read a texture from `assets/polyhaven/`
-  (it uses `map_path`, which only finds `assets/<name>_diff.png`), start from `enc.encode(exemplar)` instead
+- `scripts/train/fit_texture.py` needs three small changes first: read a texture from `assets/polyhaven/`
+  (it uses `map_path`, which only finds `assets/materials/<name>_diff.png`), start from `enc.encode(exemplar)` instead
   of the mean code, and pass the layout noise when the model has a layout network.
 - If the fitted code closes most of the gap to the trained textures (1.6x), the encoder is the weak part.
 - If it does not, the generator cannot make that texture with any code, and the fix is on the generator side.
 
 **If the encoder is weak:**
 
-- More textures. 134 is few. `python scripts/fetch_polyhaven.py --count 600` takes most of Poly Haven;
+- More textures. 134 is few. `python scripts/train/fetch_polyhaven.py --count 600` takes most of Poly Haven;
   ambientCG has roughly 2,000 more CC0 materials (needs its own fetch script).
 - Give the encoder scale: VGG statistics of the exemplar at 1x, 2x and 4x shrink, not only at 1x, plus
   `--enc-ac` with the longer lag from section 2.
@@ -200,7 +201,7 @@ A step is about 1 s at batch 24 for a network of a few million parameters, which
    `--hold-names`, and evaluate every run with the same command:
 
    ```bash
-   python scripts/eval_universal.py runs/<run>/model.pt --train 12 --out runs/<run>/eval
+   python scripts/measure/eval_universal.py runs/<run>/model.pt --train 12 --out runs/<run>/eval
    ```
 
    The evaluation already uses fixed crops and a fixed seed; the differences between earlier comparisons came
@@ -236,12 +237,12 @@ The design is in [marble-splits-and-cube-corners.md](marble-splits-and-cube-corn
 The steps, in order:
 
 1. **Get a marble solid model.** Ask the partner for the checkpoint and its settings, or train one while the
-   H100 lasts: `python scripts/train_solid.py --texture marble --steps 10000 --device gpu`.
+   H100 lasts: `python scripts/train/train_solid.py --texture marble --steps 10000 --device gpu`.
 2. **Check that veins hold together in 3D** before building on it. Render slices one voxel apart
    (`solid.solid_block`) and flip through them: veins should slide, not flicker. Render a cube with three
    faces showing. If veins flicker, give the solid a 3D input that forms sheets (warped 3D noise, with a
    vein where it crosses zero), the 3D counterpart of the 2D lattice.
-3. **Outside faces from the solid.** In `scripts/cut_object.py` and `scripts/export_block.py`, build `skin`
+3. **Outside faces from the solid.** In `scripts/render/cut_object.py` and `scripts/web/export_block.py`, build `skin`
    with `FaceSource.solid` instead of `FaceSource.planar` for marble. Check that `Piece.outer_face` places
    faces on whole voxels, so two faces read the same voxels along their shared edge. Add a test: the edge
    pixels of two neighbouring faces are equal, and so is the corner pixel of three.
@@ -274,20 +275,20 @@ lattice, loss, encoder and layout changes are uncommitted; there is no `.gitigno
    channels and their tests; the autocorrelation loss; the encoder's autocorrelation input; the layout
    network.
 3. **Catch up with GitHub:** `git fetch`, then `git rebase origin/main`. The 6 remote commits touch the
-   pages, the slides, `models/shared_7tex`, one doc and one new script (`scripts/make_slide_images.py`), and
+   pages, the slides, `models/shared_7tex`, one doc and one new script (`scripts/web/make_slide_images.py`), and
    none of the files changed locally, so conflicts are unlikely.
 4. **Open a pull request** instead of pushing to `main`, since the repo is shared.
 5. **The demo model** (`models/shared_7tex`, `pages/assets/model/`) changes only when a new model beats it
-   on those 7 textures on the fixed test set. `scripts/export_web.py` and `pages/assets/site.js` need the
+   on those 7 textures on the fixed test set. `scripts/web/export_web.py` and `pages/assets/site.js` need the
    encoder codes and, for a lattice model, the lattice arithmetic.
 
 ## 10. Displacement and normals
 
-1. **Data:** `scripts/fetch_polyhaven.py` downloads only `["Diffuse"]["1k"]["png"]`. Also fetch the height
+1. **Data:** `scripts/train/fetch_polyhaven.py` downloads only `["Diffuse"]["1k"]["png"]`. Also fetch the height
    map from the same files listing (check the key name in the JSON) as `<name>_disp.png`. The 7 original
    textures already have `disp` and `nor` maps.
 2. **Model:** `out_ch = 4` (RGB and height). Normals are computed from height by `normals.py`, as the spec
-   says. `scripts/train_maps.py` already does this for one model and is the place to copy from.
+   says. `scripts/train/train_maps.py` already does this for one model and is the place to copy from.
 3. **Loss:** the VGG loss takes 3 channels. Keep it on RGB, and add a second VGG term on a random mix of the
    4 channels into 3 (a random 3 x 4 matrix per step, the same for generated and real). A mix only matches
    when colour and height line up, so this keeps the two maps aligned. `multiscale_swd` on the stacked 4
@@ -348,7 +349,7 @@ brick lattice is right for planks and wrong for bricks.
 
 ### 11.3 Finding the lattice: estimate, then confirm by trying
 
-1. Take the 2D autocorrelation of the edge energy of the full exemplar (`scripts/repetition.py` has
+1. Take the 2D autocorrelation of the edge energy of the full exemplar (`scripts/measure/repetition.py` has
    `autocorr` and `peaks`).
 2. Build candidates from pairs of strong peaks that do not lie on one line, each reduced to its two
    shortest vectors. Keep the best five, and add "no lattice".

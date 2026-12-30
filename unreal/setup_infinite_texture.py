@@ -1,5 +1,5 @@
 """Set up the endless texture in an Unreal project (run inside the editor: File > Execute Python Script, after
-scripts/export_unreal_texture.py and a build with the InfiniteTexture plugin).
+scripts/unreal/export_unreal_texture.py and a build with the InfiniteTexture plugin).
 
 It bakes a small region of one texture to /Game/InfiniteTexture/Preview (the material's default textures, made by
 the plugin itself, so their texture settings match what the plugin makes at run time), then makes
@@ -42,7 +42,7 @@ def connect(a, out, b, ins):
 names = unreal.InfiniteTextureLibrary.get_texture_names("")
 if not names:
     raise RuntimeError("no model found in Content/InfiniteTexture/Models: run "
-                       "python scripts/export_unreal_texture.py --project <this project> first")
+                       "python scripts/unreal/export_unreal_texture.py --project <this project> first")
 if TEXTURE not in names:
     log(f"{TEXTURE} is not in the model; using {names[0]} (the model has: {', '.join(names)})")
     TEXTURE = names[0]

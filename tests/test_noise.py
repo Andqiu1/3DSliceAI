@@ -297,7 +297,7 @@ def _spectrum(f):
 
 
 @pytest.mark.parametrize("params", [(96, 32, 0, 0, 1, 1, 1), (96, 32, 0, 0, 1, 1, 5), (120, 60, 0, 0, 1, 1, 4),
-                                    (96, 48, 0, 0, 1, 1, 2)])
+                                    (96, 48, 0, 0, 1, 1, 2), (80, 30, 0, 0, 1, 1, 3), (80, 30, 0, 0, 1, 1, 7)])
 def test_transform_params_follows_turns_and_flips(params):
     """The lattice of the turned or mirrored params looks like the turned or mirrored lattice (same power spectrum,
     which ignores where the bricks start), closer than the lattice of the original params does."""

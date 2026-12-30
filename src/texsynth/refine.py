@@ -98,8 +98,9 @@ def _lines_size(lines, shape, size, margin):
 
 
 def prepare(rgb, height):
-    """Everything the patch method needs for one photo, as `patches.extend` sets it up: rgb (H, W, 3) and height
-    (H, W) float in [0, 1] -> dict with the flattened exemplar `ex` (H, W, 4) and the patch settings."""
+    """Everything the patch method needs for one photo: rgb (H, W, 3) and height (H, W) float in [0, 1] -> dict with
+    the flattened exemplar `ex` (H, W, 4) and the patch settings.  As `patches.extend` sets it up but for two things:
+    a lattice without joints gets least-cost seams (`quilt`), and long lines alone get wider strips (`_lines_size`)."""
     rgb = np.asarray(rgb, np.float32)
     lat, lines = layout_for(rgb)
     size, margin = cell_size(lat, rgb.shape[:2])
@@ -120,7 +121,7 @@ def prepare(rgb, height):
 
 
 def patch_input(prep, seed, x0, y0, w, h, parts=False):
-    """(h, w, 5) float32: the patch method's colour and height over the region, exactly as `patches.extend`, and
+    """(h, w, 5) float32: the patch method's colour and height over the region, with the settings of `prepare`, and
     its seam map (`patch_region(seam=True)`, times 4/3: 1 where four cells cross-fade evenly).  With `parts`,
     (h, w, 25): then the four copies' colour and height (16) and their weights in the blend (4)."""
     lat = prep["lattice"]

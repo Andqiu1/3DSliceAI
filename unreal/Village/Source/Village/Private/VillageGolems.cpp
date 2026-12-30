@@ -335,15 +335,15 @@ void AVillageGolemKeeper::Begin(AVillageActor* InVillage, bool bKeep)
 	Dice = Random((uint64_t)FMath::Rand32() * 7919u + 13u);
 	TArray<uint8> Bytes;
 	if (!FFileHelper::LoadFileToArray(Bytes, *(FVillageTextures::DataFolder() / TEXT("golems.bin")), FILEREAD_Silent) || !Minds.read(Bytes.GetData(), Bytes.Num()))
-		UE_LOG(LogVillage, Warning, TEXT("There is no golems.bin in %s, so golems only stand about: run scripts/export_unreal_village.py again."), *FVillageTextures::DataFolder());
+		UE_LOG(LogVillage, Warning, TEXT("There is no golems.bin in %s, so golems only stand about: run scripts/unreal/export_unreal_village.py again."), *FVillageTextures::DataFolder());
 	if (!FFileHelper::LoadFileToArray(Bytes, *(FVillageTextures::DataFolder() / TEXT("golembody.bin")), FILEREAD_Silent) || !Motion.read(Bytes.GetData(), Bytes.Num()))
-		UE_LOG(LogVillage, Warning, TEXT("There is no golembody.bin in %s, so golems hardly move: run scripts/export_unreal_village.py again."), *FVillageTextures::DataFolder());
+		UE_LOG(LogVillage, Warning, TEXT("There is no golembody.bin in %s, so golems hardly move: run scripts/unreal/export_unreal_village.py again."), *FVillageTextures::DataFolder());
 	if (bKeeps) Read();
 }
 
 void AVillageGolemKeeper::EndPlay(const EEndPlayReason::Type Reason)
 {
-	if (bKeeps) Write();
+	if (bKeeps) { WriteBuilt(); Write(); }
 	Super::EndPlay(Reason);
 }
 

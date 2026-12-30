@@ -58,6 +58,13 @@ int main(int argc, char** argv)
 			const Plant& t = plan.plants[k];
 			Mesh wood, leaves; Timber shape;
 			growPlant(plan, k, { 0, 0, 0 }, nullptr, &wood, &leaves, &shape);
+			if (k % 9 == 0)
+			{                                                                 // a leaf keeps its picture, wherever the plant is drawn from
+				Mesh other, same; growPlant(plan, k, { 812.3, -3301.7, 55 }, nullptr, &other, &same, nullptr);
+				int changed = same.vertices.size() != leaves.vertices.size();
+				for (size_t v = 0; !changed && v < leaves.vertices.size(); ++v) changed += leaves.vertices[v].s != same.vertices[v].s || leaves.vertices[v].t != same.vertices[v].t;
+				check(!changed, "leaves with other pictures when drawn from elsewhere", changed);
+			}
 			TreePart whole; whole.plant = k;
 			double all = 0;
 			const auto bones = bonesOf(shape, whole, true, &all);

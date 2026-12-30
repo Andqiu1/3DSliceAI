@@ -6,7 +6,7 @@
 // normals (BC5), so one material and one draw call do for a whole house.
 //
 // The networks run on the processor or on the graphics card (SetOnCard; NNERuntimeORT, with DirectML on the card).  They
-// and their numbers lie in <project>/VillageData (scripts/export_unreal_village.py).  A seed's finished
+// and their numbers lie in <project>/VillageData (scripts/unreal/export_unreal_village.py).  A seed's finished
 // textures are kept there or in Saved/Village, so they are made only once.
 //
 // The other kinds of places have stuffs of their own (concrete, carpet, sheet metal: village::Material after the village's

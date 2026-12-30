@@ -64,6 +64,19 @@ def test_rows_only_lattice_has_no_column_joints():
     assert (d.min(axis=0) < 1).all() and d.max() > 10
 
 
+def test_distance_to_a_chevrons_seam_is_in_pixels():
+    """Beside a seam the distance grows by one a pixel, although the planks that end there lie at 45 degrees."""
+    from texsynth.noise import param_lattice_field
+    p = (160, 40, 0.0, 0, 1.0, 1.0, 3)
+    d = joint_distance(5, 0, 0, 600, 600, p)
+    along = param_lattice_field(5, 0, 0, 600, 600, p, stride=1).numpy()[4] * JOINT_CAP        # measured along the planks
+    across = param_lattice_field(5, 0, 0, 600, 600, p, stride=1).numpy()[5] * JOINT_CAP
+    near = (along > 2) & (along < 8) & (across > along)                                      # the seam is the nearest joint
+    step = np.abs(np.diff(d, axis=1))[near[:, 1:] & near[:, :-1]]
+    assert near.sum() > 500 and abs(np.median(step) - 1) < 0.02
+    assert d.max() == JOINT_CAP
+
+
 @pytest.mark.parametrize("params", LATTICES)
 def test_regions_with_the_joint_mask_agree_where_they_overlap(params):
     m = _model()

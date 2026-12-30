@@ -6,7 +6,7 @@ the thickness.  It answers with the chance of a crack along each cell's right an
 flies off with.  The game then cuts the pieces along those cracks (unreal/Village).  The simulation needs 700 small
 steps on a grid twice as fine; the network is one pass of about 1 % of that work.
 
-Weights are plain convolutions, so scripts/export_unreal_village.py writes them as ONNX for Unreal.
+Weights are plain convolutions, so scripts/unreal/export_unreal_village.py writes them as ONNX for Unreal.
 """
 from __future__ import annotations
 

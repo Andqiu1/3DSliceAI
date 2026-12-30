@@ -1,7 +1,7 @@
 """Lessons for the golems' minds: what a sensible golem would do now, as an answer its network could give.
 
 Left alone, the networks find out how to greet, dance and rest, but hardly ever that a talk needs a listener or that a stone is picked up by
-stooping over it with both hands.  So they first copy this guide (scripts/train_golems.py), each in its own temperament, and then go on by themselves
+stooping over it with both hands.  So they first copy this guide (scripts/train/train_golems.py), each in its own temperament, and then go on by themselves
 and are paid for what they enjoy.  The game does not have the guide, only the networks.
 """
 import math

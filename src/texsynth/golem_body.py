@@ -300,7 +300,7 @@ def perform(words, tones, beat, music, breath, aim, seen, speed, turn, holds, ti
     for i in range(2):
         s = 1.0 if i else -1.0
         hand(COWER, i, 20.0, 6.0 + 3.5 * (S * s).clamp(min=0), SZ + 6.5 - 4.0 * (S * s).clamp(min=0), 1.0, 0.35)
-    add(COWER, chest=(O, -0.30 * I, 0.06 * lean), hips=(-1.0 * I, 0.35 * (7 * beat).sin() * 0, -5.0 * I), head=(O, -0.08 * I, O), brow=0.8, frown=-0.42, lids=0.2, haste=0.4)
+    add(COWER, chest=(O, -0.30 * I, 0.06 * lean), hips=(-1.0 * I, O, -5.0 * I), head=(O, -0.08 * I, O), brow=0.8, frown=-0.42, lids=0.2, haste=0.4)
     # ---- point: there!
     for i in range(2):
         s = 1.0 if i else -1.0
@@ -399,7 +399,7 @@ class Body(torch.nn.Module):
         return x
 
 
-def moments(n, device, g=None):
+def moments(n, device):
     """Situations of every sort to learn from: mostly one movement or two, blended."""
     r = lambda *s: torch.rand(n, *s, device=device)
     logits = torch.zeros(n, NW, device=device)

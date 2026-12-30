@@ -220,13 +220,6 @@ def estimate(rgb):
             return ex[(f > 0.25) & (f < 0.75)].mean(axis=0)
         return ex.mean(axis=0)
 
-    def profile_y():
-        px = out["x"]
-        if px["kind"] != "none" and px["phase"] is not None:
-            f = ((np.arange(w) - px["phase"]) % px["pitch"]) / px["pitch"]
-            return ey[:, (f > 0.25) & (f < 0.75)].mean(axis=1)
-        return ey.mean(axis=1)
-
     def phases():
         # along y over all columns; along x inside one course (between horizontal joints) if y is periodic
         for a in "xy":

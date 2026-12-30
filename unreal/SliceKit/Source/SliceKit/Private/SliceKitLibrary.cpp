@@ -24,7 +24,8 @@ bool USliceKitLibrary::StrikeAlong(const UObject* Context, FVector Origin, FVect
 	const FVector Way = Direction.GetSafeNormal();
 	if (!World || Way.IsZero()) return false;
 	FHitResult Hit;
-	FCollisionQueryParams Q(SCENE_QUERY_STAT(SliceKitStrike), false, Cast<AActor>(Context));
+	const AActor* Caller = Cast<AActor>(Context);
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(SliceKitStrike), false, Caller && Caller->IsA<AVillageActor>() ? nullptr : Caller);      // a structure may strike itself
 	const bool bHit = World->LineTraceSingleByChannel(Hit, Origin, Origin + Way * Reach, ECC_Visibility, Q);
 	// Blocks know best where they are met: their pieces collide as simpler shapes than one sees.
 	double Near = bHit && !Cast<ASliceBlockActor>(Hit.GetActor()) ? Hit.Distance : Reach;
@@ -39,7 +40,11 @@ bool USliceKitLibrary::StrikeAlong(const UObject* Context, FVector Origin, FVect
 	if (Block)
 	{
 		What = Block;
-		return Block->UseTool(Tool == EVillageTool::Pickaxe ? ESliceDemoTool::Chisel : Tool == EVillageTool::Axe ? ESliceDemoTool::Saw : ESliceDemoTool::Hammer, Origin, Way);
+		const double Was = Block->Power;
+		Block->Power = FMath::Clamp(Was * Power, 0.2, FMath::Max(Was, 2.6));      // the crack network learned blows of 0.4 to 2.6
+		const bool bMet = Block->UseTool(Tool == EVillageTool::Pickaxe ? ESliceDemoTool::Chisel : Tool == EVillageTool::Axe ? ESliceDemoTool::Saw : ESliceDemoTool::Hammer, Origin, Way);
+		Block->Power = Was;
+		return bMet;
 	}
 	AVillageActor* Built = bHit ? Cast<AVillageActor>(Hit.GetActor()) : nullptr;
 	if (!Built) return bHit;
@@ -55,7 +60,7 @@ int32 USliceKitLibrary::BreakAround(const UObject* Context, FVector Center, floa
 	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(Context, EGetWorldErrorMode::LogAndReturnNull) : nullptr;
 	if (!World) return 0;
 	// Evenly in all directions; of those that meet something, the nearest go first.
-	struct FMeet { FVector Way; double Far; };
+	struct FMeet { FVector Way; double Far; const AActor* On; };
 	TArray<FMeet> Meets;
 	constexpr int32 Rays = 96;
 	for (int32 K = 0; K < Rays; ++K)
@@ -64,17 +69,23 @@ int32 USliceKitLibrary::BreakAround(const UObject* Context, FVector Center, floa
 		const FVector Way(R * FMath::Cos(A), R * FMath::Sin(A), Z);
 		FHitResult Hit;
 		if (World->LineTraceSingleByChannel(Hit, Center, Center + Way * Radius, ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(SliceKitBurst), false)) && (Cast<AVillageActor>(Hit.GetActor()) || Cast<ASliceBlockActor>(Hit.GetActor())))
-			Meets.Add({ Way, Hit.Distance });
+			Meets.Add({ Way, Hit.Distance, Hit.GetActor() });
 	}
 	Meets.Sort([](const FMeet& A, const FMeet& B) { return A.Far < B.Far; });
 	TArray<FVector> Struck;
+	TSet<const AActor*> Blocks;                                // each takes one blow of the burst, its nearest: it works out one at a time
 	for (const FMeet& M : Meets)
 	{
 		if (Struck.Num() >= Blows) break;
+		if (Blocks.Contains(M.On)) continue;
 		const FVector At = Center + M.Way * M.Far;
 		if (Struck.ContainsByPredicate([&](const FVector& S) { return FVector::Dist(S, At) < 30.0; })) continue;
 		AActor* What = nullptr;
-		if (StrikeAlong(Context, Center, M.Way, What, EVillageTool::Hammer, Power * (float)(1.0 - 0.7 * M.Far / Radius), Radius)) Struck.Add(At);
+		if (StrikeAlong(Context, Center, M.Way, What, EVillageTool::Hammer, Power * (float)(1.0 - 0.7 * M.Far / Radius), Radius))
+		{
+			Struck.Add(At);
+			if (Cast<ASliceBlockActor>(What)) Blocks.Add(What);
+		}
 	}
 	return Struck.Num();
 }

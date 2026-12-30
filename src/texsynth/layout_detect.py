@@ -32,7 +32,7 @@ CORNERS = (0.12, 0.17, 0.22, 0.28)     # half-diagonal of the corner squares, as
 
 
 def _edges(rgb, n):
-    """Edge strength of the photo's central n x n crop scaled to `side`, standardised."""
+    """Edge strength of the photo's top-left square of at most 768 px, scaled to n x n and standardised."""
     from PIL import Image
     a = np.asarray(rgb, np.float64)
     s = min(a.shape[0], a.shape[1], 768)
@@ -119,7 +119,7 @@ def fit_layouts(rgb, keep=6, extra=()):
     for kind in SHAPES:
         res = {0: [], 1: []}
         for p in _candidates(kind, widths):
-            if max(p[0], p[1]) * (1.42 if p[6] >= 4 else 1.0) > 768 / 2.2:     # must repeat a few times in the crop
+            if max(p[0], p[1]) * (1.42 if int(p[6]) & 4 else 1.0) > 768 / 2.2:     # must repeat a few times in the crop
                 continue
             res[int(p[6]) // 4 % 2].append((_score(FE, p, COARSE, sc), p))
         for rot in (0, 1):

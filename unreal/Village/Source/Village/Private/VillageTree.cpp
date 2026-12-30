@@ -25,6 +25,7 @@ namespace village
 			Color color{ 0, 0, 0 };
 			uint64_t salt = 0;
 			Random& r;
+			int leaves = 0;                               // so many so far, drawn or not
 		};
 
 		/** A stretch of round wood, from f0 to f1 of the way from a to b.  Its ends may be cut faces, and it may be notched. */
@@ -111,10 +112,10 @@ namespace village
 		}
 
 		/** A twig with leaves. */
-		void leaf(Mesh& m, V3 p, V3 way, V3 up, double size, Color c, double sway)
+		void leaf(Mesh& m, V3 p, V3 way, V3 up, double size, Color c, double sway, uint64_t salt)
 		{
 			const V3 side = way.cross(up).unit(), n = (up + V3{ 0, 0, 0.8 }).unit();
-			card(m, p, side * size, way * size, n, up, c, sway, sway, 2, Random(hashOf((uint64_t)(int64_t)(p.x * 100), (uint64_t)(int64_t)(p.y * 100))).pick(40));
+			card(m, p, side * size, way * size, n, up, c, sway, sway, 2, Random(salt).pick(40));
 		}
 
 		/** `part`: this is the trunk (or a stem of a bush), of which only that is wanted.  `bones` gets its middle line. */
@@ -200,7 +201,8 @@ namespace village
 					{
 						const V3 out = V3{ r.range(-1, 1), r.range(-1, 1), r.range(-0.6, 0.7) }.unit();
 						const double shade = r.range(0.65, 1.15), f = r.unit(), lie = r.range(-0.7, 0.7), lean = r.range(-0.7, 0.7), size = r.range(24, 46) * (g.plain ? 1.9 : 1.0), at = (k + f) / parts;
-						if (leaves && at >= c0 && at < c1) leaf(*leaves, p + (q - p) * f, out, V3{ lie, lean, 1 }.unit(), size, { g.color.r * shade, g.color.g * shade, g.color.b * shade }, 0.5);
+						const int number = g.leaves++;                 // the same leaf has the same picture, whatever else is drawn
+						if (leaves && at >= c0 && at < c1) leaf(*leaves, p + (q - p) * f, out, V3{ lie, lean, 1 }.unit(), size, { g.color.r * shade, g.color.g * shade, g.color.b * shade }, 0.5, hashOf(g.salt, 7, (uint64_t)number));
 					}
 				p = q;
 				rad = next;

@@ -21,9 +21,10 @@ button:focus-visible { outline: var(--bw-3) solid var(--ink); outline-offset: va
 /* The number lies over two dark pictures and the light gap between them: it brings its own dark ground. */
 .count { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 0 .14em; border-radius: var(--r-m); background: var(--stage); font: var(--w-heavy) var(--t-count)/1 var(--sans); color: var(--on-stage); pointer-events: none; }
 .count:empty { display: none; }
-.pick:hover:not(:disabled) { border-color: var(--accent); }
+.pick:hover:not(:disabled):not(.right):not(.wrong) { border-color: var(--accent); }
 .pick.lit { border-color: transparent; }
 .pick:disabled { cursor: default; }
+@media (hover: none) { .keyhint { display: none; } }   /* a touch screen has no keys */
 .pick.right { border-color: var(--accent2); }
 .pick.wrong { border-color: var(--warn); }
 /* style.css has a .pair of its own, the line under the materials on the details page: what it sets is taken back here. */

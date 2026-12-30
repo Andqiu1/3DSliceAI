@@ -43,6 +43,7 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Breaker") FBreakerLanded OnLanded;
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
 	bool Look(FVector& Eyes, FVector& Way, FVector& Up) const;

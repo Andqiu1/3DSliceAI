@@ -26,10 +26,10 @@ from texsynth.noise import noise_field
 
 ROOT = Path(__file__).resolve().parent.parent
 CODE = ROOT / "unreal" / "Village"
-# In the order of the game (enum Material in VillagePlan.h) and of the texture network's codes (scripts/train_village.py).
+# In the order of the game (enum Material in VillagePlan.h) and of the texture network's codes (scripts/train/train_village.py).
 NAMES = ["OldBrick", "RedBrick", "Ashlar", "ClayPlaster", "GreyPlaster", "ClayTile", "SlateTile", "Cobble", "FloorPlanks", "PaintedPlanks", "Pine",
          "RottenWood", "Trail", "Soil", "DryGrass", "Rock", "MossyStone", "MossyAshlar", "FieldStone", "GreyStone", "MossyBrick", "WhiteBrick"]
-# The stuffs of the other kinds of places follow them, in the order of the second network's codes (TOWN in scripts/train_village.py).
+# The stuffs of the other kinds of places follow them, in the order of the second network's codes (TOWN in scripts/train/train_village.py).
 TOWN = ["Concrete", "StainedConcrete", "PaintedConcrete", "Asphalt", "Paving", "WarmPlaster", "Carpet", "Linoleum", "Terrazzo", "FloorTile", "Laminate",
         "Veneer", "GreyVeneer", "Leather", "SheetMetal", "CorrugatedIron", "RustyMetal"]
 ALL = NAMES + TOWN + ["Glass"]                                # glass is the last material and has no network
@@ -41,8 +41,8 @@ ALIKE = {("GreyPlaster", "Leather")}
 
 
 def photographs():
-    """SLICES of scripts/export_village_photos.py: the materials that are laid from photographs, with their joints."""
-    tree = ast.parse((ROOT / "scripts" / "export_village_photos.py").read_text(encoding="utf-8"))
+    """SLICES of scripts/unreal/export_village_photos.py: the materials that are laid from photographs, with their joints."""
+    tree = ast.parse((ROOT / "scripts" / "unreal" / "export_village_photos.py").read_text(encoding="utf-8"))
     return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "SLICES")
 
 
@@ -126,7 +126,7 @@ def textures(monkeypatch_module):
         if key not in made:
             if index >= len(NAMES) and len(networks) < 2:
                 if not TOWN_PT.exists():
-                    pytest.skip("models/village/town.pt is not there (scripts/train_village.py --names town trains it)")
+                    pytest.skip("models/village/town.pt is not there (scripts/train/train_village.py --names town trains it)")
                 networks.append(network(TOWN_PT, len(TOWN)))
             model, codes, lattices = networks[index >= len(NAMES)]
             name = list(codes)[index - len(NAMES) * (index >= len(NAMES))]

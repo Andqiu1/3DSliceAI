@@ -35,7 +35,7 @@ namespace village
 
 	const Stuff& stuffOf(Material m)
 	{
-		// Units per texture are the ones the texture network is given (scripts/train_village.py), rounded so that a
+		// Units per texture are the ones the texture network is given (scripts/train/train_village.py), rounded so that a
 		// texture repeats without a seam.
 		static const Stuff Table[NumMaterials] = {
 			/* OldBrick      */ { Family::Brick, 200, 7, 14, 0.5, false, true, 1.0, 0.22, 1, 1, 0.12, 1.8, 0.24 },
@@ -55,7 +55,7 @@ namespace village
 			/* DryGrass      */ { Family::Earth, 260, 0, 0, 0, false, true, 1, 1, 1, 1, 0.1, 1.6 },
 			/* Rock          */ { Family::Stone, 300, 0, 0, 0, false, true, 2.0, 1, 1, 1, 0.15, 2.6 },
 			// The mossy ones are old brick, cut stone and red brick where it is damp (Panel::moss): the same stones with moss on them.
-			// All brick, stone and slate is laid from photographs (scripts/export_village_photos.py, which has these numbers too).
+			// All brick, stone and slate is laid from photographs (scripts/unreal/export_village_photos.py, which has these numbers too).
 			/* MossyStone    */ { Family::Brick, 200, 7, 14, 0.5, false, true, 1.0, 0.22, 1, 1, 0.12, 1.8, 0.24 },
 			/* MossyAshlar   */ { Family::Stone, 230, 4, 8, 0.5, false, true, 1.6, 0.20, 1, 1, 0.10, 2.4, 0.22 },
 			/* FieldStone    */ { Family::Stone, 230, 8, 12, 0.5, false, true, 1.3, 0.13, 1, 1, 0.18, 2.4, 0.28 },
@@ -1299,17 +1299,39 @@ namespace village
 
 	/** Divides the cells that have a label into `n` parts that hang together, along weak lines.  `quick`: for great parts of which
 	 *  many fall at once; a border then keeps to the joints where there are any and wanders by chance where there are none, without
-	 *  asking for the strength of every cell. */
-	void Slab::partition(std::vector<int>& label, int n, Random& r, bool quick) const
+	 *  asking for the strength of every cell.  Returns how many labels there are, which is more than `n` where cells hang together
+	 *  with no part. */
+	int Slab::partition(std::vector<int>& label, int n, Random& r, bool quick) const
 	{
 		std::vector<int> all;
-		for (int c = 0; c < w * h; ++c) if (label[c] >= 0) all.push_back(c);
-		if (all.empty() || n < 2) { for (const int c : all) label[c] = 0; return; }
+		for (int c = 0; c < w * h; ++c) if (label[c] >= 0) { all.push_back(c); label[c] = -2; }
+		const int asked = n;
+		const auto islands = [&](int next)                                       // cells that no part reached, by those that touch
+		{
+			std::vector<int> rim;
+			for (const int from : all)
+			{
+				if (label[from] != -2) continue;
+				label[from] = next; rim.push_back(from);
+				while (!rim.empty())
+				{
+					const int c = rim.back(), i = c % w, j = c / w; rim.pop_back();
+					for (int k = 0; k < 4; ++k)
+					{
+						const int a = i + (k == 0) - (k == 1), b = j + (k == 2) - (k == 3), o = b * w + a;
+						if (a >= 0 && b >= 0 && a < w && b < h && label[o] == -2) { label[o] = next; rim.push_back(o); }
+					}
+				}
+				++next;
+			}
+			return std::max(asked, next);
+		};
+		if (n < 2) return islands(0);
+		if (all.empty()) return asked;
 		n = std::min(n, (int)all.size());
 		using Entry = std::pair<double, int>;
 		std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
 		std::vector<double> cost(cell.size(), 1e18);
-		for (const int c : all) label[c] = -2;
 		// Seeds, each the furthest of a few tries from the others.
 		std::vector<int> seeds;
 		for (int k = 0; k < n; ++k)
@@ -1381,8 +1403,8 @@ namespace village
 			};
 			grow(true);
 			grow(false);                                                         // islands, and parts whose seed a unit's vote took away
-			for (const int c : all) if (!joined[c]) label[c] = 0;                  // cut off by cracks from every seed: with the first
-			return;
+			for (const int c : all) if (!joined[c]) label[c] = -2;                 // cut off from every seed
+			return islands(n);
 		}
 		while (!open.empty())
 		{
@@ -1398,7 +1420,7 @@ namespace village
 				if (next < cost[o]) { cost[o] = next; label[o] = label[c]; open.push({ next, o }); }
 			}
 		}
-		for (const int c : all) if (label[c] < 0) label[c] = 0;
+		return islands(n);
 	}
 
 	// ---- The whole village ------------------------------------------------------------------------------------------
@@ -1517,7 +1539,7 @@ namespace village
 			{                                                             // too small for a body of its own
 				for (int j = b[1]; j <= b[3]; ++j)
 					for (int i = b[0]; i <= b[2]; ++i)
-						if (label[(size_t)j * s.w + i] == l) out.crumbs.push_back({ s.panel->at((i + 0.5) * Cell, (j + 0.5) * Cell, s.panel->thick * r.unit()), {}, (float)r.range(1.5, 3.8), (uint8_t)mat });
+						if (label[(size_t)j * s.w + i] == l) out.crumbs.push_back({ s.panel->at((i + s.oi + 0.5) * Cell, (j + s.oj + 0.5) * Cell, s.panel->thick * r.unit()), {}, (float)r.range(1.5, 3.8), (uint8_t)mat });
 				continue;
 			}
 			auto part = std::make_shared<Slab>();
@@ -1606,8 +1628,7 @@ namespace village
 			if (force < 0.3) { dust(3, Glass, 1.2); return; }
 			std::vector<int> label(s.cell.size(), -1);
 			for (size_t c = 0; c < label.size(); ++c) if (s.cell[c] & Slab::Solid) label[c] = 0;
-			const int count = (int)clamp(s.solids / 90.0, 3, 14);
-			s.partition(label, count, r);
+			const int count = s.partition(label, (int)clamp(s.solids / 90.0, 3, 14), r);
 			take(panel, label, count, std::vector<double>(count, 140.0 * std::min(force, 2.0)), out, true, r);
 			dust(16, Glass, 2.2);
 			return;
@@ -1872,8 +1893,7 @@ namespace village
 				if (count > 16)
 				{                                                            // a lot at once: in fewer, larger lumps
 					for (const int c : loose) label[c] = 0;
-					count = 16;
-					s.partition(label, count, r);
+					count = s.partition(label, 16, r);
 				}
 				else if (fam == Family::Stone && force > 1.2)
 				{                                                            // a hard blow goes through the blocks nearest to it
@@ -1892,8 +1912,7 @@ namespace village
 			else
 			{
 				const double size = fam == Family::Wood ? 13 : fam == Family::Rotten ? 7 : 22;          // cells to a piece
-				count = (int)clamp(std::round(n / size), 1, fam == Family::Rotten ? 18 : 14);
-				s.partition(label, count, r);
+				count = s.partition(label, (int)clamp(std::round(n / size), 1, fam == Family::Rotten ? 18 : 14), r);
 			}
 			// Speeds: what the network says, but at least enough to leave the hole.
 			std::vector<double> speed(count, 0), near(count, 1e18);
@@ -1934,14 +1953,13 @@ namespace village
 		const double force = power * grip(tool, fam);
 		Random r(hashOf(salt, 14));
 		const V3 spot = piece.panel->at(u, v, piece.panel->thick / 2);
-		const Material mat = piece.panel->core;
+		const Material mat = bulkOf(*piece.panel);
 		for (int k = 0; k < (fam == Family::Rotten ? 12 : 6); ++k)
 			out.crumbs.push_back({ spot, V3{ r.range(-140, 140), r.range(-140, 140), r.range(60, 260) }, (float)r.range(0.6, 2.2), (uint8_t)mat });
 		if (force < 0.45 || piece.solids < 8) return;
 		std::vector<int> label(piece.cell.size(), -1);
 		for (size_t c = 0; c < label.size(); ++c) if (piece.cell[c] & Slab::Solid) label[c] = 0;
-		const int count = (int)clamp(2 + std::floor(force) + (piece.solids > 60), 2, fam == Family::Rotten ? 7 : 5);
-		piece.partition(label, count, r);
+		const int count = piece.partition(label, (int)clamp(2 + std::floor(force) + (piece.solids > 60), 2, fam == Family::Rotten ? 7 : 5), r);
 		Structure one;                                                       // the same way pieces leave a wall
 		one.slabs.push_back(piece);
 		std::vector<double> speed(count, 40 + 60 * force);
@@ -1958,7 +1976,7 @@ namespace village
 		const double force = power * grip(tool, fam);
 		Random r(hashOf(salt, 15));
 		const V3 spot = p.at(u, v, p.thick / 2);
-		for (int k = 0; k < 6; ++k) out.crumbs.push_back({ spot, V3{ r.range(-140, 140), r.range(-140, 140), r.range(60, 260) }, (float)r.range(0.6, 2.2), (uint8_t)p.core });
+		for (int k = 0; k < 6; ++k) out.crumbs.push_back({ spot, V3{ r.range(-140, 140), r.range(-140, 140), r.range(60, 260) }, (float)r.range(0.6, 2.2), (uint8_t)bulkOf(p) });
 		if (force < 0.45 || piece.solids < 8) return;
 		// What is struck: a rough round, further along the rows than across them.
 		const int size = piece.w * piece.h;
@@ -2066,7 +2084,7 @@ namespace village
 		while ((int)out.pieces.size() > most)
 		{
 			const Piece& q = out.pieces.back();
-			for (int k = 0; k < 3; ++k) out.crumbs.push_back({ q.slab->panel->at(q.middle.x, q.middle.y, 0), {}, (float)r.range(2.0, 5.0), (uint8_t)q.slab->panel->core });
+			for (int k = 0; k < 3; ++k) out.crumbs.push_back({ q.slab->panel->at(q.middle.x, q.middle.y, 0), {}, (float)r.range(2.0, 5.0), (uint8_t)bulkOf(*q.slab->panel) });
 			out.pieces.pop_back();
 		}
 	}
@@ -2463,7 +2481,7 @@ namespace village
 			else if (s.panel->kind == Kind::Wall || s.panel->kind == Kind::Chimney || s.panel->kind == Kind::Garden) count = (int)clamp(std::round(area / 0.35), 1, 9);
 			else if (s.panel->kind == Kind::Roof || s.panel->kind == Kind::Floor) count = (int)clamp(std::round(area / 1.1), 1, 10);
 			else if (std::max(q.u1 - q.u0, q.v1 - q.v0) > 260) count = 2;
-			s.partition(label, count, r, block);
+			count = s.partition(label, count, r, block);
 			const bool was = s.touched;
 			take(q.panel, label, count, {}, out, false, r);
 			if (!was && !s.solids) s.touched = true;
@@ -2477,7 +2495,7 @@ namespace village
 			{
 				const Piece& q = out.pieces.back();
 				Random r(hashOf(q.slab->salt, 16, (uint64_t)q.slab->solids));
-				for (int k = 0; k < 3; ++k) out.crumbs.push_back({ q.slab->panel->at(q.middle.x, q.middle.y, q.slab->panel->thick * r.unit()), {}, (float)r.range(2.0, 5.0), (uint8_t)q.slab->panel->core });
+				for (int k = 0; k < 3; ++k) out.crumbs.push_back({ q.slab->panel->at(q.middle.x, q.middle.y, q.slab->panel->thick * r.unit()), {}, (float)r.range(2.0, 5.0), (uint8_t)bulkOf(*q.slab->panel) });
 				out.pieces.pop_back();
 			}
 		}

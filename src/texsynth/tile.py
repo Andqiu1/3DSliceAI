@@ -22,7 +22,7 @@ PERIOD = 1024
 SHIFT = (0.37, 0.61)                 # of the units along a row and of the rows, in units and rows
 
 # Per material: units along a row and rows in one tile, how far each row is shifted, and whether the rows run up and
-# down.  They are the lattices the model learned (scripts/train_village.py) rounded to whole numbers, with rows * bond
+# down.  They are the lattices the model learned (scripts/train/train_village.py) rounded to whole numbers, with rows * bond
 # whole too.  unreal/Village/Source/Village/Private/VillageBreak.cpp breaks along the same numbers.
 UNITS = {
     "random_bricks_thick": (7, 14, 0.5, 0), "castle_brick_broken_06": (20, 36, 15 / 36, 0), "seaworn_sandstone_brick": (4, 8, 0.5, 0),
@@ -30,7 +30,7 @@ UNITS = {
     "wooden_floor_01": (4, 28, 0.0, 0), "distressed_painted_planks": (14, 0, 0.0, 0), "pine": (0, 4, 0.0, 0),
     "mossy_stone": (7, 14, 0.5, 0), "mossy_ashlar": (4, 8, 0.5, 0), "field_stone": (9, 10, 0.5, 0), "grey_stone": (7, 14, 0.5, 0),
     "mossy_slate": (12, 24, 11 / 24, 0), "white_brick": (9, 28, 0.5, 0),
-    # The stuffs of the other kinds of places (TOWN in scripts/train_village.py, models/village/town.pt).
+    # The stuffs of the other kinds of places (TOWN in scripts/train/train_village.py, models/village/town.pt).
     "floor_pavement": (20, 20, 0.0, 0), "dirty_carpet": (4, 4, 0.0, 0), "old_linoleum_flooring_01": (12, 12, 0.0, 0),
     "terrazzo_tiles": (8, 8, 0.0, 0), "floor_tiles_08": (5, 5, 0.0, 0), "laminate_floor_02": (0, 8, 0.0, 0), "corrugated_iron_02": (6, 0, 0.0, 0),
 }

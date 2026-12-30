@@ -75,7 +75,7 @@ namespace village
 
 	namespace
 	{
-		/** What the painted parts are made of: the squares of Art/golem_paint.png, which scripts/make_golem_paint.py draws. */
+		/** What the painted parts are made of: the squares of Art/golem_paint.png, which scripts/art/make_golem_paint.py draws. */
 		struct Made { enum : int { Mineral, Iron, Brass, Leather, Cloth, Rope, Wood, Leaf, Petal, Moss, Fungus, Glow, Bark, Glass, Steel, Lichen }; };
 		constexpr double PaintTile = 6.4;             // cm that one square covers
 		struct Color { double r, g, b; int made = Made::Mineral; };
@@ -982,7 +982,6 @@ namespace village
 
 			void plasterGolem()
 			{
-				const Material m = ClayPlaster;
 				const auto soft = [&](V3 at, V3 half, double square = 2.8, double taper = 0, Material of = ClayPlaster) { Lump b; b.m = of; b.at = at; b.half = half; b.square = square; b.taper = taper; b.rough = 0.035; b.fine = 3; b.grain = 2; b.shade = 1; b.close = 1.8; lump(b); };
 				const auto brick = [&](V3 at, V3 half, double yaw, int grain = 1) { Lump b; b.m = OldBrick; b.at = at; b.half = half; b.grain = grain; b.turn = turned(yaw + jit(0.05), 0, jit(0.05)); b.rough = 0.04; lump(b); };
 				for (const double s : { -1.0, 1.0 })
@@ -1096,7 +1095,7 @@ namespace village
 				for (int k = 0; k < 4; ++k)
 				{
 					const double z = 50.2 + 6.1 * k;
-					for (const double s : { -1.0, 1.0 }) { board({ 0.4, s * 14.0, z }, { 11.6, 0.95, 2.9 }, 0, turned(jit(0.012), jit(0.02)), k == 1 ? FloorPlanks : Pine); if (k != 2 || s < 0) continue; }
+					for (const double s : { -1.0, 1.0 }) { board({ 0.4, s * 14.0, z }, { 11.6, 0.95, 2.9 }, 0, turned(jit(0.012), jit(0.02)), k == 1 ? FloorPlanks : Pine); }
 					board({ -11.2, 0, z }, { 0.95, 14.8, 2.9 }, 1);
 					if (k == 2) { board({ 12.0, 0, z }, { 0.95, 3.1, 2.9 }, 1); for (const double s : { -1.0, 1.0 }) board({ 12.0, s * 12.6, z }, { 0.95, 2.2, 2.9 }, 1); }
 					else board({ 12.0, 0, z }, { 0.95, 14.8, 2.9 }, 1, turned(0, 0, jit(0.015)));

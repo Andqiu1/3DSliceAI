@@ -10,7 +10,7 @@ Noise input: fine lattice plus coarse lattices with 16, 64 and 256 px cells.
 | Preview | `samples.png`: generated (top) and exemplar crops (bottom), same texture order |
 
 ```bash
-python scripts/render.py models/shared_7tex/model.pt --texture marble --x 1000000 --y -2000 -o marble.png
+python scripts/render/render.py models/shared_7tex/model.pt --texture marble --x 1000000 --y -2000 -o marble.png
 ```
 
 ## How it was trained (H100)
@@ -22,7 +22,7 @@ python scripts/render.py models/shared_7tex/model.pt --texture marble --x 100000
    weights start at zero (`--init`), plus `patchiness_loss` at weight 0.1.
 3. **2,000 steps**, batch 12, 512 px crops, learning rate 1.5e-4: same, patchiness weight 0.3, with larger windows.
 
-## Measured (`scripts/repetition.py`, 1024 px renders)
+## Measured (`scripts/measure/repetition.py`, 1024 px renders)
 
 - **Lattice weave** (spike at the 4 px noise period, 1.0 = none): at most 1.3 on all seven textures
   (it was 7 to 15 on pine, dark rock and marble before `spectrum_loss`).
@@ -46,4 +46,4 @@ python scripts/render.py models/shared_7tex/model.pt --texture marble --x 100000
 - Crack and structure sizes still vary a little less than in the exemplars, most in dark rock, pine and desert sand.
 - Long structures (pine planks, long rock ledges) do not appear; the receptive field is 96 px and the largest noise cell 256 px.
 - Training stopped at 8,500 steps in total, early in the planned schedule; more training should help detail.
-- The web demo in `pages/` loads this model (`scripts/export_web.py models/shared_7tex/model.pt --out pages/assets/model --gallery pages/assets/img/universal_gallery.jpg`); its output matches PyTorch to within 1/255.
+- The web demo in `pages/` loads this model (`scripts/web/export_web.py models/shared_7tex/model.pt --out pages/assets/model --gallery pages/assets/img/universal_gallery.jpg`); its output matches PyTorch to within 1/255.

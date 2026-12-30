@@ -630,7 +630,8 @@ void AVillageActor::LoadNetworks()
 
 void AVillageActor::SetNetworksOnCard(bool bOnCard)
 {
-	if (bOnCard == bNetworksOnCard || IsLoading() || Running.IsValid()) return;
+	if (bOnCard == bNetworksOnCard || IsLoading()) return;
+	if (Running.IsValid()) Running.Wait();                     // it keeps the networks it began with, and Tick takes what it made
 	bNetworksOnCard = bOnCard;
 	if (GConfig)
 	{
@@ -925,7 +926,7 @@ void AVillageActor::MakeTextures()
 				}
 				++TexturesDue;
 			}
-			if (!Plain.IsEmpty()) UE_LOG(LogVillage, Warning, TEXT("Nothing here makes the textures of %s, which village %lld has: they stay plain.  scripts/export_unreal_village.py --town writes town.onnx and town.json into %s."), *Plain, Seed, *FVillageTextures::DataFolder());
+			if (!Plain.IsEmpty()) UE_LOG(LogVillage, Warning, TEXT("Nothing here makes the textures of %s, which village %lld has: they stay plain.  scripts/unreal/export_unreal_village.py --town writes town.onnx and town.json into %s."), *Plain, Seed, *FVillageTextures::DataFolder());
 		}
 	}
 	const bool bMake = TexturesToMake && TextureThreads > 0;
@@ -1114,6 +1115,7 @@ bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVecto
 	{
 		if (FVector Where; Tool == EVillageTool::Hands || !bReady || PlantAt(Eyes, Way, Reach, nullptr, Where) == INDEX_NONE) return false;
 		Hit = FHitResult();
+		W.Way = Way; W.Power = Power; W.Tool = (village::Tool)Tool;
 	}
 	WakeHit(Hit);
 	int32 Made = Soil;
@@ -1149,7 +1151,7 @@ bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVecto
 			W.bBuilt = Q.Built != INDEX_NONE;
 			W.U = In.dot(P.U);
 			W.V = In.dot(P.V);
-			Made = P.core;
+			Made = P.core == Rock ? P.front : P.core;       // cut stone lies in front of rubble
 		}
 		// It flies off, and what lies loose around it is shaken too.
 		for (int32 K = 0; K < Pieces.Num(); ++K)
@@ -1170,10 +1172,14 @@ bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVecto
 		Random R(hashOf(++World3->Blows, 77));
 		for (int32 K = 0; K < 8; ++K)
 			Dust.Crumbs.push_back({ Plain(Hit.ImpactPoint), Plain(Hit.ImpactNormal * R.range(60, 190) + FVector(R.range(-70, 70), R.range(-70, 70), 40.0)), (float)R.range(0.7, 2.0), (uint8_t)(Hit.ImpactNormal.Z > 0.5 ? Soil : RottenWood) });
+		// Apply reads whose news it is from RunningWork, which may be a blow still being worked out somewhere else.
+		FWork Other = MoveTemp(RunningWork);
+		RunningWork = FWork();
 		Apply(Dust);
+		RunningWork = MoveTemp(Other);
 		return true;
 	}
-	OnBlow.Broadcast(Hit.ImpactPoint, Made, Power);
+	OnBlow.Broadcast(W.Plant != INDEX_NONE ? W.Hit : Hit.ImpactPoint, Made, Power);
 	if (W.Panel != INDEX_NONE) { ++Tally.Blows; StruckAt = FPlatformTime::Seconds(); }
 	if (IsAheadFor(W))
 	{
@@ -1197,6 +1203,13 @@ bool AVillageActor::Strike(const FVector& Eyes, const FVector& Way, const FVecto
 void AVillageActor::Finish(FVillageNews& News)
 {
 	WorkMs = News.Milliseconds;
+	if (RunningWork.Slab)
+	{
+		// Chips leave a loose piece where it lies now, not where it was in its wall.
+		const UVillageMeshComponent* C = Pieces.IsValidIndex(RunningWork.Piece) && Pieces[RunningWork.Piece].Slab == RunningWork.Slab ? Pieces[RunningWork.Piece].Part.Get() : nullptr;
+		if (!C) News.Crumbs.clear();
+		for (Crumb& Q : News.Crumbs) Q.at = Plain(C->GetComponentTransform().TransformPosition(Vec(Q.at) - Pieces[RunningWork.Piece].Origin));
+	}
 	Apply(News);
 	if (News.Pieces.Num()) PiecesCameOff(News.Pieces.Num(), RunningWork.Panel != INDEX_NONE || RunningWork.Slab ? RunningWork.Hit : News.Pieces[0].Mesh.IsValid() ? News.Pieces[0].Origin + News.Pieces[0].Mesh->Bounds.GetCenter() : News.Pieces[0].Origin);
 	if (StruckAt > 0.0 && RunningWork.Panel != INDEX_NONE)
@@ -1386,7 +1399,7 @@ void AVillageActor::Apply(FVillageNews& News)
 				if (const int32 I = AddPiece(N, FTransform(Now.GetRotation(), Now.TransformPosition(N.Origin - Old.Origin)), FVector::ZeroVector); I != INDEX_NONE)
 				{
 					Freeze(I, true);
-					Pieces[I].Built = Old.Built; Pieces[I].Stock = Old.Stock; Pieces[I].BuiltAt = Old.BuiltAt;
+					Pieces[I].Built = Old.Built; Pieces[I].Stock = Old.Stock; Pieces[I].BuiltAt = Old.BuiltAt; Pieces[I].bGiven = Old.bGiven;
 				}
 			}
 			if (Old.Built != INDEX_NONE) ++BuiltChanges;
@@ -1445,7 +1458,7 @@ void AVillageActor::Apply(FVillageNews& News)
 	else if (RunningWork.bPull) AddDust(RunningWork.Hit, -RunningWork.Way, Soil, 0.25);
 	else if (RunningWork.Panel != INDEX_NONE || RunningWork.Slab)
 	{
-		const village::Material Of = RunningWork.Slab ? RunningWork.Slab->panel->core : RunningWork.bBack ? World3->ThePlan.panels[RunningWork.Panel].back : World3->ThePlan.panels[RunningWork.Panel].front;
+		const village::Material Of = RunningWork.Slab ? (RunningWork.Slab->panel->core == Rock ? RunningWork.Slab->panel->front : RunningWork.Slab->panel->core) : RunningWork.bBack ? World3->ThePlan.panels[RunningWork.Panel].back : World3->ThePlan.panels[RunningWork.Panel].front;
 		AddDust(RunningWork.Hit - RunningWork.Way * 4.0, -RunningWork.Way, Of, RunningWork.Power * (News.Pieces.Num() ? 1.0 : 0.45));
 		FHitResult Below;
 		if (Trace(RunningWork.Hit - RunningWork.Way * 12.0, FVector::DownVector, 500.0, Below)) Floor = Below.ImpactPoint.Z;
@@ -1660,8 +1673,8 @@ void AVillageActor::Hold(int32 I)
 	if (Q.Built != INDEX_NONE) { Q.Built = INDEX_NONE; ++BuiltChanges; }
 	Freeze(I, false);
 	WakeOn(C->Bounds.GetBox());
-	// In the hands it neither lifts the person nor holds them up.
-	Q.bPassing = true;
+	// In the hands it neither lifts the person nor holds them up.  (Not through Q: what was woken may have moved the list.)
+	Pieces[I].bPassing = true;
 	C->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 	C->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Ignore);
 	const APlayerController* Who = GetWorld()->GetFirstPlayerController();

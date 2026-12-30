@@ -111,7 +111,7 @@
       for (let ty = y0; ty <= y1 + 1; ty++) { const py = ty * T - view.y + 0.5; ctx.moveTo(0, py); ctx.lineTo(W, py); }
       ctx.stroke();
     }
-    $("uX").textContent = fmt(view.x); $("uY").textContent = fmt(view.y);
+    $("uX").textContent = fmt(view.x + W / 2); $("uY").textContent = fmt(view.y + H / 2);          // the middle, where a jump leads
   }
 
   function move(dx, dy) {
@@ -146,6 +146,11 @@
     });
   }
 
+  /* "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x0000A7A0) Direct3D11 vs_5_0 ps_5_0, D3D11)" is an Intel Iris Xe Graphics. */
+  function card(s) {
+    const inner = /^ANGLE \((.*)\)$/.exec(s), parts = inner ? inner[1].split(", ") : [s];
+    return (parts[1] || parts[0]).replace(/^ANGLE Metal Renderer: /, "").replace(/\((R|TM|C)\)/gi, "").replace(/ \(0x.*$| Direct3D.*$| OpenGL.*$/i, "").replace(/ +/g, " ").trim() || s;
+  }
   function info() {
     const maps = st.model === "maps";
     $("uParams").textContent = (model.man.params / 1e6).toFixed(2) + " M";
@@ -156,7 +161,7 @@
     $("uStep").textContent = maps ? "9,000 steps" : "step 8,500";
     $("uStepNote").textContent = maps ? "Trained on an H100 with height maps; 16 textures held out to check it."
       : "Trained on an H100 in three stages with growing crops; stopped early, before the planned schedule ended.";
-    $("uGpu").textContent = model.gpu.replace(/^ANGLE \((.*)\)$/, "$1");
+    $("uGpu").textContent = card(model.gpu);
   }
 
   function pressed(attr, value) {
@@ -164,14 +169,14 @@
   }
   function setView(v) {
     st.view = v; pressed("data-uview", v);
-    $("uModelNote").textContent = v === "lit" ? "Move your pointer over the picture to move the light." : "";
+    $("uModelNote").textContent = v === "lit" ? (matchMedia("(hover: none)").matches ? "Drag the picture, and the light goes where your finger is." : "Move your pointer over the picture to move the light.") : v === "height" ? "White is high and black is low." : "";
     draw();
   }
-  let loading = false;
+  let loading = null, after = null;                            // the view that is on its way while a network loads, and what was picked meanwhile
   async function setModel(kind, view) {
-    if (loading) return;
+    if (loading) { after = [kind, view]; return; }
     if (kind === st.model) { setView(view); return; }
-    loading = true;
+    loading = view;
     const note = $("uModelNote");
     try {
       if (!MODELS[kind].model) {
@@ -188,33 +193,38 @@
     } catch (e) {
       console.error(e);
       note.textContent = "Could not load the network with height: " + (e && e.message ? e.message : e);
-    } finally { loading = false; }
+    } finally { loading = null; }
+    if (after) { const last = after; after = null; setModel(...last); }
   }
 
   function buildUI() {
     buildTextures();
-    document.querySelectorAll("[data-umodel]").forEach((b) => b.addEventListener("click", () => setModel(b.dataset.umodel, b.dataset.umodel === "color" ? "color" : st.view)));
+    document.querySelectorAll("[data-umodel]").forEach((b) => b.addEventListener("click", () => setModel(b.dataset.umodel, b.dataset.umodel === "color" ? "color" : loading || st.view)));
     // only the newer model has height, so the other views switch to it
     document.querySelectorAll("[data-uview]").forEach((b) => b.addEventListener("click", () => setModel(b.dataset.uview === "color" ? st.model : "maps", b.dataset.uview)));
-    document.querySelectorAll("[data-ujump]").forEach((b) => b.addEventListener("click", () => { const [x, y] = b.dataset.ujump.split(",").map(Number); jump(x, y); }));
+    document.querySelectorAll("[data-ujump]").forEach((b) => b.addEventListener("click", () => { jump(Number(b.dataset.ujump), view.y + H / 2); }));
     $("uGrid").addEventListener("change", (e) => { st.grid = e.target.checked; draw(); });
     $("uAuto").addEventListener("change", (e) => { st.auto = e.target.checked; });
     $("uSeed").addEventListener("click", () => { st.seed++; st.seedValue = (model.seed + st.seed * 7919) >>> 0; applyCode(); });
-    $("uVerify").addEventListener("click", verify);
+    $("uVerify").addEventListener("click", () => {
+      const out = $("uVerifyOut"), b = $("uVerify"), before = out.textContent;
+      out.style.color = ""; out.textContent = "Making the pieces and comparing them. This can take a few seconds."; b.disabled = true;
+      setTimeout(() => { try { verify(); } catch (e) { out.textContent = before; fail(e); } finally { b.disabled = false; } }, 60);      // after the browser has drawn that line
+    });
 
     const cv = $("uCanvas");
     let drag = null;
-    cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY }; st.drag = true; cv.setPointerCapture(e.pointerId); cv.classList.add("drag"); });
+    cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY }; st.drag = true; cv.setPointerCapture(e.pointerId); cv.classList.add("drag"); lamp(e); });
     let lightFrame = false;
+    const lamp = (e) => {                                      // a finger is over the picture only while it drags, so it does both
+      if (st.view !== "lit" || lightFrame || (drag && e.pointerType === "mouse")) return;
+      const r = cv.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * 2 - 1, y = 1 - ((e.clientY - r.top) / r.height) * 2;
+      st.light = [Math.round(x * 20) / 20, Math.round(y * 20) / 20, 0.55];
+      lightFrame = true; requestAnimationFrame(() => { lightFrame = false; draw(); });
+    };
     cv.addEventListener("pointermove", (e) => {
-      if (!drag) {
-        if (st.view === "lit" && !lightFrame) {
-          const r = cv.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * 2 - 1, y = 1 - ((e.clientY - r.top) / r.height) * 2;
-          st.light = [Math.round(x * 20) / 20, Math.round(y * 20) / 20, 0.55];
-          lightFrame = true; requestAnimationFrame(() => { lightFrame = false; draw(); });
-        }
-        return;
-      }
+      lamp(e);
+      if (!drag) return;
       const k = W / cv.getBoundingClientRect().width;
       move(-Math.round((e.clientX - drag.x) * k), -Math.round((e.clientY - drag.y) * k));
       drag.x = e.clientX; drag.y = e.clientY;
@@ -285,7 +295,7 @@
       info();
       gate.hidden = true; $("uApp").hidden = false;
       st.auto = !reduce; $("uAuto").checked = st.auto;
-      jump(1000000, 0);
+      jump(0, 0);
     } catch (e) { fail(e); }
   });
 })();

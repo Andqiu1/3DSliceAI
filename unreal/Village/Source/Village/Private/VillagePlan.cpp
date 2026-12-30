@@ -402,7 +402,7 @@ namespace village
 				if (along[k] - along[k - 1] > 5) steepest = std::max(steepest, std::fabs(z[k] - z[k - 1]) / (along[k] - along[k - 1]));
 			lane.points[i] = { p[i], z[i], half, slope > 0.24 || steepest > 0.42 };
 		}
-		// A flight of stairs is at least 1.2 m long, and a gap between two flights at least 1.5 m.
+		// A flight of stairs takes in at least three points of the lane, about 1 m, unless it touches the lane's end; a gap between two is at least 1.5 m.
 		const auto runs = [&](bool what, size_t least)
 		{
 			for (size_t i = 0; i < n;)
@@ -711,7 +711,7 @@ namespace village
 		const double T = timber ? 8 : stony ? 44 : r.chance(0.5) ? 32 : 36;
 		const double storey = b.type == BuildingType::Barn ? 340 : b.type == BuildingType::Hall ? 320 : b.type == BuildingType::Shed ? 220 : 268;
 		const double loft = b.storeys == 1 && !timber && !ruin && r.chance(0.3) ? 60 : 0;                 // a knee wall
-		const double H = storey * b.storeys + loft + (b.storeys == 2 ? 0 : 0);
+		const double H = storey * b.storeys + loft;
 		const double pitch = (b.type == BuildingType::Hall ? r.range(42, 50) : timber ? r.range(30, 40) : r.range(36, 47)) * Pi / 180;
 		const double tanP = std::tan(pitch), cosP = std::cos(pitch), sinP = std::sin(pitch);
 
@@ -806,7 +806,6 @@ namespace village
 		};
 		const double thick = roof == RottenWood ? 8 : roof == SlateTile ? 7 : 10;      // of the roof: tiles on boards
 		const double rise = ruin ? 0.55 * T * tanP : std::min(0.55 * T * tanP, thick / cosP - 5);      // never out of it; a ruin has none, and its rafters lean on the wall alone
-		int walls[4];
 		for (int k = 0; k < 4; ++k)
 		{
 			Panel p; p.kind = Kind::Wall; p.building = index; p.V = Up; p.thick = T; p.front = wall; p.back = inside; p.core = core; p.grounded = true;
@@ -826,9 +825,8 @@ namespace village
 			if (ruin) p.raggedTop = r.range(90, 0.62 * H);
 			else if (decay > 0.62 && r.chance(0.35)) p.raggedTop = r.range(10, 50);
 			decayed(p, 0.30 * decay * decay, 28, 80, 2);
-			walls[k] = add(p);
+			add(p);
 		}
-		(void)walls;
 
 		// Doors, shutters, sills and lintels.
 		for (const Window& w : windows)
@@ -1456,10 +1454,10 @@ namespace village
 			if (orchards >= 2 || b.type == BuildingType::Hall || b.type == BuildingType::Shed || !r.chance(0.3)) continue;
 			const V2 in = b.right.side(), first = b.middle + in * (b.depth / 2 + 420) - b.right * 700;
 			std::vector<V2> places;
-			for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) { const V2 p = first + b.right * (i * 470.0 + r.range(-35, 35)) + in * (j * 470.0 + r.range(-35, 35)); if (stands(p, PlantType::Tree, 300)) places.push_back(p); }
+			for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) { const double x = r.range(-35, 35), y = r.range(-35, 35); const V2 p = first + b.right * (i * 470.0 + x) + in * (j * 470.0 + y); if (stands(p, PlantType::Tree, 300)) places.push_back(p); }
 			if (places.size() < 11) continue;
 			++orchards;
-			for (const V2 p : places) if (!r.chance(0.18)) put(r.chance(0.3) ? PlantType::DeadTree : PlantType::Tree, p, r.range(330, 460));
+			for (const V2 p : places) if (!r.chance(0.18)) { const double tall = r.range(330, 460); put(r.chance(0.3) ? PlantType::DeadTree : PlantType::Tree, p, tall); }
 		}
 		for (int k = 0; k < 2600 && plants.size() < 330; ++k)
 		{
@@ -1770,7 +1768,8 @@ namespace village
 			Random c(hashOf(seed, 45));
 			const int k = c.pick(4);
 			const V2 out = ways[(k + 1) % 4];                                   // of side k of that street, which runs along ways[k]
-			const V2 from = square + out * ring + ways[k] * (ring * c.range(0.35, 0.7) * (c.chance(0.5) ? 1 : -1));
+			const double side = c.chance(0.5) ? 1 : -1, far = c.range(0.35, 0.7);
+			const V2 from = square + out * ring + ways[k] * (ring * far * side);
 			const double length = cells(c.range(1300, 1700));
 			if (std::max(std::fabs((from + out * (length + 700)).x), std::fabs((from + out * (length + 700)).y)) < 11000)
 			{
@@ -2470,7 +2469,8 @@ namespace village
 			{
 				if (r.chance(0.2)) continue;
 				const double w = (2 * half - 40) / 4;
-				wall(a + way * (length + 20) - s * (half - 20) + s * (k * w), s, w - 8, cells(r.range(96, 124)), 24, brick, r.chance(0.5) ? r.range(8, 40) : 0);
+				const double ragged = r.chance(0.5) ? r.range(8, 40) : 0;
+				wall(a + way * (length + 20) - s * (half - 20) + s * (k * w), s, w - 8, cells(r.range(96, 124)), 24, brick, ragged);
 			}
 		}
 

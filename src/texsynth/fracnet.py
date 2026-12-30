@@ -20,7 +20,7 @@ from a flat start, does not find a good break; with the network's start it
 ends below the solver's own surface.
 
 Breaks of the fracture model, and so the network's, are about three times as
-steep as six scanned breaks of real stone (``scripts/compare_breaks.py``),
+steep as six scanned breaks of real stone (``scripts/measure/compare_breaks.py``),
 while the mix of large and small bumps is right.  An object therefore keeps
 only ``RELIEF`` of the height.  That number is measured, not learned.
 

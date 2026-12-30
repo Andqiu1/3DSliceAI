@@ -3,7 +3,7 @@
  * Mirrors src/texsynth: hashed lattice noise (64-bit integer hash, exact at any coordinate), then the
  * fully convolutional generator (valid 3x3 convolutions with per-texture FiLM modulation, SiLU, x2 upsampling),
  * so any region of the infinite texture is generated from "region + halo" with no stored state.
- * Weights come from scripts/export_web.py (model.json + model.bin, float16).
+ * Weights come from scripts/web/export_web.py (model.json + model.bin, float16).
  *
  * A model with height (four outputs, assets/model_height/) also takes a parametric lattice and fine noise, as
  * src/texsynth/noise.py builds them, and `maps()` returns colour, height and normals (src/texsynth/maps.py).
@@ -419,9 +419,10 @@ void main(){
     /** Compile everything a region needs without holding up the page: the browser does it aside and is asked now and then. */
     async compile() {
       const gl = this.gl, aside = gl.getExtension("KHR_parallel_shader_compile"), wanted = new Map(), started = [];
-      for (const c of this.convs) if (c) wanted.set("conv" + c.cinL, conv(c.cinL));
+      for (const c of this.convs) if (c && c.cinL) wanted.set("conv" + c.cinL, conv(c.cinL));
       wanted.set("upblur", FS_UPBLUR);
-      wanted.set("outf" + this.outConv.cinL, FS_OUTF(this.outConv.cinL));
+      const n = this.outConv.cinL;
+      if (this.man.textures) wanted.set("outf" + n, FS_OUTF(n)); else wanted.set("out" + n, FS_OUT(n));
       if (!aside) return;                                  // then they are compiled at their first use
       for (const [key, fs] of wanted) {
         if (this.progs.has(key)) continue;

@@ -1,11 +1,11 @@
-"""The statue's voxel shape (scripts/make_statue_shape.py): what counts as inside, and how deep."""
+"""The statue's voxel shape (scripts/art/make_statue_shape.py): what counts as inside, and how deep."""
 import struct
 import sys
 from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "art"))
 import make_statue_shape as statue  # noqa: E402
 
 

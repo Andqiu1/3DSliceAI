@@ -7,9 +7,11 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "InfiniteTextureGenerator.h"
+#include "InfiniteTextureJobs.h"
 #include "InfiniteTextureLibrary.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/ScopeExit.h"
 #include "ProceduralMeshComponent.h"
 
 #if WITH_EDITOR
@@ -182,12 +184,16 @@ FInfiniteTextureTile& AInfiniteTextureGround::MakeTile(const FIntPoint& Key)
 
 void AInfiniteTextureGround::StartJob(const FIntPoint& Key, FInfiniteTextureTile& Tile)
 {
+	if (InfiniteTexture::bClosing) return;
 	Tile.bPending = true;
 	++InFlight;
+	++InfiniteTexture::NumJobs;
 	const int64 S = Stride();
 	const int64 X0 = OriginX + Key.X * S - 1, Y0 = OriginY + Key.Y * S - 1;
-	Async(EAsyncExecution::ThreadPool, [G = Generator, Q = Results, Key, X0, Y0, N = TexturePixels, Tex = Texture, E = Epoch]()
+	Async(EAsyncExecution::ThreadPool, [G = Generator, Q = Results, Key, X0, Y0, N = TexturePixels, Tex = Texture, E = Epoch]() mutable
 	{
+		ON_SCOPE_EXIT { G.Reset(); --InfiniteTexture::NumJobs; };          // in this order: when nobody is counted any more, nobody holds a network
+		if (InfiniteTexture::bClosing) return;
 		FResult R;
 		R.Epoch = E;
 		R.Key = Key;

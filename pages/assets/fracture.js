@@ -3,7 +3,7 @@
  * Mirrors src/texsynth/toughness.py and src/texsynth/fracnet.py.  Given the colors of a struck face and
  * the blow, it builds the toughness of the 32-voxel slab around the face (dark veins, hashed grains,
  * hashed flaws, shattered stone around the blow), runs the network on it, and slides the surface downhill
- * in its own fracture energy for a few steps.  Weights come from scripts/export_fracture_web.py.
+ * in its own fracture energy for a few steps.  Weights come from scripts/web/export_fracture_web.py.
  *
  *   const f = await FractureModel.load("assets/fracture/");
  *   const b = f.predict({ color, w, h, material: "marble", seed: 7, u0: 0, v0: 0, strike: [40, 60, 1] });
@@ -147,15 +147,17 @@ void main(){
   }
 
   class FractureModel {
-    static async load(base) {
+    /** The settings and weights, from which one is made here or in break-worker.js. */
+    static async read(base) {
       const ask = (name) => fetch(base + name).then((r) => { if (!r.ok) throw new Error(name + ": " + r.status); return r; });
       const [man, buf] = await Promise.all([ask("model.json").then((r) => r.json()), ask("model.bin").then((r) => r.arrayBuffer())]);
-      return new FractureModel(man, floats16(new Uint16Array(buf)));
+      return [man, floats16(new Uint16Array(buf))];
     }
+    static async load(base) { return new FractureModel(...await FractureModel.read(base)); }
 
     constructor(man, weights) {
       this.man = man; this.depth = man.depth; CZ = man.hashZ;
-      const canvas = document.createElement("canvas");
+      const canvas = self.document ? document.createElement("canvas") : new OffscreenCanvas(1, 1);     // a worker has no document
       const gl = this.gl = canvas.getContext("webgl2", { antialias: false, depth: false, alpha: false });
       if (!gl) throw new Error("WebGL2 is not available");
       if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("this GPU cannot draw to float textures");
@@ -339,5 +341,5 @@ void main(){
   }
 
   // The crack network (cracks.js) uses the same hash and the same weight format.
-  global.FractureModel = Object.assign(FractureModel, { noiseVolume, floats16, setHash: (z) => { CZ = z; } });
+  global.FractureModel = Object.assign(FractureModel, { noiseVolume, floats16, lowerCost, setHash: (z) => { CZ = z; } });
 })(window);

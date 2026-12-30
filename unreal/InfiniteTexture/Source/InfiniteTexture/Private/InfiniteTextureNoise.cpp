@@ -229,8 +229,7 @@ namespace InfiniteTexture
 			}
 			if (Config.bPLattice)
 			{
-				// build_input calls param_lattice_field with its default stride of 4 px, whatever the model's stride.
-				ParamLatticeField(Config.Seed, X0, Y0, W, H, Lattice, 4, P);
+				ParamLatticeField(Config.Seed, X0, Y0, W, H, Lattice, Config.Stride, P);
 			}
 		}
 

@@ -26,7 +26,7 @@ namespace InfiniteTexture
 		FString Json;
 		if (!FFileHelper::LoadFileToString(Json, *(InFolder / TEXT("model.json"))))
 		{
-			OutError = FString::Printf(TEXT("no model.json in %s: export one with scripts/export_unreal_texture.py"), *InFolder);
+			OutError = FString::Printf(TEXT("no model.json in %s: export one with scripts/unreal/export_unreal_texture.py"), *InFolder);
 			return nullptr;
 		}
 		if (!G->ParseManifest(Json, OutError)) return nullptr;
@@ -47,7 +47,7 @@ namespace InfiniteTexture
 		FString Format;
 		if (!Root->TryGetStringField(TEXT("format"), Format) || !Format.StartsWith(TEXT("InfiniteTexture/")))
 		{
-			OutError = TEXT("model.json was not written by scripts/export_unreal_texture.py");
+			OutError = TEXT("model.json was not written by scripts/unreal/export_unreal_texture.py");
 			return false;
 		}
 		int64 Seed = 0;

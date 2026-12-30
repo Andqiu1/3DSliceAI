@@ -212,8 +212,9 @@ def test_solid_face_on_an_axis_plane_is_a_slice_of_the_solid():
     assert np.allclose(np.abs(u_axis) + np.abs(v_axis), [1, 1, 0]) and corner[2] == 250
     span = lambda axis: int(round(min(corner[axis], (corner + 15 * u_axis + 11 * v_axis)[axis])))
     block_color, block_height = solid_block(SOLID, 7, span(0), span(1), 250, 16, 16, 1)
-    assert sorted(color.reshape(-1, 3).sum(1))[:50] != []                         # non-empty
-    assert set(map(tuple, color.reshape(-1, 3))) <= set(map(tuple, block_color.reshape(-1, 3)))
+    at = np.rint(plane.to_object(*np.meshgrid(np.arange(-8, 8), np.arange(-6, 6))) * PPU).astype(int)
+    rows, cols = at[..., 1] - span(1), at[..., 0] - span(0)
+    assert np.array_equal(color, block_color[0, rows, cols]) and np.array_equal(height, block_height[0, rows, cols])
 
 
 def test_two_cuts_of_one_object_agree_where_they_cross():

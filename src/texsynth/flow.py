@@ -32,7 +32,6 @@ LINE_PX = (28, 84)              # cell sizes (px, before stretching) of the two 
 BAND_PX = 160                   # cell size of the band field
 BAND_FREQ = 1.25                # contour bands per unit of the band field's standard deviation
 N_FLOW = 2 * len(LINE_PX) + 2   # per line field: signed distance, thin line; band field: sine, cosine
-NO_FLOW = (0.0, 1.0, 0, 0, 1.0)
 R_MAX = 6.0
 
 

@@ -48,12 +48,12 @@ def apply_transform(x, A, b):
     return (torch.einsum("ij,jhw->ihw", At, x) + bt[:, None, None]).clamp(0, 1)
 
 
-def color_transform(model, seed, exemplar, code=None, lattice_params=None, device="cpu"):
+def color_transform(model, seed, exemplar, code=None, lattice_params=None, device="cpu", flow_params=None):
     """(A, b) for one texture: `exemplar` is (H, W, 3) uint8 or float in [0, 1].  Generates the STATS_SIZE sample
     region at STATS_ORIGIN with the texture's code and lattice, and matches its colours to the exemplar's."""
     from .region import generate_region_float
     ex = np.asarray(exemplar)
     ex = ex.astype(np.float64) / 255.0 if ex.dtype == np.uint8 else ex.astype(np.float64)
     g = generate_region_float(model, seed, STATS_ORIGIN, STATS_ORIGIN, STATS_SIZE, STATS_SIZE, device=device,
-                              code=code, lattice_params=lattice_params)[:3]
+                              code=code, lattice_params=lattice_params, flow_params=flow_params)[:3]
     return match_transform(g.permute(1, 2, 0).numpy(), ex[..., :3])

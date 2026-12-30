@@ -8,15 +8,15 @@
 <meta property="og:title" content="Demos: Infinite Texture Synthesis">
 <meta property="og:description" content="The texture networks and the breakable block of the project, with all their settings, running in the browser.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261229a">
-<link rel="stylesheet" href="assets/style.css?v=20261229a">
+<link rel="stylesheet" href="assets/tokens.css?v=20261230a">
+<link rel="stylesheet" href="assets/style.css?v=20261230a">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
 
 <nav aria-label="Pages">
   <div class="wrap">
-    <a href="index.html">The project</a>
+    <a href="../">The project</a>
     <a href="demos.html" aria-current="page">Demos</a>
     <a href="game.html">The game</a>
     <a href="real.html">Real or game?</a>
@@ -30,7 +30,7 @@
 <header class="pagehead">
   <div class="wrap">
     <h1>Demos</h1>
-    <p>Two of our texture networks, and the breakable block we made before the <a href="index.html#breaking">brick wall</a>. They run on your graphics card through WebGL2, which most desktop browsers and recent phones have.</p>
+    <p>Two of our texture networks, and the breakable block we made before the <a href="../#breaking">brick wall</a>. They run on your graphics card through WebGL2, which most desktop browsers and recent phones have.</p>
   </div>
 </header>
 
@@ -66,10 +66,10 @@
         <div class="controls">
           <div><div class="lbl">Jump sideways, in pixels</div>
             <div class="seg" role="group" aria-label="Jump to coordinate">
-              <button data-ujump="0,0">0</button>
-              <button data-ujump="1000000,-2000">1,000,000</button>
-              <button data-ujump="1099511627776,77">1,099,511,627,776</button>
-              <button data-ujump="-987654321,123456">−987,654,321</button>
+              <button data-ujump="0">0</button>
+              <button data-ujump="1000000">1,000,000</button>
+              <button data-ujump="1099511627776">1,099,511,627,776</button>
+              <button data-ujump="-987654321">−987,654,321</button>
             </div></div>
         </div>
         <div class="controls">
@@ -79,7 +79,7 @@
           <span class="small" id="uModelNote" aria-live="polite"></span>
         </div>
         <div class="readout">
-          <div><div class="lbl">Position</div><div class="v">x <span id="uX">0</span>, y <span id="uY">0</span></div></div>
+          <div><div class="lbl">Middle of the picture</div><div class="v"><span class="nb">x <span id="uX">0</span>,</span> <span class="nb">y <span id="uY">0</span></span></div></div>
           <div><div class="lbl">Squares made, time for the last one</div><div class="v"><span id="uTiles">0</span>, <span id="uLast">–</span></div></div>
           <div><div class="lbl">Graphics card</div><div class="v fine" id="uGpu">–</div></div>
         </div>
@@ -97,7 +97,7 @@
 <section id="cut">
   <div class="wrap">
     <h2>Breakable block</h2>
-    <p>Click the block to hit it, and drag to turn it. You can hit the pieces too, or knock chips off them with the chisel. The block has a color at every point, inside and out, so a vein on the outside continues across the break.</p>
+    <p>Click the block to hit it, and drag to turn it. Red dots mark the place you hit. You can hit the pieces too, or knock chips off them with the chisel. The block has a color at every point, inside and out, so a vein on the outside continues across the break.</p>
     <div class="demo" id="cDemo">
       <div id="cGate" class="gate">
         <p>Each block is a 2 to 3&nbsp;MB download, plus 5&nbsp;MB for the two networks.</p>
@@ -158,7 +158,7 @@
         <div hidden><!-- cut.js writes into these --><span id="cSize"></span><span id="cGen"></span><span id="cBlockNote"></span></div>
       </div>
     </div>
-    <p>One network predicts where the cracks go. For marble and dark rock a second one predicts the shape of each broken surface, and your browser has to work that out for every piece, so one hit can take ten seconds or more on a laptop without a separate graphics card. Pine uses a shape that was saved with the block. The cracks always go straight through, because <a href="details.html#block">the simulation behind them</a> was two-dimensional, and when a crack forks only one branch is drawn.</p>
+    <p>One network predicts where the cracks go. For marble and dark rock a second one predicts the shape of each broken surface, and your browser has to work that out for every piece, so one hit can take ten seconds or more on a laptop without a separate graphics card. Pine uses a shape that was saved with the block, and its ends don't show proper growth rings. The cracks always go straight through, because <a href="details.html#block">the simulation behind them</a> was two-dimensional, and when a crack forks only one branch is drawn.</p>
   </div>
 </section>
 
@@ -166,14 +166,14 @@
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project by Andre Qiu and Ronchen Luo. Last updated December 29, 2026.</p>
+    <p>Infinite Texture Synthesis, a class project by Andre Qiu and Ronchen Luo. Last updated December 30, 2026.</p>
   </div>
 </footer>
 
-<script src="assets/universal.js?v=20261223"></script>
-<script src="assets/universal-ui.js?v=20261229a"></script>
-<script src="assets/fracture.js?v=20261221p"></script>
-<script src="assets/cracks.js?v=20261220"></script>
-<script src="assets/cut.js?v=20261229a"></script>
+<script src="assets/universal.js?v=20261230a"></script>
+<script src="assets/universal-ui.js?v=20261230a"></script>
+<script src="assets/fracture.js?v=20261230a"></script>
+<script src="assets/cracks.js?v=20261230a"></script>
+<script src="assets/cut.js?v=20261230a"></script>
 </body>
 </html>

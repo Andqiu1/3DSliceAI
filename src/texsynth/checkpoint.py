@@ -61,6 +61,11 @@ def load_lattice_params(path):
     return torch.load(path, map_location="cpu").get("lattice_params", {})
 
 
+def load_flow_params(path):
+    """{texture name: grain direction and gains, see `flow.flow_params_for`} stored with a checkpoint (empty if none)."""
+    return torch.load(path, map_location="cpu").get("flow_params", {})
+
+
 def expand_state(old_state, model, new_scale=0.0, seed=0):
     """Load `old_state` (a Generator state dict) into `model`, a Generator with the same layers but more input
     channels in some convolutions (new inputs appended after the old ones, e.g. stone cells or streaks).  The weights

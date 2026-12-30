@@ -4,7 +4,9 @@
 #include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
 #include "HAL/FileManager.h"
+#include "InfiniteTextureJobs.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "TextureResource.h"
 
 using namespace InfiniteTexture;
@@ -54,7 +56,7 @@ TSharedPtr<FGenerator, ESPMode::ThreadSafe> UInfiniteTextureSubsystem::GetGenera
 	if (Folder.IsEmpty())
 	{
 		OutError = Model.IsEmpty()
-			? FString::Printf(TEXT("no model in %s: run scripts/export_unreal_texture.py --project <this project>"), *(FPaths::ProjectContentDir() / ModelsDir))
+			? FString::Printf(TEXT("no model in %s: run scripts/unreal/export_unreal_texture.py --project <this project>"), *(FPaths::ProjectContentDir() / ModelsDir))
 			: FString::Printf(TEXT("no model called %s (looked for %s/model.json)"), *Model, *(FPaths::ProjectContentDir() / ModelsDir / Model));
 		return nullptr;
 	}
@@ -201,16 +203,20 @@ void UInfiniteTextureGenerateAsync::Activate()
 {
 	FString Error;
 	UInfiniteTextureSubsystem* Sub = UInfiniteTextureSubsystem::Get();
-	const TSharedPtr<FGenerator, ESPMode::ThreadSafe> G = Sub ? Sub->GetGenerator(Model, Error) : nullptr;
+	TSharedPtr<FGenerator, ESPMode::ThreadSafe> G = Sub ? Sub->GetGenerator(Model, Error) : nullptr;
 	if (!G.IsValid())
 	{
 		Finish(nullptr, Error);
 		return;
 	}
+	if (InfiniteTexture::bClosing) { SetReadyToDestroy(); return; }
+	++InfiniteTexture::NumJobs;
 	AddToRoot();   // kept alive until the worker is done, with or without a game instance (editor scripts)
 	TWeakObjectPtr<UInfiniteTextureGenerateAsync> Self(this);
-	Async(EAsyncExecution::ThreadPool, [G, Self, Texture = Texture, X = X, Y = Y, W = Width, H = Height]()
+	Async(EAsyncExecution::ThreadPool, [G = G, Self, Texture = Texture, X = X, Y = Y, W = Width, H = Height]() mutable
 	{
+		ON_SCOPE_EXIT { G.Reset(); --InfiniteTexture::NumJobs; };          // in this order, as in InfiniteTextureGround.cpp
+		if (InfiniteTexture::bClosing) return;
 		TSharedPtr<FMaps> Maps = MakeShared<FMaps>();
 		FString Err;
 		const bool bOk = G->Generate(Texture, X, Y, W, H, *Maps, Err);

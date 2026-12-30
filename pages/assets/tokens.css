@@ -60,7 +60,6 @@
   --s-8:24px; --s-9:32px; --s-10:40px; --s-11:48px; --s-12:64px; --s-13:80px;
   --pad:var(--s-8);        /* beside the text of a page */
   --gap:var(--s-7);        /* between cards */
-  --gutter:var(--s-11);    /* between two columns of a page */
   --sec:var(--s-12);       /* above a section */
   --maxw:1080px;           /* the width of a page */
   --maxw-wide:1320px;      /* the width of a part that shows two pictures side by side */

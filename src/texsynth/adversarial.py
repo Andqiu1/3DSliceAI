@@ -1,6 +1,6 @@
 """A detector loss: patch discriminators trained alongside the generator.
 
-`scripts/realism_check.py` showed that a small CNN trained from scratch tells generated crops from photo crops
+`scripts/measure/realism_check.py` showed that a small CNN trained from scratch tells generated crops from photo crops
 far more reliably than the VGG statistics can measure (the VGG score halved while detectability stayed put).
 Here the same kind of network becomes a training signal: it learns to tell photo crops from generated ones, and
 the generator is pushed to be told apart less often.  One network per scale (full, 1/2 and 1/4 size), each

@@ -6,7 +6,7 @@ and their clean-up network (texsynth.refine), which copy real pieces of the phot
 
 The detector is a logistic regression on two kinds of features of the photo shrunk to 512 px: the means and spreads
 of VGG feature maps (what the texture is made of), and the patch method's own layout finder (whether a lattice or
-long lines were found). It is fitted by scripts/fit_texture_kind.py on the labels in assets/texture_kind.json.
+long lines were found). It is fitted by scripts/train/fit_texture_kind.py on the labels in assets/labels/texture_kind.json.
 """
 import numpy as np
 import torch

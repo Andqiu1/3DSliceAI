@@ -81,7 +81,7 @@ namespace InfiniteTexture
 		    !FFileHelper::LoadFileToArray(Bin, *(G->GetFolder() / TEXT("selftest.bin"))) ||
 		    !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root.IsValid())
 		{
-			R.Add(false, TEXT("read selftest.json and selftest.bin (written by scripts/export_unreal_texture.py)"));
+			R.Add(false, TEXT("read selftest.json and selftest.bin (written by scripts/unreal/export_unreal_texture.py)"));
 			return false;
 		}
 

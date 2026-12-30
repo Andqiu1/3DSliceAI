@@ -219,7 +219,7 @@ void AVillageController::BeginPlay()
 	}
 	TArray<uint8> Bytes;
 	if (!FFileHelper::LoadFileToArray(Bytes, *(FVillageTextures::DataFolder() / TEXT("hands.bin")), FILEREAD_Silent) || !Scan.read(Bytes.GetData(), Bytes.Num()))
-		UE_LOG(LogVillage, Warning, TEXT("There is no hands.bin in %s, so the hands are not seen: run scripts/export_unreal_village.py again."), *FVillageTextures::DataFolder());
+		UE_LOG(LogVillage, Warning, TEXT("There is no hands.bin in %s, so the hands are not seen: run scripts/unreal/export_unreal_village.py again."), *FVillageTextures::DataFolder());
 	TakeMouse(true);
 }
 
@@ -388,10 +388,18 @@ bool AVillageController::PutUp()
 	return true;
 }
 
+/** Whether what is ahead was built for a job, which keeps it; then it says so. */
+bool AVillageController::IsKept(const FVector& Eyes, const FVector& Way, double Far)
+{
+	if (!Village->IsGiven(Village->BuiltAhead(Eyes, Way, Far))) return false;
+	Note(TEXT("That was built for a job: it stays"), Look::Warn);
+	return true;
+}
+
 bool AVillageController::TakeBack(const FVector& Eyes, const FVector& Way)
 {
 	const int32 I = Village->BuiltAhead(Eyes, Way, 420.0);
-	if (Village->IsGiven(I)) { Note(TEXT("That was built for a job: it stays"), Look::Warn); return false; }
+	if (IsKept(Eyes, Way, 420.0)) return false;
 	uint8 Of = 0;
 	const double Kg = I != INDEX_NONE && Keeper ? Village->TakeDown(I, Of) : 0.0;
 	if (Kg <= 0.0) return false;
@@ -574,7 +582,9 @@ void AVillageController::TickSharpness(double Now)
 	if (static int32 Was = -1; DepthStepsNow.GetValueOnGameThread() != Was)
 	{
 		Was = DepthStepsNow.GetValueOnGameThread();
-		if (Was >= 0) Village->SetDepthSteps(Was);
+		int32 Steps = bFastGraphics ? 12 : 28;                                  // as ApplyGraphics sets it
+		FParse::Value(FCommandLine::Get(), TEXT("VillageDepth="), Steps);
+		Village->SetDepthSteps(Was >= 0 ? Was : Steps);
 	}
 	if (!bFastGraphics || !AutoSharpness.GetValueOnGameThread() || Loading.IsValid()) { SharpnessNext = Now + 1.5; CardTime = 0.0; CardFrames = 0; return; }
 	if (Now < SharpnessNext) return;                                            // the first frames after a change do not count
@@ -740,6 +750,7 @@ void AVillageController::UseHands(const FVector& Eyes, const FVector& Way)
 	if (Village->IsCarrying()) { Village->LetGo(FVector::ZeroVector); return; }
 	if (Keeper && Keeper->IsCarrying()) { Keeper->PutDown(FVector::ZeroVector); return; }
 	if (const int32 I = GolemAhead(Eyes, Way); I != INDEX_NONE) { Keeper->PickUp(I); return; }
+	if (IsKept(Eyes, Way, Reach)) return;
 	const FVillageGrip G = Village->Feel(Eyes, Way, Reach);
 	const bool bDone = Village->Use(G, Way);
 	if (bDone && G.What != EVillageGrip::Open && G.What != EVillageGrip::Shut) SoundOfBlow(G.At, village::Soil, -0.7);
@@ -752,7 +763,7 @@ void AVillageController::PushOrThrow(const FVector& Eyes, const FVector& Way)
 	if (Keeper && Keeper->IsCarrying()) Keeper->PutDown(Way * 380.0 + FVector(0, 0, 150));
 	else if (Village->IsCarrying()) Village->LetGo((Way * 720.0 + FVector(0, 0, 90)) * FMath::Clamp(FMath::Sqrt(22.0 / FMath::Max(1.0, Village->CarriedKg())), 0.3, 1.0));
 	else if (const int32 I = GolemAhead(Eyes, Way); I != INDEX_NONE) Keeper->Push(I, Way);
-	else Village->Shove(Eyes, Way, Reach);
+	else if (!IsKept(Eyes, Way, Reach)) Village->Shove(Eyes, Way, Reach);
 }
 
 /**

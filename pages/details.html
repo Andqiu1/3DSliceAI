@@ -6,15 +6,15 @@
 <title>Details: Infinite Texture Synthesis</title>
 <meta name="description" content="How the texture and breaking networks were trained, how the seams are tested, what was measured on which machine, and what is still open.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261229a">
-<link rel="stylesheet" href="assets/style.css?v=20261229a">
+<link rel="stylesheet" href="assets/tokens.css?v=20261230a">
+<link rel="stylesheet" href="assets/style.css?v=20261230a">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the text</a>
 
 <nav aria-label="Pages">
   <div class="wrap">
-    <a href="index.html">The project</a>
+    <a href="../">The project</a>
     <a href="demos.html">Demos</a>
     <a href="game.html">The game</a>
     <a href="real.html">Real or game?</a>
@@ -38,7 +38,7 @@
     <h2>The texture network</h2>
     <p>The network turns random numbers into a picture. The surface is divided into small cells. A hash, which is a fixed way of scrambling whole numbers, makes the random numbers of a cell from its position and from one starting number, the seed, so a place gets the same ones every time and none has to be stored. <a href="architecture.html">Nine layers</a> of calculation follow, and the color of a pixel depends only on a window 96 pixels wide around it.</p>
     <p>Our first version learned one material, soil, by comparing small patches of its pixels with patches of a photo. The soil was plausible but not crisp, and it had no large shapes. The same afternoon we changed to <a href="https://arxiv.org/abs/2006.07229">a comparison by Heitz and others</a>, which looks at both pictures through VGG-19, a public network trained to recognize what is in photos. It compares how often each kind of detail occurs and ignores where. We also added coarser random numbers for the larger shapes. Their cells had hard edges, which printed a grid into the texture until we let each cell blend into the next.</p>
-    <p>By the evening one network had learned seven materials. Each has a code, a list of 64 numbers that scales and shifts the layers. They are the ones that you can drag <a href="index.html">on the first page</a>. The pine has grain but no joints between planks, and the carved stone has rounded hollows where the photo has long ridges.</p>
+    <p>By the evening one network had learned seven materials. Each has a code, a list of 64 numbers that scales and shifts the layers. They are the ones that you can drag <a href="../">on the first page</a>. The pine has grain but no joints between planks, and the carved stone has rounded hollows where the photo has long ridges.</p>
   </div>
 </section>
 
@@ -59,7 +59,7 @@
       </svg>
     </div>
     <p>Many networks contain normalization, a step that rescales a picture by its own average. With it a pixel would depend on everything else in its square, so we left it out, and <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/tests/test_seam.py">a test</a> fails if it is added.</p>
-    <p>The next picture is drawn by a small fixed formula in place of the network. It is put together from squares of 64 by 64 pixels, each made alone and in random order. The count at the bottom compares it with the same view made in one go. Drag it, or switch the borders off and look for them:</p>
+    <p>The next picture is drawn by a small fixed formula in place of the network. It is put together from squares of 64 by 64 pixels, each made alone and in random order. The count at the bottom compares it with the same view made in one go, and with one square repeated it becomes large. Drag the picture, or switch the borders off and look for them:</p>
 
     <div class="demo" id="demo">
       <div class="controls">
@@ -82,9 +82,9 @@
       </div>
       <canvas id="demoCanvas" tabindex="0" aria-label="A texture made by a fixed formula. Drag it, or move it with the arrow keys."></canvas>
       <div class="readout">
-        <div><div class="lbl">Top left corner</div><div class="v">x <span id="rdX">0</span> &nbsp; y <span id="rdY">0</span></div></div>
+        <div><div class="lbl">Top left corner</div><div class="v"><span class="nb">x <span id="rdX">0</span>,</span> <span class="nb">y <span id="rdY">0</span></span></div></div>
         <div><div class="lbl">Time for this view</div><div class="v" id="rdTime">–</div></div>
-        <div><div class="lbl">Squares compared with one go</div><div class="v" id="rdSeam">running…</div></div>
+        <div><div class="lbl">Compared with one go</div><div class="v" id="rdSeam">running…</div></div>
       </div>
     </div>
 
@@ -98,7 +98,7 @@
     <p>For light and shadow a game needs two more pictures of a surface. The height map is white where the surface stands out and black where it lies deep. The normal map gives the direction in which the surface faces at each point. Eight of our photographed materials came with both, and "Lit" shows their color and normals under one light:</p>
     <div class="gal" id="maps">
       <div>
-        <canvas id="galCanvas" aria-label="The chosen material and map"></canvas>
+        <canvas id="galCanvas" role="img" aria-label="The chosen material and map"></canvas>
         <div class="pair"><span id="galName">Soil</span><span id="lightHint">the light follows the pointer</span></div>
       </div>
       <div>
@@ -111,7 +111,7 @@
         <div class="thumbs" id="thumbs"></div>
       </div>
     </div>
-    <p>The network with seven materials makes color only. On December 20 we had a newer one that draws height as well, and the normals are calculated from that. The version in use learned from 135 materials, and we kept 16 more aside to test it. A second network, the encoder, reads one photo and works out the code for it, so a new material needs no training.</p>
+    <p>The network with seven materials makes color only. On December 20 we had a newer one that draws height as well, and the normals are calculated from that. The version in use learned from 135 materials, and we kept 16 more aside to test it. Its file has 6.6&nbsp;MB in the browser, where every number takes half the space, and 13&nbsp;MB in full. A second network, the encoder, reads one photo and works out the code for it, so a new material needs no training.</p>
     <p>At first the relief often came out upside down, with bricks lying lower than their mortar. An early version had it right in <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/docs/height-and-normals.md">11 of the 47 textures</a> where one can tell which way is up. An edge looks the same to VGG-19 whichever side is higher, so our comparison could not notice. We added a second one, of how height and color go together, and the next version had 29 of the 47 right. Among the 16 materials kept aside are nine where one can tell, and the present network gets six of those right. Its relief is also too flat. On new materials the surface typically leans 10 degrees, where the real one leans 16.</p>
     <p>For the wall below we gave the network one photo that was not among the 135. The rows came out even, because the program measures their spacing in the photo and passes it on, but in some places two or three bricks have run into one.<span data-js="lamp" hidden> Move the pointer over the last picture to move the light:</span></p>
     <div class="fig grid maps">
@@ -144,13 +144,13 @@
     <p>On December 20 we compared our faces with <a href="https://doi.org/10.14279/depositonce-9592.3">3D scans of six broken rocks</a> by Kristofer Marsch of TU Berlin. The mix of large and small bumps was about right, but ours were three times too steep if the block is taken to be 20 cm wide. Since then stone keeps only a third of the height that the network gives it, also in the two faces above, and its slope is close to the average of the six. None of the six is marble.</p>
 
     <h3>Cracks</h3>
-    <p>The solver shapes a crack whose place is already known. To choose the place we first wrote a rule by hand, in which two to four cracks left the point that was hit toward the darkest stone, more of them after a harder hit. Then we simulated hits. Waves run out from the hammer, and cracks open where the stone is pulled too hard. In the first test our rule found 40% of the simulated cracks.</p>
-    <p>We replaced it with a network that learned from about 10,000 simulated hits. On 768 others it finds 78% of the cracks to within 15 degrees, and the rule finds 42%. Of the cracks it draws, 72% are in the simulation too. Here are four hits seen from above, the simulation on top and the network below. On the far left the network missed the long crack to the left edge, and on the far right the one to the right edge and a branch.<span data-js="cracks" hidden> The buttons lay the network's cracks, in blue, over those of the simulation:</span></p>
+    <p>The solver shapes a crack whose place is already known. To choose the place we first wrote a rule by hand, in which two to four cracks left the point that was hit toward the darkest stone, more of them after a harder hit. Then we simulated hits. Waves run out from the hammer, and cracks open where the stone is pulled too hard. In the first test our rule found fewer than half of the simulated cracks.</p>
+    <p>We replaced it with a network that learned from about 10,000 simulated hits. On 768 other hammer hits it finds 78% of the cracks to within 15 degrees, and the rule finds 42%. Of the cracks it draws, 72% are in the simulation too, or 89% when the tool is a chisel. Here are four hits seen from above, the simulation on top and the network below. On the far left the network missed the long crack to the left edge, and on the far right the one to the right edge and a branch.<span data-js="cracks" hidden> The buttons lay the network's cracks, in blue, over those of the simulation:</span></p>
     <figure class="fig" id="cracks"><img src="assets/talk/cracks.jpg" width="1440" height="736" alt="Four pieces of stone with a red dot where each was hit. In the upper row the cracks are thick and some fork. In the lower row they are single thin lines." loading="lazy"></figure>
     <p>Of a crack that forks, the network only ever draws one branch. The simulation treats the stone as the same all the way down, so in the block every crack goes straight through in the direction of the hit. Pine uses this network too, but its broken faces still have an older relief that is nearly flat along the grain.</p>
 
     <h3>Walls</h3>
-    <p>A wall is thin and bends away from the hammer, so we simulated it separately, as a sheet of points 2 cm apart joined by small beams that break when they are strained too far. The network that learned from this breaks the walls in <a href="game.html">the village game</a> and <a href="index.html#breaking">the one on the first page</a>. On brick it scores 0.77, where 1 would match the simulation exactly, and 0.93 if a crack may also be one cell of 4 cm away.</p>
+    <p>A wall is thin and bends away from the hammer, so we simulated it separately, as a sheet of points 2 cm apart joined by small beams that break when they are strained too far. The network that learned from this breaks the walls in <a href="game.html">the village game</a> and <a href="../#breaking">the one on the first page</a>. To score it, we count how many of the simulated cracks it finds and how many of its own are in the simulation, and combine the two into one score. On brick it is 0.77, where 1 would match the simulation exactly, or 0.93 if a crack may also be one cell of 4 cm away.</p>
   </div>
 </section>
 
@@ -161,7 +161,7 @@
       <tr><th>What</th><th>Result</th><th>Machine, size or sample</th></tr>
       <tr><td>Color, height and normals of 1024 × 1024 pixels</td><td>0.53 s</td><td>Apple M6, graphics processor</td></tr>
       <tr><td>A region of 2048 × 1024 pixels</td><td>32 to 40 s</td><td>laptop without a separate graphics card, Unreal's editor open</td></tr>
-      <tr><td>Size of the network with seven materials</td><td>5.7 MB, its photos 11.5 MB</td><td>color only, photos of 1024 × 1024 pixels as PNG</td></tr>
+      <tr><td>Size of the network with seven materials</td><td>5.7 MB, its photos 11.5 MB</td><td>color only, photos of 1024 × 1024 pixels as PNG. The demo loads a copy of 2.8 MB, in which every number takes half the space</td></tr>
       <tr><td>Repetition, where a repeated photo scores 1</td><td>0.01, or 0.20 with a regular pattern such as brick</td><td>16 materials kept aside, 2048 × 2048 pixels compared with themselves shifted by 600 to 1,100 pixels</td></tr>
       <tr><td>Distance from the photo, where two pieces of the photo are 1 apart</td><td>6.6, or 7.7 with a regular pattern</td><td>the same 16 materials, medians</td></tr>
       <tr><td>Shape of one broken face</td><td>solver 3.2 s, network 0.19 s</td><td>H100, 256 × 256 pixels</td></tr>
@@ -210,9 +210,9 @@
   <div class="wrap">
     <h2>Code and sources</h2>
     <ul>
-      <li><a href="https://github.com/Andqiu1/3DSliceAI">The code</a> with <a href="https://github.com/Andqiu1/3DSliceAI/tree/main/models">the trained networks</a>, and <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/scripts/render_maps.py">the script</a> that makes the three maps from any photo</li>
-      <li><a href="presentation.html">Slides</a> from our class presentation, older <a href="slides.html">technical slides</a>, and <a href="quiz.html">a quiz</a> with photos among generated textures</li>
-      <li>Photos: <a href="https://polyhaven.com">Poly Haven</a> (CC0), for 128 of the 135 materials</li>
+      <li><a href="https://github.com/Andqiu1/3DSliceAI">The code</a> with <a href="https://github.com/Andqiu1/3DSliceAI/tree/main/models">the trained networks</a>, and <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/scripts/render/render_maps.py">the script</a> that makes the three maps from any photo</li>
+      <li><a href="presentation.html">Slides</a> from our class presentation, made before the game, older <a href="slides.html">technical slides</a>, and <a href="quiz.html">a quiz</a> with photos among generated textures</li>
+      <li>Photos: <a href="https://polyhaven.com">Poly Haven</a> (CC0), for at least 128 of the 135 materials. For two others, sand and carved stone, no source is on record.</li>
       <li>Solver for broken faces: the method of Chambolle and Pock (2011)</li>
       <li>Simulated hits on stone: after Bourdin, Francfort and Marigo (2000) and Miehe and others (2010)</li>
       <li>Cutting out only the part of a wall near the hit: <a href="https://matthias-research.github.io/pages/publications/fractureSG2013.pdf">Müller, Chentanez and Kim</a> (2013)</li>
@@ -224,11 +224,11 @@
 
 <footer>
   <div class="wrap">
-    <p>Infinite Texture Synthesis, a class project by Andre Qiu and Ronchen Luo. Last updated December 29, 2026.</p>
+    <p>Infinite Texture Synthesis, a class project by Andre Qiu and Ronchen Luo. Last updated December 30, 2026.</p>
   </div>
 </footer>
 
-<script src="assets/site.js?v=20261229a"></script>
-<script src="assets/figures.js?v=20261229a"></script>
+<script src="assets/site.js?v=20261230a"></script>
+<script src="assets/figures.js?v=20261230a"></script>
 </body>
 </html>

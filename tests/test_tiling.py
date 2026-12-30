@@ -35,6 +35,15 @@ def test_hexagons_are_drawn_one_piece_per_repeat_with_one_value_each():
     assert abs(len(vals) - 300 * 300 / area) < 0.5 * 300 * 300 / area     # about one value per hexagon
 
 
+def test_a_ground_that_runs_on_between_the_stones_is_no_tiling():
+    """One round stone in each repeat, and a ground between them: taken as a piece, it would get joints where the repeat ends."""
+    M, w = 64, 120.0
+    t = (np.arange(M) + 0.5) / M - 0.5
+    r = np.hypot(*np.meshgrid(t, t)) * w
+    a, b = np.array([w, 0.0]), np.array([0.0, w])
+    assert T.pieces_from_joints(np.abs(r - 30) < 2, a, b) is None
+
+
 @pytest.mark.parametrize("make", [lambda: _hexagons(), lambda: T.pinwheel(51.25)], ids=["hexagons", "pinwheel"])
 @pytest.mark.parametrize("stride", [1, 2, 4])
 def test_tiling_window_is_the_crop_of_a_larger_window_at_far_offsets(stride, make):

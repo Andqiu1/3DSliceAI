@@ -72,7 +72,7 @@ public:
 	static TArray<FString> GetTextureNames(const FString& Model);
 
 	/** Colour, normal and height textures of the region [X, X+Width) x [Y, Y+Height) of an endless texture, made
-	 *  now (this waits for the network: about a second for 512 x 512 on a laptop CPU). Regions made separately join
+	 *  now (this waits for the network: about three seconds for 256 x 256 on a laptop without a graphics card of its own). Regions made separately join
 	 *  without a seam. The textures are transient (not saved); bake assets with the editor's Infinite Texture
 	 *  Baker. */
 	UFUNCTION(BlueprintCallable, Category = "Infinite Texture", meta = (AdvancedDisplay = "Model"))

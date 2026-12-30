@@ -125,7 +125,7 @@ def test_three_coarse_levels_keep_the_seam_guarantee_at_huge_offsets():
 def test_init_from_old_model_with_an_extra_coarse_level_starts_identical(tmp_path):
     """Fine-tuning adds a noise level; with its input weights at zero the new model equals the old one."""
     import sys, os
-    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts", "train"))
     from train import init_from
     from texsynth import checkpoint
     old = Generator(GenConfig(n_textures=2)).eval()
@@ -274,12 +274,12 @@ def test_stage_lattice_is_used_and_required():
     """The per-stage channels change the output (with the stage-0 lattice fixed), and the model refuses to run
     without them."""
     m = _stage_model()
-    from texsynth.region import stage_lattice_inputs
+    from texsynth.region import stage_inputs
     params = (96, 48, 0.5, 0, 1, 1)
     ax0, ax1 = m.in_range(0, 64)
     z = build_input(m.cfg.noise_ch, m.cfg.coarse, 5, ax0, ax0, ax1 - ax0, ax1 - ax0, plattice=params)[None]
-    st = [p[None] for p in stage_lattice_inputs(m, 5, ax0, ax0, ax1, ax1, params)]
-    other = [p[None] for p in stage_lattice_inputs(m, 5, ax0, ax0, ax1, ax1, (60, 30, 0.0, 0, 1, 1))]
+    st = [p[None] for p in stage_inputs(m, 5, ax0, ax0, ax1, ax1, params)]
+    other = [p[None] for p in stage_inputs(m, 5, ax0, ax0, ax1, ax1, (60, 30, 0.0, 0, 1, 1))]
     with torch.no_grad():
         a, b = m(z, None, stages=st), m(z, None, stages=other)
     assert (a - b).abs().max() > 1e-4

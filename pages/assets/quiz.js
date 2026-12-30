@@ -148,13 +148,18 @@
     $("qAgain").focus({ preventScroll: true });
   }
 
+  function failed(e) {
+    $("qBar").hidden = true;
+    $("qStartMsg").textContent = "The pictures could not be made (" + e.message + "). Reload the page to try again. The network needs a browser with WebGL2.";
+  }
+
   async function init() {
     $("qL").addEventListener("click", () => answer("L"));
     $("qR").addEventListener("click", () => answer("R"));
     $("qNext").addEventListener("click", next);
     $("qGo").addEventListener("click", () => { $("qStart").hidden = true; $("qRound").hidden = false; showRound(); });
     $("qAgain").addEventListener("click", async () => {
-      $("qEnd").hidden = true; $("qStart").hidden = false; await prepare();
+      $("qEnd").hidden = true; $("qStart").hidden = false; await prepare().catch(failed);
     });
     addEventListener("keydown", (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || $("qRound").hidden) return;
@@ -166,10 +171,10 @@
       const [m, ...imgs] = await Promise.all([UniversalModel.load("assets/model/"), ...Object.keys(FILES).map((n) => loadImage("assets/quiz/" + FILES[n] + ".jpg"))]);
       model = m; Object.keys(FILES).forEach((n, i) => { photos[n] = imgs[i]; });
     } catch (e) {
-      $("qStartMsg").textContent = "This page needs a browser with WebGL2, because the network runs on your graphics card. " + e.message;
+      failed(e);
       return;
     }
-    await prepare();
+    await prepare().catch(failed);
   }
   init();
 })();

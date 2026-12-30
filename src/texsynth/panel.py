@@ -69,7 +69,7 @@ def beam_strengths(unit, joint_x, joint_y, along, across, grain_x):
             low = joint_x[:, jy, slice(0, -1)] if dy > 0 else joint_x[:, iy, ix]
             r0, r1 = (iy, jy) if dy > 0 else (jy, iy)
             left, right = joint_y[:, r0, ix], joint_y[:, r0, jx]
-            k = 0.5 * (torch.minimum(top, right) + torch.minimum(left, low))
+            k = 0.5 * (torch.minimum(top, right) + torch.minimum(left, low)) if dy > 0 else 0.5 * (torch.minimum(top, left) + torch.minimum(low, right))
             f = 2.0 / (1.0 / a + 1.0 / c)
         s[:, iy, ix] = u * k * f
         out.append(s)

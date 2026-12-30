@@ -1457,7 +1457,7 @@ FSliceChipShape FSliceSim::Bowl(const FVector3d& Into, double Radius, const FVec
 }
 
 // A chip as the crack network sees it: the section along the chisel, u the way it slides and v into the piece,
-// as in the chisel blows it learned from (scripts/train_cracks.py --edge).  Cracks that end near the face, or
+// as in the chisel blows it learned from (scripts/train/train_cracks.py --edge).  Cracks that end near the face, or
 // at least well short of the far side, bound the chip; their depth along u is its depth.
 bool FSliceSim::LearnedChip(int32 Target, const FVector3d& Point, const FVector3d& Into, const FVector3d& Lean, double Power, double Radius,
 	const FSliceCrackNet& Cracks, FSliceChipShape& Out) const

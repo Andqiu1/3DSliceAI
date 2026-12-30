@@ -1,6 +1,6 @@
 """Makes the materials of the golems (run inside the editor, after setup_village.py):
 
-  T_GolemPaint     iron, leather, cloth, rope, leaves ... in sixteen squares: Art/golem_paint.png of the plugin (scripts/make_golem_paint.py)
+  T_GolemPaint     iron, leather, cloth, rope, leaves ... in sixteen squares: Art/golem_paint.png of the plugin (scripts/art/make_golem_paint.py)
   M_GolemPaint     what is painted on a golem, a worker's tool too: the colour of the vertices, with the square that their fourth number names
   M_GolemEyes      the eyes: the colour of the vertices, shining through cut glass.  "Glow": how bright
 

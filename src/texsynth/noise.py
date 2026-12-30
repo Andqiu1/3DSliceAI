@@ -206,7 +206,9 @@ def layout_of(params):
 def transform_params(params, k=0, scale=1.0, flip=False):
     """Parameters of the same texture turned by k * 90 degrees, then mirrored left to right if `flip`, and resized
     by `scale`.  A plain grid does not change when mirrored; a 45-degree grid swaps its axes; a herringbone swaps
-    the diagonal its zigzag runs along; a basketweave stays as it is."""
+    the diagonal its zigzag runs along, and so does a 45-degree chevron; a basketweave stays as it is.  A bond of
+    1/3 or 1/4 shifts its rows to one side, and `canon_params` knows only that one: mirrored or turned by 90 degrees,
+    such a wall keeps its old shift."""
     from .tiling import is_tiling, transform
     if is_tiling(params):
         return transform(params, k, scale, flip)
@@ -218,7 +220,7 @@ def transform_params(params, k=0, scale=1.0, flip=False):
     if kind == 1:
         mirror ^= (k + (0 if rot else flip)) % 2
     if kind == 3:
-        mirror ^= k % 2                                  # a chevron mirrored is the same chevron, shifted
+        mirror ^= (k + (flip if rot else 0)) % 2         # a square chevron mirrored is the same, shifted; at 45 degrees its seams swap diagonals
     out = (px, py, bond, vert, sx, sy)
     if len(params) > 7:
         return out + (kind + 4 * rot + 8 * mirror, params[7] * scale)
@@ -524,7 +526,10 @@ def joint_distance(seed, x0, y0, w, h, params):
     f = np.asarray(param_lattice_field(seed, x0, y0, w, h, p, stride=1))
     for c, on in zip((4, 5), ax):
         if on:
-            d = np.minimum(d, f[c] * np.float32(JOINT_CAP))
+            v = f[c] * np.float32(JOINT_CAP)
+            if c == 4 and layout_of(p)[0] == 3:            # a chevron's seams are measured along the planks, at 45 degrees
+                v = np.where(f[c] >= 1, np.float32(JOINT_CAP), v / np.float32(2 ** 0.5))
+            d = np.minimum(d, v)
     return d
 
 

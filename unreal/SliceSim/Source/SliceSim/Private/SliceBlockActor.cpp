@@ -231,7 +231,7 @@ void ASliceBlockActor::BeginPlay()
 	FString Error;
 	if (!LoadAll(Error))
 	{
-		Say(TEXT("The sim did not load: ") + Error + TEXT(". Run scripts/export_unreal_sim.py for this project."));
+		Say(TEXT("The sim did not load: ") + Error + TEXT(". Run scripts/unreal/export_unreal_sim.py for this project."));
 		return;
 	}
 	if (const double Stands = 2.0 * GetBlockExtent().Z; BlockHeight > 0.0 && Stands > 0.0) UnitsPerVoxel *= BlockHeight / Stands;
@@ -455,13 +455,13 @@ void ASliceBlockActor::ApplyMeshes(TArray<FSlicePieceMesh>&& Built)
 	{
 		bRefining = false;
 		const bool bLatest = Sim.Ops().Num() && Sim.Ops().Last() == RefinedOp;
-		Say(bLatest ? LastResult + FString::Printf(TEXT(" The full break followed %.1f seconds later."), Now - ToolStart - RefineSeconds)
+		Say(bLatest ? LastResult + FString::Printf(TEXT(" The full break followed %.1f seconds later."), Now - ShownAt)
 			: Status + TEXT(" The full break of the blow before is in too."));
 		RefinedOp.Reset();
 	}
 	if (!PendingMessage.IsEmpty())
 	{
-		RefineSeconds = Now - ToolStart;
+		ShownAt = Now;
 		LastResult = PendingMessage + FString::Printf(TEXT(" %.1f seconds (networks %.1f, meshes %.1f)."), Now - ToolStart, NetworkSeconds, Now - MeshStart);
 		Say(LastResult + (ToRefine.Num() ? TEXT(" Working out the full break...") : TEXT("")));
 		PendingMessage.Empty();
@@ -1253,7 +1253,7 @@ void ASliceBlockActor::StartAgain(int32 Statue, const FString& News)
 			Depths.SetNumUninitialized(Bytes.Num() - 20);
 			FMemory::Memcpy(Depths.GetData(), Bytes.GetData() + 20, Depths.Num());
 		}
-		if (!Depths.Num()) Trouble = TEXT("There is no statue to start from: run scripts/make_statue_shape.py for this project.");
+		if (!Depths.Num()) Trouble = TEXT("There is no statue to start from: run scripts/art/make_statue_shape.py for this project.");
 		else if (!Sim.SetForm(MoveTemp(Depths), FIntVector(N[0], N[1], N[2]), Unit)) Trouble = TEXT("The statue does not fit in this block.");
 	}
 	else if (Statue == 0)

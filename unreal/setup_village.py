@@ -1,5 +1,5 @@
 """Set up the abandoned village in an Unreal project (run inside the editor: File > Execute Python Script, after
-scripts/export_unreal_village.py and a build with the Village plugin).
+scripts/unreal/export_unreal_village.py and a build with the Village plugin).
 
 It makes, in /Game/Village:
   M_Village        walls, roofs, floors and everything broken off them, read from two texture arrays.  The vertex colour
@@ -140,7 +140,7 @@ SLICES = 40                            # village::NumMaterials: the texture arra
 
 def depths():
     """For every material number, how deep its height map reaches, in textures, and how its stones are laid: from VillageData/textures.json,
-    and for the stuffs of the other kinds of places from town.json beside it, where there is one (scripts/export_unreal_village.py writes
+    and for the stuffs of the other kinds of places from town.json beside it, where there is one (scripts/unreal/export_unreal_village.py writes
     both).  A material that neither of them has is flat and has no joints."""
     path = found("VillageData/textures.json", "Plugins/SliceKit/Data/VillageData/textures.json")
     made = json.load(open(path))["materials"]
@@ -599,7 +599,7 @@ def make_sky(sun):
 
 
 def plants_picture():
-    """Tufts of grass and twigs with leaves, drawn by scripts/make_village_plants.py: Art/plants.png of the plugin."""
+    """Tufts of grass and twigs with leaves, drawn by scripts/art/make_village_plants.py: Art/plants.png of the plugin."""
     task = unreal.AssetImportTask()
     path = found("Plugins/Village/Art/plants.png", "Plugins/SliceKit/Art/plants.png")
     for k, v in dict(filename=path, destination_path=FOLDER, destination_name="T_VillagePlants", automated=True, replace_existing=True, save=True).items():

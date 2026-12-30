@@ -1,7 +1,7 @@
 // Golems: small helpers made of what was salvaged.  100 kg of one stuff make one of them.
 //   the bank    what a broken piece is made of and what it is worth (four fifths of its weight)
 //   the body    about 0.8 m high, laid of bricks, stones, slates, tiles or boards in the village's own textures: no two are alike
-//   the mind    a network of its own for each golem (src/texsynth/golems.py, trained by scripts/train_golems.py).  There are no states:
+//   the mind    a network of its own for each golem (src/texsynth/golems.py, trained by scripts/train/train_golems.py).  There are no states:
 //               it answers with how much of each movement it makes, how it walks, where its hands go, whom it attends to and what it says,
 //               and what comes of that follows from where hands and bodies are
 //   the motion  one more network turns that into the posture of the body (src/texsynth/golem_body.py)

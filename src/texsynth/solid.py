@@ -194,10 +194,10 @@ class SolidGenerator(nn.Module):
 
 
 def load_solid(path):
-    """A trained solid generator and its checkpoint, as saved by scripts/train_solid.py."""
+    """A trained solid generator and its checkpoint, as saved by scripts/train/train_solid.py."""
     checkpoint = torch.load(path, map_location="cpu")
     if checkpoint.get("kind") != "solid":
-        raise ValueError(f"{path}: not a solid texture checkpoint (train one with scripts/train_solid.py)")
+        raise ValueError(f"{path}: not a solid texture checkpoint (train one with scripts/train/train_solid.py)")
     model = SolidGenerator(SolidConfig.from_dict(checkpoint["cfg"]))
     model.load_state_dict(checkpoint["state"])
     return model.eval(), checkpoint

@@ -72,7 +72,7 @@ namespace village
 	double noise(uint64_t seed, double x, double y);
 	double fractal(uint64_t seed, double x, double y, int octaves, double gain = 0.5);
 
-	/** The materials, in the order of the texture arrays (and of scripts/train_village.py).  The village's come first and keep
+	/** The materials, in the order of the texture arrays (and of scripts/train/train_village.py).  The village's come first and keep
 	 *  their numbers; after them the stuffs of the other kinds of places (TOWN in that script), and glass, which has no photograph. */
 	enum Material : uint8_t
 	{

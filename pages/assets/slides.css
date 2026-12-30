@@ -16,7 +16,6 @@ a{color:var(--accent);text-decoration:underline;text-decoration-thickness:var(--
 /* the line over a heading, the foot and the small print are quiet sans lettering, as on the site's pages */
 .kicker{font:var(--w-strong) var(--k-fine) var(--sans);color:var(--faint);margin:0 0 var(--s-6)}
 .slide h2{font-family:var(--sans);font-size:var(--k-title);line-height:var(--lh-head);letter-spacing:-.02em;margin:0;font-weight:var(--w-strong);max-width:1000px}
-.lead{font-size:var(--k-small);color:var(--mute);margin:var(--s-5) 0 0;max-width:900px;line-height:var(--lh-ui)}
 .body{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:var(--s-7);padding-top:var(--s-7)}
 .foot{position:absolute;left:var(--k-edge);right:var(--k-edge);bottom:24px;display:flex;justify-content:space-between;font:var(--k-fine) var(--sans);color:var(--faint);border-top:var(--bw) solid var(--line);padding-top:var(--s-5)}
 .notes{display:none}
@@ -71,7 +70,7 @@ svg text{font-family:var(--sans)}   /* lettering in a drawing is sans, as in the
 .tile .cap{margin-top:auto}
 .tile .nm{font-size:var(--k-small);font-weight:var(--w-heavy);letter-spacing:-.01em}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:var(--s-4);vertical-align:1px}
-.dot.ok{background:var(--accent2)} .dot.part{background:var(--warn)} .dot.todo{background:var(--bar)}
+.dot.ok{background:var(--accent2)} .dot.part{background:var(--warn)}
 
 /* chrome: outside the stage, on the grey around it or over the slide */
 #bar{position:fixed;left:0;right:0;bottom:0;height:var(--bw-3);background:var(--line);z-index:5}
@@ -80,6 +79,9 @@ svg text{font-family:var(--sans)}   /* lettering in a drawing is sans, as in the
 #hud a,#hud button{color:var(--mute);background:none;border:0;font:inherit;cursor:pointer;padding:var(--s-2) var(--s-3);text-decoration:none}
 #hud a:hover,#hud button:hover{color:var(--ink)}
 #hud.hide{opacity:0}
+#hud:has(:focus-visible){opacity:1}
+@media(orientation:portrait) and (max-width:700px){body::before{content:"Turn the phone sideways to read the slides.";position:fixed;left:0;right:0;top:var(--s-9);text-align:center;font-size:var(--t-small);color:var(--mute)}}
+@media(hover:none){#hud.hide{opacity:1}}   /* a touch screen has no pointer to move and no keys, so the buttons stay */
 #count{font-variant-numeric:tabular-nums}   /* a number that changes keeps its width */
 .nav{position:fixed;top:0;bottom:0;width:16%;z-index:3;cursor:pointer;background:none;border:0}
 #prev{left:0}#next{right:0}
@@ -87,8 +89,10 @@ svg text{font-family:var(--sans)}   /* lettering in a drawing is sans, as in the
 body:has(.slide.on a) .nav{width:5%}
 #notes{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--bg2);border-top:var(--bw) solid var(--line);padding:var(--s-6) var(--pad) var(--s-8);font:var(--t-panel)/var(--lh-ui) var(--sans);color:var(--ink);display:none;max-height:34vh;overflow:auto}
 #notes.on{display:block}
+#notes.on ~ #hud{bottom:calc(34vh + 14px)}   /* above the notes, or a touch screen could not close them */
 #notes b{font:var(--w-strong) var(--t-tiny) var(--sans);color:var(--faint);display:block;margin-bottom:var(--s-3)}
 
+@media(prefers-reduced-motion:reduce){.slide,#bar i,#hud{transition:none}}
 @media print{
   @page{size:1280px 720px;margin:0}
   html,body{overflow:visible;height:auto;background:var(--bg)}

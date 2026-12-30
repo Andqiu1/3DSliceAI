@@ -171,7 +171,7 @@ def test_the_page_finds_the_same_cracks(tmp_path):
     net = C.CrackNet((8, 12, 16))
     light = {"pine": (0.2, 0.7)}
     torch.save({"kind": "cracks", "cfg": net.config(), "state": net.state_dict(), "likely": 0.045, "luminance": light}, tmp_path / "net.pt")
-    subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "export_cracks_web.py"), str(tmp_path / "net.pt"), "--out", str(tmp_path)], check=True)
+    subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "web", "export_cracks_web.py"), str(tmp_path / "net.pt"), "--out", str(tmp_path)], check=True)
     (tmp_path / "run.js").write_text(JS)
     page = json.loads(subprocess.run(["node", str(tmp_path / "run.js"), os.path.join(ROOT, "pages", "assets"), str(tmp_path)],
                                      check=True, capture_output=True, text=True).stdout)

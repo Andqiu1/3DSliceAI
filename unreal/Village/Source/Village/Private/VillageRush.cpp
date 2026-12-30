@@ -60,7 +60,7 @@ FVillageRush::FVillageRush(AVillageController* InPlayer, AVillageActor* InVillag
 {
 	Village->GetSites(Sites);
 	bWalls = Sites.ContainsByPredicate([](const AVillageActor::FSite& Q) { return !Q.bHouse; });
-	BrokenKg = 0.0;
+	Skipped = Village->GetBrokenKg();
 }
 
 double FVillageRush::ToolPower() const { static const double P[] = { 0.8, 1.2, 1.35, 1.5, 1.7 }; return P[Level - 1] * (bStrong ? 1.35 : 1.0); }
@@ -105,7 +105,12 @@ void FVillageRush::Boom(const FVector& At, double Radius)
 
 bool FVillageRush::HasOrder() const { return Jobs.ContainsByPredicate([](const FJob& J) { return J.IsOpen() && J.Kind == EJob::Order; }); }
 
-void FVillageRush::Resume() { if (Village.IsValid()) BrokenKg = Village->GetBrokenKg(); }
+void FVillageRush::Resume()
+{
+	if (!Village.IsValid()) return;
+	Skipped = Village->GetBrokenKg() - BrokenKg;
+	for (FJob& J : Jobs) if (J.IsOpen() && J.Kind == EJob::Wreck) J.First = Village->StandingKg(J.Panels) + J.Done;
+}
 
 void FVillageRush::End()
 {
@@ -341,7 +346,7 @@ bool FVillageRush::Tick(double Seconds, const FVector& Eyes, const FVector& Way)
 	Flashes.RemoveAll([](const FFlash& F) { return F.Age > 0.35; });
 
 	// What has come off the village counts, and lifts the level.
-	const double Now = Village->GetBrokenKg();
+	const double Now = Village->GetBrokenKg() - Skipped;
 	Points += Numbers.PointsPerKg * (Now - BrokenKg);                // the jobs are worth more
 	BrokenKg = Now;
 	while (Level < MostLevel && BrokenKg >= LevelAt(Level + 1))
@@ -416,7 +421,7 @@ bool FVillageRush::Tick(double Seconds, const FVector& Eyes, const FVector& Way)
 			{
 				bDone = true;
 				Keeper->Credit((Stock)J.Stock, GolemKg);
-				Keeper->Buy((Stock)J.Stock, false, J.At, (Eyes - J.At).Rotation().Yaw);
+				if (!Keeper->Buy((Stock)J.Stock, false, J.At, (Eyes - J.At).Rotation().Yaw) && Player.IsValid()) Player->Tell(TEXT("No room for it here: its 100 kg are in the bank"), VillageLook::Warn);
 			}
 			break;
 		default:

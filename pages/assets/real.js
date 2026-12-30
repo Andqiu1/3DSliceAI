@@ -1,15 +1,15 @@
 /* "Real or game?": a photo beside a picture that was made. Which one is real? It goes on for as long as one likes.
  * Most pairs are new: real-worker.js cuts a piece out of a scanned photo, has a network make a piece of the same
  * material, and lights both from the same side. About every fourth pair shows a wall of the village game from
- * scripts/make_real_or_game.py instead, each of them once and never again. Where the network cannot run, there are only those.
+ * scripts/web/make_real_or_game.py instead, each of them once and never again. Where the network cannot run, there are only those.
  * The next pair follows by itself. Every answer is stored in this browser with how both pictures were made, for training later. */
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id), FOLDER = "assets/real/", KEEP = "real-or-game-answers";
-  const SHOW = 500;                 // ms the answer is on the screen before the next pair
+  const SHOW = 500, WRONG = 4000;   // ms the answer is on the screen before the next pair; after a wrong one there is time to look, and a click or a key goes on
   const STOCK = 8, SEND = 45;       // pairs kept ready; answers that fit into one link to GitHub
   const ISSUE = "https://github.com/Andqiu1/3DSliceAI/issues/new";
-  let pairs = [], live = null, stock = [], now = null, phase = "load", since = 0, memory = null, stored = true, turns = 0, nothing = false, failed = 0;
+  let pairs = [], live = null, stock = [], now = null, phase = "load", goOn = null, shown = 0, since = 0, memory = null, stored = true, turns = 0, nothing = false, failed = 0;
   const seen = {};                  // how often a material or a picture was shown
   const cuts = {};                  // where pieces were cut out of each scan
 
@@ -35,7 +35,7 @@
   function work(recipes) {
     return new Promise((ok, no) => {
       if (!worker) {
-        worker = new Worker("assets/real-worker.js?v=4");
+        worker = new Worker("assets/real-worker.js?v=20261230a");
         worker.onmessage = (e) => { const w = waiting.get(e.data.id); waiting.delete(e.data.id); if (e.data.error) w.no(new Error(e.data.error)); else w.ok(e.data.result); };
         worker.onerror = (e) => { for (const w of waiting.values()) w.no(new Error(e.message || "the worker did not start")); waiting.clear(); };
       }
@@ -89,6 +89,7 @@
   }
   /* Every fourth pair a wall, as long as there are new ones. Of the materials, what was shown least comes first, so that all get about as many answers. */
   function refill() {
+    stock = stock.filter((x) => !x.bad);
     while (live && stock.length < STOCK) {
       const last = stock.length ? stock[stock.length - 1].material : now ? now.material : "", cost = (x) => count("net " + x.name) + (x.name === last ? 1000 : 0);
       let r = ++turns % 4 === 0 ? wall(true) : null;
@@ -97,12 +98,13 @@
       if (!r) { r = fresh(shuffle(able.slice()).reduce((a, b) => (cost(b) < cost(a) ? b : a))); r.ready = make([r.real, r.made]); }
       note(r);
       r.done = false;
-      r.ready.then(() => { r.done = true; }, () => { /* told when it is that pair's turn */ });
+      r.ready.then(() => { r.done = true; }, () => { r.bad = true; });       // a pair that failed gives up its place
       stock.push(r);
     }
   }
   /* The first pair that is finished. While none is, a wall that needs nothing made, so that nobody waits as long as there are any. */
   function next() {
+    refill();
     const i = stock.findIndex((r) => r.done);
     if (i >= 0) return stock.splice(i, 1)[0];
     const r = wall(false);
@@ -125,7 +127,7 @@
     catch (e) {
       clearTimeout(slow);
       console.warn("A pair could not be made.", e);
-      if (r.live) without(e);
+      if (r.live && failed >= 3) without(e);
       if (++failed > 5) { $("rTitle").textContent = "The pictures could not be loaded. Reload the page to try again."; return; }
       return show();
     }
@@ -146,23 +148,24 @@
 
   function answer(side) {
     const ms = Math.round(performance.now() - since);
+    if (goOn) { if (ms - shown > 500) goOn(); return; }    // nor does it take the answer away again
     if (phase !== "ask" || ms < 150) return;               // the second click of a double click is not an answer to the next pair
-    phase = "shown";
+    phase = "shown"; shown = ms;
     const r = now, real = r.left === "real" ? "L" : "R", ok = side === real;
     kept().answers.push({ time: new Date().toISOString(), material: r.material, real: r.real, made: r.made, left: r.left, picked: ok ? "real" : "made", ms });
     keep();
     for (const s of ["L", "R"]) {
       const b = $("r" + s), t = $("r" + s + "tag");
-      b.disabled = true;
       if (s === real) b.classList.add("right"); else if (s === side) b.classList.add("wrong");
       t.textContent = s === real ? "photo" : r.live ? "made by the network" : "from the game"; t.className = "tag " + (s === real ? "photo" : "gen"); t.style.display = "";
     }
     $("rVerdict").textContent = ok ? "Right." : r.live ? "No, the network made that one." : "No, that one is from the game."; $("rVerdict").className = "verdict " + (ok ? "ok" : "no");
-    drawn().then(() => { stats(""); setTimeout(() => {
+    drawn().then(() => { stats(""); const go = () => {
+      clearTimeout(timer); goOn = null;
       const old = ["L", "R"].map((s) => $("r" + s + "img").src).filter((u) => u.startsWith("blob:"));
       setTimeout(() => old.forEach((u) => URL.revokeObjectURL(u)), 5000);
       show();
-    }, SHOW); });
+    }, timer = setTimeout(go, ok ? SHOW : WRONG); if (!ok) goOn = go; });
   }
 
   /* ---- the numbers beside it */
@@ -194,8 +197,8 @@
     }
     $("sNone").hidden = !none;
     const left = all.length - kept().sent;
-    $("rStored").textContent = none ? "" : all.length + " stored in this browser, " + left + " not sent yet.";
-    $("rSend").disabled = left <= 0; $("rSave").disabled = $("rForget").disabled = none;
+    $("rStored").textContent = none ? "" : all.length + " stored in this browser, " + (left ? left + " of them not filled into an issue yet." : "all filled into an issue on GitHub.");
+    $("rAgain").hidden = !kept().last; $("rSend").disabled = left <= 0; $("rSave").disabled = $("rForget").disabled = none;
     $("rSaid").textContent = stored ? said : "This browser does not let the page store anything. Save your answers as a file before you close it.";
   }
 
@@ -213,9 +216,11 @@
     const lines = part.map((a) => [Math.round(Date.parse(a.time) / 1000), a.real, a.made, a.left, a.picked, a.ms].join(","));
     const body = "Answers from the page \"Real or game?\", format 3, from browser " + all.who + ".\n\n```\ntime,real,made,left,picked,ms\n" + lines.join("\n") + "\n```\n";
     if (!window.open(ISSUE + "?title=" + encodeURIComponent("Real or game: " + part.length + " answers") + "&body=" + encodeURIComponent(body), "_blank")) { stats("The browser blocked the new tab. Allow it for this page, or save the answers as a file."); return; }
-    all.sent += part.length; keep();
-    stats("GitHub opens with " + part.length + " answers filled in. They are sent once you submit the issue there.");
+    all.sent += part.length; all.last = part.length; keep();
+    stats("GitHub opens with " + part.length + " answers filled in. They are sent once you submit the issue there. If you closed it, fill them in again.");
   }
+  /* Whether the issue was submitted cannot be seen from here, so the last answers can be filled in a second time. */
+  function again() { const all = kept(); all.sent -= all.last; all.last = 0; send(); }
 
   function without(e) {
     if (nothing) return;
@@ -227,10 +232,10 @@
     $("rL").addEventListener("click", () => answer("L"));
     $("rR").addEventListener("click", () => answer("R"));
     $("rSave").addEventListener("click", save);
-    $("rSend").addEventListener("click", send);
-    $("rForget").addEventListener("click", () => { if (confirm("Delete all answers stored in this browser?")) { memory.answers = []; memory.sent = 0; keep(); stats("Deleted."); } });
+    $("rSend").addEventListener("click", send); $("rAgain").addEventListener("click", again);
+    $("rForget").addEventListener("click", () => { if (confirm("Delete all answers stored in this browser?")) { memory.answers = []; memory.sent = memory.last = 0; keep(); stats("Deleted."); } });
     addEventListener("keydown", (e) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || phase !== "ask") return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || (phase !== "ask" && !goOn)) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); answer(e.key === "ArrowLeft" ? "L" : "R"); }
     });
     for (const a of kept().answers) note(a);

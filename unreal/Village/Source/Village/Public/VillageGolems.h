@@ -48,8 +48,8 @@ public:
 	bool bHolds = false;
 	FVector LookAt = FVector::ZeroVector;
 	bool bLooks = false;
-	/** Half as wide as this is the stone it carries. */
 	double Cracked = 0.0;                       // how much it has been struck; it mends by and by
+	/** Half as wide as this is the stone it carries. */
 	double LoadWide = 6.0;
 	/** The person holds it up. */
 	bool bCarried = false;

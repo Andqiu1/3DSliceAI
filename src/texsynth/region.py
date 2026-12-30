@@ -39,9 +39,6 @@ def stage_inputs(model, seed, ax0, ay0, ax1, ay1, params=None, device=None, flow
     return out
 
 
-stage_lattice_inputs = stage_inputs        # older name
-
-
 @torch.no_grad()
 def generate_region_float(model, seed, x0, y0, w, h, device="cpu", code=None, lattice_params=None, color=None, flow_params=None):
     """Float output (out_ch, h, w) in [0, 1] for pixels [x0, x0+w) x [y0, y0+h).

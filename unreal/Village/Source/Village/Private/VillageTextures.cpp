@@ -70,7 +70,7 @@ namespace
 		TArray<uint8> Bytes;
 		if (!FFileHelper::LoadFileToArray(Bytes, *Path, FILEREAD_Silent))
 		{
-			OutError = FString::Printf(TEXT("cannot read %s: write it with scripts/export_unreal_village.py"), *Path);
+			OutError = FString::Printf(TEXT("cannot read %s: write it with scripts/unreal/export_unreal_village.py"), *Path);
 			return nullptr;
 		}
 		if (Stamp) *Stamp = FCrc::MemCrc32(Bytes.GetData(), Bytes.Num(), *Stamp);
@@ -143,7 +143,7 @@ TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> FVillageTextures::Load(FString
 	if (!FFileHelper::LoadFileToString(Text, *(DataFolder() / TEXT("textures.json"))) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) || !Root.IsValid()
 		|| Root->GetStringField(TEXT("format")) != TEXT("Village/1"))
 	{
-		OutError = FString::Printf(TEXT("no textures.json in %s: write it with scripts/export_unreal_village.py"), *DataFolder());
+		OutError = FString::Printf(TEXT("no textures.json in %s: write it with scripts/unreal/export_unreal_village.py"), *DataFolder());
 		return nullptr;
 	}
 	TSharedPtr<FVillageTextures, ESPMode::ThreadSafe> T = MakeShared<FVillageTextures, ESPMode::ThreadSafe>();
@@ -209,7 +209,7 @@ void FVillageTextures::ReadTown()
 	TSharedPtr<FJsonObject> Root;
 	if (!FFileHelper::LoadFileToString(Text, *Path) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) || !Root.IsValid() || Root->GetStringField(TEXT("format")) != TEXT("VillageTown/1"))
 	{
-		UE_LOG(LogVillage, Warning, TEXT("%s cannot be read, so the stuffs of other places than a village stay plain: write it again with scripts/export_unreal_village.py --town."), *Path);
+		UE_LOG(LogVillage, Warning, TEXT("%s cannot be read, so the stuffs of other places than a village stay plain: write it again with scripts/unreal/export_unreal_village.py --town."), *Path);
 		return;
 	}
 	// The inputs of both networks are made by the same code from the numbers of textures.json, so this one must be built like the village's.
@@ -1003,7 +1003,7 @@ static FAutoConsoleCommand MakeTextures(TEXT("Village.MakeTextures"), TEXT("Make
 
 namespace
 {
-	/** A part of one material as it is made here against the same part as PyTorch made it, which scripts/export_unreal_village.py wrote into a file. */
+	/** A part of one material as it is made here against the same part as PyTorch made it, which scripts/unreal/export_unreal_village.py wrote into a file. */
 	void CompareWithPyTorch(FVillageTextures& T, const TCHAR* File, const TCHAR* Of)
 	{
 		TArray<uint8> Want;

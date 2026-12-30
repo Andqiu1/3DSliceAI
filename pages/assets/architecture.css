@@ -14,7 +14,7 @@ html{scroll-behavior:smooth;scroll-padding-top:var(--s-13)}
 body{margin:0;background:var(--bg);color:var(--ink);font:var(--t-panel)/var(--lh-text) var(--sans);-webkit-font-smoothing:antialiased}
 a{color:var(--accent);text-decoration:none;border-bottom:var(--bw) solid var(--line-strong)}
 a:hover{border-bottom-color:var(--accent)}
-code,.mono{font-family:var(--mono);font-size:.88em}
+code{font-family:var(--mono);font-size:.88em}
 code{background:var(--bg2);border:var(--bw) solid var(--line);padding:.08em .38em;border-radius:var(--r-m);color:var(--ink)}
 img,svg{display:block;max-width:100%}
 h1,h2,h3,h4{color:var(--ink);margin:0;font-family:var(--sans);font-weight:var(--w-strong);letter-spacing:-.012em}
@@ -70,7 +70,6 @@ h3{font-size:var(--t-h3);letter-spacing:0;margin:var(--s-9) 0 var(--s-5)}
 /* Running text has the body size and stops at the measure, as on the other pages. */
 .lead{font-family:var(--sans);font-size:var(--t-body);color:var(--ink);max-width:var(--measure);line-height:var(--lh-text)}
 main section>p:not(.small),ul.t{font-family:var(--sans);font-size:var(--t-body);max-width:var(--measure)}
-.muted{color:var(--mute)}
 .small{font-size:var(--t-small);color:var(--mute);max-width:var(--measure-note)}
 /* a note under a table, a code block, an equation, two columns or a figure */
 .tw+.small,pre+.small,.eq+.small,.cols+.small,figure+.small{margin-top:var(--s-5)}
@@ -98,7 +97,6 @@ figcaption b{color:var(--ink)}
 .strip .lab span{padding:var(--s-4) var(--s-5) var(--s-5);font:var(--t-micro)/var(--lh-snug) var(--sans);color:var(--mute);border-right:var(--bw) solid var(--line)}
 .strip .lab span:last-child{border-right:0}
 .strip .lab b{display:block;color:var(--ink);font-weight:var(--w-strong);margin-bottom:var(--s-1);font-family:var(--sans);font-size:var(--t-tiny)}
-.strip .rl{display:grid;border-bottom:var(--bw) solid var(--line)}
 @media(max-width:700px){.strip .lab span{padding:var(--s-4) var(--s-3)}.strip .lab b{font-size:var(--t-micro)}}
 
 /* tables */
@@ -170,7 +168,6 @@ footer .in{max-width:var(--maxw-wide);margin:0 auto;padding:0 var(--pad);display
 footer span{display:flex;flex-wrap:wrap;gap:var(--s-3) var(--s-7)}
 
 /* svg theme classes */
-.s-panel{fill:var(--bg2);stroke:var(--line-strong)}
 .s-band{fill:var(--card);stroke:var(--line)}
 .s-box{fill:var(--card);stroke:var(--line-strong)}
 .s-noise{fill:var(--accent-soft);stroke:var(--noise)}
@@ -184,10 +181,9 @@ footer span{display:flex;flex-wrap:wrap;gap:var(--s-3) var(--s-7)}
 .t-k{fill:var(--faint);font-size:var(--t-micro)}
 .ln{stroke:var(--faint);stroke-width:1.6;fill:none}
 .ln.code{stroke:var(--code)}.ln.noise{stroke:var(--noise)}.ln.out{stroke:var(--out)}.ln.cut{stroke:var(--cut)}
-.hot{transition:opacity .15s}
 svg.dim .blk{opacity:.28}
 svg.dim .blk.on{opacity:1}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.hot{transition:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 
 /* hero mosaic: what goes in, what comes out */
 .mosaic{position:absolute;right:var(--pad);top:66px;width:280px;display:grid;grid-template-columns:1fr 1fr;gap:var(--s-3)}

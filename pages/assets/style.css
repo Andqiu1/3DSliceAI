@@ -31,6 +31,7 @@ main{padding-bottom:var(--sec)}
 /* the pages of the site, at the top of each */
 nav{padding-top:var(--s-7);font-size:var(--t-panel)}
 nav .wrap{display:flex;flex-wrap:wrap;gap:0 var(--s-8)}
+.nb{white-space:nowrap}
 nav a{display:flex;align-items:center;min-height:var(--s-9);white-space:nowrap;color:var(--ink);text-decoration-color:var(--line-strong)}
 nav a:hover{text-decoration-color:var(--ink)}
 nav a[aria-current=page]{font-weight:var(--w-heavy);text-decoration:none}
@@ -99,8 +100,12 @@ nav a[aria-current=page]{font-weight:var(--w-heavy);text-decoration:none}
 .grid135 button[aria-current=true]{outline:var(--bw-3) solid var(--ink);z-index:2}
 .grid135 button:focus-visible{outline:var(--bw-3) solid var(--accent);z-index:3}
 @media(max-width:860px){.all{grid-template-columns:1fr}.all .large img{max-width:288px}}
-/* On a phone the squares are small, so that they and the large picture fit on one screen. */
-@media(max-width:560px){.grid135{grid-template-columns:repeat(12,1fr)}.all .large img{max-width:240px}}
+/* On a phone the squares are as large as a finger needs, and the large picture stays above them while they are scrolled. */
+@media(max-width:560px){
+  .grid135{grid-template-columns:repeat(8,1fr)}
+  .all .large{order:-1;position:sticky;top:0;z-index:4;display:flex;gap:var(--s-5);align-items:flex-end;padding:var(--s-4) 0;background:var(--bg)}
+  .all .large img{width:168px}
+}
 #wall canvas{cursor:crosshair}
 #wall{margin-bottom:var(--s-5)}
 #wall p.small{min-height:calc(var(--lh-ui) * var(--t-panel));margin:var(--s-3) 0 0;font-size:var(--t-panel)}
@@ -158,8 +163,9 @@ input[type=checkbox],input[type=range]{accent-color:var(--accent)}
 .gal .seg{display:flex}
 .gal canvas{width:100%;aspect-ratio:1;background:var(--stage)}
 .thumbs{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s-4);margin-top:var(--s-5)}
-.thumb{padding:0;border:var(--bw-2) solid transparent;border-radius:var(--r-s);overflow:hidden;background:none;cursor:pointer;aspect-ratio:1}
-.thumb img{width:100%;height:100%;object-fit:cover}
+.thumb{display:flex;flex-direction:column;padding:0;border:var(--bw-2) solid transparent;border-radius:var(--r-s);overflow:hidden;background:none;color:var(--mute);font:var(--t-tiny)/var(--lh-snug) var(--sans);text-align:left;cursor:pointer}
+.thumb img{width:100%;aspect-ratio:1;object-fit:cover}
+.thumb span{padding:var(--s-1) var(--s-2) var(--s-2)}
 .thumb[aria-pressed=true]{border-color:var(--accent)}
 
 /* tables */
@@ -170,8 +176,14 @@ th,td{padding:var(--s-4) var(--s-7) var(--s-4) 0;text-align:left;vertical-align:
 th{font-weight:var(--w-strong);border-bottom-color:var(--line-strong)}
 kbd{font:var(--w-strong) var(--t-tiny) var(--sans);border:var(--bw) solid var(--line-strong);border-bottom-width:var(--bw-2);border-radius:var(--r-s);padding:var(--s-1) var(--s-3);background:var(--card);white-space:nowrap}
 .keys td:first-child{width:40%}
-/* On a phone a table with short cells keeps a width at which it can be read, and is moved sideways. */
-.tw.wide table{min-width:680px}
+/* On a phone the cells of a row stand below each other. */
+@media(max-width:640px){
+  .tw.wide tr{display:block;padding:var(--s-4) 0;border-bottom:var(--bw) solid var(--line)}
+  .tw.wide tr:first-child{display:none}
+  .tw.wide td{display:block;padding:var(--s-1) 0;border:0}
+  .tw.wide td:first-child{font-weight:var(--w-strong)}
+  .tw.wide td:last-child{color:var(--mute)}
+}
 /* pictures */
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:0;font:var(--t-small) var(--sans);color:var(--mute);margin-top:var(--s-3)}
 .pair span:last-child{text-align:right}
@@ -189,7 +201,7 @@ footer p{margin:0 0 var(--s-3)}
 /* the texture viewer */
 .texrow{display:grid;grid-template-columns:repeat(7,1fr);gap:var(--s-4)}
 @media(max-width:760px){.texrow{grid-template-columns:repeat(4,1fr)}}
-.tex{background:var(--card);border:var(--bw-2) solid transparent;border-radius:var(--r-s);padding:0;cursor:pointer;color:var(--mute);font:var(--t-small) var(--sans);overflow:hidden;text-align:left}
+.tex{display:flex;flex-direction:column;background:var(--card);border:var(--bw-2) solid transparent;border-radius:var(--r-s);padding:0;cursor:pointer;color:var(--mute);font:var(--t-small) var(--sans);overflow:hidden;text-align:left}
 .tex img{width:100%;aspect-ratio:1;object-fit:cover}
 .tex span{display:block;padding:var(--s-2) var(--s-3) var(--s-3)}
 .tex[aria-pressed=true]{border-color:var(--ink);color:var(--ink);font-weight:var(--w-strong)}

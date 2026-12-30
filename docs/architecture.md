@@ -6,17 +6,17 @@ How the parts of this project fit together, which rules keep it correct, and whe
 
 ```mermaid
 flowchart LR
-  A[assets/<br>photos, simulated breaks, scans] --> S[scripts/train_*]
+  A[assets/<br>photos, simulated breaks, scans] --> S[scripts/train/]
   P[src/texsynth/<br>textures, solids, breaking, golems] --> S
   S --> M[models/<br>trained networks]
-  M --> W[scripts/export_*]
-  W --> G[pages/<br>demos in the browser]
+  M --> W[scripts/web/, scripts/unreal/]
+  W --> G[index.html, pages/<br>demos in the browser]
   W --> U[unreal/<br>plugins and games]
   P --> G
   P --> U
 ```
 
-Everything starts in Python: networks are defined in `src/texsynth`, trained by `scripts/train_*.py`, and kept in `models/`. The web page and the Unreal plugins do not run Python. They have their own copies of the code around the networks (in JavaScript and C++), and get the networks through `scripts/export_*.py`. Those copies have to agree with the Python; [the table below](#code-that-exists-twice) says what checks that.
+Everything starts in Python: networks are defined in `src/texsynth`, trained by the scripts in `scripts/train/`, and kept in `models/`. The web page and the Unreal plugins do not run Python. They have their own copies of the code around the networks (in JavaScript and C++), and get the networks through the exporters in `scripts/web/` and `scripts/unreal/`. Those copies have to agree with the Python; [the table below](#code-that-exists-twice) says what checks that.
 
 ## One idea in three places
 
@@ -34,7 +34,7 @@ Everything starts in Python: networks are defined in `src/texsynth`, trained by 
 
 `noise.py` hashes 64-bit positions → `model.py` (`Generator`, only convolutions without padding) → `region.py` (`generate_region`: noise for the region and a margin as wide as the network can see, run, crop) → `maps.py` and `normals.py` (normals are always computed from the height, never learned).
 
-`encoder.py` turns a photo into the code that tells the generator which texture to make; `fit.py` improves that code. `pitch.py` measures courses of bricks and the like, so that the hashed lattice has the same spacing. `patches.py` is another way, without a network: it copies pieces of the photo. `refine.py` is a small clean-up network on top of the patches, trained against the patch discriminators of `adversarial.py`. `texture_kind.py` tells regular photos from irregular ones, and `scripts/extend_auto.py` extends them differently: the patches with the clean-up network for regular ones, the patches alone (or the universal generator) for irregular ones. `tiling.py` and `layout_detect.py` describe and find the layout of a regular texture (bricks in any bond, herringbone, basketweave) for the lattice inputs of `noise.py`; `flow.py` gives irregular textures a direction, lines and bands.
+`encoder.py` turns a photo into the code that tells the generator which texture to make; `fit.py` improves that code. `pitch.py` measures courses of bricks and the like, so that the hashed lattice has the same spacing. `patches.py` is another way, without a network: it copies pieces of the photo. `refine.py` is a small clean-up network on top of the patches, trained against the patch discriminators of `adversarial.py`. `texture_kind.py` tells regular photos from irregular ones, and `scripts/render/extend_auto.py` extends them differently: the patches with the clean-up network for regular ones, the patches alone (or the universal generator) for irregular ones. `tiling.py` and `layout_detect.py` describe and find the layout of a regular texture (bricks in any bond, herringbone, basketweave) for the lattice inputs of `noise.py`; `flow.py` gives irregular textures a direction, lines and bands.
 
 Rules that must hold (tests: `test_seam`, `test_noise`, `test_maps`):
 - An output pixel depends only on noise within a fixed distance. So no normalization, no attention, no global pooling.
@@ -47,7 +47,7 @@ Rules that must hold (tests: `test_seam`, `test_noise`, `test_maps`):
 
 A blow on a block of stone uses two networks: `cracks.py` says where cracks run (it learned from the simulation in `blow.py`), and `fracnet.py` gives the shape of each broken face (it learned from the solver in `fracture.py`, with input from `toughness.py`).
 
-A blow on something thin, a wall, a roof or a floor, uses a third: `panelnet.py`, which learned from the simulation in `panel.py`. It works on a grid of small cells and says between which of them it breaks.
+A blow on something thin, a wall, a roof or a floor, uses a third: `panelnet.py`, which learned from the simulation in `panel.py`. It works on a grid of small cells and says between which of them it breaks. On a laptop without a separate graphics card (Core i7-1360P, December 30), one blow on brick took 4.5 to 6.5 seconds to simulate and the network 14 to 18 milliseconds, in PyTorch. While other programs kept the processor busy it was 14 to 17 seconds and 80 to 190 milliseconds, so measure with nothing else running: `python scripts/measure/time_wall_blow.py --device cpu`.
 
 ### The village and its golems
 
@@ -58,11 +58,11 @@ A blow on something thin, a wall, a roof or a floor, uses a third: `panelnet.py`
 | File | Trained by | Used by |
 |---|---|---|
 | `models/universal_height` | `train_universal.py` | page, Unreal ground, teacher of the village's textures |
-| `models/shared_7tex` | `train.py` | page, block demo |
+| `models/shared_7tex` | `train.py` | page (textures), `scripts/render/cut_object.py --outside texture`, `scripts/unreal/export_unreal.py` |
 | `models/fracture_net` | `train_fracture.py` | block demos (page and Unreal) |
 | `models/crack_net` | `train_cracks.py` | block demos |
-| `models/refine` | `train_refine.py` | `scripts/extend_auto.py`, for regular and semi-regular photos |
-| `models/texture_kind` | `fit_texture_kind.py` | `scripts/extend_auto.py`: which extender a photo goes to |
+| `models/refine` | `train_refine.py` | `scripts/render/extend_auto.py`, for regular and semi-regular photos |
+| `models/texture_kind` | `fit_texture_kind.py` | `scripts/render/extend_auto.py`: which extender a photo goes to |
 | `models/village/textures.pt` | `train_village.py` | village, SDK, "Real or game?" page |
 | `models/village/town.pt` | `train_village.py --names town` | the office park's 17 materials |
 | `models/village/panel.pt` | `train_panel.py` | village, SDK |
@@ -72,7 +72,7 @@ What a training run writes goes to `runs/`, which is not tracked. A model that i
 
 ## The web pages
 
-`pages/` is plain HTML, CSS and JavaScript without a build step, published by GitHub Pages from `main`. `index.html` is the overview for any reader, `demos.html` has the two full demos, `game.html` is the game's page, and `details.html` has the numbers, tests and plan; all share `assets/style.css`. Every page takes its colors, fonts, sizes and distances from the tokens in `assets/tokens.css`. The figures of the first page are ordinary pictures that a script makes answer the reader: `assets/figures.js` for the textures, and `assets/wall.js` for the brick wall, which breaks by the game's own network (`assets/wall-net.js`). `assets/universal.js` runs the generator in WebGL, `assets/cut.js` is the block that breaks (with `cracks.js` and `fracture.js`), and `assets/real-worker.js` runs the village's textures for "Real or game?". `pages/assets/cut`, `cracks` and `fracture` are also what the Unreal block demo reads, so they are not only for the page.
+The site is plain HTML, CSS and JavaScript without a build step. GitHub Pages publishes the repository from the root of `main`, so the front page, the overview for any reader, is `index.html` at the root, and everything else is in `pages/`: `demos.html` has the two full demos, `game.html` is the game's page, and `details.html` has the numbers, tests and plan. `pages/index.html` only forwards old links. All share `pages/assets/style.css`. `tests/test_site.py` checks the links, the ids and the tokens of every page. Every page takes its colors, fonts, sizes and distances from the tokens in `assets/tokens.css`. The figures of the first page are ordinary pictures that a script makes answer the reader: `assets/figures.js` for the textures, and `assets/wall.js` for the brick wall, which breaks by the game's own network (`assets/wall-net.js`). `assets/universal.js` runs the generator in WebGL, `assets/cut.js` is the block that breaks (with `cracks.js` and `fracture.js`, which work beside the page in `break-worker.js`), and `assets/real-worker.js` runs the village's textures for "Real or game?". `pages/assets/cut`, `cracks` and `fracture` are also what the Unreal block demo reads, so they are not only for the page.
 
 ## Unreal
 
@@ -175,8 +175,8 @@ Change both sides together.
 | `noise.py`, `region.py`, `maps.py` | `InfiniteTexture` plugin | console command `InfiniteTexture.SelfTest` |
 | `cracks.py` | `pages/assets/cracks.js` | `tests/test_cracks.py` (needs Node) |
 | `cracks.py`, `fracnet.py`, `toughness.py` | `SliceSim` plugin | no automatic check |
-| `toughness.py`, `fracnet.py` | `pages/assets/fracture.js` | no automatic check |
-| `noise.py` | `pages/assets/universal.js` | no automatic check |
+| `toughness.py`, `fracnet.py` | `pages/assets/fracture.js` | `tests/test_page_copies.py` (needs Node): the hashed stone and the last steps; what runs in WebGL is not checked |
+| `noise.py` | `pages/assets/universal.js` | `tests/test_page_copies.py` (needs Node): the inputs; what runs in WebGL is not checked |
 | `panelnet.py`, `features` in `panel.py` | `pages/assets/wall-net.js`, `wall.js` | `tests/test_wall_web.py` (needs Node) |
 | `jointShift` in `VillageBreak.h` | the shader in `setup_village.py` | no automatic check |
 
@@ -184,7 +184,7 @@ Change both sides together.
 
 | What | How |
 |---|---|
-| Python, and the village's C++ through it | `python -m pytest` |
+| Python, and the village's C++ through it (needs `g++` or `clang++` on the path; without one, as with Visual Studio alone, those tests are skipped) | `python -m pytest -rs` |
 | The village's plain C++ on many seeds | `unreal/Village/Tests`, see [its README](../unreal/Village/README.md#tests) |
 | The game itself | `AbandonedVillage.exe -VillageTour -VillageDeeds` plays through a list of deeds, says `BAD` for what is wrong, and saves pictures; `-VillageOnlyDeeds -VillageDeed=raise` plays one |
 
@@ -196,13 +196,13 @@ There is no automatic run on GitHub: run them before pushing.
 |---|---|
 | The village game | `python unreal/make_village_game.py` |
 | The SDK plugin | `python unreal/make_sdk.py` |
-| The data of a web demo | `scripts/export_web.py`, `export_block.py`, `export_cracks_web.py`, `export_fracture_web.py` |
+| The data of a web demo | `scripts/web/export_web.py`, `export_block.py`, `export_cracks_web.py`, `export_fracture_web.py` |
 
 ## Where to change what
 
 | I want to... | Look in |
 |---|---|
-| add a material to the village | `enum Material` in `VillagePlan.h` (its name in `nameOf`, `VillagePlan.cpp`), `stuffOf` in `VillageBreak.cpp`, `stockOf` in `VillageGolemBody.cpp` (its account in the bank), `UNITS` in `tile.py`, `MATERIALS` in `scripts/train_village.py`, `RELIEF` in `scripts/export_unreal_village.py`, then `tests/test_materials.py` |
+| add a material to the village | `enum Material` in `VillagePlan.h` (its name in `nameOf`, `VillagePlan.cpp`), `stuffOf` in `VillageBreak.cpp`, `stockOf` in `VillageGolemBody.cpp` (its account in the bank), `UNITS` in `tile.py`, `MATERIALS` in `scripts/train/train_village.py`, `RELIEF` in `scripts/unreal/export_unreal_village.py`, then `tests/test_materials.py` |
 | change how something breaks | `VillageBreak.cpp`, and `panel.py` + `train_panel.py` if the network should learn it |
 | add a key | `VillageGame.cpp` (`PlayerTick`), and its line in the menu's table of keys (`MakeMenu` in `VillageScreens.cpp`), in `HOW` in `unreal/make_village_game.py` (the game's `How to play.txt`) and in the table of keys in `unreal/Village/README.md` |
 | change a menu, a sheet, the bank or what is drawn while one plays | `VillageScreens.cpp` (`DrawHUD` for the playing screen), and `FVillageRush::Draw` for the day's clock, jobs and gifts. The colours, type sizes and distances that screens share are in `VillageLook.h`: put there what two screens use |

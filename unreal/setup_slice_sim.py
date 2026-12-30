@@ -1,5 +1,5 @@
 """Set up the cutting and breaking sim in the open level of an Unreal project (run inside the editor:
-File > Execute Python Script, after scripts/export_unreal_sim.py and a build with the SliceSim plugin).
+File > Execute Python Script, after scripts/unreal/export_unreal_sim.py and a build with the SliceSim plugin).
 
 It makes /Game/SliceSim/M_SliceVolume, a material that colors a piece from the block's volume texture at
 (UV0.x, UV0.y, UV1.x), lights the outer faces of the block from the height the volume stores in alpha (as the

@@ -18,20 +18,20 @@ offsets up to 2^41 to 2^50.
   It lifts the cap on structure size, but it is not used in the current best model.
 - **Autocorrelation loss** (`loss.py`): luminance and edge energy along x and y, so spacing comes out right. The
   encoder can also read autocorrelation profiles.
-- **Lattice estimate from the photo** (`pitch.py`, `scripts/estimate_pitch.py`). Brick, tile and plank pitch and
+- **Lattice estimate from the photo** (`pitch.py`, `scripts/measure/estimate_pitch.py`). Brick, tile and plank pitch and
   stagger are read from each exemplar instead of labelled by hand:
   - edge-energy autocorrelation
   - a per-course search for brick length and stagger
   - a joint-contrast test, so weaves (denim, hessian) get no lattice instead of a fake brick grid
 - **Colour correction** (`color.py`): Gaussian optimal transport in RGB, per texture. It works pixel by pixel, so it
   cannot break seams.
-- **Fitting a code with the generator frozen** (`scripts/fit_code.py`): tells encoder limits apart from generator
+- **Fitting a code with the generator frozen** (`scripts/train/fit_code.py`): tells encoder limits apart from generator
   limits.
 
 ## Height (displacement) and normal maps
 
 - **Generator output:** with `--height` it has a fourth channel, height (`GenConfig(out_ch=4)`).
-- **New losses** (`loss.py`, `scripts/train_universal.py`):
+- **New losses** (`loss.py`, `scripts/train/train_universal.py`):
   - VGG sliced Wasserstein on height, and on colour and height together
   - height mean, spread and autocorrelation
   - colour-height correlation at 1, 4 and 16 px, which keeps the relief the right way up under the colours (bricks
@@ -42,22 +42,22 @@ offsets up to 2^41 to 2^50.
 - **Normal steepness** (`maps.estimate_strength`): estimated from the photo's shading, as luminance slope over height
   slope. Poly Haven height maps share no physical scale, so this replaces a fixed constant. Leave-one-out error is a
   factor of about 1.9, against 2.5 for the constant.
-- **`scripts/render_maps.py`:** writes the diffuse, 16-bit displacement, normal and lit preview maps for any region,
+- **`scripts/render/render_maps.py`:** writes the diffuse, 16-bit displacement, normal and lit preview maps for any region,
   from a stored texture or from any photo.
-- **`scripts/fetch_polyhaven.py --maps disp|nor`:** downloads the height and normal maps, checked by MD5.
+- **`scripts/train/fetch_polyhaven.py --maps disp|nor`:** downloads the height and normal maps, checked by MD5.
 - **`train_universal.py --reschedule`:** resumes onto a shorter learning-rate schedule.
 
 ## Checks and measurements
 
-- **`scripts/maps_check.py`:** on unseen textures, scores:
+- **`scripts/measure/maps_check.py`:** on unseen textures, scores:
   - height fidelity, against using brightness as height
   - the colour-height relation
   - the normal tilt as drawn, against real normal maps
-- **`scripts/pitch_check.py`:** on unseen textures, checks the structure spacing found, any structure invented on
+- **`scripts/measure/pitch_check.py`:** on unseen textures, checks the structure spacing found, any structure invented on
   plain textures, VGG fidelity and colour error.
-- **`scripts/spec_report.py`:** the measurements the spec asks for. Model size; time for a 1024 x 1024 region;
+- **`scripts/measure/spec_report.py`:** the measurements the spec asks for. Model size; time for a 1024 x 1024 region;
   fidelity; repetition at long lags, against a tiled photo.
-- **`scripts/scale_check.py`, `scripts/eval_universal.py`:** structure size.
+- **`scripts/measure/scale_check.py`, `scripts/measure/eval_universal.py`:** structure size.
 - **GPU memory:** the checks free cached GPU memory per texture, so they can share a GPU with training.
 
 ## Speed

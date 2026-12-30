@@ -71,19 +71,19 @@ def data(a):
     out = a.plugin / "Data"
     env = dict(game.os.environ, PYTHONPATH=str(REPO / "src"), PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
     village, stone = out / "VillageData", out / "SliceData"
-    run([sys.executable, REPO / "scripts/export_unreal_village.py", "--textures", REPO / "models/village/textures.pt", "--panel", REPO / "models/village/panel.pt", "--out", village], a.work / "networks.log", cwd=REPO, env=env)
-    run([sys.executable, REPO / "scripts/export_village_photos.py", "--out", village], a.work / "photos.log", cwd=REPO, env=env)
+    run([sys.executable, REPO / "scripts/unreal/export_unreal_village.py", "--textures", REPO / "models/village/textures.pt", "--panel", REPO / "models/village/panel.pt", "--out", village], a.work / "networks.log", cwd=REPO, env=env)
+    run([sys.executable, REPO / "scripts/unreal/export_village_photos.py", "--out", village], a.work / "photos.log", cwd=REPO, env=env)
     if a.slice_data:
         shutil.copytree(a.slice_data, stone, dirs_exist_ok=True)
     else:                                      # without the small networks for a first look at large breaks, which are not in the repository
-        sys.path.insert(0, str(REPO / "scripts"))
+        sys.path.insert(0, str(REPO / "scripts/unreal"))
         import export_unreal_sim
         for part in ("cut", "cracks"):
             shutil.copytree(REPO / "pages/assets" / part, stone / part, dirs_exist_ok=True)
         (stone / "fracture").mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / "pages/assets/fracture/model.json", stone / "fracture/model.json")
         print("  fracture.onnx " + export_unreal_sim.export_onnx(str(stone / "fracture/fracture.onnx")))
-    run([sys.executable, REPO / "scripts/export_unreal_texture.py", "--out", out / "InfiniteTexture/universal_height"], a.work / "endless.log", cwd=REPO, env=env)
+    run([sys.executable, REPO / "scripts/unreal/export_unreal_texture.py", "--out", out / "InfiniteTexture/universal_height"], a.work / "endless.log", cwd=REPO, env=env)
 
 
 def build(a):
@@ -186,7 +186,7 @@ def main():
     ap.add_argument("steps", nargs="*", metavar="step", help="only these steps: " + ", ".join(STEPS))
     ap.add_argument("--engine", default="", help=f"the folder of Unreal {VERSION}, where it is not found by itself")
     ap.add_argument("--work", type=Path, default=Path.home() / "SliceKitBuild", help="the folder to work in (default: %(default)s)")
-    ap.add_argument("--slice-data", type=Path, help="a finished SliceData folder for the blocks (scripts/export_unreal_fast.py makes one)")
+    ap.add_argument("--slice-data", type=Path, help="a finished SliceData folder for the blocks (scripts/unreal/export_unreal_fast.py makes one)")
     ap.add_argument("--example-only", action="store_true", help="setup: the materials are there, make only the example level")
     a = ap.parse_args()
     if unknown := [s for s in a.steps if s not in STEPS]:

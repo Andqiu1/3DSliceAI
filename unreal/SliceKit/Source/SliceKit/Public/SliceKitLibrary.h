@@ -20,7 +20,7 @@ public:
 	static bool StrikeAlong(const UObject* Context, FVector Origin, FVector Direction, AActor*& What, EVillageTool Tool = EVillageTool::Hammer, float Power = 1.0f, float Reach = 230.0f);
 
 	/** An explosion: blows in all directions on everything breakable that is seen from Center, weaker further away.  Blows: how many at
-	 *  most; each takes some hundredths of a second to work out, one after the other.  Returns how many landed. */
+	 *  most; each takes some hundredths of a second to work out, one after the other.  A block takes one blow of a burst.  Returns how many landed. */
 	UFUNCTION(BlueprintCallable, Category = "SliceKit", meta = (WorldContext = "Context"))
 	static int32 BreakAround(const UObject* Context, FVector Center, float Radius = 250.0f, float Power = 2.0f, int32 Blows = 10);
 

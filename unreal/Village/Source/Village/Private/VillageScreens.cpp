@@ -411,10 +411,11 @@ TSharedRef<SWidget> AVillageController::MakeMenu()
 		const AVillageActor* A = V.Get();
 		return FText::FromString(!A ? FString(TEXT("Village")) : A->IsReady() ? A->GetPlaceName() : FString(VillageWords(A->PlaceKind).Abandoned));
 	}), FMargin(0));
-	Add(LineSaying([V = Village, bDay = bRushDue]
+	const bool bDayRuns = bRushDue && (Rush.IsValid() || !bArrived);            // or its place is still being made
+	Add(LineSaying([V = Village, Day = FString(bDayRuns ? TEXT(", on a wrecking day") : bRushDue ? TEXT(", after a wrecking day") : TEXT(""))]
 	{
 		const AVillageActor* A = V.Get();
-		return A ? FString::Printf(TEXT("%s %lld%s"), VillageWords(A->PlaceKind).Called, A->Seed, bDay ? TEXT(", on a wrecking day") : TEXT("")) : FString();
+		return A ? FString::Printf(TEXT("%s %lld%s"), VillageWords(A->PlaceKind).Called, A->Seed, *Day) : FString();
 	}, Look::Faint, Look::Small()), FMargin(0, 2, 0, 10));
 	// The other way to play.
 	Add(Wide(Button(bRushDue ? FString::Printf(TEXT("Back to the free %s"), VillageWords(FreeKey.Place).Noun) : FString(TEXT("Play a wrecking day")),
@@ -464,7 +465,7 @@ TSharedRef<SWidget> AVillageController::MakeMenu()
 		{ TEXT("F"), TEXT("salvage: what is loose goes into the bank") },
 		{ TEXT("B"), TEXT("the bank") },
 		{ TEXT("G"), TEXT("golems come along or stay") } };
-	if (bRushDue)
+	if (bDayRuns)
 	{
 		Lines.Add({ TEXT("Q, X"), TEXT("throw powder, call a boulder") });
 		Lines.Add({ TEXT("H"), TEXT("hand an order over from the bank") });

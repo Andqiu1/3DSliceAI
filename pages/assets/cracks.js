@@ -2,7 +2,7 @@
  *
  * Mirrors src/texsynth/cracks.py: the map around the point that was hit (64 distances by 128 directions),
  * the small convolutional network that reads it, and the search that follows the cracks from the point to
- * the edge.  It runs on the CPU in well under a second.  Weights come from scripts/export_cracks_web.py.
+ * the edge.  It runs on the CPU in well under a second.  Weights come from scripts/web/export_cracks_web.py.
  *
  *   const c = await CrackModel.load("assets/cracks/");
  *   const x = c.features({ material, energy, grain: [0, 0], seed, at: [u, v], inside: (u, v) => ..., color: (u, v, k) => ... });
@@ -40,11 +40,12 @@
   }
 
   class CrackModel {
-    static async load(base) {
+    static async read(base) {
       const ask = (name) => fetch(base + name).then((r) => { if (!r.ok) throw new Error(name + ": " + r.status); return r; });
       const [man, buf] = await Promise.all([ask("model.json").then((r) => r.json()), ask("model.bin").then((r) => r.arrayBuffer())]);
-      return new CrackModel(man, global.FractureModel.floats16(new Uint16Array(buf)));
+      return [man, global.FractureModel.floats16(new Uint16Array(buf))];
     }
+    static async load(base) { return new CrackModel(...await CrackModel.read(base)); }
     constructor(man, weights) { this.man = man; this.weights = weights; global.FractureModel.setHash(man.hashZ); }
     handles(material) { return !!this.man.luminance[material]; }
 

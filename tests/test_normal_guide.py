@@ -1,6 +1,7 @@
 """Drawing from an example colour photo + normal map: height rebuilt from the normals, relief turned the right way up,
 normals as steep as the example's, code refined on colour and height; seams stay exact throughout."""
 import numpy as np
+import pytest
 import torch
 
 from texsynth.fit import fit_code
@@ -93,6 +94,7 @@ def test_guide_turns_upside_down_relief_the_right_way():
 
 
 def test_fit_code_moves_the_code_and_keeps_regions_seamless():
+    pytest.importorskip("torchvision")
     torch.manual_seed(2)
     model = Generator(GenConfig(out_ch=4, embed_dim=8)).eval()
     rgb = (np.random.default_rng(0).random((160, 160, 3)) * 255).astype(np.uint8)

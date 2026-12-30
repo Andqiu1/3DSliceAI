@@ -1,11 +1,11 @@
 # Height and normal maps from the universal model
 
-The universal model (`scripts/train_universal.py`) can make all three maps for any texture photo: diffuse colour,
+The universal model (`scripts/train/train_universal.py`) can make all three maps for any texture photo: diffuse colour,
 displacement (height) and normals. The encoder still sees only the colour photo, so a new texture needs nothing more.
 
 ```
-python scripts/render_maps.py runs/proto_L/model.pt --exemplar my_photo.png --w 1024 --lit -o out/photo
-python scripts/render_maps.py runs/proto_L/model.pt --texture brick_wall_006 --x 1000000 -o out/brick
+python scripts/render/render_maps.py runs/proto_L/model.pt --exemplar my_photo.png --w 1024 --lit -o out/photo
+python scripts/render/render_maps.py runs/proto_L/model.pt --texture brick_wall_006 --x 1000000 -o out/brick
 ```
 
 This writes `out/photo_diff.png` (8-bit RGB), `out/photo_disp.png` (16-bit greyscale), `out/photo_nor.png` (OpenGL
@@ -34,7 +34,7 @@ normals) and, with `--lit`, `out/photo_lit.png` (the colour lit from four direct
 
 ## Checks
 
-`scripts/maps_check.py` scores a model on textures it never trained on:
+`scripts/measure/maps_check.py` scores a model on textures it never trained on:
 
 - **height VGG/floor:** VGG distance of the generated height to the real height, over the floor (two crops of the real
   height). Also for a baseline that uses the generated colour's brightness as height, the usual trick without a
@@ -94,7 +94,7 @@ Still wrong: denim. Both denims are held out and the training fabrics have smoot
 height is blotchy (height VGG/floor 86, worse than brightness-as-height) and its normals nearly flat. A sharp-weave
 fabric in training, or a fine-detail term that does not depend on the training set, is the fix.
 
-Size and speed (`scripts/spec_report.py`): the generator has 3.29 million parameters (13 MB, 6.6 MB in float16) and
+Size and speed (`scripts/measure/spec_report.py`): the generator has 3.29 million parameters (13 MB, 6.6 MB in float16) and
 the encoder 2.2 million plus the public VGG-19; the 135 training photos it replaces take 454 MB. A 1024 x 1024
 region with all three maps takes 0.53 s on an Apple M6 GPU and 1.8 s on its CPU. On the shared H100 it first took 3.8 s:
 profiling showed 70% of that was `build_input` interpolating the coarse noise lattices on the CPU, which another
@@ -150,10 +150,12 @@ fit helps.
 
 ## Open
 
-- Normals on unseen textures are still about half as steep as real ones, unless a normal map is given.
+- Normals on unseen textures typically lean 10 degrees where the real ones lean 16, unless a normal map is given.
 - The steepness estimate is off by a factor of about 2 for a single texture.
 - The colour-height relation is right on 29 of 47 clear cases for run K and 6 of 9 for run L, not all.
 - Fine relief on textures unlike any in training (denim).
 - Normals and the fine noise hash still run on the CPU (about 0.3 s of the H100's 1.3 s).
-- The Unreal export does not use height from this model yet. The web demo does (`scripts/export_web.py`,
-  `pages/assets/model_height/`), for twelve textures: the encoder does not run in the browser.
+- The Unreal plugin `InfiniteTexture` (`scripts/unreal/export_unreal_texture.py`) makes its normals from this model's
+  height and darkens the hollows, but does not raise the ground yet.
+- The web demo (`scripts/web/export_web.py`, `pages/assets/model_height/`) has height for twelve textures only: the
+  encoder does not run in the browser.

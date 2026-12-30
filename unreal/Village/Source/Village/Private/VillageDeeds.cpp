@@ -51,6 +51,7 @@ void AVillageController::DeedsTick(double Now)
 	// itself: it has neither gone badly nor been tried.
 	const bool bVillage = Village->PlaceKind == EVillagePlace::Village;
 	const auto Skip = [&](const FString& Why) { UE_LOG(LogVillage, Log, TEXT("[Deeds] %s %d: SKIPPED: %s"), Names[Deed], Round, *Why); ++Skipped; Next(); };
+	const auto Missing = [&](const TCHAR* What) { if (bVillage) { Say(TEXT("none found")); ++Bad; Next(); } else Skip(FString::Printf(TEXT("%s was found in this kind of place"), What)); };
 	const auto Stand = [&](FTransform At, bool bFly)
 	{
 		Move->StopMovementImmediately();
@@ -99,7 +100,7 @@ void AVillageController::DeedsTick(double Now)
 	case Bush:
 		if (Phase == 0)
 		{
-			if (!Village->FindPlant(Deed == Bush, Round * 7, Village->GetStart().GetLocation(), At)) { Say(TEXT("none found")); Next(); return; }
+			if (!Village->FindPlant(Deed == Bush, Round * 7, Village->GetStart().GetLocation(), At)) { Missing(Deed == Bush ? TEXT("no bush") : TEXT("no tree")); return; }
 			SetTool(EVillageTool::Axe);
 			Stand(At, true);
 			Was = Village->NumPieces();
@@ -172,8 +173,8 @@ void AVillageController::DeedsTick(double Now)
 		{
 			if (!Village->FindGrip(Deed == Door ? EVillageGrip::Open : EVillageGrip::PullOut, Round * 2, At))
 			{
-				if (bVillage) { Say(TEXT("none found")); Next(); }
-				else Skip(Deed == Door ? TEXT("no door to open was found in this kind of place") : TEXT("nothing to pull out of a wall was found in this kind of place"));
+				if (bVillage && Round) Skip(TEXT("no more of them in this village"));
+				else Missing(Deed == Door ? TEXT("no door to open") : TEXT("nothing to pull out of a wall"));
 				return;
 			}
 			Stand(At, true);
@@ -232,7 +233,7 @@ void AVillageController::DeedsTick(double Now)
 		SetTool(EVillageTool::Hands);
 		if (Phase == 0)
 		{
-			if (!Village->FindGrip(EVillageGrip::Open, 5 + Round, At)) { if (bVillage) Next(); else Skip(TEXT("no door to push open was found in this kind of place")); return; }
+			if (!Village->FindGrip(EVillageGrip::Open, 5 + Round, At)) { Skip(TEXT("no further door to push open was found")); return; }
 			Stand(At, true); Tour.Next = Now + 0.8;
 		}
 		else if (Phase == 1) { PushOrThrow(Eyes, Way); Tour.Next = Now + 0.2; }
@@ -292,7 +293,7 @@ void AVillageController::DeedsTick(double Now)
 		{
 			static const int32 What[] = { (int32)Kind::Wall, (int32)Kind::Wall, (int32)Kind::Garden, (int32)Kind::Roof, (int32)Kind::Wall };
 			static const int32 Fronts[] = { -1, PaintedPlanks, -1, -1, GreyPlaster };
-			if (!Village->FindPart(What[Round], Fronts[Round], 150.0, At) && !Village->FindPart((int32)Kind::Wall, -1, 150.0, At)) { Say(TEXT("none found")); Next(); return; }
+			if (!Village->FindPart(What[Round], Fronts[Round], 150.0, At) && !Village->FindPart((int32)Kind::Wall, -1, 150.0, At)) { Missing(TEXT("no wall")); return; }
 			SetTool(Round == 1 ? EVillageTool::Axe : EVillageTool::Pickaxe);
 			Stand(At, true);
 			Was = Village->NumPieces();
@@ -414,7 +415,7 @@ void AVillageController::DeedsTick(double Now)
 		{
 			if (!Village->FindShutter(FMath::Min(9, Village->NumBuildings() - 1), Round / 2, Round % 2 ? 1100.0 : 190.0, At))
 			{
-				if (bVillage) { Say(TEXT("none found")); Next(); } else Skip(TEXT("no open shutter was found in this kind of place"));
+				Skip(TEXT("this building has no more open shutters"));
 				return;
 			}
 			Stand(At, true);
@@ -431,7 +432,7 @@ void AVillageController::DeedsTick(double Now)
 		static int32 Number;
 		if (Phase == 0)
 		{
-			if (!Village->FindPart((int32)Kind::Garden, -1, 150.0, At) && !Village->FindPart((int32)Kind::Wall, -1, 150.0, At)) { Say(TEXT("none found")); Next(); return; }
+			if (!Village->FindPart((int32)Kind::Garden, -1, 150.0, At) && !Village->FindPart((int32)Kind::Wall, -1, 150.0, At)) { Missing(TEXT("no wall")); return; }
 			SetTool(EVillageTool::Pickaxe);
 			Stand(At, true);
 			Before = Keeper->TotalKg(); Taken = 0.0; Number = 0; Tour.Blow = 0;
@@ -885,7 +886,7 @@ void AVillageController::DeedsTick(double Now)
 			From[0] = Tour.Frames.Num(); From[1] = Tour.Busy.Num();
 			Was = Village->NumPieces();
 			const AVillageActor::FSite& Q = Site(Size);
-			if (Size == 3) { Rush->Level = 5; if (!Rush->CallBoulder(Eyes, Look.Vector())) Fail(TEXT("no boulder")); }
+			if (Size == 3) { if (Rush->Level < 3) Fail(FString::Printf(TEXT("level %d after the blasts"), Rush->Level)); Rush->Level = 5; if (!Rush->CallBoulder(Eyes, Look.Vector())) Fail(TEXT("no boulder")); }
 			else { const FVector In = (Q.Middle - Q.Door).GetSafeNormal2D(), P = Q.Door + In * 100.0 + FVector(-In.Y, In.X, 0) * 150.0 + FVector(0, 0, 70); Village->Blast(P, Radii[Size]); OnBoom(P, Radii[Size]); Rush->Flashes.Add({ P, 0.0, Radii[Size] / 120.0 }); }
 			Phase = 4; Tour.Blow = 0; Tour.Next = Now + (Size == 3 ? 1.5 : 0.15);
 			return;
@@ -903,9 +904,9 @@ void AVillageController::DeedsTick(double Now)
 			++Size; Phase = 2;
 			return;
 		}
-		if (Phase == 5)                                                  // its levels have come, and gifts with them
+		if (Phase == 5)                                                  // gifts have come with the levels
 		{
-			if (Rush->Level < 3 || !Rush->GetGifts().Num()) Fail(FString::Printf(TEXT("level %d, %d gifts"), Rush->Level, Rush->GetGifts().Num()));
+			if (!Rush->GetGifts().Num()) Fail(TEXT("no gifts"));
 			Shot(TEXT("deed_day_gifts"));
 			Rush->Crates = 2;
 			Phase = 6; Tour.Next = Now + 0.4;
@@ -1049,7 +1050,7 @@ void AVillageController::DeedsTick(double Now)
 		}
 		if (Rush->Level != Was0) { Was0 = Rush->Level; Say(FString::Printf(TEXT("level %d after %.0f s, %.0f kg"), Rush->Level, Now - Since, Rush->Broken())); }
 		if (Now - Since > 80.0 || Rush->Level >= 3 || !Sites.Num()) { Say(FString::Printf(TEXT("%.0f kg in %.0f s, %d blows"), Rush->Broken(), Now - Since, Tour.Blow)); Rush.Reset(); Next(); return; }
-		if (Tour.Blow % 12 == 0 && SwingAt >= 0.0 && Now >= SwingAt + SwingTook)
+		if (Tour.Blow % 12 == 0)
 		{
 			const AVillageActor::FSite& Q = Sites[At0++ % Sites.Num()];
 			const FVector Out = (Q.Door - Q.Middle).GetSafeNormal2D(), From = Q.Middle + Out * 170.0 + FVector(0, 0, 40);

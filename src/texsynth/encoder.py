@@ -12,7 +12,7 @@ Gatys et al.); a small trainable network maps that vector to the code.  VGG alre
 well, which is why a few hundred textures are enough to train the small network.
 
 The VGG weights are not stored in checkpoints (they are 80 MB and public): the encoder reloads them
-from torchvision, the same way training does (`python scripts/fetch_vgg.py`).
+from torchvision, the same way training does (`python scripts/train/fetch_vgg.py`).
 """
 import torch
 import torch.nn as nn

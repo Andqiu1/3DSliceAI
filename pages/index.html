@@ -4,129 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Infinite Texture Synthesis</title>
-<meta name="description" content="A class project. Neural networks make the textures of a game and predict where its walls crack when you hit them.">
-<meta property="og:title" content="Infinite Texture Synthesis">
-<meta property="og:description" content="A class project. Neural networks make the textures of a game and predict where its walls crack when you hit them.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%2317202a'/%3E%3Cpath d='M6 22l6-8 5 5 4-6 5 9z' fill='%23ffffff'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/tokens.css?v=20261229a">
-<link rel="stylesheet" href="assets/style.css?v=20261229a">
-<script>/* Old links: some sections are now on the Details page, and the two large demos on a page of their own. */
-if (/^#(idea|guarantees|demo|height|maps|status|plan|unreal|apps)$/.test(location.hash)) location.replace("details.html" + location.hash);
-if (/^#(universal|cut)$/.test(location.hash)) location.replace("demos.html" + location.hash);</script>
+<link rel="canonical" href="https://andqiu1.github.io/3DSliceAI/">
+<script>/* The front page is one folder up. Old links to it, with what they point at on the page, go on working.
+   A local preview of this folder alone has nothing above it: there the line below stays. */
+if (/\/pages\/(index\.html)?$/.test(location.pathname)) location.replace("../" + location.search + location.hash);</script>
+<noscript><meta http-equiv="refresh" content="0; url=../"></noscript>
 </head>
 <body>
-<a class="skip" href="#main">Skip to the text</a>
-
-<nav aria-label="Pages">
-  <div class="wrap">
-    <a href="index.html" aria-current="page">The project</a>
-    <a href="demos.html">Demos</a>
-    <a href="game.html">The game</a>
-    <a href="real.html">Real or game?</a>
-    <a href="details.html">Details</a>
-    <a href="https://github.com/Andqiu1/3DSliceAI">Source</a>
-  </div>
-</nav>
-
-<main id="main">
-
-<header class="pagehead" id="top">
-  <div class="wrap">
-    <h1>Infinite Texture Synthesis</h1>
-    <p class="byline">A class project by Andre Qiu and Ronchen Luo, started December 19, 2026</p>
-    <p>The walls and floors in a video game are covered with pictures of brick, wood or soil, which are called textures. A big game can have thousands of them, and they take up a lot of disk space. We trained neural networks on photos of these materials, so that a game can store one small network and have it make the pictures. Our largest one makes 135 materials and is a 6.6&nbsp;MB file.</p>
-    <p>The other half of the project is breaking things. Simulating how a brick wall cracks under one hit of a hammer takes about 12 seconds on our laptop, which is far too slow for a game. We trained another network on thousands of those simulations, and it predicts the cracks in about 0.04 seconds. Both halves are in <a href="game.html">a small game</a> we made.</p>
-    <p>Here is a photo of marble, and the marble our network makes after training on it.<span data-js="pair" hidden> Drag either picture, or use the buttons:</span></p>
-    <figure class="fig side" id="pair">
-      <div><div class="view photo"><img src="assets/made/marble_photo.jpg?v=20261229a" width="1024" height="1024" alt="Photo of gray marble with long thin cracks and rust-colored streaks"></div><span class="lab">Photo</span></div>
-      <div><div class="view made"><img src="assets/made/marble.jpg?v=20261229a" width="1280" height="512" alt="Marble made by the network: gray plates with short cracks around them"></div><span class="lab">Made by the network</span></div>
-    </figure>
-    <p>The photo is 1,024 pixels wide, so if you drag further than that you get the same photo again. The network keeps making new marble however far you go. It starts from random-looking numbers that are computed from each spot's position. That's why it never reaches an edge, and why you find the same marble when you drag back.</p>
-    <p>It is bad at anything long, because the color of each pixel depends on an area only 96 pixels wide. The <span data-pair="pine">pine</span> has grain and knots but no whole planks, and in the <span data-pair="osb">strand board</span> the strands run into each other.</p>
-  </div>
-</header>
-
-<section id="textures">
-  <div class="wrap">
-    <h2>Textures</h2>
-    <p>We started with soil. We trained the first version by comparing small patches of its output with patches of the photo, and by 3:30 on the first afternoon it had the colors right and not much else:</p>
-    <figure class="fig row close">
-      <div><img src="assets/made/soil_photo_part.jpg?v=20261229a" width="512" height="512" alt="Photo of brown soil with small stones, clods and bits of straw" loading="lazy"><span class="lab">Photo</span></div>
-      <div><img src="assets/made/soil_first.jpg?v=20261229a" width="512" height="512" alt="Blurred brown spots without stones" loading="lazy"><span class="lab">Dec. 19, 3:30&nbsp;pm</span></div>
-      <div><img src="assets/made/soil_now.jpg?v=20261229a" width="512" height="512" alt="Brown soil with clods and small stones, made by the present network" loading="lazy"><span class="lab">Now</span></div>
-    </figure>
-    <p>Half an hour later we switched to a method from <a href="https://arxiv.org/abs/2006.07229">a 2021 paper by Heitz and others</a>. It runs our picture and the photo through VGG-19, a large public network trained to recognize objects in photos, and trains our network until VGG-19 responds to both in the same way.</p>
-    <p>By that evening one network could make seven materials, but its pictures had a fine weave in them that repeated every 4 pixels and showed most on the pine. It took another round of training to get rid of it.</p>
-    <p>To cover a wall, a game repeats the same photo over and over. The edges are made to line up, so up close you don't notice where one copy ends.<span data-js="far" hidden> Move the slider to get closer:</span></p>
-    <figure class="fig side" id="far">
-      <div><div class="view fill"><img src="assets/made/far_tiled.jpg?v=20261229a" width="1088" height="816" alt="The photo of marble repeated many times. The same rust-colored patch comes back in every copy, in rows." loading="lazy"></div><span class="lab">Photo, repeated</span></div>
-      <div><div class="view fill"><img src="assets/made/far_wide.jpg?v=20261229a" width="1088" height="816" alt="A large piece of marble made by the network, evenly covered with small plates and cracks" loading="lazy"></div><span class="lab">Made by the network</span></div>
-    </figure>
-    <p>From <span data-far="6">six times the distance</span> you can see the same rust-colored patch in the photo again and again, in straight rows. The network's marble has no rows, but it looks the same everywhere, because the long rust-colored streaks are gone and so are the smooth areas between the cracks.</p>
-  </div>
-</section>
-
-<section id="materials">
-  <div class="wrap">
-    <h2>135 materials</h2>
-    <p>That network only makes color. To light a surface correctly a game also needs its height at every point, so we trained a second network that makes both. It learned 135 materials in 2.6 hours on a rented graphics card. Here is one sample of each, straight from the network.<span data-js="all" hidden> Click one to see it larger:</span></p>
-    <figure class="fig all" id="all">
-      <div class="sheet"><img src="assets/made/all.jpg?v=20261229a" width="1440" height="864" alt="135 small squares of material in nine rows: asphalt, bricks, planks, gravel, leather, metal, rock, roof tiles, soil and others" loading="lazy"></div>
-      <div class="large"><img src="assets/made/all/factory_brick.jpg?v=20261229a" width="384" height="384" alt="Factory brick, made by the network" loading="lazy"><span class="lab">Factory brick</span></div>
-    </figure>
-    <p>The photos and height maps it learned from are more than 450&nbsp;MB as PNG files, and the network is 6.6&nbsp;MB. <span data-all="gravel_floor">Gravel</span> and <span data-all="factory_brick">factory brick</span> came out well. The <span data-all="diagonal_parquet">diagonal parquet</span> lost its boards, and the stones of the <span data-all="cobblestone_floor_01">cobblestone floor</span> run into each other. Early versions often got the height upside down, with bricks sitting lower than the mortar around them. That still happens when we give the network a photo of a new material.</p>
-    <p>Our game has its own networks, one for villages and one for office parks, 4&nbsp;MB each. At first the village one made all 22 materials of a village. It got the rows of a wall right but not every single brick and stone, so we went back to photos for brick, stone and slate, which is ten of the 22. Those photos take 28&nbsp;MB in the game. The first time you open a village, the game makes the rest, and then it keeps all the finished textures of that village on your disk, about 60&nbsp;MB. So the game itself doesn't save any disk space.</p>
-    <p>The network with seven materials and the one with 135 are both on the <a href="demos.html#universal">demos page</a>, where you can also look at the height. In <a href="real.html">Real or game?</a> you see two pictures and pick out the photo.</p>
-  </div>
-</section>
-
-<section id="breaking">
-  <div class="wrap">
-    <h2>Breaking</h2>
-    <p>In most games, walls that can break are cut into pieces ahead of time, and hitting one just makes the pieces fall. We wanted ours to break where you hit it. This wall has been hit once, at the red circle.<span data-js="wall" hidden> Click anywhere on it to hit it again:</span></p>
-    <figure class="fig" id="wall"><img src="assets/wall/wall_first.jpg?v=20261229a" width="1440" height="886" alt="A brick wall with a hole in the middle where it was hit. Around the hole single bricks are missing in steps along the mortar, and a heap of bricks lies on the ground in front of it." loading="lazy"></figure>
-    <p>We split the wall around the hit into squares of 4&nbsp;cm. For each border between two squares, the network gets the strength of the wall and the force of the hammer there, and predicts whether that border cracks. Mortar is only about a fifth as strong as brick, so the cracks mostly follow the mortar. A small rule of ours then takes most loose bricks out whole and snaps a few. <span data-js="wall" hidden>Switch to <span data-wall="cut">pre-cut pieces</span> and you can see the outlines before you click. You get the same piece no matter where on it you hit. The falling bricks here are a simple animation. In the game, the physics of Unreal Engine moves them. The network also takes longer here, about a second, because this page runs it in plain JavaScript.</span></p>
-    <p>To get training data we wrote a simulation that treats a wall as a sheet of points 2&nbsp;cm apart, connected by small beams that snap when they are strained too far. We've compared the results with photos of real cracks, but not with measurements of a real wall.</p>
-    <p>Before the walls we worked on blocks of stone, where a network also has to predict the shape of the broken surface. It learned from a slow calculation that searches for the surface that takes the least energy to break. One version found surfaces that took 20 percent less energy than the calculated ones, but its stone looked like sandpaper. Our energy formula couldn't see zigzags one pixel wide, so the network had filled the surface with them. We changed the formula and trained again. Here is the same broken piece of marble from the calculation and from the current network.<span data-js="faces" hidden> Switch between them to see where they differ:</span></p>
-    <figure class="fig row two" id="faces">
-      <div><img src="assets/talk/break_solver.jpg" width="384" height="384" alt="A broken face of marble with sharp steps along dark cracks" loading="lazy"><span class="lab">Calculated</span></div>
-      <div><img src="assets/talk/break_net.jpg" width="384" height="384" alt="The same face from the network, with the same large steps and more small dents between them" loading="lazy"><span class="lab">From the network</span></div>
-    </figure>
-    <p>The network's version is a little rougher. For a surface of 256 by 256 pixels the calculation takes 3.2 seconds and the network 0.19, both on a graphics card for data centers. When we compared our stone with <a href="https://doi.org/10.14279/depositonce-9592.3">scans of six broken rocks</a> by Kristofer Marsch of TU Berlin, ours was about three times too steep, so we now use only a third of the height. You can <a href="demos.html#cut">break a block</a> of marble, dark rock or pine on the demos page.</p>
-  </div>
-</section>
-
-<section id="game">
-  <div class="wrap">
-    <h2>The game</h2>
-    <p>In <a href="game.html">Abandoned Village</a> you walk around an empty village or office park and can break almost anything in it with a hammer, a pickaxe or an axe. On our laptop, which has no separate graphics card, it ran at 49 frames per second at 1280 x 720 while walls were breaking. You can download it for Windows, and there is an older version for the Mac.</p>
-    <figure class="fig"><a href="game.html"><img src="assets/game/village.jpg" width="1280" height="720" alt="A square in the village: plastered and stone houses with tiled roofs, a well on the cobbles, and the player's hammer at the right" loading="lazy"></a></figure>
-  </div>
-</section>
-
-<section id="about">
-  <div class="wrap">
-    <h2>Code and sources</h2>
-    <ul>
-      <li><a href="https://github.com/Andqiu1/3DSliceAI">Code on GitHub</a>, <a href="https://github.com/Andqiu1/3DSliceAI/blob/main/roadmap.md">our original plan</a>, and <a href="details.html">measurements and tests</a></li>
-      <li><a href="architecture.html">Diagrams of the texture network</a>, layer by layer</li>
-      <li><a href="presentation.html">Slides</a> from our class presentation, and <a href="quiz.html">a quiz</a> with seven pairs of textures</li>
-      <li>Photos (CC0): <a href="https://polyhaven.com">Poly Haven</a>, for the walls in the game and at least 128 of the 135 materials</li>
-      <li>Rock scans: Kristofer Marsch, TU Berlin (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)</li>
-    </ul>
-  </div>
-</section>
-
-</main>
-
-<footer>
-  <div class="wrap">
-    <p>Last updated December 29, 2026.</p>
-  </div>
-</footer>
-
-<script src="assets/universal.js?v=20261223"></script>
-<script src="assets/figures.js?v=20261229a"></script>
-<script src="assets/wall.js?v=20261229a"></script>
+<p>This page is now at <a href="../">andqiu1.github.io/3DSliceAI</a>.</p>
 </body>
 </html>

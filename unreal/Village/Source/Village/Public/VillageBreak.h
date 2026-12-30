@@ -159,7 +159,7 @@ namespace village
 		/** Upright boxes over its solid cells, for collision. */
 		void boxes(std::vector<BoxShape>& out, int most) const;
 		/** Splits a set of cells into about n parts along weak borders.  label: -1 outside the set. */
-		void partition(std::vector<int>& label, int n, Random& r, bool quick = false) const;
+		int partition(std::vector<int>& label, int n, Random& r, bool quick = false) const;
 		V2 middle() const;                               // of its solid cells
 		double volume() const { return solids * Cell * Cell * panel->thick; }   // cubic cm
 	private:

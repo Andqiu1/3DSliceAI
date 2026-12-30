@@ -59,7 +59,7 @@ public:
 	/** How tall the block stands, in Unreal units (centimetres): when play starts UnitsPerVoxel is set to give it.
 	 * A person on foot is 175 tall.  0 keeps UnitsPerVoxel as it is. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0")) double BlockHeight = 180.0;
-	/** Size of a marching-cubes cell in voxels: 1 follows every height of a break, 2 is four times quicker. */
+	/** Size of a cell of the grid a piece is meshed on, in voxels: 1 follows every height of a break, 2 is four times quicker. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Slice", meta = (ClampMin = "0.5")) double MeshCellVoxels = 2.0;
 	/** The same for a statue.  It fills about a tenth of the block and its shape is what is looked at, so its
 	 * cells are finer; the whole statue then takes about as long to mesh as the whole block. */
@@ -109,11 +109,12 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "Slice") FSliceStatusEvent OnStatus;
 
-	/** Use a tool where a ray in the world meets the block.  False when the ray misses or the sim is busy. */
+	/** Use a tool where a ray in the world meets the block.  False when the ray misses.  While the last blow is still being worked
+	 *  out it returns true and keeps the tool until that is in; only the latest is kept. */
 	UFUNCTION(BlueprintCallable, Category = "Slice") bool UseTool(ESliceDemoTool Tool, FVector Origin, FVector Direction);
 	/**
 	 * Start from a statue in place of the whole block: the same stone, cut to the shape in the data folder's
-	 * statue/statue.shape (scripts/make_statue_shape.py makes it from a mesh).  It is cut, struck and scored as
+	 * statue/statue.shape (scripts/art/make_statue_shape.py makes it from a mesh).  It is cut, struck and scored as
 	 * the block is.  Starts again from the whole stone.  False when there is no such shape, or while a tool is
 	 * still being worked out.
 	 */
@@ -236,7 +237,7 @@ private:
 	double PickMs = 0.0, PlaceMs = 0.0, TickMs = 0.0;
 	int32 Frames = 0, Picks = 0;
 	bool bRefining = false;   // the meshes being made are those of a refined break
-	double RefineSeconds = 0.0;
+	double ShownAt = 0.0;                                    // when the quick break was shown; the full one follows
 	FString LastResult;       // what the last tool did, said again when its full break is in
 	struct FQueuedTool { ESliceDemoTool Tool = ESliceDemoTool::Hammer; FVector Origin, Direction; double Power = 1.5; };
 	TOptional<FQueuedTool> Queued;   // a click that came while the last one was still being worked out

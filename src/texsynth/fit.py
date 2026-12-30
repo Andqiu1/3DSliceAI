@@ -16,10 +16,10 @@ from .loss import (VGGSlicedLoss, autocorr_loss, color_height_loss, color_stats_
 from .noise import build_input
 from .region import stage_inputs
 
-ALIGN = 8        # as in scripts/train.py: a random 0-7 px offset, so VGG's pooling grid is not locked to the lattice
+ALIGN = 8        # as in scripts/train/train.py: a random 0-7 px offset, so VGG's pooling grid is not locked to the lattice
 
 
-def _noise_batch(model, seed, bs, patch, rng, device, lattice_params):
+def _noise_batch(model, seed, bs, patch, rng, device, lattice_params, flow_params=None):
     """Input windows (and per-stage inputs) for `bs` output patches at random far-apart positions aligned to the
     stride.  Returns (z, crop, stages)."""
     ax0, ax1 = model.in_range(0, patch)
@@ -30,16 +30,17 @@ def _noise_batch(model, seed, bs, patch, rng, device, lattice_params):
         y0 = rng.randint(-2**38, 2**38) + ax0
         zs.append(build_input(model.cfg.noise_ch, model.cfg.coarse, seed, x0, y0, ax1 - ax0, ax1 - ax0,
                               lattice=model.cfg.lattice, device=device, plattice=lattice_params,
-                              cells=model.cfg.cells, stride=model.stride))
+                              cells=model.cfg.cells, stride=model.stride, flow=flow_params,
+                              flow_dir=model.cfg.flow_dir, flow_ch=model.cfg.flow))
         if model.inject:
-            st.append(stage_inputs(model, seed, x0, y0, x0 + ax1 - ax0, y0 + ax1 - ax0, lattice_params))
+            st.append(stage_inputs(model, seed, x0, y0, x0 + ax1 - ax0, y0 + ax1 - ax0, lattice_params, flow=flow_params))
     stages = [torch.stack(level).to(device) for level in zip(*st)] if st else None
     return torch.stack(zs).to(device), -ox0, stages
 
 
 def fit_code(model, seed, code0, rgb, height=None, lattice_params=None, steps=200, batch=4, patch=256, lr=0.03,
              device="cpu", w_ac=2.0, ac_lag=120, w_height=1.0, w_hcorr=1.0, w_slope=0.5, w_spec=0.02, vgg=None,
-             rng_seed=7, log_every=0):
+             rng_seed=7, log_every=0, flow_params=None):
     """The code (1, D) after `steps` of Adam on the code alone.  `rgb` (H, W, 3) uint8 is the texture's photo,
     `height` (H, W) float in [0, 1] its height stretched as in training (`maps.exemplar_height`), or None to fit
     colour only.  Losses and weights are those of train_universal.py.  The same arguments give the same code:
@@ -61,7 +62,7 @@ def fit_code(model, seed, code0, rgb, height=None, lattice_params=None, steps=20
     n_out = patch - ALIGN
     H, W = ex.shape[1:]
     for step in range(1, steps + 1):
-        z, c, st = _noise_batch(model, seed, batch, patch, r, device, lattice_params)
+        z, c, st = _noise_batch(model, seed, batch, patch, r, device, lattice_params, flow_params)
         gen = model(z, code.repeat(batch, 1), stages=st)[..., c:c + patch, c:c + patch]   # not expand: MPS's linear fails on it
         oy, ox = r.randrange(ALIGN), r.randrange(ALIGN)
         gen = gen[..., oy:oy + n_out, ox:ox + n_out]

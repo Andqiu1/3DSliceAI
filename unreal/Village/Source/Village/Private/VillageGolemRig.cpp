@@ -403,7 +403,6 @@ namespace village
 			const double yaw = around(f.yaw - in.yaw);
 			V3 n = r.into(f.n); n = V3{ within(n.x, -0.5, 0.5), within(n.y, -0.5, 0.5), std::max(n.z, 0.6) }.unit();
 			Basis flat; flat.z = n; flat.x = V3{ std::cos(yaw), std::sin(yaw), 0 }; flat.x = (flat.x - n * flat.x.dot(n)).unit(); flat.y = flat.z.cross(flat.x);
-			const Basis t = flat.of(Basis::turned(0, toe[i]));
 			feetAt[i] = at; flats[i] = flat;
 			const auto put = [&]
 			{

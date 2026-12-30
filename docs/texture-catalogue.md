@@ -1,10 +1,10 @@
 # Texture catalogue and the demo training plan
 
 Updated 2026-12-22. Every texture we have: 192 from Poly Haven in `assets/polyhaven/` (CC0; 48 added today) plus the 8
-originals in `assets/`. Each one's kind and surface were set by eye on the sorting page, one at a time, with its height
-map beside it; they are in [`assets/texture_labels.json`](../assets/texture_labels.json) (kind, surface, role in run D),
+originals in `assets/materials/`. Each one's kind and surface were set by eye on the sorting page, one at a time, with its height
+map beside it; they are in [`assets/labels/texture_labels.json`](../assets/labels/texture_labels.json) (kind, surface, role in run D),
 which the run reads. The lattice and direction columns are what `pitch.lattice_params` and `flow.measure_flow` measure.
-Kinds as in [universal-architecture.md](universal-architecture.md):
+Kinds:
 
 - **Regular:** a lattice that repeats exactly (bricks, tiles, weave, corrugation, herringbone, panels).
 - **Semi-regular:** rows or cells whose sizes vary (cobbles, stone walls, flagstones, cracked mud, crack networks).
@@ -21,8 +21,8 @@ the change that stopped the generator drawing pine as bumpy.
 
 | Kind | All | Smooth | Rough | Train | Held out | Left out |
 |---|---|---|---|---|---|---|
-| Regular | 66 | 49 | 17 | 59 | 7 | 0 |
-| Semi-regular | 43 | 10 | 33 | 40 | 3 | 0 |
+| Regular | 63 | 48 | 15 | 56 | 7 | 0 |
+| Semi-regular | 46 | 11 | 35 | 43 | 3 | 0 |
 | Irregular | 79 | 10 | 69 | 74 | 5 | 0 |
 | Special | 12 | 5 | 7 | 0 | 2 | 10 |
 | **All** | **200** | **74** | **126** | **173** | **17** | **10** |
@@ -45,8 +45,8 @@ The 17 held out are run U's 16 (so the pitch check compares directly with run L'
 
 | Kind | Before today | Now | Wanted | Still missing |
 |---|---|---|---|---|
-| Regular | 40 | 66 | about 55 | hexagons, chevron, diamond, Flemish bond. Herringbone (5), basketweave (4 with the bricks), knit and fine weave (5) are now in, but today's lattice is axis-aligned, so diagonal layouts get no lattice input. |
-| Semi-regular | 28 | 43 | about 40 | crazy paving is still only 1 |
+| Regular | 40 | 63 | about 55 | hexagons, chevron, diamond, Flemish bond. Herringbone (5), basketweave (4 with the bricks), knit and fine weave (5) are now in, and their layouts are set by hand in [`assets/labels/lattice_layouts.json`](../assets/labels/lattice_layouts.json). |
+| Semi-regular | 28 | 46 | about 40 | crazy paving is still only 1 |
 | Irregular | 72 | 79 | about 75 | connected cracks and veins: 3 irregular ones added (`marble_cliff_01`, `marble_rock_02`, `cracked_concrete`) to the 5 there were; the cracked mud and cracked paint added today are semi-regular, and the polished marble is a tile (regular) |
 | Special | 12 | 12 | none | |
 
@@ -71,7 +71,7 @@ The 17 held out are run U's 16 (so the pitch check compares directly with run L'
 
 ## Every texture
 
-### Regular: 66
+### Regular: 63
 
 | Texture | Layout | Surface | Detected lattice (px) | Direction | Role in the demo run | Note |
 |---|---|---|---|---|---|---|
@@ -81,7 +81,6 @@ The 17 held out are run U's 16 (so the pitch check compares directly with run L'
 | patterned_paving | basketweave pavers | smooth | 51 x 51 (both) | 90° ×1.4 | train |  |
 | japanese_wooden_wall | boards + battens | smooth | 256 x 93 (both) | 0° ×6.0 | train | dark boards, a few long battens; was leave out |
 | pavement_06 | brick pavers | smooth | 57 x 114 (both) | 0° ×2.3 | held out |  |
-| brick_wall_006 | brick, running bond | rough | 48 x 26 (both) bond | 178° ×2.2 | train | small bricks |
 | brick_wall_04 | brick, running bond | rough | 198 (x) | 0° ×1.6 | train | dark knapped faces |
 | brick_wall_11 | brick, running bond | rough | 68 x 21 (both) bond | 0° ×6.0 | train | small, low contrast |
 | brick_wall_12 | brick, running bond | rough | 126 x 47 (both) bond | 0° ×1.7 | train |  |
@@ -127,10 +126,8 @@ The 17 held out are run U's 16 (so the pitch check compares directly with run L'
 | grey_cartago_01 | polished stone tiles | smooth | 102 (x) | none | train | new |
 | ribbed_corduroy | ribs | smooth | none | 90° ×6.0 | train | new |
 | grey_roof_tiles | roof tiles | rough | 64 x 103 (both) | 7° ×1.7 | held out | mossy |
-| red_slate_roof_tiles_01 | roof tiles | smooth | 83 x 43 (both) bond | 0° ×6.0 | train | mossy |
 | roof_09 | roof tiles | smooth | 283 x 169 (both) | 12° ×1.4 | train | large curved tiles |
 | roof_3 | roof tiles | rough | 60 x 93 (both) | none | train |  |
-| roof_slates_03 | slates | rough | 55 x 35 (both) bond | 180° ×6.0 | train | new |
 | rusted_shutter | slats | smooth | 195 x 45 (both) | 180° ×2.7 | train | fine horizontal period |
 | rounded_square_tiled_wall | small rounded tiles | smooth | 26 x 26 (both) bond | none | train | new |
 | terrazzo_tiles | speckle | smooth | none | none | held out |  |
@@ -142,7 +139,7 @@ The 17 held out are run U's 16 (so the pitch check compares directly with run L'
 | mixed_stone_tiles | square tiles | rough | none | none | train | faint joints, detector misses it |
 | metal_grate_rusty | tread plate | smooth | 146 x 170 (both) | none | train | new |
 
-### Semi-regular: 43
+### Semi-regular: 46
 
 | Texture | Layout | Surface | Detected lattice (px) | Direction | Role in the demo run | Note |
 |---|---|---|---|---|---|---|
@@ -189,6 +186,9 @@ The 17 held out are run U's 16 (so the pitch check compares directly with run L'
 | decrepit_wallpaper | vertical strips | rough | 150 (y) | 90° ×5.5 | train | paper strips and streaks |
 | coated_pine | wood grain, knots | rough | none | 0° ×6.0 | train | new |
 | lacquered_cherry_wood | wood grain, lacquered | smooth | none | 0° ×6.0 | train | new |
+| brick_wall_006 | brick, running bond | rough | 48 x 26 (both) bond | 178° ×2.2 | train | small bricks |
+| red_slate_roof_tiles_01 | roof tiles | smooth | 83 x 43 (both) bond | 0° ×6.0 | train | mossy |
+| roof_slates_03 | slates | rough | 55 x 35 (both) bond | 180° ×6.0 | train | new |
 
 ### Irregular: 79
 

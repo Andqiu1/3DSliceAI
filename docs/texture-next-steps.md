@@ -9,7 +9,7 @@ it come first.
 ## What we saw
 
 Each image is the same region, 2048 x 1024 at (1,000,000, 250,000), made on the laptop's CPU. The picture is
-[runL-vs-patches.jpg](runL-vs-patches.jpg): the photo, then run L, then patches.
+[runL-vs-patches.jpg](images/runL-vs-patches.jpg): the photo, then run L, then patches.
 
 | Texture | Run L | Patches |
 |---|---|---|
@@ -87,7 +87,7 @@ has the engine's checker floor.
   - Each tile needs colour, 16-bit height and normals.
   - Write them to `SliceData/ground/<material>/tile_<i>_<j>_{diff,disp,nor}.png`, plus a `ground.json` with the tile
     size in pixels and the height's range.
-  - `scripts/export_unreal.py --ground` already writes colour from the older shared model, and can be extended.
+  - `scripts/unreal/export_unreal.py --ground` already writes colour from the older shared model, and can be extended.
 - **Unreal side (not the texture side's job):** put the tiles on a plane under the block. Use displacement where
   this laptop's Iris Xe graphics can run it, and the normal-map fallback where it cannot. Then check the tile borders
   in the engine.
@@ -97,7 +97,7 @@ has the engine's checker floor.
 The spec asks for one table against a tiled photo, with the same measurements for each method.
 
 - **Rows:** run L, patches (with the clean-up network if step 3 lands) and the tiled photo.
-- **Measurements:** fidelity, repetition, size and the time for a 1024 x 1024 region. Use `scripts/spec_report.py`
+- **Measurements:** fidelity, repetition, size and the time for a 1024 x 1024 region. Use `scripts/measure/spec_report.py`
   on one fixed set of textures. It takes only a checkpoint now; let it take `patches` the way `pitch_check.py` and
   `contact_sheets.py` do.
 - Put the table in the README, and be plain about size:
@@ -107,9 +107,8 @@ The spec asks for one table against a tiled photo, with the same measurements fo
 
 ## Repo housekeeping
 
-- **`torchvision`:** it is now needed by `test_normal_guide.py` (through `VGGSlicedLoss`), and its first run downloads
-  the 548 MB VGG-19 weights. Either skip that test when it is missing (`pytest.importorskip("torchvision")`) or add
-  `torchvision` to the dependencies in `CLAUDE.md` and the README. Install the CPU build that matches the installed
+- **`torchvision`:** done: it is in the dependencies, and `test_normal_guide.py`, which needs it (through
+  `VGGSlicedLoss`) and downloads the 548 MB VGG-19 weights on its first run, is skipped without it. Install the CPU build that matches the installed
   `torch`, for example `torchvision==0.28.0+cpu` for `torch` 2.13.
 - **`.gitignore`:** done. `runs/`, `outputs/`, `__pycache__/` and `.claude/`
   show up as untracked on every machine.

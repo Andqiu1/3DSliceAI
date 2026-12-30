@@ -10,7 +10,7 @@ Roadmap: [../roadmap.md](../../roadmap.md). Code is in `src/texsynth/`:
 | `loss.py` | Sliced Wasserstein loss on VGG-19 features (main) plus whitened pixel patches (colour) |
 | `data.py` | (partner) exemplar loading and random crops |
 
-Scripts: `scripts/train.py` (one texture, diffuse), `scripts/render.py` (any region from a checkpoint).
+Scripts: `scripts/train/train.py` (one texture, diffuse), `scripts/render/render.py` (any region from a checkpoint).
 Tests: `tests/test_seam.py` (seam, determinism, position-independent cost, locality, no normalization),
 `tests/test_noise.py`.
 
@@ -26,11 +26,11 @@ Left: exemplar. Middle: VGG loss with coarse noise, 5000 steps. Right: same, 100
 
 Known limits: long structures (pine planks, rock cracks) still do not appear, since the receptive field is
 about 88 px even with the 16 px and 64 px coarse noise lattices; diffuse only (displacement and normals are Day 2).
-Training needs the VGG-19 weights: `python scripts/fetch_vgg.py` once (575 MB, cached outside the repo).
+Training needs the VGG-19 weights: `python scripts/train/fetch_vgg.py` once (575 MB, cached outside the repo).
 
 ```bash
-python scripts/fetch_vgg.py                              # once, training only
-python scripts/train.py --texture soil                   # 10000 steps, ~50 min on an M-series GPU; --threads 2 caps CPU
-python scripts/render.py runs/soil/model.pt --x 1000000 --y -2000 -o region.png
+python scripts/train/fetch_vgg.py                              # once, training only
+python scripts/train/train.py --texture soil                   # 10000 steps, ~50 min on an M-series GPU; --threads 2 caps CPU
+python scripts/render/render.py runs/soil/model.pt --x 1000000 --y -2000 -o region.png
 python -m pytest
 ```

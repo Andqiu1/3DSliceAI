@@ -10,16 +10,17 @@
  *
  * What only makes sense with the script (a line that says "drag") carries data-js and is hidden until its figure works.
  * A word of the text with data-pair, data-far or data-all becomes a button that puts the figure into the state it names.
- * scripts/make_figures_web.py writes the pictures. */
+ * scripts/web/make_figures_web.py writes the pictures. */
 (function () {
   "use strict";
-  const V = "?v=20261229a", MADE = "assets/made/";
+  const HERE = document.currentScript.src.replace(/[^/]*$/, "");       // the folder of this script: the first page lies outside pages/, the details page in it
+  const V = "?v=20261229a", MADE = HERE + "made/";
   const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const button = (text, on, label) => { const b = make("button", "", text); b.type = "button"; b.onclick = on; if (label) b.setAttribute("aria-label", label); return b; };
   const group = (label, ...list) => { const g = make("div", "seg"); g.setAttribute("role", "group"); g.setAttribute("aria-label", label); g.append(...list); return g; };
   const picture = (src) => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error(src)); im.src = src + V; });
   const works = (box) => document.querySelectorAll(`[data-js="${box.id}"]`).forEach((e) => { e.hidden = false; });
-  const words = (kind, act) => document.querySelectorAll(`span[data-${kind}]`).forEach((e) => { const b = make("button", "say"); b.type = "button"; b.append(...e.childNodes); b.onclick = () => act(e.dataset[kind]); e.replaceWith(b); });
+  const words = (kind, act, box) => document.querySelectorAll(`span[data-${kind}]`).forEach((e) => { const b = make("button", "say"); b.type = "button"; b.append(...e.childNodes); b.onclick = () => { act(e.dataset[kind]); const r = box.getBoundingClientRect(); if (r.bottom < 90 || r.top > innerHeight - 90) box.scrollIntoView(); }; e.replaceWith(b); });     // on a phone the figure may have left the screen
   const near = (id, start, box = document.getElementById(id)) => {
     if (!box) return;
     const seen = new IntersectionObserver((e) => { if (!e.some((x) => x.isIntersecting)) return; seen.disconnect(); Promise.resolve(start(box)).catch((err) => console.warn(id + ":", err.message)); }, { rootMargin: "500px" });
@@ -33,19 +34,19 @@
     const X0 = 1000000, READY = { x: X0 - 128, y: -64, w: 1280, h: 512 };                  // the piece that is there as a picture
     const frames = [box.querySelector(".photo"), box.querySelector(".made")], both = [make("canvas"), make("canvas")], [one, canvas] = both, p = one.getContext("2d"), g = canvas.getContext("2d");
     const where = make("span"), copy = make("output"), say = make("span"), read = (name) => Promise.all([picture(MADE + name + "_photo.jpg"), picture(MADE + name + ".jpg")]);
-    let now = "marble", [photo, base] = await read(now), model = null, asked = null, off = false, tiles = new Map(), queue = [], busy = false, x = X0, y = 0, w = 0, h = 0;
+    let now = "marble", [photo, base] = await read(now), model = null, asked = null, off = false, wanted = now, tiles = new Map(), queue = [], busy = false, x = X0, y = 0, w = 0, h = 0;
 
     canvas.tabIndex = 0;
     canvas.setAttribute("aria-label", "Surface made by the network. Drag it, or move it with the arrow keys.");
-    one.setAttribute("aria-label", "The photo, repeated. It moves with the other picture.");
+    one.setAttribute("role", "img"); one.setAttribute("aria-label", "The photo, repeated. It moves with the other picture.");
     function draw() {
       const s = canvas.width / w, n = photo.width, u = (((x - X0) % n) + n) % n, v = ((y % n) + n) % n;
-      p.setTransform(s, 0, 0, s, 0, 0);
-      for (let j = -v; j < h; j += n) for (let i = -u; i < w; i += n) p.drawImage(photo, i, j);
-      g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, w, h);
-      g.drawImage(base, READY.x - x, READY.y - y);
-      for (const [k, c] of tiles) { const [i, j] = k.split(",").map(Number), a = i * T - x, b = j * T - y; if (a > -T && b > -T && a < w && b < h) g.drawImage(c, a, b); }
-      const far = Math.round(Math.hypot(x - X0, y)), nth = Math.abs(Math.round((x - X0) / n)) + Math.abs(Math.round(y / n));
+      // On whole pixels of the screen: a square that ends inside one would leave a faint line, which looks like a seam.
+      const put = (to, im, a, b) => { const l = Math.round(a * s), t = Math.round(b * s); to.drawImage(im, l, t, Math.round((a + im.width) * s) - l, Math.round((b + im.height) * s) - t); };
+      for (let j = -v; j < h; j += n) for (let i = -u; i < w; i += n) put(p, photo, i, j);
+      g.clearRect(0, 0, canvas.width, canvas.height); put(g, base, READY.x - x, READY.y - y);
+      for (const [k, c] of tiles) { const [i, j] = k.split(",").map(Number), a = i * T - x, b = j * T - y; if (a > -T && b > -T && a < w && b < h) put(g, c, a, b); }
+      const far = Math.round(Math.hypot(x - X0, y)), nth = Math.abs(Math.floor((x - X0 + w / 2) / n)) + Math.abs(Math.floor((y + h / 2) / n));   // the copy in the middle
       where.textContent = far ? far.toLocaleString("en-US") + (far === 1 ? " pixel" : " pixels") + " from the start" : ""; copy.textContent = nth ? ", copy " + (nth + 1) : "";
     }
     const inPicture = (i, j) => i * T >= READY.x && j * T >= READY.y && (i + 1) * T <= READY.x + READY.w && (j + 1) * T <= READY.y + READY.h;
@@ -71,18 +72,25 @@
         next();
       });
     }
-    function stop(e) { model = null; off = true; queue = []; say.textContent = "The network does not run in this browser (" + e.message + "), so the surface ends here."; }
+    const hold = () => { x = Math.max(READY.x, Math.min(READY.x + READY.w - w, x)); y = Math.max(READY.y, Math.min(READY.y + READY.h - h, y)); };
+    function stop(e) { model = null; off = true; queue = []; hold(); draw(); say.textContent = "The network does not run in this browser (" + e.message + "), so the surface ends here."; }
     function network() {
-      if (!asked && !off) asked = UniversalModel.load("assets/model/").then(async (m) => { await m.compile(); model = m; m.setCode(m.names.indexOf(now)); want(); }).catch(stop);
+      if (!asked && !off) asked = UniversalModel.load(HERE + "model/").then(async (m) => { await m.compile(); model = m; say.textContent = ""; m.setCode(m.names.indexOf(now)); want(); })
+        .catch((e) => { stop(e); asked = null; say.textContent = "The network could not be loaded (" + e.message + "), so the surface ends here for now."; });
       return asked;
     }
+    const retry = () => { if (!model && !asked) off = false; };                          // the download failed: each new press tries again
     function move(dx, dy) {
       x += dx; y += dy;
-      if (off) { x = Math.max(READY.x, Math.min(READY.x + READY.w - w, x)); y = Math.max(READY.y, Math.min(READY.y + READY.h - h, y)); }
+      if (off) hold();
       draw(); network(); want();
     }
     async function choose(name) {
-      const got = await read(name);
+      wanted = name; let got;
+      try { got = await read(name); }
+      catch (e) { if (wanted === name) { wanted = now; say.textContent = "The pictures of this material could not be loaded."; } return; }
+      if (wanted !== name) return;                                                       // another was picked while this one loaded
+      if (!off) say.textContent = "";
       now = name; [photo, base] = got; tiles = new Map(); queue = []; x = X0; y = 0;
       if (model) model.setCode(model.names.indexOf(name));
       row.querySelectorAll("button").forEach((q) => q.setAttribute("aria-pressed", String(q.dataset.m === name)));
@@ -91,20 +99,20 @@
 
     let held = null;                                     // the finger or mouse button that drags
     for (const c of both) {
-      c.addEventListener("pointerdown", (e) => { if (e.button) return; held = { id: e.pointerId, x: e.clientX, y: e.clientY }; c.setPointerCapture(e.pointerId); c.classList.add("drag"); network(); });
+      c.addEventListener("pointerdown", (e) => { if (e.button) return; held = { id: e.pointerId, x: e.clientX, y: e.clientY }; c.setPointerCapture(e.pointerId); c.classList.add("drag"); retry(); network(); });
       c.addEventListener("pointermove", (e) => { if (!held || held.id !== e.pointerId) return; move(held.x - e.clientX, held.y - e.clientY); held.x = e.clientX; held.y = e.clientY; });
       for (const t of ["pointerup", "pointercancel"]) c.addEventListener(t, () => { held = null; c.classList.remove("drag"); });
     }
-    canvas.addEventListener("keydown", (e) => { const d = { ArrowLeft: [-64, 0], ArrowRight: [64, 0], ArrowUp: [0, -64], ArrowDown: [0, 64] }[e.key]; if (d) { e.preventDefault(); move(...d); } });
+    canvas.addEventListener("keydown", (e) => { const d = { ArrowLeft: [-64, 0], ArrowRight: [64, 0], ArrowUp: [0, -64], ArrowDown: [0, 64] }[e.key]; if (d) { e.preventDefault(); retry(); move(...d); } });
 
     const row = make("div", "swatches"); row.setAttribute("role", "group"); row.setAttribute("aria-label", "Material");
     NAMES.forEach(([m, text], k) => {
       const b = button("", () => choose(m)), i = make("i"); b.dataset.m = m; b.setAttribute("aria-pressed", String(m === now));
       i.style.backgroundImage = `url("${MADE}swatches.jpg${V}")`; i.style.backgroundPosition = `${(100 * k) / 6}% 0`; b.append(i, make("span", "", text)); row.append(b);
     });
-    const step = () => Math.round(w / 2), line = make("div", "controls");
+    const step = () => Math.round(w / 2), line = make("div", "controls"), go = (dx, dy) => { retry(); move(dx, dy); };
     say.setAttribute("aria-live", "polite");
-    line.append(group("Move both pictures", button("Left", () => move(-step(), 0)), button("Right", () => move(step(), 0)), button("Up", () => move(0, -Math.round(step() / 2))), button("Down", () => move(0, Math.round(step() / 2)))), button("Back to the start", () => move(X0 - x, -y)), where, say);
+    line.append(group("Move both pictures", button("Left", () => go(-step(), 0)), button("Right", () => go(step(), 0)), button("Up", () => go(0, -Math.round(step() / 2))), button("Down", () => go(0, Math.round(step() / 2)))), button("Back to the start", () => move(X0 - x, -y)), where, say);
     line.children[1].className = "btn small";
 
     function fit() {
@@ -112,13 +120,13 @@
       for (const c of both) { c.width = Math.round(w * s); c.height = Math.round(h * s); }
       draw(); want();
     }
-    frames.forEach((f, k) => f.querySelector("img").replaceWith(both[k])); box.querySelector(".lab").append(copy); box.append(row, line); fit(); works(box); words("pair", choose);
+    frames.forEach((f, k) => f.querySelector("img").replaceWith(both[k])); box.querySelector(".lab").append(copy); box.append(row, line); fit(); works(box); words("pair", choose, box);
     new ResizeObserver(fit).observe(frames[1]);
   });
 
   /* ---------------------------------------------------------------- further away */
   near("far", async (box) => {
-    const [tile, small, close, wide] = await Promise.all(["far_photo.jpg", "far_photo_small.jpg", "far_close.jpg", "far_wide.jpg"].map((f) => picture(MADE + f)));
+    const [tile, small, close, wide] = await Promise.all(["marble_photo.jpg", "far_photo_small.jpg", "far_close.jpg", "far_wide.jpg"].map((f) => picture(MADE + f)));
     const cells = [...box.querySelectorAll(".view")], range = make("input"), out = make("output"), label = make("label", "", "Distance"), line = make("div", "slide");
     const two = cells.map((c) => { const k = make("canvas"); k.setAttribute("role", "img"); k.setAttribute("aria-label", c.querySelector("img").alt); c.querySelector("img").replaceWith(k); return k; });
     range.type = "range"; range.min = 1; range.max = 6; range.step = 0.05; range.value = 6; range.id = "farRange"; label.htmlFor = "farRange";
@@ -134,7 +142,7 @@
       });
     }
     range.addEventListener("input", draw); line.append(label, range, out); box.append(line); draw(); works(box);
-    words("far", (z) => { range.value = z; draw(); });
+    words("far", (z) => { range.value = z; draw(); }, box);
     new ResizeObserver(draw).observe(cells[0]);
   });
 
@@ -154,7 +162,8 @@
     const sheet = box.querySelector(".sheet"), big = box.querySelector(".large img"), name = box.querySelector(".large span"), n = data.names.length, across = data.across, down = Math.ceil(n / across);
     const grid = make("div", "grid135"), list = []; let on = data.names.indexOf(data.first);
     grid.setAttribute("role", "group"); grid.setAttribute("aria-label", "The 135 materials");
-    const tidy = (s) => { const t = s.replace(/_0*(\d+)$/, " $1").replace(/_/g, " "); return t[0].toUpperCase() + t.slice(1); };
+    const NAMES = { osb: "Strand board", t_concrete_wall_002: "Concrete wall 2", hessian_380: "Hessian", leather_white: "White leather", moon_02: "Moon ground", moon_dusted_02: "Dusty moon ground", desert_sand: "Sand", carved_layer_stack: "Carved stone" };
+    const tidy = (s) => { const t = s.replace(/_0*(\d+)$/, " $1").replace(/_/g, " ").replace(/\bgrey\b/g, "gray"); return NAMES[s] || t[0].toUpperCase() + t.slice(1); };
     function show(k) { list[on].tabIndex = -1; list[on].removeAttribute("aria-current"); on = k; list[k].tabIndex = 0; list[k].setAttribute("aria-current", "true"); big.src = MADE + "all/" + data.names[k] + ".jpg" + V; big.alt = tidy(data.names[k]) + ", made by the network"; name.textContent = tidy(data.names[k]); }
     data.names.forEach((s, k) => {
       const b = button("", () => show(k), tidy(s)); b.tabIndex = k === on ? 0 : -1; b.title = tidy(s);
@@ -165,7 +174,7 @@
       const cols = getComputedStyle(grid).gridTemplateColumns.split(" ").length, d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key];
       if (!d) return; e.preventDefault(); const k = Math.max(0, Math.min(n - 1, on + d)); show(k); list[k].focus();
     });
-    sheet.querySelector("img").replaceWith(grid); show(on); works(box); words("all", (s) => show(data.names.indexOf(s)));
+    sheet.querySelector("img").replaceWith(grid); show(on); works(box); words("all", (s) => show(data.names.indexOf(s)), box);
   });
 
   /* ---------------------------------------------------------------- the network's cracks on those of the simulation */
@@ -187,7 +196,7 @@
 
   /* ---------------------------------------------------------------- a lamp over a set of maps */
   document.querySelectorAll("img[data-lit]").forEach((still) => near("lamp", async () => {
-    const [color, normal] = await Promise.all(["diff", "nor"].map((k) => picture("assets/img/maps_" + still.dataset.lit + "_" + k + ".jpg")));
+    const [color, normal] = await Promise.all(["diff", "nor"].map((k) => picture(HERE + "img/maps_" + still.dataset.lit + "_" + k + ".jpg")));
     const n = color.width, canvas = make("canvas"), g = canvas.getContext("2d", { willReadFrequently: true }); canvas.width = canvas.height = n;
     const read = (im) => { g.drawImage(im, 0, 0, n, n); return g.getImageData(0, 0, n, n).data; }, C = read(color), M = read(normal), N = new Float32Array(n * n * 3);
     for (let i = 0; i < n * n; i++) {                                                       // OpenGL normals: green points up, the picture's y down
@@ -212,4 +221,13 @@
     draw(); still.replaceWith(canvas);
     document.querySelectorAll('[data-js="lamp"]').forEach((e) => { e.hidden = false; });
   }, still));
+
+  // A link to a section arrives before the figures above it have grown their buttons and pushed it down: stay with it until somebody scrolls.
+  const target = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+  if (target) {
+    const watch = new ResizeObserver(() => target.scrollIntoView({ behavior: "instant" })), end = () => watch.disconnect();
+    watch.observe(document.body);
+    for (const kind of ["wheel", "touchstart", "pointerdown", "keydown"]) addEventListener(kind, end, { once: true, passive: true });
+    setTimeout(end, 6000);
+  }
 })();

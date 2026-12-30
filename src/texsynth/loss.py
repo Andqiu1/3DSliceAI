@@ -67,13 +67,13 @@ class VGGSlicedLoss(nn.Module):
 
     Features at relu1_1 ... relu5_1 are treated as a set of per-pixel feature vectors for the
     generated image and for the exemplar; each layer is matched by random 1-D projections.
-    Needs the pretrained weights (`python scripts/fetch_vgg.py`, training only).
+    Needs the pretrained weights (`python scripts/train/fetch_vgg.py`, training only).
     """
     LAYERS = (1, 6, 11, 20, 29)          # relu1_1, relu2_1, relu3_1, relu4_1, relu5_1
 
     def __init__(self, n_proj=128, max_points=16384):
         super().__init__()
-        from torchvision.models import VGG19_Weights, vgg19      # lazy: only training needs it
+        from torchvision.models import VGG19_Weights, vgg19      # lazy: generating textures does not need it
         feats = vgg19(weights=VGG19_Weights.IMAGENET1K_V1).features[: self.LAYERS[-1] + 1]
         # Average pooling instead of max pooling (as in Gatys et al.): max-pool aliasing prints a
         # periodic grid at the pooling strides (2, 4, 8 px) into the generated texture.

@@ -1,5 +1,5 @@
 /* The network that says where a wall breaks in the game (src/texsynth/panelnet.py), in plain JavaScript on the processor.
- * The page starts this file as a worker.  scripts/make_wall_web.py writes its weights, tests/test_wall_web.py holds it
+ * The page starts this file as a worker.  scripts/web/make_wall_web.py writes its weights, tests/test_wall_web.py holds it
  * against PyTorch.  It reads 7 numbers for each of 64 x 64 cells of 4 cm around a blow and answers with 3: the chance of
  * a crack along the cell's right border and along its lower one (as logits), and how fast the cell flies off. */
 (function (root) {

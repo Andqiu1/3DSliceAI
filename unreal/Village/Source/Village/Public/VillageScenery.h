@@ -20,7 +20,7 @@ namespace village
 	 *  them; spare is how much like metal it is. */
 	void makeTool(Tool tool, Mesh& out);
 
-	/** A hand from a 3D scan, bent into some poses by scripts/make_village_hands.py.  The scan: "Hand" by Artec 3D
+	/** A hand from a 3D scan, bent into some poses by scripts/art/make_village_hands.py.  The scan: "Hand" by Artec 3D
 	 *  (https://www.artec3d.com/3d-models/hand), CC BY 4.0. */
 	struct HandScan
 	{

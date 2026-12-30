@@ -286,7 +286,9 @@ void main() {
   let blocks = [], block = null, loading = null, half = [1, 1, 1], vox = 1, loadToken = 0;
   let voxels = null, skin = null;                 // the block's voxels and its outside, for the colors along a crack
   let cracks = null;                              // the crack network
-  let net = null, netFailed = false;              // the fracture network, if this browser can run it
+  let net = null, netFailed = false;              // the fracture network, if this browser can run it: its settings and weights
+  let worker = null, alone = false, calls = 0;    // the worker in which both networks work; `alone` where there is none
+  const waiting = new Map();                      // what has been asked of it
   const st = Object.assign({ mode: 0, power: 1.5, tool: "hit" }, DEFAULTS);
   let ops = [];                                   // saw cuts, blows and deleted pieces, in the order they were made
   let picked = -1, focus = null;                  // the picked piece, and the pieces to show (a Set) when zoomed in
@@ -388,12 +390,47 @@ void main() {
 
   const press = (name) => document.querySelectorAll("#cBlocks button").forEach((o) => o.setAttribute("aria-pressed", o.dataset.name === name));
 
-  async function loadNet() {
+  let nets = null;                                     // one download, also when another block is picked meanwhile
+  const loadNet = () => (nets = nets || loadNets().finally(() => { nets = null; }));
+  async function loadNets() {
     if (!cracks) { status("Downloading the crack network\u2026"); cracks = await CrackModel.load("assets/cracks/"); }
-    if (net || netFailed || !self.FractureModel) return;
-    status("Downloading the fracture network\u2026");
-    try { net = await FractureModel.load("assets/fracture/"); }
-    catch (e) { netFailed = true; console.warn("The fracture network does not run here, so breaks keep the stored relief.", e); }
+    if (!net && !netFailed) {
+      status("Downloading the fracture network\u2026");
+      try {
+        const [man, weights] = await FractureModel.read("assets/fracture/");
+        net = { man, weights, handles: (material) => !!man.luminance[material] };
+      } catch (e) { withoutNet(e); }
+    }
+    if (!worker && !alone) {
+      try { startWorker(); await ask("start", [[cracks.man, cracks.weights], net && [net.man, net.weights]]); }
+      catch (e) { stopWorker(e); }
+    }
+    if (alone && net && !net.model) { try { net.model = new FractureModel(net.man, net.weights); } catch (e) { withoutNet(e); } }
+  }
+  function withoutNet(e) { net = null; netFailed = true; console.warn("The fracture network does not run here, so breaks keep the stored relief.", e); }
+
+  // The networks work beside the page, in break-worker.js, so that the page can be scrolled and the block turned
+  // meanwhile.  Where that fails, such as in a browser without WebGL2 in a worker, they work in the page itself.
+  function startWorker() {
+    worker = new Worker("assets/break-worker.js?v=20261230a");
+    worker.onmessage = ({ data }) => {
+      const { yes, no } = waiting.get(data.id);
+      waiting.delete(data.id);
+      if (data.error) no(new Error(data.error)); else yes(data.out);
+    };
+    worker.onerror = (e) => { for (const { no } of waiting.values()) no(new Error(e.message || "the worker did not start")); waiting.clear(); };
+  }
+  function stopWorker(e) {
+    console.warn("The networks work in the page itself, which stands still meanwhile.", e);
+    if (worker) worker.terminate();
+    worker = null; alone = true; waiting.clear();
+  }
+  const ask = (which, what) => new Promise((yes, no) => { waiting.set(++calls, { yes, no }); worker.postMessage({ id: calls, which, what }); });
+  async function predict(which, ...what) {
+    if (worker) { try { return await ask(which, what); } catch (e) { stopWorker(e); } }
+    if (which === "cracks") return cracks.predict(...what);
+    net.model = net.model || new FractureModel(net.man, net.weights);
+    return net.model.predict(...what);
   }
 
   async function loadBlock(b) {
@@ -679,7 +716,7 @@ void main() {
   // Ask the network where the cracks of a blow go.  (e1, e2) are directions across the blow.  Each place of the
   // network's map is a line through the piece along the blow.  A hammer head is wide, so a blow close to an
   // edge is first moved INSET voxels in.  Returns the cracks as lists of [du, dv], in voxels from op.point.
-  function findCracks(op, sides, geo, e1, e2) {
+  async function findCracks(op, sides, geo, e1, e2) {
     const across = (p, u, v) => add(add(p, e1, u * vox), e2, v * vox), thin = Math.min(3 * vox, 0.1 * op.depth);
     const line = (u, v) => { const z = through(across(op.point, u, v), op.inward, sides, geo); return z && z[1] - z[0] > thin ? z : null; };
     const turn = (k, n) => [Math.cos(2 * Math.PI * k / n), Math.sin(2 * Math.PI * k / n)];
@@ -703,7 +740,7 @@ void main() {
         const i = voxelAt(p); return [voxels[i], voxels[i + 1], voxels[i + 2]];
       },
     });
-    return cracks.predict(x);
+    return predict("cracks", x);
   }
 
   // A crack as a height over a plane: h(u) at whole voxels u along the plane, from the points [u, h] of the
@@ -769,7 +806,7 @@ void main() {
 
   // The heights of one crack over its plane, in block units: the path the crack network drew and the break.
   // Returns the milliseconds the fracture network took.
-  function breakAlong(op, g, points, seed) {
+  async function breakAlong(op, g, points, seed) {
     const us = points.map((p) => dot(p, g.t1) / vox), vs = points.map((p) => dot(p, g.t2) / vox);
     const u0 = Math.floor(Math.min.apply(null, us)) - MARGIN, v0 = Math.floor(Math.min.apply(null, vs)) - MARGIN;
     const size = (list, from) => Math.min(WINDOW, Math.ceil((Math.max.apply(null, list) + MARGIN - from) / 4) * 4);
@@ -785,9 +822,9 @@ void main() {
     let spent = 0, predicted = null;
     if (predicts()) {
       try {
-        const out = net.predict({ color, w, h, material: block.name, seed, u0, v0, strike: [pu / vox, pv / vox, op.power] });
+        const out = await predict("fracture", { color, w, h, material: block.name, seed, u0, v0, strike: [pu / vox, pv / vox, op.power] });
         predicted = out.height; spent = out.networkMs + out.polishMs;
-      } catch (e) { net = null; netFailed = true; console.warn(e); }
+      } catch (e) { withoutNet(e); }
     }
     const deep = storedDeep();
     let most = 0;
@@ -832,7 +869,8 @@ void main() {
     const left = room();
     if (left < 1) { status("That is as many pieces as this demo can draw. Delete some, undo, or start over."); return; }
     busy = true; labels();
-    status("Cracking\u2026");
+    const turn = loadToken;                                              // another one, once the block was loaded anew meanwhile
+    status("Working out the cracks\u2026");
     const { geo, pieces } = layout(), sides = pieces[target].sides, points = pointsIn(pieces[target]), before = pieces.length;
     // A bump on a broken face can look at you while the face as a whole does not.  The hammer then bites as it comes.
     const { d: inward, share } = dot(ray, into) > 0.02 ? CrackModel.drive(ray, into.map((v) => -v)) : { d: ray, share: 1 };
@@ -842,7 +880,8 @@ void main() {
     const lead = Math.abs(inward[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
     const e1 = norm(add(lead, inward, -dot(lead, inward))), e2 = cross(inward, e1);
     await new Promise((r) => setTimeout(r, 20));
-    const found = findCracks(op, sides, geo, e1, e2);
+    const found = await findCracks(op, sides, geo, e1, e2);
+    if (turn !== loadToken) return;
     if (found.paths.length < 2) {                                        // one crack alone does not take a piece apart
       busy = false; labels();
       if (op.power < 0.6) {
@@ -858,16 +897,16 @@ void main() {
         const l = Math.hypot(su, sv) || 1;
         lean = add(add([0, 0, 0], e1, 0.8 * su / l), e2, 0.8 * sv / l);
       }
-      takeChip(target, point, face, op.power, CHIP.radius * Math.sqrt(op.power), lean, "It did not split, but a chip came off.");
-      return;
+      return takeChip(target, point, face, op.power, CHIP.radius * Math.sqrt(op.power), lean, "It did not split, but a small chip came off where you hit it.");
     }
     buildCracks(op, found.paths.slice(0, Math.min(left + 1, ARMS)), e1, e2);
     let spent = found.ms;
     for (let k = 0; k < op.cracks.length; k++) {
       const g = op.cracks[k], on = k ? points.filter((p) => (g.part === 0 ? offsetAt(op.cracks[0], p) < 0 : offsetAt(op.cracks[0], p) >= 0) || g.part > 1) : points;
-      spent += breakAlong(op, g, on.concat([op.point, op.far]), (op.seed + 977 * k) >>> 0);
+      if (predicts()) status("Working out broken face " + (k + 1) + " of " + op.cracks.length + "\u2026");
+      spent += await breakAlong(op, g, on.concat([op.point, op.far]), (op.seed + 977 * k) >>> 0);
       await new Promise((r) => setTimeout(r));
-      if (!busy) return;                                                 // the block was changed meanwhile
+      if (turn !== loadToken) return;
     }
     ops.push(op); picked = -1;
     if (focus) for (let id = before; id < before + op.cracks.length; id++) focus.add(id);   // zoomed in, the new pieces stay in view
@@ -889,10 +928,10 @@ void main() {
     return { l: along(into, lean), left: ra, right: ra, wide: radius * (1 - 0.2 * stretch), depth: (a, ext) => deep * (1 - (a / ext) ** 2), most: deep };
   }
   // A chip as the crack network sees it: the section along the chisel, u the way it slides and v into the piece,
-  // as in the chisel blows it learned from (scripts/train_cracks.py --edge).  The cracks that come back to the
+  // as in the chisel blows it learned from (scripts/train/train_cracks.py --edge).  The cracks that come back to the
   // face, or stop well short of the far side, bound the chip; their depth along u is its depth, both kept within a
   // few times the tool's size.  Null when none does.
-  function chipShape(target, point, into, lean, power, radius) {
+  async function chipShape(target, point, into, lean, power, radius) {
     if (!cracks) return null;
     const { geo, pieces } = layout(), sides = pieces[target].sides, l = along(into, lean), edge = cross(into, l);
     const start = add(point, into, 2 * vox), at = [dot(start, l) / vox, dot(start, into) / vox], grain = GRAIN[block.name];
@@ -908,7 +947,7 @@ void main() {
     });
     // A crack that ends near the face, or well short of the far side, bounds a chip; one that runs on would split the piece.
     const chord = through(add(point, into, -vox), into, sides, geo), far = Math.max(CHIP.back, Math.min(2.5 * radius, chord ? 0.4 * (chord[1] - chord[0]) / vox : 0));
-    const back = cracks.predict(x, CHIP.sliver).paths.filter((p) => p.length > 2 && p[p.length - 1][1] < far);
+    const back = (await predict("cracks", x, CHIP.sliver)).paths.filter((p) => p.length > 2 && p[p.length - 1][1] < far);
     const side = (s) => back.filter((p) => p[p.length - 1][0] * s > 0).sort((a, b) => Math.abs(a[a.length - 1][0]) - Math.abs(b[b.length - 1][0]))[0];
     const r = side(1), q = side(-1);
     if (!r && !q) return null;
@@ -925,7 +964,7 @@ void main() {
   }
   // A flake under the point: the part of the piece above a surface whose plane is the struck face, with the
   // normal out of the piece, so the chip is on the far side of it and the rest keeps the piece's number.
-  function makeChip(target, point, into, power, shape) {
+  async function makeChip(target, point, into, power, shape) {
     const g = frame(into.map((v) => -v), shape.l, point);
     const pu = dot(point, g.t1) / vox, pv = dot(point, g.t2) / vox, wc = Math.max(2, shape.wide);
     const u0 = Math.floor(pu - 1.5 * shape.left) - 4, v0 = Math.floor(pv - 1.5 * wc) - 4;
@@ -944,9 +983,9 @@ void main() {
     if (predicts()) {
       try {
         const seed = Math.floor(hash(Math.round(point[0] * 500), Math.round(point[1] * 500), Math.round(point[2] * 500)) * 2147483647);
-        const out = net.predict({ color, w, h, material: block.name, seed, u0, v0, strike: [pu, pv, power] });
+        const out = await predict("fracture", { color, w, h, material: block.name, seed, u0, v0, strike: [pu, pv, power] });
         predicted = out.height; spent = out.networkMs + out.polishMs;
-      } catch (e) { net = null; netFailed = true; console.warn(e); }
+      } catch (e) { withoutNet(e); }
     }
     const deep = storedDeep();
     let most = 0;
@@ -962,23 +1001,26 @@ void main() {
     if (inside < 3) return null;
     return { op: { tool: "chip", target, point, inward: into, far: point, power, cracks: [g], away: [[0, 0, 0], into.map((v) => -v)], grow: 0 }, spent };
   }
-  function takeChip(target, point, into, power, radius, lean, said) {
+  async function takeChip(target, point, into, power, radius, lean, said) {
     if (busy || !block) return;
     if (MAXP - alive().length < 1 || room() < 1) { status("That is as many pieces as this demo can draw. Delete some, undo, or start over."); return; }
     busy = true; labels();
-    const learned = chipShape(target, point, into, lean, power, radius);
-    const drawn = learned && makeChip(target, point, into, power, learned), made = drawn || makeChip(target, point, into, power, bowl(into, radius, lean));
+    const turn = loadToken;
+    status("Working out the chip\u2026");
+    const learned = await chipShape(target, point, into, lean, power, radius);
+    const drawn = learned && await makeChip(target, point, into, power, learned), made = drawn || await makeChip(target, point, into, power, bowl(into, radius, lean));
+    if (turn !== loadToken) return;
     busy = false;
     if (!made) { labels(); status("Nothing came off there."); return; }
-    ops.push(made.op); picked = -1;
+    ops.push(made.op); picked = -1; busy = true;
     changed(); labels();
     status(said + (drawn ? " The crack network drew its outline." : "") + (made.spent ? " The fracture network took " + (made.spent / 1000).toFixed(1) + " seconds." : ""));
-    busy = true; show(made.op);
+    show(made.op);
   }
   // A chisel: a small chip under the point, pushed the way the chisel slides along the face.
   function chisel(target, point, into, ray) {
     const face = norm(into), push = add(ray, face, -dot(ray, face)).map((v) => 2 * v);
-    takeChip(target, point, face, st.power * 0.6, CHIP.chisel * Math.sqrt(Math.max(0.25, st.power * 0.6)), push, "A chip came off.");
+    return takeChip(target, point, face, st.power * 0.6, CHIP.chisel * Math.sqrt(Math.max(0.25, st.power * 0.6)), push, "A chip came off.");
   }
 
   // The cracks run out from the point, then the pieces fall apart.
@@ -1114,7 +1156,8 @@ void main() {
     const left = alive().length;
     const many = (n, word) => n + " " + word + (n === 1 ? "" : "s");
     $("cCutInfo").textContent = ops.length ? [blows && many(blows, "hit"), chips && many(chips, "chip"), cuts && many(cuts, "saw cut"), gone && many(gone, "piece") + " deleted"].filter(Boolean).join(", ") + ", " + many(left, "piece") + " left" : "The block is whole";
-    document.querySelectorAll("[data-ctool]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.ctool === st.tool); b.disabled = b.dataset.ctool === "pick" && left < 2; });
+    document.querySelectorAll("[data-ctool]").forEach((b) => { b.setAttribute("aria-pressed", b.dataset.ctool === st.tool); b.disabled = busy || (b.dataset.ctool === "pick" && left < 2); });
+    document.querySelectorAll("#cBlocks button").forEach((b) => { b.disabled = busy; });
     canvas.style.cursor = st.tool === "pick" ? "pointer" : "";
     const alone = picked >= 0 && focus && focus.size === 1;
     $("cZoom").textContent = focus && (picked < 0 || alone) ? "Show all pieces" : "Zoom in on it"; $("cZoom").disabled = busy || (!focus && picked < 0);
@@ -1175,14 +1218,15 @@ void main() {
 
     let drag = null;
     const orbit = (dyaw, dpitch) => {
-      st.yaw += dyaw; st.pitch = Math.max(-1.45, Math.min(1.45, st.pitch + dpitch)); if (!busy) draw(true);
+      st.yaw += dyaw; st.pitch = Math.max(-1.45, Math.min(1.45, st.pitch + dpitch)); if (front < 0) draw(true);      // show() draws while the pieces fall apart
     };
     const hit = (x, y) => {
       if (busy || loading) return;
       const at = pick(x, y);
       if (st.tool === "pick") choose(at ? at.piece : -1);
-      else if (at && st.tool === "chisel") chisel(at.piece, at.point, at.inward, at.ray);
-      else if (at) strike(at.piece, at.point, at.inward, at.ray);
+      else if (at) (st.tool === "chisel" ? chisel : strike)(at.piece, at.point, at.inward, at.ray).catch((e) => {
+        console.error(e); busy = false; labels(); status("This hit could not be worked out: " + (e && e.message ? e.message : e) + ".");
+      });
     };
     canvas.addEventListener("pointerdown", (e) => {
       drag = { x: e.clientX, y: e.clientY, moved: 0 }; canvas.setPointerCapture(e.pointerId); canvas.classList.add("drag");

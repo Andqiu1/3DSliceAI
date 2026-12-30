@@ -1,10 +1,10 @@
 """Objects that can be cut more than once.
 
 An object is a box of one material with a seed, in a frame of its own that
-never moves.  Its outside is made once, when the object is made, by the 2D
-texture model (``Piece.outer_face``).  Cutting it gives two pieces, and the
-faces a cut exposes come from the split model, the 3D solid texture
-(``Piece.cut_face``).  A piece is the same record plus
+never moves.  Its outside (``Piece.outer_face``) is read from the 3D solid
+texture, so that it continues into every cut, or, if the caller prefers, from
+the 2D texture model.  Cutting it gives two pieces, and the faces a cut
+exposes come from the split model, the 3D solid (``Piece.cut_face``).  A piece is the same record plus
 the cuts that bound it and the side of each it lies on, so a piece can be cut
 again and every piece keeps reading the material in the original frame.
 Nothing else is stored: the color and relief of every face are recomputed
@@ -763,7 +763,7 @@ def new_object(material: str, seed: int, size, pixels_per_unit: float, break_dep
 
 
 def break_depth_of(checkpoint: dict, pixels_per_unit: float, default_px: float = 30.0) -> float:
-    """Relief depth of a hammer break, in object units, for a model trained by scripts/train_solid.py.
+    """Relief depth of a hammer break, in object units, for a model trained by scripts/train/train_solid.py.
 
     A model trained on simulated breaks records the depth of those breaks in
     voxels.  One trained on a weathered height map records the strength that
