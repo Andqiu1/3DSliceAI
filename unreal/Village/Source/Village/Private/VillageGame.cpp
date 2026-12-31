@@ -705,7 +705,7 @@ void AVillageController::PlayerTick(float DeltaTime)
 		else if (IsInputKeyDown(EKeys::RightMouseButton)) Swing(true);
 	}
 	// The day stands still while the menu or the bank is open, and what workers break meanwhile does not count.
-	if (Rush && IsMenuOpen()) bRushHeld = true;
+	if (Rush && IsMenuOpen()) { Rush->Hold(DeltaTime); bRushHeld = true; }
 	else if (Rush)
 	{
 		if (bRushHeld) Rush->Resume();

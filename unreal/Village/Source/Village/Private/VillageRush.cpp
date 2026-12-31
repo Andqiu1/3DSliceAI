@@ -105,11 +105,42 @@ void FVillageRush::Boom(const FVector& At, double Radius)
 
 bool FVillageRush::HasOrder() const { return Jobs.ContainsByPredicate([](const FJob& J) { return J.IsOpen() && J.Kind == EJob::Order; }); }
 
-void FVillageRush::Resume()
+void FVillageRush::Hold(double Seconds)
 {
 	if (!Village.IsValid()) return;
-	Skipped = Village->GetBrokenKg() - BrokenKg;
-	for (FJob& J : Jobs) if (J.IsOpen() && J.Kind == EJob::Wreck) J.First = Village->StandingKg(J.Panels) + J.Done;
+	if (HeldFor < 3.0)
+	{
+		HeldKg = Village->GetBrokenKg();
+		for (FJob& J : Jobs) if (J.IsOpen() && J.Kind == EJob::Wreck) J.Stood = Village->StandingKg(J.Panels);
+	}
+	HeldFor += Seconds;
+}
+
+void FVillageRush::Resume()
+{
+	if (!Village.IsValid() || HeldFor <= 0.0) return;
+	Hold(0.0);                                                  // what came off since the last frame
+	HeldFor = 0.0;
+	Skipped += Village->GetBrokenKg() - HeldKg;
+	// What fell meanwhile does not count for a job either.  But seven tenths of what stands are the most that a job may ask for,
+	// as when it is offered: if it would ask for more now, the rest is given, and the job is worth so much less.  With more than
+	// half of it given nothing much is left to do: the job is off, neither done nor missed.
+	for (int32 I = Jobs.Num() - 1; I >= 0; --I)
+	{
+		FJob& J = Jobs[I];
+		if (!J.IsOpen() || J.Kind != EJob::Wreck) continue;
+		const double Stands = Village->StandingKg(J.Panels), Fell = J.Stood - Stands, Done = FMath::Max(0.0, J.First - J.Stood);
+		if (Fell < 0.5) continue;
+		const double Gives = FMath::Clamp(J.Need - Done - 0.7 * Stands, 0.0, Fell), Paid = J.Need - J.Given;
+		J.First = Stands + Done + Gives;
+		J.Given += Gives;
+		if (J.Given > 0.5 * J.Need)
+		{
+			if (Player.IsValid()) Player->Tell(FString::Printf(TEXT("%s: it fell while the menu was open, so the job is canceled"), *J.What), VillageLook::Warn);
+			Jobs.RemoveAt(I);
+		}
+		else if (Gives > 0.0) J.Points = FMath::Max(10, 10 * FMath::RoundToInt32(0.1 * J.Points * (J.Need - J.Given) / Paid));
+	}
 }
 
 void FVillageRush::End()

@@ -1300,14 +1300,15 @@ namespace village
 	/** Divides the cells that have a label into `n` parts that hang together, along weak lines.  `quick`: for great parts of which
 	 *  many fall at once; a border then keeps to the joints where there are any and wanders by chance where there are none, without
 	 *  asking for the strength of every cell.  Returns how many labels there are, which is more than `n` where cells hang together
-	 *  with no part. */
-	int Slab::partition(std::vector<int>& label, int n, Random& r, bool quick) const
+	 *  with no part, unless these go with the first (`asOne`). */
+	int Slab::partition(std::vector<int>& label, int n, Random& r, bool quick, bool asOne) const
 	{
 		std::vector<int> all;
 		for (int c = 0; c < w * h; ++c) if (label[c] >= 0) { all.push_back(c); label[c] = -2; }
 		const int asked = n;
 		const auto islands = [&](int next)                                       // cells that no part reached, by those that touch
 		{
+			if (asOne) { for (const int c : all) if (label[c] == -2) label[c] = 0; return asked; }
 			std::vector<int> rim;
 			for (const int from : all)
 			{
@@ -2208,7 +2209,7 @@ namespace village
 		return weight;
 	}
 
-	void Structure::settle(const std::vector<int>& panels, Outcome& out)
+	void Structure::settle(const std::vector<int>& panels, Outcome& out, bool longAgo)
 	{
 		const size_t before = out.pieces.size();
 		bool blocks = false;                                                  // something of an office block falls
@@ -2481,7 +2482,7 @@ namespace village
 			else if (s.panel->kind == Kind::Wall || s.panel->kind == Kind::Chimney || s.panel->kind == Kind::Garden) count = (int)clamp(std::round(area / 0.35), 1, 9);
 			else if (s.panel->kind == Kind::Roof || s.panel->kind == Kind::Floor) count = (int)clamp(std::round(area / 1.1), 1, 10);
 			else if (std::max(q.u1 - q.u0, q.v1 - q.v0) > 260) count = 2;
-			count = s.partition(label, count, r, block);
+			count = s.partition(label, count, r, block, longAgo);
 			const bool was = s.touched;
 			take(q.panel, label, count, {}, out, false, r);
 			if (!was && !s.solids) s.touched = true;

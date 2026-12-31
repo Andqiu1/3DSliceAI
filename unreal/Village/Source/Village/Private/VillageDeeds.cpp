@@ -838,7 +838,9 @@ void AVillageController::DeedsTick(double Now)
 	{
 		using EJob = FVillageRush::EJob;
 		static double Kg0 = 0.0, Worst = 0.0, Mine = 0.0;
-		static int32 Size = 0, Won0 = 0, Kind0 = 0;
+		static int32 Size = 0, Won0 = 0, Missed0 = 0, Kind0 = 0, Opened = 0;
+		static double Off0 = 0.0, Off1 = 0.0, Counted0 = 0.0;
+		static FVillageRush::FJob Held;                                  // the job as it was before the bank closed
 		static TArray<AVillageActor::FSite> Sites;
 		static const double Radii[] = { 145.0, 190.0, 230.0, 330.0 };
 		const auto Fail = [&](const FString& Why) { ++Bad; Say(TEXT("BAD: ") + Why); };
@@ -857,7 +859,7 @@ void AVillageController::DeedsTick(double Now)
 			Sites.RemoveAll([](const AVillageActor::FSite& Q) { return !Q.bHouse; });
 			Sites.Sort([](const AVillageActor::FSite& A, const AVillageActor::FSite& B) { return A.Kg > B.Kg; });
 			if (!Sites.Num()) { Rush.Reset(); Skip(TEXT("no building stands in this place")); return; }
-			Size = 0; Kind0 = 0;
+			Size = 0; Kind0 = 0; Opened = 0;
 			Tour.Next = Now + 14.0; Phase = 1;
 			return;
 		}
@@ -886,7 +888,7 @@ void AVillageController::DeedsTick(double Now)
 			From[0] = Tour.Frames.Num(); From[1] = Tour.Busy.Num();
 			Was = Village->NumPieces();
 			const AVillageActor::FSite& Q = Site(Size);
-			if (Size == 3) { if (Rush->Level < 3) Fail(FString::Printf(TEXT("level %d after the blasts"), Rush->Level)); Rush->Level = 5; if (!Rush->CallBoulder(Eyes, Look.Vector())) Fail(TEXT("no boulder")); }
+			if (Size == 3) { if (Rush->Level < 3) Fail(FString::Printf(TEXT("level %d after the blasts"), Rush->Level)); Rush->Level = 5; const FVector Eye = Q.Door + (Q.Door - Q.Middle).GetSafeNormal2D() * 500.0 + FVector(0, 0, 220); if (!Rush->CallBoulder(Eye, (Q.Door + FVector(0, 0, 150) - Eye).GetSafeNormal())) Fail(TEXT("no boulder")); }
 			else { const FVector In = (Q.Middle - Q.Door).GetSafeNormal2D(), P = Q.Door + In * 100.0 + FVector(-In.Y, In.X, 0) * 150.0 + FVector(0, 0, 70); Village->Blast(P, Radii[Size]); OnBoom(P, Radii[Size]); Rush->Flashes.Add({ P, 0.0, Radii[Size] / 120.0 }); }
 			Phase = 4; Tour.Blow = 0; Tour.Next = Now + (Size == 3 ? 1.5 : 0.15);
 			return;
@@ -961,30 +963,87 @@ void AVillageController::DeedsTick(double Now)
 				const FVector At0 = J->At;
 				if (K == EJob::Order) { Keeper->Credit((Stock)J->Stock, J->Need); Rush->HandOver(); }
 				else if (K == EJob::Raise) for (int32 I = 0; I < 6; ++I) Village->Build((uint8)Stock::OldBrick, AVillageActor::Block, FTransform(FRotator::ZeroRotator, FVector(At0.X + 60.0 * I, At0.Y + 150.0, Village->GroundAt(FVector(At0.X + 60.0 * I, At0.Y + 150.0, At0.Z)) - 4.0)));
-				else if (K == EJob::Wreck) { const TArray<int32> P = J->Panels; Village->Blast(At0, 330.0); }
+				else if (K == EJob::Wreck && Opened < 2) { Held = *J; SetBankOpen(true); Phase = 23; Tour.Next = Now + 3.5; return; }
+				else if (K == EJob::Wreck) Village->Blast(At0, 330.0);
 				else Stand(FTransform(Look, At0 + FVector(0, 0, 110)), true);
 				Tour.Next = Now + 1.0;
 				return;
 			}
 			if (Rush->Won == Won0 && K == EJob::Wreck && J && ++Tour.Blow < 30)
 			{
-				// On a late level the job asks for most of a building: one on a frame comes down at its columns.  Anything else is
-				// blasted round the job's mark, further out each time, since the blasts before may have left little standing there.
+				// On a late level the job asks for most of a building: one on a frame comes down at its columns, any other by blasts
+				// all over it, low and high.  A wall by itself is blasted round the job's mark, further out each time.
 				FVector Where = J->At + FVector(FMath::FRandRange(-1.0, 1.0), FMath::FRandRange(-1.0, 1.0), 0.0) * (250.0 + 150.0 * Tour.Blow);
 				for (const AVillageActor::FSite& House : Sites)
 				{
 					if (!House.Panels.Num() || House.Panels.Num() != J->Panels.Num() || House.Panels[0] != J->Panels[0]) continue;
-					for (const AVillageActor::FColumn& Column : House.Columns)
-						if (Village->StandingKg({ Column.Panel }) > 0.5 * Column.Kg) { Where = Column.At; break; }
+					const AVillageActor::FColumn* Column = House.Columns.FindByPredicate([&](const AVillageActor::FColumn& C) { return Village->StandingKg({ C.Panel }) > 0.5 * C.Kg; });
+					const double Turn = 2.4 * Tour.Blow, Off = 60.0 * (Tour.Blow % 9);
+					Where = Column ? Column->At : House.Middle + FVector(Off * FMath::Cos(Turn), Off * FMath::Sin(Turn), 0.0);
+					if (!Column) Where.Z = Village->GroundAt(Where) + (Tour.Blow % 2 ? 120.0 : 380.0);
 					break;
 				}
+				// The first of them just before the bank opens: what one brings down oneself counts all the same.
+				if (Tour.Blow == 1) { Off0 = Village->GetBrokenKg(); Off1 = -1.0; Counted0 = Rush->Broken(); }
 				Village->Blast(Where, 330.0);
+				if (Tour.Blow == 1) { SetBankOpen(true); Phase = 24; }
 				Tour.Next = Now + 1.5;
 				return;
 			}
 			if (Rush->Won == Won0) Fail(FString::Printf(TEXT("a job of kind %d does not end when it is done (%.0f of %.0f kg, level %d)"), Kind0, J ? J->Done : -1.0, J ? J->Need : -1.0, Rush->Level));
 			Say(FString::Printf(TEXT("kind %d: %d won, %d missed, %.0f points"), Kind0, Rush->Won, Rush->Missed, Rush->Points));
 			++Kind0; Phase = 10; Tour.Next = Now + 0.3;
+			return;
+		}
+		if (Phase == 23)                                                 // the bank is open, and a building that has a job comes down: the first one whole, the second in part
+		{
+			const FVillageRush::FJob* J = Rush->GetJobs().FindByPredicate([](const FVillageRush::FJob& Q) { return Q.IsOpen() && Q.Kind == EJob::Wreck && Q.At.Equals(Held.At, 1.0); });
+			if (BankMenu.IsValid())
+			{
+				if (!J) { Fail(TEXT("a job goes while the bank is open")); SetBankOpen(false); Kind0 = (int32)EJob::Count; Phase = 10; return; }
+				const double Stands = Village->StandingKg(J->Panels);
+				if (Tour.Blow < 14 && (Opened ? 0.7 * Stands > 0.8 * (J->Need - J->Done) : Stands > 0.0))
+				{
+					const double Turn = 2.4 * Tour.Blow, Off = Opened ? 90.0 * Tour.Blow : 260.0;
+					Village->Blast(J->At + FVector(Off * FMath::Cos(Turn), Off * FMath::Sin(Turn), 80.0), Opened ? 230.0 : 330.0);
+					++Tour.Blow; Tour.Next = Now + 0.6;
+					return;
+				}
+				Held = *J; Kg0 = Stands; Won0 = Rush->Won; Missed0 = Rush->Missed;
+				SetBankOpen(false); Tour.Next = Now + 0.1;
+				return;
+			}
+			const double Stands = Village->StandingKg(Held.Panels), Asked = Held.Need - Held.Done;
+			if (J)
+			{
+				const double Asks = J->Need - (J->First - Stands);
+				Say(FString::Printf(TEXT("bank open: %.0f kg stand where a job asked for %.0f more, now for %.0f, and it pays %d instead of %d"), Stands, Asked, Asks, J->Points, Held.Points));
+				if (Asks > 0.75 * Stands + 6.0) Fail(TEXT("a job asks for more than is left to break"));
+				if (J->Given > 0.5 * J->Need || J->Points > Held.Points || (J->Given - Held.Given > 0.1 * J->Need && J->Points == Held.Points && J->Points > 10)) Fail(TEXT("a job pays for what fell while the bank was open"));
+			}
+			else if (Rush->Won > Won0)
+			{
+				Say(FString::Printf(TEXT("bank open: %.0f kg stood where a job asked for %.0f more, and it was done at once"), Kg0, Asked));
+				if (Kg0 < 1.0 && Asked > 0.5 * Held.Need) Fail(TEXT("a job is done by what fell while the bank was open"));
+			}
+			else if (Rush->Missed > Missed0) Say(TEXT("bank open: the job ran out just then"));
+			else
+			{
+				Say(FString::Printf(TEXT("bank open: %.0f kg stand where a job asked for %.0f more, and it is off"), Stands, Asked));
+				if (Held.Given + Asked - 0.7 * Kg0 < 0.45 * Held.Need) Fail(TEXT("a job goes though enough of it is left to do"));
+			}
+			++Opened; Tour.Blow = 0; Tour.Next = Now + 0.5;
+			Phase = J ? 12 : 11;
+			return;
+		}
+		if (Phase == 24)
+		{
+			if (BankMenu.IsValid()) { SetBankOpen(false); Tour.Next = Now + 0.2; return; }
+			if (Off1 < 0.0) { Off1 = Village->GetBrokenKg() - Off0; return; }      // the day counts it later in this frame
+			const double Off = Off1, Counted = Rush->Broken() - Counted0;
+			Say(FString::Printf(TEXT("a blast just before the bank opened: %.0f kg came off and %.0f count"), Off, Counted));
+			if (Off - Counted > 0.05 * Off + 50.0) Fail(TEXT("what one broke oneself does not count when the bank is opened"));
+			Phase = 12;
 			return;
 		}
 		if (Phase == 13) { Shot(TEXT("deed_day_late")); Rush->Left = 0.3; Phase = 14; Tour.Next = Now + 1.0; return; }

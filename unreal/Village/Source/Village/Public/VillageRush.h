@@ -46,7 +46,10 @@ public:
 	bool CallBoulder(const FVector& Eyes, const FVector& Way);
 	bool HandOver();                                            // an order that can be filled from the bank
 	bool HasOrder() const;
-	/** The menu was open: what broke meanwhile does not count. */
+	/** Every frame while the menu or the bank is open.  What was coming down when it was opened still counts, for a building takes
+	 *  some seconds to fall; what breaks after that does not. */
+	void Hold(double Seconds);
+	/** The menu is closed again. */
 	void Resume();
 	/** The day is over: what still burns or flies is taken away. */
 	void End();
@@ -59,6 +62,8 @@ public:
 		FString What, Doing;
 		FVector At = FVector::ZeroVector;
 		double Left = 60.0, Whole = 60.0, Need = 1.0, Done = 0.0, First = 0.0;
+		double Stood = 0.0;                                     // kg of its building when Hold ceased to count
+		double Given = 0.0;                                     // so much of Need fell while the day stood still, and is not paid
 		int32 Points = 0;
 		uint8 Stock = 0;
 		TArray<int32> Panels;
@@ -96,6 +101,7 @@ private:
 	int32 GiftsDue = 0;
 	bool bQuick = false, bStrong = false, bSwift = false, bWide = false;
 	double Skipped = 0.0;                                       // kg that had come off before the day, or while the menu was open
+	double HeldFor = 0.0, HeldKg = 0.0;                         // how long the menu has been open, and the kg that had come off when Hold ceased to count
 	double BrokenKg = 0.0, CrateClock = 0.0, BoulderClock = 0.0, OfferClock = 1.0, ChainClock = 0.0, Clock = 0.0, LevelUpAt = -99.0, Added = 0.0;
 	EJob Last = EJob::Count;
 	FVector Person = FVector::ZeroVector, Looks = FVector::ForwardVector;

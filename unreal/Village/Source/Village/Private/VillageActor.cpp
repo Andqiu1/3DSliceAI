@@ -483,7 +483,7 @@ namespace
 		for (int Round = 0; Round < 12; ++Round)
 		{
 			Outcome O;
-			W->Parts.settle(All, O);
+			W->Parts.settle(All, O, true);
 			if (O.pieces.empty() && !O.gone) break;
 			W->LayRubble(O, Seed + Round);
 		}

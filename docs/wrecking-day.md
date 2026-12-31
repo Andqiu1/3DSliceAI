@@ -2,7 +2,7 @@
 
 Another group told us what would make the game more fun: **several levels of destruction** (start small, go big), and **several things to do at once**, so that one has to choose. The wrecking day is made of these two. The free village stays as it was.
 
-A day lasts ten minutes. It begins with a whole place, a village or an office park as the player chooses, and an empty bank; the player's own bank and golems wait aside. The clock stands still while the menu or the bank is open, and what workers break meanwhile does not count.
+A day lasts ten minutes. It begins with a whole place, a village or an office park as the player chooses, and an empty bank; the player's own bank and golems wait aside. The clock stands still while the menu or the bank is open, and what workers break meanwhile does not count. What was already coming down when the menu was opened does, for three seconds. If so much of a building falls after that that a job there asks for too much of what is left, the job asks for less and pays less; if that would take away more than half of what it asked for, the job is taken off the list and counts neither as done nor as missed.
 
 ## Start small, go big
 

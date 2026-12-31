@@ -158,8 +158,9 @@ namespace village
 		bool raises(bool back) const;                    // whether that face has any
 		/** Upright boxes over its solid cells, for collision. */
 		void boxes(std::vector<BoxShape>& out, int most) const;
-		/** Splits a set of cells into about n parts along weak borders.  label: -1 outside the set. */
-		int partition(std::vector<int>& label, int n, Random& r, bool quick = false) const;
+		/** Splits a set of cells into about n parts along weak borders.  label: -1 outside the set.  `asOne`: what no part reaches
+		 *  goes with the first part, and does not become parts of its own. */
+		int partition(std::vector<int>& label, int n, Random& r, bool quick = false, bool asOne = false) const;
 		V2 middle() const;                               // of its solid cells
 		double volume() const { return solids * Cell * Cell * panel->thick; }   // cubic cm
 	private:
@@ -225,8 +226,10 @@ namespace village
 		 *  first), or a light board, sill or rail as a whole.  Gives its weight in kg, 0 if it holds fast.  With `out` it comes off,
 		 *  unless it weighs more than `most`. */
 		double pull(int panel, double u, double v, bool back, double most, uint64_t salt, Outcome* out);
-		/** What is left without support, one step of it: call again until nothing comes. */
-		void settle(const std::vector<int>& panels, Outcome& out);
+		/** What is left without support, one step of it: call again until nothing comes.  `longAgo`: it fell before anybody came, and
+		 *  lies about as old rubble.  Its pieces are cut as they always were (`asOne` in partition), since one piece more or less
+		 *  would lay all the rubble after it anew, and the village of a number has to stay the same. */
+		void settle(const std::vector<int>& panels, Outcome& out, bool longAgo = false);
 		/** Panels that touch these, for settle. */
 		std::vector<int> neighbours(const std::vector<int>& panels) const;
 		/** What the network reads for a blow (for tests and for the exporter's check). */
